@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+
+  <enum id="com.ubuntu.HandheldShell.SortOrder">
+    <value nick="curated" value="0"/>
+    <value nick="alphabetical" value="1"/>
+    <value nick="recent" value="2"/>
+  </enum>
+
+  <schema id="com.ubuntu.HandheldShell" path="/com/ubuntu/HandheldShell/">
+
+    <key name="wallpaper-uri" type="s">
+      <default>''</default>
+      <summary>Wallpaper URI</summary>
+      <description>
+        File URI of the shell wallpaper. When empty, the shell follows
+        org.gnome.desktop.background picture-uri-dark, and falls back to the
+        Ubuntu default wallpaper if that is unset or missing.
+      </description>
+    </key>
+
+    <key name="show-all-apps" type="b">
+      <default>false</default>
+      <summary>Show every installed application</summary>
+      <description>
+        When false the launcher shows only the curated apps.list. When true it
+        shows every installed application that is not marked NoDisplay. The
+        user can toggle this at runtime with the Y button.
+      </description>
+    </key>
+
+    <key name="sort-order" enum="com.ubuntu.HandheldShell.SortOrder">
+      <default>'curated'</default>
+      <summary>Order of applications in the launcher</summary>
+      <description>
+        'curated' keeps the order of apps.list, which is what an OEM shipping
+        a device usually wants. 'alphabetical' sorts by name, and 'recent'
+        puts the most recently launched applications first.
+      </description>
+    </key>
+
+  </schema>
+</schemalist>

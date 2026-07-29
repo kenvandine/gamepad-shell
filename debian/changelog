@@ -1,0 +1,13 @@
+ubuntu-handheld-shell (0.1.0) resolute; urgency=medium
+
+  * Initial release.
+    - Mir/MirAL compositor with a fullscreen-only window policy.
+    - GTK4 + libadwaita launcher driven by a curated apps.list.
+    - Task switcher over wlr-foreign-toplevel-management.
+    - Direct evdev game controller input with exclusive grab while the
+      shell overlay is open.
+    - GDM session, GSettings schema and OEM autologin example.
+    - QEMU emulator matching a Steam Deck panel, with Xbox controller
+      passthrough.
+
+ -- Ken VanDine <ken.vandine@canonical.com>  Wed, 29 Jul 2026 12:00:00 -0400

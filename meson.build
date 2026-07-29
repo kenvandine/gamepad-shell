@@ -1,0 +1,68 @@
+project('ubuntu-handheld-shell', ['c', 'cpp'],
+  version: '0.1.0',
+  license: 'GPL-3.0-or-later',
+  meson_version: '>= 1.0.0',
+  default_options: [
+    'c_std=gnu11',
+    'cpp_std=c++20',
+    'warning_level=2',
+    'buildtype=debugoptimized',
+  ],
+)
+
+gnome = import('gnome')
+
+cc = meson.get_compiler('c')
+cxx = meson.get_compiler('cpp')
+
+# GObject signal handlers and Wayland listeners have fixed signatures, so
+# unused parameters are the norm rather than a smell.
+add_project_arguments(
+  cc.get_supported_arguments(['-Wno-unused-parameter', '-D_GNU_SOURCE']),
+  language: 'c',
+)
+add_project_arguments(
+  cxx.get_supported_arguments(['-Wno-unused-parameter']),
+  language: 'cpp',
+)
+
+prefix = get_option('prefix')
+bindir = get_option('bindir')
+datadir = get_option('datadir')
+sysconfdir = get_option('sysconfdir')
+
+pkgdatadir = datadir / 'ubuntu-handheld-shell'
+
+conf = configuration_data()
+conf.set('VERSION', meson.project_version())
+conf.set('BINDIR', prefix / bindir)
+conf.set('PKGDATADIR', prefix / pkgdatadir)
+conf.set('SYSCONFDIR', prefix / sysconfdir)
+
+subdir('compositor')
+subdir('shell')
+subdir('data')
+subdir('tools')
+
+install_data(
+  'emulator/handheld-emu',
+  'emulator/handheld-emu-build-image',
+  'emulator/handheld-emu-update',
+  'emulator/handheld-emu-common.sh',
+  install_dir: bindir,
+  install_mode: 'rwxr-xr-x',
+)
+
+gnome.post_install(
+  glib_compile_schemas: true,
+  gtk_update_icon_cache: false,
+)
+
+summary({
+    'prefix': prefix,
+    'compositor': prefix / bindir / 'ubuntu-handheld-compositor',
+    'shell': prefix / bindir / 'ubuntu-handheld-shell',
+    'session': prefix / datadir / 'wayland-sessions/ubuntu-handheld.desktop',
+  },
+  section: 'Ubuntu Handheld Shell',
+)

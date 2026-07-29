@@ -1,0 +1,49 @@
+Source: ubuntu-handheld-shell
+Section: x11
+Priority: optional
+Maintainer: Ken VanDine <ken.vandine@canonical.com>
+Build-Depends: debhelper-compat (= 13),
+               libadwaita-1-dev (>= 1.4),
+               libglib2.0-dev (>= 2.76),
+               libgtk-4-dev (>= 4.10),
+               libgtk4-layer-shell-dev (>= 1.0),
+               libmiral-dev (>= 5.0),
+               libwayland-dev,
+               libxkbcommon-dev,
+               meson (>= 1.0),
+               pkgconf,
+               wayland-protocols
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/kenvandine/ubuntu-handheld-shell
+Vcs-Git: https://github.com/kenvandine/ubuntu-handheld-shell.git
+Vcs-Browser: https://github.com/kenvandine/ubuntu-handheld-shell
+
+Package: ubuntu-handheld-shell
+Architecture: any
+Depends: fonts-ubuntu,
+         mir-graphics-drivers-desktop,
+         ubuntu-wallpapers,
+         yaru-theme-gtk,
+         yaru-theme-icon,
+         ${misc:Depends},
+         ${shlibs:Depends}
+Recommends: network-manager,
+            upower,
+            xwayland
+Suggests: qemu-system-x86, qemu-utils
+Description: controller-driven gaming shell for handheld devices
+ A Wayland desktop shell built on the Mir compositor and designed to be
+ driven entirely with a game controller, for handheld gaming devices such
+ as an OEM Steam Deck class product.
+ .
+ It provides:
+  * a full-screen launcher showing a curated list of applications, taken
+    from freedesktop desktop files and navigable with a d-pad or stick;
+  * an Alt-Tab equivalent task switcher for moving between running apps;
+  * automatic full-screen, undecorated placement for everything launched;
+  * Ubuntu 26.04 Yaru theming, Ubuntu Sans and the default wallpaper.
+ .
+ The shell installs a session that appears in GDM, so a shipping device can
+ be configured to log in to it automatically while a developer can still
+ select it by hand on a desktop or laptop.

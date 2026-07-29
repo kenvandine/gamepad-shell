@@ -1,0 +1,15 @@
+build/
+builddir/
+obj-*/
+.ninja_*
+debian/.debhelper/
+debian/ubuntu-handheld-shell/
+debian/ubuntu-handheld-shell-dbgsym/
+debian/debhelper-build-stamp
+debian/files
+debian/*.log
+debian/*.substvars
+debian/*.debhelper
+*.o
+*.a
+*.so

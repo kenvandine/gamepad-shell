@@ -1,0 +1,164 @@
+/*
+ * Ubuntu Handheld Shell - Mir based compositor for gaming handhelds
+ *
+ * Copyright (C) 2026 Canonical Ltd.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "handheld_window_manager.h"
+#include "shell_ipc.h"
+
+#include <miral/application.h>
+#include <miral/cursor_theme.h>
+#include <miral/display_configuration_option.h>
+#include <miral/external_client.h>
+#include <miral/keymap.h>
+#include <miral/prepend_event_filter.h>
+#include <miral/runner.h>
+#include <miral/set_window_management_policy.h>
+#include <miral/wayland_extensions.h>
+#include <miral/x11_support.h>
+
+#include <climits>
+#include <cstdio>
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+namespace
+{
+auto executable_of(pid_t pid) -> std::string
+{
+    char link[64];
+    std::snprintf(link, sizeof(link), "/proc/%d/exe", pid);
+
+    char target[PATH_MAX];
+    auto const len = ::readlink(link, target, sizeof(target) - 1);
+    if (len <= 0)
+        return {};
+
+    target[len] = '\0';
+    return target;
+}
+
+/// Shell privileges are granted on the executable behind the connection, not
+/// on a name a client could claim for itself.
+auto is_our_shell(miral::Application const& app, std::string const& shell_binary) -> bool
+{
+    if (!app)
+        return false;
+
+    auto const pid = miral::pid_of(app);
+    if (pid <= 0)
+        return false;
+
+    return !shell_binary.empty() && executable_of(pid) == shell_binary;
+}
+}
+
+int main(int argc, char const* argv[])
+{
+    miral::MirRunner runner{argc, argv};
+
+    miral::ExternalClientLauncher external_client;
+    uhs::ShellIpc ipc{runner};
+
+    std::string shell_binary = UHS_SHELL_BINARY;
+    if (auto const override_path = getenv("UBUNTU_HANDHELD_SHELL_BINARY"))
+        shell_binary = override_path;
+
+    // Only the shell may drive the surface stack or enumerate other clients'
+    // windows. Games get the ordinary desktop extension set.
+    auto const shell_only = [&shell_binary](miral::WaylandExtensions::EnableInfo const& info)
+    {
+        return is_our_shell(info.app(), shell_binary);
+    };
+
+    miral::WaylandExtensions extensions;
+    extensions
+        .conditionally_enable(miral::WaylandExtensions::zwlr_layer_shell_v1, shell_only)
+        .conditionally_enable(miral::WaylandExtensions::zwlr_foreign_toplevel_manager_v1, shell_only)
+        .enable(miral::WaylandExtensions::zxdg_output_manager_v1);
+
+    // MirAL owns the policy for the lifetime of the server; this observer lets
+    // the IPC callback reach it without taking ownership.
+    uhs::HandheldWindowManager* window_manager = nullptr;
+
+    miral::SetWindowManagementPolicy const set_policy{
+        [&](miral::WindowManagerTools const& tools) -> std::unique_ptr<miral::WindowManagementPolicy>
+        {
+            auto policy = std::make_unique<uhs::HandheldWindowManager>(tools, ipc);
+            window_manager = policy.get();
+            return policy;
+        }};
+
+    ipc.set_command_handler([&](std::string const& command)
+    {
+        if (command == "quit")
+        {
+            runner.stop();
+            return;
+        }
+        if (window_manager)
+            window_manager->handle_shell_command(command);
+    });
+
+    runner.add_start_callback([&]
+    {
+        auto const display = runner.wayland_display();
+        if (!display.is_set())
+        {
+            std::cerr << "handheld: no Wayland display, cannot start the shell\n";
+            runner.stop();
+            return;
+        }
+
+        if (!ipc.start(display.value()))
+            std::cerr << "handheld: control socket unavailable, global shortcuts disabled\n";
+
+        // Inherited by the shell and by every app it launches, which is what
+        // makes toolkits pick Wayland, Yaru and Ubuntu Sans without extra config.
+        setenv("XDG_SESSION_TYPE", "wayland", 1);
+        setenv("XDG_CURRENT_DESKTOP", "ubuntu-handheld:GNOME", 1);
+        setenv("GDK_BACKEND", "wayland", 1);
+        setenv("QT_QPA_PLATFORM", "wayland;xcb", 1);
+        setenv("SDL_VIDEODRIVER", "wayland,x11", 1);
+        setenv("CLUTTER_BACKEND", "wayland", 1);
+        setenv("MOZ_ENABLE_WAYLAND", "1", 1);
+
+        if (getenv("UBUNTU_HANDHELD_NO_SHELL"))
+        {
+            std::cerr << "handheld: UBUNTU_HANDHELD_NO_SHELL set, not launching " << shell_binary << '\n';
+            return;
+        }
+
+        if (external_client.launch(std::vector<std::string>{shell_binary}) < 0)
+            std::cerr << "handheld: failed to launch shell: " << shell_binary << '\n';
+    });
+
+    runner.add_stop_callback([&]
+    {
+        window_manager = nullptr;
+        ipc.stop();
+    });
+
+    // Prepended, so the shell's shortcuts win over whatever has focus. A
+    // fullscreen game would otherwise swallow every key including the way out.
+    miral::PrependEventFilter const global_shortcuts{
+        [&](MirEvent const* event)
+        {
+            return window_manager != nullptr && window_manager->handle_global_event(event);
+        }};
+
+    return runner.run_with({
+        set_policy,
+        global_shortcuts,
+        extensions,
+        external_client,
+        miral::CursorTheme{"Yaru"},
+        miral::Keymap{},
+        miral::display_configuration_options,
+        miral::X11Support{}.default_to_enabled(),
+    });
+}

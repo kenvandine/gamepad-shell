@@ -1,0 +1,111 @@
+#!/bin/bash
+#
+# Ubuntu Handheld Shell - push a local build into the emulator
+#
+# Rebuilds the .deb from the source tree and installs it into the running
+# emulator over ssh, then restarts the session. This is the inner development
+# loop: edit, run this, watch the emulator come back with the new shell.
+#
+# Copyright (C) 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+set -euo pipefail
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=handheld-emu-common.sh
+. "$SELF_DIR/handheld-emu-common.sh"
+
+DEB_OVERRIDE=""
+SOURCE_DIR=""
+RESTART=1
+WAIT_SECONDS=90
+
+usage() {
+    cat <<EOF
+Usage: handheld-emu-update [OPTIONS]
+
+Builds ubuntu-handheld-shell from source and installs it into the running
+emulator, replacing the version already there.
+
+Options:
+  --deb PATH          Install this .deb instead of building one.
+  --source-dir PATH   Source tree to build from (default: autodetected).
+  --no-restart        Install but do not restart the session.
+  --wait SECONDS      How long to wait for the emulator to answer (default ${WAIT_SECONDS}).
+  -h, --help          Show this help.
+
+The emulator must already be running (start it with handheld-emu). The
+session restart drops you back at the launcher; anything running in the
+guest is closed.
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --deb)         DEB_OVERRIDE="$2"; shift 2 ;;
+        --source-dir)  SOURCE_DIR="$2"; shift 2 ;;
+        --no-restart)  RESTART=0; shift ;;
+        --wait)        WAIT_SECONDS="$2"; shift 2 ;;
+        -h|--help)     usage; exit 0 ;;
+        *)             die "unknown option: $1 (try --help)" ;;
+    esac
+done
+
+require_tool ssh openssh-client
+require_tool scp openssh-client
+
+[ -f "$EMU_KEY" ] || die "no emulator ssh key. Build the image first: handheld-emu-build-image"
+
+# ------------------------------------------------------- reach the guest
+
+log "waiting for the emulator on port $EMU_SSH_PORT"
+deadline=$(( SECONDS + WAIT_SECONDS ))
+until vm_is_up; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+        die "the emulator did not answer on port $EMU_SSH_PORT. Is it running? Start it with: handheld-emu"
+    fi
+    sleep 2
+done
+log "connected"
+
+# --------------------------------------------------------------- the deb
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+if [ -n "$DEB_OVERRIDE" ]; then
+    [ -f "$DEB_OVERRIDE" ] || die "no such file: $DEB_OVERRIDE"
+    DEB="$DEB_OVERRIDE"
+else
+    if [ -z "$SOURCE_DIR" ]; then
+        SOURCE_DIR="$(find_source_dir)" \
+            || die "cannot find the source tree; pass --source-dir or --deb"
+    fi
+    DEB="$(build_deb "$SOURCE_DIR" "$WORK")"
+fi
+
+# --------------------------------------------------------------- install
+
+log "copying $(basename "$DEB") to the emulator"
+emu_scp "$DEB" "${EMU_GUEST_USER}@localhost:/tmp/ubuntu-handheld-shell.deb"
+
+log "installing"
+emu_ssh "sudo apt-get install -y --allow-downgrades --reinstall /tmp/ubuntu-handheld-shell.deb"
+
+# The compositor caches nothing across runs, but GSettings schemas are
+# compiled at install time and the running session holds the old binaries.
+emu_ssh "sudo glib-compile-schemas /usr/share/glib-2.0/schemas" || true
+
+if [ "$RESTART" -eq 1 ]; then
+    log "restarting the session"
+    # Backgrounded and detached: restarting gdm kills our own ssh session's
+    # parent scope on some configurations.
+    emu_ssh "sudo systemd-run --no-block systemctl restart gdm3" || \
+        warn "could not restart gdm3; restart the emulator by hand"
+    log "the emulator will return to the launcher in a few seconds"
+else
+    log "installed; restart the session to pick it up:"
+    log "  ssh ... sudo systemctl restart gdm3"
+fi
+
+log "done"

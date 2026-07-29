@@ -1,0 +1,268 @@
+#!/bin/bash
+#
+# Ubuntu Handheld Shell - build the emulator VM image
+#
+# Produces a qcow2 image running Ubuntu 26.04 desktop with an "ubuntu" user
+# that logs in automatically to the Ubuntu Handheld session. The shell is
+# installed from a locally built .deb, so the emulator always tests the
+# packaging that a device would actually ship.
+#
+# Copyright (C) 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+set -euo pipefail
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=handheld-emu-common.sh
+. "$SELF_DIR/handheld-emu-common.sh"
+
+DESKTOP_PACKAGE="ubuntu-desktop"
+GUEST_PASSWORD="ubuntu"
+FORCE=0
+DEB_OVERRIDE=""
+SOURCE_DIR=""
+
+usage() {
+    cat <<EOF
+Usage: handheld-emu-build-image [OPTIONS]
+
+Creates ~/.local/share/ubuntu-handheld-emu/handheld.qcow2: an Ubuntu
+${EMU_RELEASE_VERSION} desktop VM that autologs the "ubuntu" user into the
+Ubuntu Handheld session, with ubuntu-handheld-shell installed as a .deb.
+
+Options:
+  --force               Rebuild even if an image already exists.
+  --minimal             Install ubuntu-desktop-minimal instead of ubuntu-desktop.
+  --deb PATH            Use this .deb instead of building one.
+  --source-dir PATH     Source tree to build the .deb from.
+  --password PASSWORD   Password for the ubuntu user (default: ubuntu).
+  --disk-size SIZE      Virtual disk size (default: ${EMU_DISK_SIZE}).
+  -h, --help            Show this help.
+
+The first boot installs a full desktop and takes a while; progress is
+written to $EMU_LOG.
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --force)       FORCE=1; shift ;;
+        --minimal)     DESKTOP_PACKAGE="ubuntu-desktop-minimal"; shift ;;
+        --deb)         DEB_OVERRIDE="$2"; shift 2 ;;
+        --source-dir)  SOURCE_DIR="$2"; shift 2 ;;
+        --password)    GUEST_PASSWORD="$2"; shift 2 ;;
+        --disk-size)   EMU_DISK_SIZE="$2"; shift 2 ;;
+        -h|--help)     usage; exit 0 ;;
+        *)             die "unknown option: $1 (try --help)" ;;
+    esac
+done
+
+require_tool "$QEMU" qemu-system-x86
+require_tool qemu-img qemu-utils
+require_tool curl curl
+require_tool ssh-keygen openssh-client
+
+GENISO=""
+for candidate in genisoimage mkisofs xorrisofs; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+        GENISO="$candidate"
+        break
+    fi
+done
+[ -n "$GENISO" ] || die "need genisoimage or xorriso. Install with: sudo apt install genisoimage"
+
+if [ -e "$EMU_DISK" ] && [ "$FORCE" -eq 0 ]; then
+    die "$EMU_DISK already exists. Use --force to rebuild, or handheld-emu-update to refresh the shell."
+fi
+
+# --------------------------------------------------------------- the .deb
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+if [ -n "$DEB_OVERRIDE" ]; then
+    [ -f "$DEB_OVERRIDE" ] || die "no such file: $DEB_OVERRIDE"
+    cp -f "$DEB_OVERRIDE" "$WORK/"
+    DEB="$WORK/$(basename "$DEB_OVERRIDE")"
+else
+    if [ -z "$SOURCE_DIR" ]; then
+        SOURCE_DIR="$(find_source_dir)" \
+            || die "cannot find the source tree; pass --source-dir or --deb"
+    fi
+    DEB="$(build_deb "$SOURCE_DIR" "$WORK")"
+fi
+
+log "using package $(basename "$DEB")"
+
+# ------------------------------------------------------------- ssh access
+
+if [ ! -f "$EMU_KEY" ]; then
+    log "generating an ssh key for the emulator"
+    ssh-keygen -t ed25519 -N "" -C "ubuntu-handheld-emu" -f "$EMU_KEY" >/dev/null
+fi
+PUBKEY="$(cat "${EMU_KEY}.pub")"
+
+# ------------------------------------------------------------ base image
+
+if [ ! -f "$EMU_BASE_IMAGE" ]; then
+    log "downloading Ubuntu ${EMU_RELEASE_VERSION} cloud image"
+    curl -fL --progress-bar -o "${EMU_BASE_IMAGE}.part" "$EMU_CLOUD_IMAGE_URL" \
+        || die "could not download $EMU_CLOUD_IMAGE_URL"
+    mv "${EMU_BASE_IMAGE}.part" "$EMU_BASE_IMAGE"
+else
+    log "reusing cached base image $(basename "$EMU_BASE_IMAGE")"
+fi
+
+log "creating $EMU_DISK ($EMU_DISK_SIZE)"
+rm -f "$EMU_DISK"
+qemu-img convert -O qcow2 "$EMU_BASE_IMAGE" "$EMU_DISK"
+qemu-img resize "$EMU_DISK" "$EMU_DISK_SIZE" >/dev/null
+
+# ------------------------------------------------------------- cloud-init
+
+SEED_DIR="$WORK/seed"
+mkdir -p "$SEED_DIR"
+cp -f "$DEB" "$SEED_DIR/ubuntu-handheld-shell.deb"
+
+cat > "$SEED_DIR/meta-data" <<EOF
+instance-id: ubuntu-handheld-emu
+local-hostname: handheld
+EOF
+
+cat > "$SEED_DIR/user-data" <<EOF
+#cloud-config
+hostname: handheld
+
+users:
+  - name: ${EMU_GUEST_USER}
+    groups: [adm, sudo, video, input, render, audio]
+    shell: /bin/bash
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: false
+    ssh_authorized_keys:
+      - ${PUBKEY}
+
+chpasswd:
+  expire: false
+  users:
+    - name: ${EMU_GUEST_USER}
+      password: ${GUEST_PASSWORD}
+      type: text
+
+ssh_pwauth: true
+
+package_update: true
+package_upgrade: false
+
+packages:
+  - ${DESKTOP_PACKAGE}
+  - gdm3
+  - xwayland
+
+write_files:
+  # Log the device into the handheld session with no login prompt, the way a
+  # shipping OEM device would be configured.
+  - path: /etc/gdm3/custom.conf
+    permissions: '0644'
+    content: |
+      [daemon]
+      AutomaticLoginEnable=true
+      AutomaticLogin=${EMU_GUEST_USER}
+      DefaultSession=ubuntu-handheld
+      WaylandEnable=true
+
+      [security]
+
+      [xdmcp]
+
+      [chooser]
+
+      [debug]
+
+  # GDM takes the session to start from AccountsService, so custom.conf on
+  # its own is not enough to pick a non-default session.
+  - path: /var/lib/AccountsService/users/${EMU_GUEST_USER}
+    permissions: '0600'
+    content: |
+      [User]
+      Session=ubuntu-handheld
+      SessionType=wayland
+      SystemAccount=false
+
+  # A curated list that shows something useful on a fresh desktop image.
+  - path: /etc/xdg/ubuntu-handheld-shell/apps.list
+    permissions: '0644'
+    content: |
+      # Emulator default library. Edit and the launcher reloads on the fly.
+      org.gnome.Nautilus
+      org.gnome.Settings
+      org.gnome.Console
+      org.gnome.TextEditor
+      org.gnome.Calculator
+      org.gnome.Loupe
+      org.gnome.Characters
+      org.gnome.clocks
+      firefox
+      firefox_firefox
+      snap-store
+      steam
+
+  - path: /etc/ubuntu-handheld-shell/session.conf
+    permissions: '0644'
+    content: |
+      # The emulator has a mouse, so a visible pointer is useful here even
+      # though a real handheld hides it.
+      export MIR_SERVER_CURSOR=auto
+      export MIR_SERVER_IDLE_TIMEOUT=0
+
+runcmd:
+  # The .deb rides along on the cloud-init seed volume.
+  - [ mkdir, -p, /mnt/seed ]
+  - [ sh, -c, "mount -o ro /dev/disk/by-label/cidata /mnt/seed" ]
+  - [ sh, -c, "apt-get install -y --no-install-recommends /mnt/seed/ubuntu-handheld-shell.deb" ]
+  - [ umount, /mnt/seed ]
+  - [ systemctl, set-default, graphical.target ]
+  - [ systemctl, enable, gdm3 ]
+  # Prove the session is registered before we declare the image good.
+  - [ sh, -c, "test -f /usr/share/wayland-sessions/ubuntu-handheld.desktop" ]
+  - [ sh, -c, "echo UHS-PROVISION-OK > /dev/console" ]
+
+power_state:
+  mode: poweroff
+  message: handheld emulator image provisioned
+  timeout: 30
+  condition: true
+EOF
+
+log "building cloud-init seed"
+"$GENISO" -quiet -output "$EMU_SEED" -volid cidata -joliet -rock \
+    "$SEED_DIR/user-data" "$SEED_DIR/meta-data" "$SEED_DIR/ubuntu-handheld-shell.deb"
+
+# ----------------------------------------------------------- provisioning
+
+log "first boot: installing ${DESKTOP_PACKAGE} and the handheld shell"
+log "this downloads a lot and takes a while; following along in $EMU_LOG"
+
+# shellcheck disable=SC2046
+"$QEMU" \
+    $(kvm_args) \
+    -machine q35 \
+    -m "$EMU_MEMORY" \
+    -smp "$EMU_CPUS" \
+    -drive "file=$EMU_DISK,if=virtio,format=qcow2,cache=writeback" \
+    -drive "file=$EMU_SEED,if=virtio,format=raw,readonly=on" \
+    -netdev "user,id=net0,hostfwd=tcp::${EMU_SSH_PORT}-:22" \
+    -device virtio-net-pci,netdev=net0 \
+    -device virtio-rng-pci \
+    -display none \
+    -serial "file:$EMU_LOG" \
+    -no-reboot
+
+if ! grep -q "UHS-PROVISION-OK" "$EMU_LOG"; then
+    warn "provisioning did not report success; check $EMU_LOG"
+    warn "the image may still be usable, but the shell might not be installed"
+    exit 1
+fi
+
+log "image ready: $EMU_DISK"
+log "start it with: handheld-emu"

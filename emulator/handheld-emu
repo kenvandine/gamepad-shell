@@ -1,0 +1,130 @@
+#!/bin/bash
+#
+# Ubuntu Handheld Shell - run the emulator
+#
+# Boots the emulator image on a display matching a Steam Deck panel
+# (1280x800, 16:10) and hands an Xbox controller through to the guest with
+# full button and axis fidelity.
+#
+# Copyright (C) 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+set -euo pipefail
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=handheld-emu-common.sh
+. "$SELF_DIR/handheld-emu-common.sh"
+
+FULLSCREEN=0
+NO_CONTROLLER=0
+CONTROLLER_NODE=""
+SNAPSHOT=0
+EXTRA_ARGS=()
+
+usage() {
+    cat <<EOF
+Usage: handheld-emu [OPTIONS] [-- QEMU_ARGS...]
+
+Runs the Ubuntu Handheld emulator at ${EMU_WIDTH}x${EMU_HEIGHT} (Steam Deck
+panel geometry) with 3D acceleration and controller passthrough.
+
+Options:
+  --fullscreen          Start the emulator window fullscreen.
+  --controller NODE     Pass this /dev/input/eventN through to the guest.
+  --no-controller       Do not pass any controller through.
+  --snapshot            Discard disk writes on exit (throwaway run).
+  --resolution WxH      Override the panel size (default ${EMU_WIDTH}x${EMU_HEIGHT}).
+  --memory MB           Guest RAM in MiB (default ${EMU_MEMORY}).
+  -h, --help            Show this help.
+
+Guest access:
+  ssh -i $EMU_KEY -p $EMU_SSH_PORT ${EMU_GUEST_USER}@localhost
+
+Controller notes:
+  Passthrough uses virtio-input-host, which forwards the raw evdev device,
+  so the guest sees a real gamepad with correct buttons and axes. The host
+  loses the controller while the emulator runs.
+
+  A USB controller can instead be passed at the USB level with:
+    handheld-emu -- -device usb-host,vendorid=0x045e,productid=0x028e
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --fullscreen)   FULLSCREEN=1; shift ;;
+        --controller)   CONTROLLER_NODE="$2"; shift 2 ;;
+        --no-controller) NO_CONTROLLER=1; shift ;;
+        --snapshot)     SNAPSHOT=1; shift ;;
+        --resolution)
+            EMU_WIDTH="${2%x*}"
+            EMU_HEIGHT="${2#*x}"
+            shift 2
+            ;;
+        --memory)       EMU_MEMORY="$2"; shift 2 ;;
+        -h|--help)      usage; exit 0 ;;
+        --)             shift; EXTRA_ARGS=("$@"); break ;;
+        *)              die "unknown option: $1 (try --help)" ;;
+    esac
+done
+
+require_tool "$QEMU" qemu-system-x86
+
+[ -f "$EMU_DISK" ] || die "no emulator image. Create one with: handheld-emu-build-image"
+
+# ------------------------------------------------------------- controller
+
+CONTROLLER_ARGS=()
+if [ "$NO_CONTROLLER" -eq 0 ]; then
+    if [ -z "$CONTROLLER_NODE" ]; then
+        CONTROLLER_NODE="$(find_controller_evdev || true)"
+    fi
+
+    if [ -n "$CONTROLLER_NODE" ]; then
+        if [ -r "$CONTROLLER_NODE" ] && [ -w "$CONTROLLER_NODE" ]; then
+            log "passing through controller: $(controller_name "$CONTROLLER_NODE") ($CONTROLLER_NODE)"
+            CONTROLLER_ARGS=(-device "virtio-input-host-pci,evdev=$CONTROLLER_NODE")
+        else
+            # uaccess ACLs only cover the active seat, so a controller can be
+            # visible but unusable from, say, an ssh session.
+            warn "$CONTROLLER_NODE is not readable and writable by this user; skipping passthrough"
+            warn "run from a local session, or: sudo setfacl -m u:$USER:rw $CONTROLLER_NODE"
+        fi
+    else
+        warn "no game controller found; the guest will only have keyboard and mouse"
+    fi
+fi
+
+# ----------------------------------------------------------------- display
+
+DISPLAY_ARGS=(-display "gtk,gl=on,zoom-to-fit=off,window-close=on")
+if [ "$FULLSCREEN" -eq 1 ]; then
+    DISPLAY_ARGS=(-display "gtk,gl=on,zoom-to-fit=off,window-close=on" -full-screen)
+fi
+
+DISK_ARGS=(-drive "file=$EMU_DISK,if=virtio,format=qcow2,cache=writeback")
+if [ "$SNAPSHOT" -eq 1 ]; then
+    log "snapshot mode: changes to the disk will be discarded"
+    DISK_ARGS=(-drive "file=$EMU_DISK,if=virtio,format=qcow2,cache=writeback,snapshot=on")
+fi
+
+log "booting ${EMU_WIDTH}x${EMU_HEIGHT}, ${EMU_MEMORY}MiB, ${EMU_CPUS} vCPU"
+
+# shellcheck disable=SC2046
+exec "$QEMU" \
+    $(kvm_args) \
+    -machine q35 \
+    -m "$EMU_MEMORY" \
+    -smp "$EMU_CPUS" \
+    "${DISK_ARGS[@]}" \
+    -device "virtio-vga-gl,xres=${EMU_WIDTH},yres=${EMU_HEIGHT}" \
+    "${DISPLAY_ARGS[@]}" \
+    -device virtio-rng-pci \
+    -device qemu-xhci,id=xhci \
+    -device usb-tablet \
+    -netdev "user,id=net0,hostfwd=tcp::${EMU_SSH_PORT}-:22" \
+    -device virtio-net-pci,netdev=net0 \
+    -audiodev "pipewire,id=snd0" \
+    -device intel-hda -device hda-duplex,audiodev=snd0 \
+    "${CONTROLLER_ARGS[@]}" \
+    "${EXTRA_ARGS[@]}"

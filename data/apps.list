@@ -1,0 +1,41 @@
+# Ubuntu Handheld Shell - curated application list
+#
+# One freedesktop desktop-file ID per line. The ".desktop" suffix is
+# optional. Blank lines and lines starting with "#" are ignored.
+#
+# Entries that are not installed on this device are skipped silently, so a
+# single list can be shipped across SKUs with different software loads.
+#
+# Lookup order, most specific wins:
+#   ~/.config/ubuntu-handheld-shell/apps.list
+#   /etc/xdg/ubuntu-handheld-shell/apps.list      <- put OEM images here
+#   /usr/share/ubuntu-handheld-shell/apps.list    <- this file
+#
+# The list is re-read automatically when it changes on disk.
+#
+# To find the ID of an installed application:
+#   ls /usr/share/applications ~/.local/share/applications
+#
+# Press Y in the launcher to temporarily show everything installed.
+
+# --- Games and game stores -------------------------------------------
+steam
+com.valvesoftware.Steam
+net.lutris.Lutris
+com.heroicgameslauncher.hgl
+org.libretro.RetroArch
+io.github.hmlendea.geforcenow-electron
+
+# --- Media -----------------------------------------------------------
+org.gnome.Totem
+io.mpv.Mpv
+com.spotify.Client
+firefox
+firefox_firefox
+
+# --- Utilities -------------------------------------------------------
+org.gnome.Nautilus
+org.gnome.Settings
+org.gnome.Console
+gnome-control-center
+snap-store

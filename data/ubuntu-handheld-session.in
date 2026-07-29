@@ -1,0 +1,58 @@
+#!/bin/sh
+#
+# Ubuntu Handheld Shell - session entry point
+#
+# Started by GDM (or by an autologin configuration on a shipping device).
+# Everything here is either a Mir server option or an environment variable
+# that applications inherit.
+#
+# Copyright (C) 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+set -eu
+
+BINDIR="@BINDIR@"
+SYSCONFDIR="@SYSCONFDIR@"
+
+XDG_SESSION_TYPE=wayland
+XDG_CURRENT_DESKTOP=ubuntu-handheld:GNOME
+XDG_SESSION_DESKTOP=ubuntu-handheld
+export XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP
+
+# Toolkits are told to prefer Wayland but keep an X11 fallback, because a lot
+# of games still only speak X11 and reach it through Mir's Xwayland.
+GDK_BACKEND="${GDK_BACKEND:-wayland}"
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
+SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland,x11}"
+MOZ_ENABLE_WAYLAND=1
+export GDK_BACKEND QT_QPA_PLATFORM SDL_VIDEODRIVER MOZ_ENABLE_WAYLAND
+
+# Yaru and Ubuntu Sans, matching the rest of Ubuntu 26.04.
+GTK_THEME="${GTK_THEME:-Yaru-dark}"
+XCURSOR_THEME="${XCURSOR_THEME:-Yaru}"
+export GTK_THEME XCURSOR_THEME
+
+# There is no pointer on a handheld, so do not draw one. Override by setting
+# MIR_SERVER_CURSOR=auto before starting the session.
+MIR_SERVER_CURSOR="${MIR_SERVER_CURSOR:-null}"
+export MIR_SERVER_CURSOR
+
+# Blank the screen after 5 minutes of no input; games inhibit this through
+# the idle-inhibit protocol.
+MIR_SERVER_IDLE_TIMEOUT="${MIR_SERVER_IDLE_TIMEOUT:-300}"
+export MIR_SERVER_IDLE_TIMEOUT
+
+# Site-wide overrides for an OEM image.
+if [ -r "${SYSCONFDIR}/ubuntu-handheld-shell/session.conf" ]; then
+    . "${SYSCONFDIR}/ubuntu-handheld-shell/session.conf"
+fi
+
+COMPOSITOR="${BINDIR}/ubuntu-handheld-compositor"
+
+# GDM normally provides a session bus, but a bare `startx`-style launch or a
+# minimal image may not; the shell needs one for GSettings and app launching.
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
+    exec dbus-run-session -- "${COMPOSITOR}" "$@"
+fi
+
+exec "${COMPOSITOR}" "$@"
