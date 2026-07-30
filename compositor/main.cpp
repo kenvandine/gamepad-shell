@@ -132,7 +132,7 @@ int main(int argc, char const* argv[])
         // Inherited by the shell and by every app it launches, which is what
         // makes toolkits pick Wayland, Yaru and Ubuntu Sans without extra config.
         setenv("XDG_SESSION_TYPE", "wayland", 1);
-        setenv("XDG_CURRENT_DESKTOP", "ubuntu-handheld:GNOME", 1);
+        setenv("XDG_CURRENT_DESKTOP", "ubuntu-handheld", 1);
         setenv("GDK_BACKEND", "wayland", 1);
         setenv("QT_QPA_PLATFORM", "wayland;xcb", 1);
         setenv("SDL_VIDEODRIVER", "wayland,x11", 1);

@@ -458,6 +458,7 @@ launch_settings (HhShell *shell)
 
   context = gdk_display_get_app_launch_context (
     gtk_widget_get_display (GTK_WIDGET (shell->overlay_window)));
+  g_app_launch_context_setenv (G_APP_LAUNCH_CONTEXT (context), "XDG_CURRENT_DESKTOP", "GNOME");
 
   if (info != NULL)
     {
