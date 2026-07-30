@@ -411,13 +411,22 @@ if [ -n "$UPDATE_AUTOINSTALL" ]; then
     log "updating autoinstall.yaml and setup-target.sh in ISO: $UPDATE_ISO"
     sudo umount -q -l /tmp/snapd-preseed 2>/dev/null || true
     sudo rm -rf /tmp/snapd-preseed 2>/dev/null || true
-    sudo livefs-edit "$UPDATE_ISO" "$ISO_FILE" \
-        --add-autoinstall-config "$AUTOINSTALL_CONFIG" \
-        --add-cmdline-arg "autoinstall" \
-        --add-cmdline-arg "priority=critical" \
-        --add-cmdline-arg "subiquity.refresh=0" \
-        --cp "$WORK/setup-target.sh" "/cdrom/setup-target.sh" \
-        || die "livefs-edit failed"
+
+    UPDATE_LIVEFS_ARGS=(
+        "$UPDATE_ISO"
+        "$ISO_FILE"
+        --add-autoinstall-config "$AUTOINSTALL_CONFIG"
+        --add-cmdline-arg "autoinstall"
+        --add-cmdline-arg "priority=critical"
+        --add-cmdline-arg "subiquity.refresh=0"
+        --cp "$DEB" "new/iso/ubuntu-handheld-shell.deb"
+        --cp "$WORK/setup-target.sh" "new/iso/setup-target.sh"
+    )
+    if [ -n "$SETTINGS_DEB" ]; then
+        UPDATE_LIVEFS_ARGS+=( --cp "$SETTINGS_DEB" "new/iso/ubuntu-handheld-settings.deb" )
+    fi
+
+    sudo livefs-edit "${UPDATE_LIVEFS_ARGS[@]}" || die "livefs-edit failed"
     chown "$USER:$USER" "$ISO_FILE" 2>/dev/null || true
     ISO_SIZE="$(du -h "$ISO_FILE" | cut -f1)"
     log "ISO updated successfully: $ISO_FILE (${ISO_SIZE})"
@@ -471,12 +480,12 @@ LIVEFS_ARGS=(
     --add-snap-from-store steam stable
     --add-snap-from-store gaming-graphics-core24 kisak-fresh/stable
     --add-snap-from-store gtk-common-themes stable
-    --cp "$DEB" "/cdrom/ubuntu-handheld-shell.deb"
-    --cp "$WORK/setup-target.sh" "/cdrom/setup-target.sh"
+    --cp "$DEB" "new/iso/ubuntu-handheld-shell.deb"
+    --cp "$WORK/setup-target.sh" "new/iso/setup-target.sh"
 )
 
 if [ -n "$SETTINGS_DEB" ]; then
-    LIVEFS_ARGS+=( --cp "$SETTINGS_DEB" "/cdrom/ubuntu-handheld-settings.deb" )
+    LIVEFS_ARGS+=( --cp "$SETTINGS_DEB" "new/iso/ubuntu-handheld-settings.deb" )
 fi
 
 log "running livefs-edit with elevated privileges (needs losetup)"
