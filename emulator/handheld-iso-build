@@ -335,8 +335,6 @@ GUEST_PASS_HASH="$(openssl passwd -6 "$GUEST_PASSWORD")"
 cat > "$WORK/autoinstall.yaml" <<AUTOSNIPPET
 autoinstall:
   version: 1
-  refresh:
-    catch_up: false
   locale: en_US.UTF-8
   keyboard:
     layout: us
@@ -354,7 +352,6 @@ autoinstall:
     realname: Handheld Player
   apt:
     search_drivers: false
-    fallback: offline
     packages:
       - ${DESKTOP_PACKAGE}
       - gdm3
