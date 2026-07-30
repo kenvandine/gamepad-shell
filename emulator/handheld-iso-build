@@ -320,8 +320,7 @@ autoinstall:
   version: 1
   locale: en_US.UTF-8
   keyboard:
-    layout: any
-    variant: any
+    layout: us
   network:
     network:
       version: 2
@@ -354,13 +353,10 @@ autoinstall:
       - dbus-user-session
       - fonts-ubuntu
       - yaru-theme-icon
-      - gnome-2048
   storage:
     layout:
       name: direct
       wipe: superblock-sequential
-  swap:
-    size: 0
   late-commands:
     # Stop apt services so we can install our deb cleanly.
     - systemctl stop apt-daily.service apt-daily.timer
