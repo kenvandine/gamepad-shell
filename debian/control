@@ -58,13 +58,13 @@ Depends: curl,
 Recommends: dpkg-dev
 Suggests: acl
 Description: QEMU emulator for testing ubuntu-handheld-shell
- A QEMU virtual machine that behaves like an OEM gaming handheld, for
- testing ubuntu-handheld-shell without real hardware: a 1920x1200, 16:10,
- 8" panel matching a Legion-Go-S-class device, 3D acceleration, and a real
- Xbox controller passed through to the guest.
- .
- Scripts are provided to create the disk image from an Ubuntu 26.04 cloud
- image with ubuntu-handheld-shell installed and autologin configured, boot
- it, and refresh it with a freshly built package. Building the package
- requires dpkg-dev and a copy of the ubuntu-handheld-shell source, or a
- prebuilt one can be supplied directly.
+  A QEMU virtual machine that behaves like an OEM gaming handheld, for
+  testing ubuntu-handheld-shell without real hardware: a 1920x1200, 16:10,
+  8" panel matching a Legion-Go-S-class device, 3D acceleration, and a real
+  Xbox controller passed through to the guest.
+  .
+  Scripts are provided to create the disk image from an Ubuntu 26.04 cloud
+  image with ubuntu-handheld-shell installed and autologin configured, boot
+  it, and refresh it with a freshly built package. Building the package
+  requires dpkg-dev and a copy of the ubuntu-handheld-shell source, or a
+  prebuilt one can be supplied directly.

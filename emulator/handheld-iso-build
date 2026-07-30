@@ -1,0 +1,494 @@
+#!/bin/bash
+#
+# Ubuntu Handheld Shell - build an installable ISO image
+#
+# Uses livefs-edit to inject packages, PPA, and autoinstall config into
+# the Ubuntu Desktop 26.04 installer ISO. Produces a custom ISO that
+# installs the Ubuntu Handheld experience when booted on real hardware.
+#
+# The install is fully automated via autoinstall (subiquity), with one
+# interactive confirmation prompt before the disk is wiped.
+#
+# Copyright (C) 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+set -euo pipefail
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [ -r "$SELF_DIR/handheld-emu-common.sh" ]; then
+    COMMON="$SELF_DIR/handheld-emu-common.sh"
+else
+    COMMON="/usr/share/ubuntu-handheld-emulator/handheld-emu-common.sh"
+fi
+# shellcheck source=handheld-emu-common.sh
+. "$COMMON"
+
+ISO_RELEASE="${EMU_RELEASE_VERSION}"
+ISO_CODENAME="${EMU_RELEASE}"
+ISO_TYPE="desktop"
+ISO_ARCH="amd64"
+ISO_RELEASE_VERSION="${EMU_RELEASE_VERSION}"
+
+ISO_STATE_DIR="${ISO_STATE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/ubuntu-handheld-iso}"
+ISO_DIR="$ISO_STATE_DIR"
+ISO_FILE="$ISO_DIR/ubuntu-handheld-${ISO_CODENAME}-${ISO_ARCH}.iso"
+
+DESKTOP_PACKAGE="ubuntu-desktop-minimal"
+GUEST_USER="player"
+GUEST_PASSWORD="player"
+FORCE=0
+DEB_OVERRIDE=""
+SOURCE_DIR=""
+SETTINGS_DIR=""
+ISO_PATH=""
+CONTINUE_ON_CONFIRM_FAIL=0
+
+usage() {
+    cat <<EOF
+Usage: handheld-iso-build [OPTIONS]
+
+Creates an installable ISO image of Ubuntu ${ISO_RELEASE_VERSION} with the
+Ubuntu Handheld experience pre-configured. The resulting ISO installs
+automatically via autoinstall (subiquity), with a single confirmation
+prompt before wiping the target drive.
+
+Options:
+  --force               Rebuild even if an ISO already exists.
+  --desktop             Install full ubuntu-desktop meta-package.
+  --minimal             Install ubuntu-desktop-minimal (default).
+  --deb PATH            Use this .deb instead of building one.
+  --source-dir PATH     Source tree to build the .deb from.
+  --settings-dir PATH   ubuntu-handheld-settings source tree.
+  --iso PATH            Path to Ubuntu Desktop ISO (default: ~/Downloads/ubuntu-26.04-desktop-amd64.iso).
+  --user USERNAME       Username for the installed system (default: player).
+  --password PASSWORD   Password for the user (default: player).
+  --continue            Continue even if confirmation prompt would fail.
+  --output PATH         Output ISO path (default: ${ISO_FILE}).
+  -h, --help            Show this help.
+
+The ISO is built by modifying the Ubuntu Desktop installer with livefs-edit:
+  - Injects the ken-vandine/gaming PPA
+  - Adds ubuntu-handheld-shell and dependencies to the live image pool
+  - Embeds an autoinstall.yaml that configures everything non-interactively
+  - Triggers autoinstall on boot with kernel cmdline arguments
+
+After building, burn the ISO to a USB stick and boot the target device.
+The installer will prompt once to confirm before wiping the drive.
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --force)           FORCE=1; shift ;;
+        --desktop)         DESKTOP_PACKAGE="ubuntu-desktop"; shift ;;
+        --minimal)         DESKTOP_PACKAGE="ubuntu-desktop-minimal"; shift ;;
+        --deb)             DEB_OVERRIDE="$2"; shift 2 ;;
+        --source-dir)      SOURCE_DIR="$2"; shift 2 ;;
+        --settings-dir)    SETTINGS_DIR="$2"; shift 2 ;;
+        --iso)             ISO_PATH="$2"; shift 2 ;;
+        --user)            GUEST_USER="$2"; shift 2 ;;
+        --password)        GUEST_PASSWORD="$2"; shift 2 ;;
+        --continue)        CONTINUE_ON_CONFIRM_FAIL=1; shift ;;
+        --output)          ISO_FILE="$2"; shift 2 ;;
+        -h|--help)         usage; exit 0 ;;
+        *)                 die "unknown option: $1 (try --help)" ;;
+    esac
+done
+
+require_tool livefs-edit livefs-edit
+require_tool xorriso xorriso
+require_tool openssl openssl
+require_tool sudo sudo
+
+# curl is only needed if the desktop ISO isn't already available
+LIVEFS_ISO_FOR_CHECK=""
+if [ -n "$ISO_PATH" ]; then
+    LIVEFS_ISO_FOR_CHECK="$ISO_PATH"
+elif [ -f "$ISO_DIR/ubuntu-desktop-${ISO_CODENAME}-${ISO_ARCH}.iso" ]; then
+    LIVEFS_ISO_FOR_CHECK="$ISO_DIR/ubuntu-desktop-${ISO_CODENAME}-${ISO_ARCH}.iso"
+else
+    LIVEFS_ISO_FOR_CHECK="$HOME/Downloads/ubuntu-${ISO_RELEASE_VERSION}-desktop-${ISO_ARCH}.iso"
+fi
+
+if [ ! -f "$LIVEFS_ISO_FOR_CHECK" ]; then
+    require_tool curl curl
+fi
+
+mkdir -p "$ISO_DIR"
+
+if [ -e "$ISO_FILE" ] && [ "$FORCE" -eq 0 ]; then
+    die "$ISO_FILE already exists. Use --force to rebuild."
+fi
+
+# --------------------------------------------------------------- the .deb
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+if [ -n "$DEB_OVERRIDE" ]; then
+    [ -f "$DEB_OVERRIDE" ] || die "no such file: $DEB_OVERRIDE"
+    cp -f "$DEB_OVERRIDE" "$WORK/ubuntu-handheld-shell.deb"
+    DEB="$WORK/ubuntu-handheld-shell.deb"
+else
+    if [ -z "$SOURCE_DIR" ]; then
+        SOURCE_DIR="$(find_source_dir)" \
+            || die "cannot find the source tree; pass --source-dir or --deb"
+    fi
+    DEB="$(build_deb "$SOURCE_DIR" "$WORK")"
+fi
+
+log "using package $(basename "$DEB")"
+
+# Build ubuntu-handheld-settings if a source tree was provided
+SETTINGS_DEB=""
+if [ -n "$SETTINGS_DIR" ] && [ -f "$SETTINGS_DIR/debian/control" ]; then
+    log "building ubuntu-handheld-settings from $SETTINGS_DIR"
+    SETTINGS_DEB="$(build_deb "$SETTINGS_DIR" "$WORK" "ubuntu-handheld-settings")"
+    cp -f "$SETTINGS_DEB" "$WORK/ubuntu-handheld-settings.deb"
+    log "using settings package $(basename "$SETTINGS_DEB")"
+fi
+
+# ---------------------------------------------------- setup-target.sh
+# Write the target setup script that late-commands will execute.
+# Using a separate script avoids YAML block scalar issues with
+# embedded shell heredocs containing INI-style sections.
+
+cat > "$WORK/setup-target.sh" <<'SETUPEOF'
+#!/bin/bash
+set -euo pipefail
+
+# GUEST_USER is set by the build script via sed replacement of __GUEST_USER__
+
+# Configure autologin for the handheld session.
+mkdir -p /target/etc/gdm3
+cat > /target/etc/gdm3/custom.conf <<'EOF'
+[daemon]
+AutomaticLoginEnable=true
+AutomaticLogin=__GUEST_USER__
+DefaultSession=ubuntu-handheld
+WaylandEnable=true
+
+[security]
+
+[xdmcp]
+
+[chooser]
+
+[debug]
+EOF
+
+# Configure AccountsService so GDM picks the handheld session.
+mkdir -p /target/var/lib/AccountsService/users
+cat > /target/var/lib/AccountsService/users/__GUEST_USER__ <<'EOF'
+[User]
+Session=ubuntu-handheld
+SessionType=wayland
+SystemAccount=false
+EOF
+
+# Set up the curated apps list.
+mkdir -p /target/etc/xdg/ubuntu-handheld-shell
+cat > /target/etc/xdg/ubuntu-handheld-shell/apps.list <<'EOF'
+# Ubuntu Handheld Shell - curated application list
+# OEM default library. Edit and the launcher reloads on the fly.
+steam_steam
+org.gnome.TwentyFortyEight
+EOF
+
+# Override Steam desktop file for Deck mode.
+mkdir -p /target/usr/share/applications
+cat > /target/usr/share/applications/steam_steam.desktop <<'EOF'
+[Desktop Entry]
+Name=Steam
+Comment=Application for managing and playing games on Steam, in Deck mode
+Exec=env SteamDeck=1 /snap/bin/steam -gamepadui %U
+Icon=/snap/steam/current/usr/share/icons/hicolor/256x256/apps/steam.png
+Terminal=false
+Type=Application
+Categories=Network;FileTransfer;Game;
+MimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;
+PrefersNonDefaultGPU=true
+EOF
+
+# Set up session environment overrides.
+mkdir -p /target/etc/ubuntu-handheld-shell
+cat > /target/etc/ubuntu-handheld-shell/session.conf <<'EOF'
+# The default (software) cursor already shows up correctly on stick
+# motion; forcing "auto" here used to pick the hardware cursor
+# instead, which does not track zwlr_virtual_pointer_v1 motion at
+# all, silently breaking stick-as-pointer in the emulator.
+export MIR_SERVER_IDLE_TIMEOUT=0
+EOF
+
+# Install Portal configuration.
+mkdir -p /target/etc/xdg
+cat > /target/etc/xdg/ubuntu-handheld-portals.conf <<'EOF'
+[preferred]
+default=gtk;gnome;
+org.freedesktop.impl.portal.Secret=gnome-keyring;
+EOF
+
+# Install Mir display configuration.
+mkdir -p /target/etc/xdg
+cat > /target/etc/xdg/ubuntu-handheld-compositor.display <<'EOF'
+# Ubuntu Handheld Shell - default display configuration
+layouts:
+  default:
+    cards:
+    - card-id: 0
+      Virtual-1:
+        state: enabled
+        mode: 1920x1200@59.9
+        position: [0, 0]
+        orientation: normal
+        scale: 1.5
+        group: 0
+
+  performance:
+    cards:
+    - card-id: 0
+      Virtual-1:
+        state: enabled
+        mode: 1280x800@60.0
+        position: [0, 0]
+        orientation: normal
+        scale: 1
+        group: 0
+EOF
+
+# Install GSettings schema.
+mkdir -p /target/usr/share/glib-2.0/schemas
+cat > /target/usr/share/glib-2.0/schemas/99_ubuntu-handheld-shell.gschema.xml <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <enum id="com.ubuntu.HandheldShell.SortOrder">
+    <value nick="curated" value="0"/>
+    <value nick="alphabetical" value="1"/>
+    <value nick="recent" value="2"/>
+  </enum>
+  <schema id="com.ubuntu.HandheldShell" path="/com/ubuntu/HandheldShell/">
+    <key name="wallpaper-uri" type="s">
+      <default>''</default>
+      <summary>Wallpaper URI</summary>
+      <description>
+        File URI of the shell wallpaper. When empty, the shell follows
+        org.gnome.desktop.background picture-uri-dark.
+      </description>
+    </key>
+    <key name="show-all-apps" type="b">
+      <default>false</default>
+      <summary>Show every installed application</summary>
+      <description>
+        When false the launcher shows only the curated apps.list.
+      </description>
+    </key>
+    <key name="sort-order" enum="com.ubuntu.HandheldShell.SortOrder">
+      <default>'curated'</default>
+      <summary>Order of applications in the launcher</summary>
+      <description>
+        'curated' keeps the order of apps.list.
+      </description>
+    </key>
+  </schema>
+</schemalist>
+EOF
+
+# Set up user config directory.
+mkdir -p /home/__GUEST_USER__/.config/ubuntu-handheld-shell
+cp /etc/xdg/ubuntu-handheld-shell/apps.list /home/__GUEST_USER__/.config/ubuntu-handheld-shell/apps.list
+chown -R __GUEST_USER__:__GUEST_USER__ /home/__GUEST_USER__/.config
+
+# Enable graphical target and gdm3.
+systemctl -r /target enable snapd
+chroot /target snap wait system seed.loaded
+chroot /target snap install gnome-2048
+chroot /target snap install steam
+
+chroot /target systemctl set-default graphical.target
+chroot /target systemctl enable gdm3
+SETUPEOF
+
+# Replace placeholder with actual username in the setup script
+sed -i "s|__GUEST_USER__|${GUEST_USER}|g" "$WORK/setup-target.sh"
+
+# --------------------------------------------------------- autoinstall.yaml
+
+cat > "$WORK/autoinstall.yaml" <<AUTOSNIPPET
+autoinstall:
+  version: 1
+  locale: en_US.UTF-8
+  keyboard:
+    layout: any
+    variant: any
+  network:
+    network:
+      version: 2
+      ethernets:
+        ethern0:
+          dhcp4: true
+  identity:
+    hostname: handheld
+    username: ${GUEST_USER}
+    password:
+      hashed_password: "\$(openssl passwd -6 '${GUEST_PASSWORD}')"
+    realname: Handheld Player
+  apt:
+    search_drivers: false
+    sources:
+      gaming_ppa:
+        source: "ppa:ken-vandine/gaming"
+    packages:
+      - ${DESKTOP_PACKAGE}
+      - gdm3
+      - xwayland
+      - snapd
+      - accountsservice
+      - gnome-control-center
+      - network-manager
+      - upower
+      - pipewire
+      - wireplumber
+      - polkitd
+      - dbus-user-session
+      - fonts-ubuntu
+      - yaru-theme-icon
+  storage:
+    layout:
+      name: direct
+      wipe: superblock-sequential
+  swap:
+    size: 0
+  early-commands:
+    - |
+      # Confirmation prompt before disk wipe.
+      echo ""
+      echo "========================================"
+      echo "  Ubuntu Handheld Installer"
+      echo "========================================"
+      echo ""
+      echo "This will install Ubuntu Handheld on this device."
+      echo "The target disk will be completely wiped and replaced."
+      echo ""
+      echo "Type 'install' to proceed or 'cancel' to abort."
+      echo "You have 120 seconds to respond."
+      echo ""
+      read -t 120 -r RESPONSE
+      case "\$RESPONSE" in
+        install)
+          echo "Installation confirmed. Proceeding..."
+          touch /tmp/uhs-install-confirmed
+          ;;
+        *)
+          echo "Installation cancelled. Rebooting."
+          systemctl reboot
+          ;;
+      esac
+  late-commands:
+    # Stop apt services so we can install our deb cleanly.
+    - systemctl stop apt-daily.service apt-daily.timer
+    # Install ubuntu-handheld-shell from the injected .deb.
+    - cp /cdrom/ubuntu-handheld-shell.deb /target/tmp/
+AUTOSNIPPET
+
+# Add settings deb to late-commands if available
+if [ -n "$SETTINGS_DEB" ]; then
+    cat >> "$WORK/autoinstall.yaml" <<AUTOSNIPPET
+    - cp /cdrom/ubuntu-handheld-settings.deb /target/tmp/
+AUTOSNIPPET
+fi
+
+cat >> "$WORK/autoinstall.yaml" <<AUTOSNIPPET
+    - chroot /target dpkg -i /tmp/ubuntu-handheld-shell.deb
+${SETTINGS_DEB:+    - chroot /target dpkg -i /tmp/ubuntu-handheld-settings.deb}
+    # Run the target setup script.
+    - chmod +x /target/tmp/setup-target.sh
+    - chroot /target /tmp/setup-target.sh
+AUTOSNIPPET
+
+# --------------------------------------------------------- GUEST PASSWORD HASH
+
+GUEST_PASS_HASH="$(openssl passwd -6 "$GUEST_PASSWORD")"
+
+# Replace the hashed_password placeholder with the actual hash
+sed -i "s|\$(openssl passwd -6 '${GUEST_PASSWORD}')|${GUEST_PASS_HASH}|" "$WORK/autoinstall.yaml"
+
+log "autoinstall.yaml written to $WORK/autoinstall.yaml"
+
+# -------------------------------------------------------- download desktop ISO
+
+if [ -n "$ISO_PATH" ]; then
+    LIVEFS_ISO="$ISO_PATH"
+    [ -f "$LIVEFS_ISO" ] || die "no such file: $LIVEFS_ISO"
+    log "using provided desktop ISO: $LIVEFS_ISO"
+else
+    LIVEFS_ISO="$ISO_DIR/ubuntu-desktop-${ISO_CODENAME}-${ISO_ARCH}.iso"
+    LIVEFS_ISO_PART="$ISO_DIR/ubuntu-desktop-${ISO_CODENAME}-${ISO_ARCH}.iso.part"
+
+    if [ ! -f "$LIVEFS_ISO" ]; then
+        # Check ~/Downloads as a fallback location
+        FALLBACK="$HOME/Downloads/ubuntu-${ISO_RELEASE_VERSION}-desktop-${ISO_ARCH}.iso"
+        if [ -f "$FALLBACK" ]; then
+            log "found desktop ISO in ~/Downloads, using $FALLBACK"
+            LIVEFS_ISO="$FALLBACK"
+        else
+            log "downloading Ubuntu Desktop ${ISO_RELEASE_VERSION} (${ISO_ARCH})"
+            curl -fL --progress-bar -o "$LIVEFS_ISO_PART" \
+                "https://releases.ubuntu.com/${ISO_RELEASE_VERSION}/ubuntu-${ISO_RELEASE_VERSION}-desktop-${ISO_ARCH}.iso" \
+                || die "could not download Ubuntu Desktop ${ISO_RELEASE_VERSION} ISO"
+            mv "$LIVEFS_ISO_PART" "$LIVEFS_ISO"
+        fi
+    else
+        log "reusing cached desktop ISO $(basename "$LIVEFS_ISO")"
+    fi
+fi
+
+# ----------------------------------------------------------- livefs-edit
+
+log "injecting packages, PPA, and autoinstall config with livefs-edit"
+
+# Copy the ubuntu-handheld-shell .deb into the ISO so it's available at /cdrom/
+# during the install. We use --cp to place it at the ISO root.
+# livefs-edit will handle the squashfs modifications.
+
+LIVEFS_ARGS=(
+    "$LIVEFS_ISO"
+    "$ISO_FILE"
+    --add-apt-repository "ppa:ken-vandine/gaming"
+    --add-autoinstall-config "$WORK/autoinstall.yaml"
+    --add-cmdline-arg "autoinstall"
+    --add-cmdline-arg "priority=critical"
+    --cp "$DEB" "/cdrom/ubuntu-handheld-shell.deb"
+    --cp "$WORK/setup-target.sh" "/cdrom/setup-target.sh"
+)
+
+if [ -n "$SETTINGS_DEB" ]; then
+    LIVEFS_ARGS+=( --cp "$SETTINGS_DEB" "/cdrom/ubuntu-handheld-settings.deb" )
+fi
+
+log "running livefs-edit with elevated privileges (needs losetup)"
+
+sudo livefs-edit "${LIVEFS_ARGS[@]}" || die "livefs-edit failed; the ISO may be partially modified"
+
+# livefs-edit ran under sudo so the output may be root-owned
+if [ -f "$ISO_FILE" ]; then
+    chown "$USER:$USER" "$ISO_FILE" 2>/dev/null || true
+fi
+
+# ---------------------------------------------------------- verify
+
+if [ ! -f "$ISO_FILE" ]; then
+    die "livefs-edit did not produce an output ISO"
+fi
+
+ISO_SIZE="$(du -h "$ISO_FILE" | cut -f1)"
+log "ISO built successfully: $ISO_FILE (${ISO_SIZE})"
+log ""
+log "To install:"
+log "  1. Write the ISO to a USB stick: sudo dd if=$ISO_FILE of=/dev/sdX bs=4M status=progress oflag=direct"
+log "  2. Boot the target device from the USB stick"
+log "  3. The installer will auto-start after a brief delay"
+log "  4. Type 'install' when prompted to confirm the disk wipe"
+log "  5. The install proceeds non-interactively after confirmation"
+log ""
+log "After first boot the device will autologin into the Ubuntu Handheld session."
