@@ -305,6 +305,7 @@ chown -R __GUEST_USER__:__GUEST_USER__ /home/__GUEST_USER__/.config
 
 # Enable graphical target and gdm3.
 systemctl -r /target enable snapd
+
 chroot /target systemctl set-default graphical.target
 chroot /target systemctl enable gdm3
 SETUPEOF
@@ -433,6 +434,8 @@ LIVEFS_ARGS=(
     --add-autoinstall-config "$WORK/autoinstall.yaml"
     --add-cmdline-arg "autoinstall"
     --add-cmdline-arg "priority=critical"
+    --add-snap-from-store steam --channel=beta
+    --add-snap-from-store gnome-2048 --channel=stable
     --cp "$DEB" "/cdrom/ubuntu-handheld-shell.deb"
     --cp "$WORK/setup-target.sh" "/cdrom/setup-target.sh"
 )
