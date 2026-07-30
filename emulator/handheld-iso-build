@@ -415,12 +415,8 @@ autoinstall:
   apt:
     search_drivers: false
     preserve_sources_list: false
-    primary:
-      - arches: [default]
-        uri: "file:///cdrom"
-    security:
-      - arches: [default]
-        uri: "file:///cdrom"
+    conf: |
+      APT::Get::Update::SourceList "/dev/null";
     packages:
       - ${DESKTOP_PACKAGE}
       - gdm3
@@ -441,12 +437,20 @@ autoinstall:
       name: direct
       wipe: superblock-sequential
   late-commands:
-    # Stop apt services so we can install our debs cleanly.
+    # Stop apt daily timers.
     - systemctl stop apt-daily.service apt-daily.timer
-    # Copy all local .deb packages from /cdrom to /target/tmp/
+    # Bind-mount live media into target chroot.
+    - mkdir -p /target/cdrom
+    - mount --bind /cdrom /target/cdrom
+    # Copy local .deb packages.
     - sh -c "cp /cdrom/*.deb /target/tmp/ 2>/dev/null || true"
-    - chroot /target apt-get update
+    # Create temporary local cdrom apt source inside target.
+    - sh -c "echo 'deb [trusted=yes] file:///cdrom resolute main' > /target/etc/apt/sources.list.d/cdrom.list"
+    - chroot /target apt-get update -o Dir::Etc::sourcelist="sources.list.d/cdrom.list"
     - chroot /target sh -c "apt-get install -y /tmp/*.deb"
+    # Clean up temporary cdrom apt source and bind mount.
+    - rm -f /target/etc/apt/sources.list.d/cdrom.list
+    - umount /target/cdrom
     # Run the target setup script.
     - chmod +x /target/tmp/setup-target.sh
     - chroot /target /tmp/setup-target.sh
