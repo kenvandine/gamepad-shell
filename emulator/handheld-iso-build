@@ -435,9 +435,10 @@ LIVEFS_ARGS=(
     --add-autoinstall-config "$WORK/autoinstall.yaml"
     --add-cmdline-arg "autoinstall"
     --add-cmdline-arg "priority=critical"
-    --add-snap-from-store steam --channel=stable
-    --add-snap-from-store gaming-graphics-core24 --channel=kisak-fresh/stable
-    --add-snap-from-store gtk-common-themes --channel=stable
+    --add-snap-from-store steam beta
+    --add-snap-from-store gnome-2048 stable
+    --add-snap-from-store gaming-graphics-core24 stable
+    --add-snap-from-store gtk-common-themes stable
     --cp "$DEB" "/cdrom/ubuntu-handheld-shell.deb"
     --cp "$WORK/setup-target.sh" "/cdrom/setup-target.sh"
 )
