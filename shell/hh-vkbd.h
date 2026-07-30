@@ -26,4 +26,9 @@ void hh_vkbd_send_backspace (HhVkbd *self);
 void hh_vkbd_send_enter (HhVkbd *self);
 void hh_vkbd_send_space (HhVkbd *self);
 
+/* Presses or releases a single evdev keycode (e.g. KEY_UP), without pairing
+ * it with the opposite state the way hh_vkbd_send_char() does. For holding a
+ * key down, such as forwarding a gamepad direction for as long as it is held. */
+void hh_vkbd_send_key_state (HhVkbd *self, guint16 keycode, gboolean pressed);
+
 G_END_DECLS

@@ -43,6 +43,7 @@ export GSETTINGS_SCHEMA_DIR="$SCHEMA_DIR:${GSETTINGS_SCHEMA_DIR:-/usr/share/glib
 CONFIG_DIR="$BUILD_DIR/test-config"
 mkdir -p "$CONFIG_DIR/ubuntu-handheld-shell"
 cp -f "$SOURCE_DIR/data/apps.list" "$CONFIG_DIR/ubuntu-handheld-shell/apps.list"
+cp -f "$SOURCE_DIR/data/keyboard-passthrough.list" "$CONFIG_DIR/ubuntu-handheld-shell/keyboard-passthrough.list"
 export XDG_CONFIG_DIRS="$CONFIG_DIR:${XDG_CONFIG_DIRS:-/etc/xdg}"
 
 export UBUNTU_HANDHELD_SHELL_BINARY="$SHELL_BIN"

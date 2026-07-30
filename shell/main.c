@@ -20,6 +20,7 @@
 #include <adwaita.h>
 #include <gtk4-layer-shell.h>
 #include <gtk/gtk.h>
+#include <linux/input-event-codes.h>
 
 #define SETTINGS_SCHEMA "com.ubuntu.HandheldShell"
 
@@ -52,6 +53,17 @@ typedef struct
   HhIpc             *ipc;
   HhVkbd            *vkbd;
   GSettings         *settings;
+
+  /* Desktop-file IDs (see keyboard-passthrough.list) of apps with no native
+   * gamepad support, for which the D-pad/stick are also forwarded as arrow
+   * keys while they own the screen. Owned. */
+  GHashTable        *keyboard_passthrough_ids;
+
+  /* The evdev keycode the shell itself is currently holding down via the
+   * virtual keyboard, or 0. Tracked so a direction release is forwarded
+   * even if the launcher opened (and overlay_visible flipped true) while
+   * the stick was still held, instead of leaving the key stuck down. */
+  guint16            passthrough_keycode;
 
   GtkWindow  *background_window;
   GtkWindow  *overlay_window;
@@ -198,6 +210,67 @@ build_background_window (HhShell *shell)
 
 /* ------------------------------------------------------------ launching */
 
+/* Same search order as HhAppCatalog's curated apps.list: most specific
+ * override wins. */
+static char *
+find_data_list (const char *filename)
+{
+  const char * const *dirs;
+  char *candidate;
+
+  candidate = g_build_filename (g_get_user_config_dir (),
+                                "ubuntu-handheld-shell", filename, NULL);
+  if (g_file_test (candidate, G_FILE_TEST_EXISTS))
+    return candidate;
+  g_free (candidate);
+
+  dirs = g_get_system_config_dirs ();
+  for (gsize i = 0; dirs != NULL && dirs[i] != NULL; i++)
+    {
+      candidate = g_build_filename (dirs[i], "ubuntu-handheld-shell", filename, NULL);
+      if (g_file_test (candidate, G_FILE_TEST_EXISTS))
+        return candidate;
+      g_free (candidate);
+    }
+
+  candidate = g_build_filename (HH_PKGDATADIR, filename, NULL);
+  if (g_file_test (candidate, G_FILE_TEST_EXISTS))
+    return candidate;
+  g_free (candidate);
+
+  return NULL;
+}
+
+/* See keyboard-passthrough.list: desktop-file IDs of apps with no native
+ * gamepad support, opted into having the D-pad/stick forwarded as arrow
+ * keys. Empty (not NULL) if the list is missing, so callers need not check. */
+static GHashTable *
+load_keyboard_passthrough_list (void)
+{
+  GHashTable *ids = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  g_autofree char *path = find_data_list ("keyboard-passthrough.list");
+  g_autofree char *contents = NULL;
+  g_auto (GStrv) lines = NULL;
+
+  if (path == NULL || !g_file_get_contents (path, &contents, NULL, NULL))
+    return ids;
+
+  lines = g_strsplit (contents, "\n", -1);
+
+  for (gsize i = 0; lines[i] != NULL; i++)
+    {
+      char *line = g_strstrip (lines[i]);
+
+      if (*line == '\0' || *line == '#')
+        continue;
+
+      g_hash_table_add (ids, g_str_has_suffix (line, ".desktop")
+                              ? g_strdup (line) : g_strconcat (line, ".desktop", NULL));
+    }
+
+  return ids;
+}
+
 /* Returns a borrowed reference; the list store keeps the toplevel alive. */
 static HhToplevel *
 find_running_toplevel (HhShell *shell, HhApp *app)
@@ -222,6 +295,41 @@ find_running_toplevel (HhShell *shell, HhApp *app)
     }
 
   return found;
+}
+
+/* Returns a borrowed reference; the list store keeps the toplevel alive. */
+static HhToplevel *
+find_active_toplevel (HhShell *shell)
+{
+  GListModel *model;
+  guint n;
+
+  if (shell->toplevels == NULL)
+    return NULL;
+
+  model = hh_toplevel_manager_get_model (shell->toplevels);
+  n = g_list_model_get_n_items (model);
+
+  for (guint i = 0; i < n; i++)
+    {
+      g_autoptr (HhToplevel) toplevel = g_list_model_get_item (model, i);
+
+      if (hh_toplevel_get_activated (toplevel))
+        return toplevel;
+    }
+
+  return NULL;
+}
+
+static gboolean
+app_wants_keyboard_passthrough (HhShell *shell, HhToplevel *toplevel)
+{
+  GAppInfo *info = hh_toplevel_get_app_info (toplevel);
+
+  if (info == NULL)
+    return FALSE;
+
+  return g_hash_table_contains (shell->keyboard_passthrough_ids, g_app_info_get_id (info));
 }
 
 static gboolean
@@ -350,10 +458,19 @@ rebuild_app_grid (HhShell *shell)
 {
   GListModel *model = hh_app_catalog_get_model (shell->catalog);
   guint n = g_list_model_get_n_items (model);
+  guint columns = CLAMP (n, 1, 6);
   const char *list_path;
 
   shell->selected_card = NULL;
   gtk_flow_box_remove_all (GTK_FLOW_BOX (shell->app_grid));
+
+  /* GtkFlowBox sizes itself for up to max-children-per-line columns
+   * regardless of how many children it actually holds, so a library short
+   * of a full row (e.g. 3 apps against a max of 6) got left-packed into
+   * half the row instead of centred. Capping both to the real count fixes
+   * that while still wrapping normally past 6 apps. */
+  gtk_flow_box_set_min_children_per_line (GTK_FLOW_BOX (shell->app_grid), MIN (columns, 3));
+  gtk_flow_box_set_max_children_per_line (GTK_FLOW_BOX (shell->app_grid), columns);
 
   for (guint i = 0; i < n; i++)
     {
@@ -968,6 +1085,49 @@ activate_focused (HhShell *shell)
     focus_first_app (shell);
 }
 
+/* Forwards a D-pad/stick direction as an arrow-key press or release to
+ * whatever app currently owns the screen, if it opted into
+ * keyboard-passthrough.list. Tracks the one keycode the shell itself is
+ * holding down so a release is still delivered even if the launcher opened
+ * (see the passthrough_keycode field comment) while the direction was held. */
+static void
+forward_direction_as_arrow_key (HhShell *shell, HhPadButton button, gboolean pressed)
+{
+  guint16 keycode;
+
+  switch (button)
+    {
+    case HH_PAD_UP:    keycode = KEY_UP;    break;
+    case HH_PAD_DOWN:  keycode = KEY_DOWN;  break;
+    case HH_PAD_LEFT:  keycode = KEY_LEFT;  break;
+    case HH_PAD_RIGHT: keycode = KEY_RIGHT; break;
+    default: return;
+    }
+
+  if (shell->vkbd == NULL)
+    return;
+
+  if (pressed)
+    {
+      HhToplevel *active;
+
+      if (shell->overlay_visible)
+        return;
+
+      active = find_active_toplevel (shell);
+      if (active == NULL || !app_wants_keyboard_passthrough (shell, active))
+        return;
+
+      shell->passthrough_keycode = keycode;
+      hh_vkbd_send_key_state (shell->vkbd, keycode, TRUE);
+    }
+  else if (shell->passthrough_keycode == keycode)
+    {
+      shell->passthrough_keycode = 0;
+      hh_vkbd_send_key_state (shell->vkbd, keycode, FALSE);
+    }
+}
+
 static void
 navigate (HhShell *shell, GtkDirectionType direction)
 {
@@ -1062,6 +1222,10 @@ on_pad_button (HhGamepad *gamepad, int button_value, gboolean pressed, gpointer 
         hh_osk_handle_button (shell->osk, button);
       return;
     }
+
+  if (button == HH_PAD_UP || button == HH_PAD_DOWN ||
+      button == HH_PAD_LEFT || button == HH_PAD_RIGHT)
+    forward_direction_as_arrow_key (shell, button, pressed);
 
   if (!shell->overlay_visible || !pressed)
     return;
@@ -1405,6 +1569,7 @@ on_activate (GtkApplication *application, gpointer user_data)
 
   shell->settings = try_get_settings ();
   shell->catalog = hh_app_catalog_new ();
+  shell->keyboard_passthrough_ids = load_keyboard_passthrough_list ();
   shell->gamepad = hh_gamepad_new ();
   shell->ipc = hh_ipc_new ();
   shell->switcher_cards = g_ptr_array_new ();

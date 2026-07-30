@@ -130,6 +130,20 @@ hh_vkbd_send_char (HhVkbd *self, gunichar ch)
 }
 
 void
+hh_vkbd_send_key_state (HhVkbd *self, guint16 keycode, gboolean pressed)
+{
+  g_return_if_fail (HH_IS_VKBD (self));
+
+  if (self->keyboard == NULL)
+    return;
+
+  zwp_virtual_keyboard_v1_key (self->keyboard, current_time_ms (), keycode,
+                              pressed ? WL_KEYBOARD_KEY_STATE_PRESSED
+                                      : WL_KEYBOARD_KEY_STATE_RELEASED);
+  wl_display_flush (self->display);
+}
+
+void
 hh_vkbd_send_backspace (HhVkbd *self)
 {
   g_return_if_fail (HH_IS_VKBD (self));

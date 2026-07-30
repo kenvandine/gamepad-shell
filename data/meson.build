@@ -16,6 +16,7 @@ configure_file(
 )
 
 install_data('apps.list', install_dir: pkgdatadir)
+install_data('keyboard-passthrough.list', install_dir: pkgdatadir)
 
 install_data(
   'com.ubuntu.HandheldShell.gschema.xml',
