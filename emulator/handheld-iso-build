@@ -153,6 +153,12 @@ fi
 
 log "using package $(basename "$DEB")"
 
+COMPOSITOR_DEB="$(ls -t "$(dirname "${SOURCE_DIR:-$SELF_DIR/..}")"/ubuntu-handheld-compositor_*.deb 2>/dev/null | head -n1 || true)"
+if [ -n "$COMPOSITOR_DEB" ] && [ -f "$COMPOSITOR_DEB" ]; then
+    cp -f "$COMPOSITOR_DEB" "$WORK/ubuntu-handheld-compositor.deb"
+    log "using compositor package $(basename "$COMPOSITOR_DEB")"
+fi
+
 # Build ubuntu-handheld-settings from local source (or use --settings-dir override)
 SETTINGS_DEB=""
 SETTINGS_SEARCH_DIR="${SETTINGS_DIR:-$SELF_DIR/../ubuntu-handheld-settings}"
@@ -372,22 +378,12 @@ autoinstall:
       name: direct
       wipe: superblock-sequential
   late-commands:
-    # Stop apt services so we can install our deb cleanly.
+    # Stop apt services so we can install our debs cleanly.
     - systemctl stop apt-daily.service apt-daily.timer
-    # Install ubuntu-handheld-shell from the injected .deb.
-    - cp /cdrom/ubuntu-handheld-shell.deb /target/tmp/
-AUTOSNIPPET
-
-# Add settings deb to late-commands if available
-if [ -n "$SETTINGS_DEB" ]; then
-    cat >> "$WORK/autoinstall.yaml" <<AUTOSNIPPET
-    - cp /cdrom/ubuntu-handheld-settings.deb /target/tmp/
-AUTOSNIPPET
-fi
-
-cat >> "$WORK/autoinstall.yaml" <<AUTOSNIPPET
+    # Copy all local .deb packages from /cdrom to /target/tmp/
+    - sh -c "cp /cdrom/*.deb /target/tmp/ 2>/dev/null || true"
     - chroot /target apt-get update
-    - chroot /target apt-get install -y /tmp/ubuntu-handheld-shell.deb ${SETTINGS_DEB:+/tmp/ubuntu-handheld-settings.deb}
+    - chroot /target sh -c "apt-get install -y /tmp/*.deb"
     # Run the target setup script.
     - chmod +x /target/tmp/setup-target.sh
     - chroot /target /tmp/setup-target.sh
@@ -422,6 +418,9 @@ if [ -n "$UPDATE_AUTOINSTALL" ]; then
         --cp "$DEB" "new/iso/ubuntu-handheld-shell.deb"
         --cp "$WORK/setup-target.sh" "new/iso/setup-target.sh"
     )
+    if [ -f "$WORK/ubuntu-handheld-compositor.deb" ]; then
+        UPDATE_LIVEFS_ARGS+=( --cp "$WORK/ubuntu-handheld-compositor.deb" "new/iso/ubuntu-handheld-compositor.deb" )
+    fi
     if [ -n "$SETTINGS_DEB" ]; then
         UPDATE_LIVEFS_ARGS+=( --cp "$SETTINGS_DEB" "new/iso/ubuntu-handheld-settings.deb" )
     fi
@@ -473,6 +472,7 @@ LIVEFS_ARGS=(
     "$LIVEFS_ISO"
     "$ISO_FILE"
     --add-apt-repository "ppa:ken-vandine/gaming"
+    --add-packages-to-pool mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64
     --add-autoinstall-config "$WORK/autoinstall.yaml"
     --add-cmdline-arg "autoinstall"
     --add-cmdline-arg "priority=critical"
@@ -483,6 +483,10 @@ LIVEFS_ARGS=(
     --cp "$DEB" "new/iso/ubuntu-handheld-shell.deb"
     --cp "$WORK/setup-target.sh" "new/iso/setup-target.sh"
 )
+
+if [ -f "$WORK/ubuntu-handheld-compositor.deb" ]; then
+    LIVEFS_ARGS+=( --cp "$WORK/ubuntu-handheld-compositor.deb" "new/iso/ubuntu-handheld-compositor.deb" )
+fi
 
 if [ -n "$SETTINGS_DEB" ]; then
     LIVEFS_ARGS+=( --cp "$SETTINGS_DEB" "new/iso/ubuntu-handheld-settings.deb" )
