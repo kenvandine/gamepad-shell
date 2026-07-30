@@ -357,8 +357,22 @@ chown -R __GUEST_USER__:__GUEST_USER__ /home/__GUEST_USER__/.config
 # Enable graphical target and gdm3.
 systemctl -r /target enable snapd
 
-# Configure gaming PPA for future online updates
+# Configure Ubuntu sources and gaming PPA for future online updates
 mkdir -p /target/etc/apt/sources.list.d
+cat > /target/etc/apt/sources.list.d/ubuntu.sources <<'EOF'
+Types: deb
+URIs: http://archive.ubuntu.com/ubuntu/
+Suites: resolute resolute-updates resolute-backports
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+Types: deb
+URIs: http://security.ubuntu.com/ubuntu/
+Suites: resolute-security
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+EOF
+
 cat > /target/etc/apt/sources.list.d/ppa-ken-vandine-gaming.sources <<'EOF'
 Types: deb
 URIs: https://ppa.launchpadcontent.net/ken-vandine/gaming/ubuntu
@@ -401,6 +415,12 @@ autoinstall:
   apt:
     search_drivers: false
     preserve_sources_list: false
+    primary:
+      - arches: [default]
+        uri: "file:///cdrom"
+    security:
+      - arches: [default]
+        uri: "file:///cdrom"
     packages:
       - ${DESKTOP_PACKAGE}
       - gdm3
