@@ -475,7 +475,7 @@ log "injecting packages, PPA, and autoinstall config with livefs-edit"
 # during the install. We use --cp to place it at the ISO root.
 # livefs-edit will handle the squashfs modifications.
 
-CLEAN_CDROM_PYTHON="import pathlib; base = ctxt.edit_squashfs(get_squash_names(ctxt)[0]); apt_dir = pathlib.Path(base) / 'etc' / 'apt'; [p.write_text('\n'.join(['# ' + l if ('file:/cdrom' in l or 'cdrom:' in l) else l for l in p.read_text(errors='ignore').splitlines()]) + '\n') for p in apt_dir.rglob('*') if p.is_file() and p.suffix in ('.list', '.sources')]"
+CLEAN_CDROM_PYTHON="import pathlib; base = pathlib.Path(ctxt.edit_squashfs(get_squash_names(ctxt)[0])); [p.unlink() for p in (base / 'etc' / 'apt').rglob('*') if p.is_file() and 'cdrom' in p.name.lower()]; [p.write_text(p.read_text(errors='ignore').replace('file:/cdrom', 'http://archive.ubuntu.com/ubuntu').replace('file:///cdrom', 'http://archive.ubuntu.com/ubuntu')) for p in (base / 'etc' / 'apt').rglob('*') if p.is_file() and 'cdrom' in p.read_text(errors='ignore')]; [p.unlink() for p in (base / 'var' / 'lib' / 'apt' / 'lists').rglob('*cdrom*') if p.is_file()]"
 
 LIVEFS_ARGS=(
     "$LIVEFS_ISO"
