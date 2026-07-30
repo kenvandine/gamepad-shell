@@ -236,9 +236,10 @@ write_files:
   - path: /etc/ubuntu-handheld-shell/session.conf
     permissions: '0644'
     content: |
-      # The emulator has a mouse, so a visible pointer is useful here even
-      # though a real handheld hides it.
-      export MIR_SERVER_CURSOR=auto
+      # The default (software) cursor already shows up correctly on stick
+      # motion; forcing "auto" here used to pick the hardware cursor
+      # instead, which does not track zwlr_virtual_pointer_v1 motion at
+      # all, silently breaking stick-as-pointer in the emulator.
       export MIR_SERVER_IDLE_TIMEOUT=0
 
 runcmd:
