@@ -335,15 +335,18 @@ GUEST_PASS_HASH="$(openssl passwd -6 "$GUEST_PASSWORD")"
 cat > "$WORK/autoinstall.yaml" <<AUTOSNIPPET
 autoinstall:
   version: 1
+  refresh:
+    catch_up: false
   locale: en_US.UTF-8
   keyboard:
     layout: us
   network:
-    network:
-      version: 2
-      ethernets:
-        ethern0:
-          dhcp4: true
+    version: 2
+    ethernets:
+      all-eth:
+        match:
+          name: "e*"
+        dhcp4: true
   identity:
     hostname: handheld
     username: ${GUEST_USER}
@@ -351,9 +354,7 @@ autoinstall:
     realname: Handheld Player
   apt:
     search_drivers: false
-    sources:
-      gaming_ppa:
-        source: "ppa:ken-vandine/gaming"
+    fallback: offline
     packages:
       - ${DESKTOP_PACKAGE}
       - gdm3
@@ -415,6 +416,7 @@ if [ -n "$UPDATE_AUTOINSTALL" ]; then
         --add-autoinstall-config "$AUTOINSTALL_CONFIG" \
         --add-cmdline-arg "autoinstall" \
         --add-cmdline-arg "priority=critical" \
+        --add-cmdline-arg "subiquity.refresh=0" \
         --cp "$WORK/setup-target.sh" "/cdrom/setup-target.sh" \
         || die "livefs-edit failed"
     chown "$USER:$USER" "$ISO_FILE" 2>/dev/null || true
@@ -466,6 +468,7 @@ LIVEFS_ARGS=(
     --add-autoinstall-config "$WORK/autoinstall.yaml"
     --add-cmdline-arg "autoinstall"
     --add-cmdline-arg "priority=critical"
+    --add-cmdline-arg "subiquity.refresh=0"
     --add-snap-from-store steam stable
     --add-snap-from-store gaming-graphics-core24 kisak-fresh/stable
     --add-snap-from-store gtk-common-themes stable
