@@ -140,13 +140,17 @@ fi
 
 log "using package $(basename "$DEB")"
 
-# Build ubuntu-handheld-settings if a source tree was provided
+# Build ubuntu-handheld-settings from local source (or use --settings-dir override)
 SETTINGS_DEB=""
-if [ -n "$SETTINGS_DIR" ] && [ -f "$SETTINGS_DIR/debian/control" ]; then
+SETTINGS_SEARCH_DIR="${SETTINGS_DIR:-$SELF_DIR/../ubuntu-handheld-settings}"
+if [ -f "$SETTINGS_SEARCH_DIR/debian/control" ]; then
+    SETTINGS_DIR="$SETTINGS_SEARCH_DIR"
     log "building ubuntu-handheld-settings from $SETTINGS_DIR"
     SETTINGS_DEB="$(build_deb "$SETTINGS_DIR" "$WORK" "ubuntu-handheld-settings")"
     cp -f "$SETTINGS_DEB" "$WORK/ubuntu-handheld-settings.deb"
     log "using settings package $(basename "$SETTINGS_DEB")"
+elif [ -n "$SETTINGS_DIR" ]; then
+    die "no debian/control found in $SETTINGS_DIR"
 fi
 
 # ---------------------------------------------------- setup-target.sh
@@ -180,7 +184,7 @@ EOF
 
 # Configure AccountsService so GDM picks the handheld session.
 mkdir -p /target/var/lib/AccountsService/users
-cat > /target/var/lib/AccountsService/users/__GUEST_USER__ <<'EOF'
+cat > "/target/var/lib/AccountsService/users/__GUEST_USER__" <<'EOF'
 [User]
 Session=ubuntu-handheld
 SessionType=wayland
@@ -301,10 +305,6 @@ chown -R __GUEST_USER__:__GUEST_USER__ /home/__GUEST_USER__/.config
 
 # Enable graphical target and gdm3.
 systemctl -r /target enable snapd
-chroot /target snap wait system seed.loaded
-chroot /target snap install gnome-2048
-chroot /target snap install steam
-
 chroot /target systemctl set-default graphical.target
 chroot /target systemctl enable gdm3
 SETUPEOF
@@ -359,31 +359,6 @@ autoinstall:
       wipe: superblock-sequential
   swap:
     size: 0
-  early-commands:
-    - |
-      # Confirmation prompt before disk wipe.
-      echo ""
-      echo "========================================"
-      echo "  Ubuntu Handheld Installer"
-      echo "========================================"
-      echo ""
-      echo "This will install Ubuntu Handheld on this device."
-      echo "The target disk will be completely wiped and replaced."
-      echo ""
-      echo "Type 'install' to proceed or 'cancel' to abort."
-      echo "You have 120 seconds to respond."
-      echo ""
-      read -t 120 -r RESPONSE
-      case "\$RESPONSE" in
-        install)
-          echo "Installation confirmed. Proceeding..."
-          touch /tmp/uhs-install-confirmed
-          ;;
-        *)
-          echo "Installation cancelled. Rebooting."
-          systemctl reboot
-          ;;
-      esac
   late-commands:
     # Stop apt services so we can install our deb cleanly.
     - systemctl stop apt-daily.service apt-daily.timer
