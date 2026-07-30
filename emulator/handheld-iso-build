@@ -412,6 +412,8 @@ if [ -n "$UPDATE_AUTOINSTALL" ]; then
     fi
 
     log "updating autoinstall.yaml and setup-target.sh in ISO: $UPDATE_ISO"
+    sudo umount -q -l /tmp/snapd-preseed 2>/dev/null || true
+    sudo rm -rf /tmp/snapd-preseed 2>/dev/null || true
     sudo livefs-edit "$UPDATE_ISO" "$ISO_FILE" \
         --add-autoinstall-config "$AUTOINSTALL_CONFIG" \
         --add-cmdline-arg "autoinstall" \
@@ -482,6 +484,8 @@ fi
 
 log "running livefs-edit with elevated privileges (needs losetup)"
 
+sudo umount -q -l /tmp/snapd-preseed 2>/dev/null || true
+sudo rm -rf /tmp/snapd-preseed 2>/dev/null || true
 sudo livefs-edit "${LIVEFS_ARGS[@]}" || die "livefs-edit failed; the ISO may be partially modified"
 
 # livefs-edit ran under sudo so the output may be root-owned
