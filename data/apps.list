@@ -25,6 +25,7 @@ net.lutris.Lutris
 com.heroicgameslauncher.hgl
 org.libretro.RetroArch
 io.github.hmlendea.geforcenow-electron
+org.gnome.TwentyFortyEight
 
 # --- Media -----------------------------------------------------------
 org.gnome.Totem
@@ -37,5 +38,6 @@ firefox_firefox
 org.gnome.Nautilus
 org.gnome.Settings
 org.gnome.Console
+org.gnome.Calculator
 gnome-control-center
 snap-store

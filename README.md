@@ -50,15 +50,16 @@ The system uses a clean two-process architecture separating compositor window ma
 
 | Gamepad Input | Keyboard Equivalent | Action |
 | --- | --- | --- |
-| **Guide (tap)** | `Super` / `F9` | Toggle Launcher / Home |
-| **Guide (hold ≥ 380ms)** | `Alt` + `Tab` / `F10` | Open Task Switcher (release to activate selected app) |
-| **A** | `Enter` | Launch application or switch to running window |
-| **B** | `Escape` | Dismiss overlay / Back to active app |
+| **Guide (tap)** | `Super` / `F12` | Toggle Launcher / Home |
+| **Guide (hold ≥ 380ms)** | `Alt` + `Tab` / `F9` (step) + `F10` (commit) | Open Task Switcher (release to activate selected app) |
+| **A** | `Enter` / `Return` | Launch application or switch to running window |
+| **B** | `Escape` / `Backspace` | Dismiss overlay / Back to active app |
 | **X** | `Delete` | Close / Quit highlighted application |
-| **Y** | `F5` | Toggle between curated catalog and all installed applications |
-| **LB / RB** | `←` / `→` | Step through task switcher entries |
+| **Y** | `F5` | Toggle between curated library and all installed applications |
+| **LB / RB** | `←` / `→` (in switcher), `Up` / `Down` | Step through task switcher entries or grid rows |
+| **≡ (Start) / ⧉ (Select)** | — | Open / step task switcher from home page |
 | **D-pad / Left Stick** | Arrow Keys | Navigate app grid / launcher selection |
-| — | `Ctrl` + `Alt` + `Backspace` / `F12` | Request session end / exit |
+| — | `Ctrl` + `Alt` + `Backspace` | Request session end / exit |
 
 ---
 

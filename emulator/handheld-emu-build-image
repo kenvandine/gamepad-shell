@@ -158,6 +158,8 @@ packages:
   - ${DESKTOP_PACKAGE}
   - gdm3
   - xwayland
+  - gnome-2048
+  - gnome-calculator
 
 write_files:
   # Log the device into the handheld session with no login prompt, the way a
@@ -194,18 +196,8 @@ write_files:
     permissions: '0644'
     content: |
       # Emulator default library. Edit and the launcher reloads on the fly.
-      org.gnome.Nautilus
-      org.gnome.Settings
-      org.gnome.Console
-      org.gnome.TextEditor
+      org.gnome.TwentyFortyEight
       org.gnome.Calculator
-      org.gnome.Loupe
-      org.gnome.Characters
-      org.gnome.clocks
-      firefox
-      firefox_firefox
-      snap-store
-      steam
 
   - path: /etc/ubuntu-handheld-shell/session.conf
     permissions: '0644'

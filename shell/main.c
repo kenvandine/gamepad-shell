@@ -58,6 +58,7 @@ typedef struct
   GtkWidget  *grid_scroller;
   GtkWidget  *empty_state;
   GtkWidget  *source_label;
+  GtkWidget  *y_hint_label;
 
   GtkWidget  *switcher_strip;
   GtkWidget  *switcher_scroller;
@@ -359,11 +360,23 @@ rebuild_app_grid (HhShell *shell)
 
   list_path = hh_app_catalog_get_list_path (shell->catalog);
   if (hh_app_catalog_get_show_all (shell->catalog))
-    gtk_label_set_text (GTK_LABEL (shell->source_label), "All applications");
+    {
+      gtk_label_set_text (GTK_LABEL (shell->source_label), "All applications");
+      if (shell->y_hint_label != NULL)
+        gtk_label_set_text (GTK_LABEL (shell->y_hint_label), "Library");
+    }
   else if (list_path != NULL)
-    gtk_label_set_text (GTK_LABEL (shell->source_label), "Library");
+    {
+      gtk_label_set_text (GTK_LABEL (shell->source_label), "Library");
+      if (shell->y_hint_label != NULL)
+        gtk_label_set_text (GTK_LABEL (shell->y_hint_label), "All apps");
+    }
   else
-    gtk_label_set_text (GTK_LABEL (shell->source_label), "All applications");
+    {
+      gtk_label_set_text (GTK_LABEL (shell->source_label), "All applications");
+      if (shell->y_hint_label != NULL)
+        gtk_label_set_text (GTK_LABEL (shell->y_hint_label), "All apps");
+    }
 
   update_running_badges (shell);
 }
@@ -438,13 +451,37 @@ build_home_page (HhShell *shell)
   GtkWidget *title = gtk_label_new ("Ubuntu");
   GtkWidget *content = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   GtkWidget *banner_box;
-  static const char * const hints[] = {
-    "A", "Play",
-    "Y", "All apps",
-    "X", "Close",
-    "≡", "Switch",
-    NULL
+  GtkWidget *hint_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 28);
+  static const struct {
+    const char *glyph;
+    const char *text;
+  } home_hints[] = {
+    { "A", "Play" },
+    { "Y", "All apps" },
+    { "X", "Close" },
+    { "≡", "Switch" },
+    { NULL, NULL }
   };
+
+  gtk_widget_add_css_class (hint_bar, "hint-bar");
+  gtk_widget_set_halign (hint_bar, GTK_ALIGN_CENTER);
+
+  for (gsize i = 0; home_hints[i].glyph != NULL; i++)
+    {
+      GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+      GtkWidget *key = gtk_label_new (home_hints[i].glyph);
+      GtkWidget *label = gtk_label_new (home_hints[i].text);
+
+      gtk_widget_add_css_class (key, "hint-glyph");
+      gtk_widget_add_css_class (label, "hint-label");
+      gtk_box_append (GTK_BOX (box), key);
+      gtk_box_append (GTK_BOX (box), label);
+
+      if (g_strcmp0 (home_hints[i].glyph, "Y") == 0)
+        shell->y_hint_label = label;
+
+      gtk_box_append (GTK_BOX (hint_bar), box);
+    }
 
   gtk_widget_add_css_class (page, "home-page");
 
@@ -524,7 +561,7 @@ build_home_page (HhShell *shell)
   gtk_box_append (GTK_BOX (page), banner_box);
 
   /* --- hints ---------------------------------------------------------- */
-  gtk_box_append (GTK_BOX (page), build_hint_bar (hints));
+  gtk_box_append (GTK_BOX (page), hint_bar);
 
   return page;
 }
