@@ -475,10 +475,13 @@ log "injecting packages, PPA, and autoinstall config with livefs-edit"
 # during the install. We use --cp to place it at the ISO root.
 # livefs-edit will handle the squashfs modifications.
 
+CLEAN_CDROM_PYTHON="base=ctxt.edit_squashfs(get_squash_names(ctxt)[0]); import glob, os, subprocess; [subprocess.run(['sed', '-i', '/file:\\/cdrom/d', f], check=False) for f in glob.glob(f'{base}/etc/apt/sources.list*') + glob.glob(f'{base}/etc/apt/sources.list.d/*') if os.path.isfile(f)]"
+
 LIVEFS_ARGS=(
     "$LIVEFS_ISO"
     "$ISO_FILE"
     --add-apt-repository "ppa:ken-vandine/gaming"
+    --python "$CLEAN_CDROM_PYTHON"
     --install-packages mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64
     --add-autoinstall-config "$WORK/autoinstall.yaml"
     --add-cmdline-arg "autoinstall"
