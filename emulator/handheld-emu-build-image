@@ -208,6 +208,8 @@ write_files:
       steam_steam
       org.gnome.TwentyFortyEight
       org.gnome.Calculator
+      org.gnome.Settings
+      gnome-control-center
 
   # Overrides the steam snap's own desktop file (which just runs
   # /snap/bin/steam %U) so that launching Steam from the handheld launcher

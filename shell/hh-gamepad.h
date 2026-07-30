@@ -30,6 +30,8 @@ typedef enum
   HH_PAD_START,
   HH_PAD_SELECT,
   HH_PAD_GUIDE,
+
+  HH_PAD_STICK_CLICK,  /* left stick pressed in: a pointer click */
 } HhPadButton;
 
 const char *hh_pad_button_to_string (HhPadButton button);

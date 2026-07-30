@@ -16,6 +16,7 @@
 #include "hh-status.h"
 #include "hh-toplevels.h"
 #include "hh-vkbd.h"
+#include "hh-vpointer.h"
 
 #include <adwaita.h>
 #include <gtk4-layer-shell.h>
@@ -52,11 +53,12 @@ typedef struct
   HhToplevelManager *toplevels;
   HhIpc             *ipc;
   HhVkbd            *vkbd;
+  HhVpointer        *vpointer;
   GSettings         *settings;
 
-  /* Desktop-file IDs (see keyboard-passthrough.list) of apps with no native
-   * gamepad support, for which the D-pad/stick are also forwarded as arrow
-   * keys while they own the screen. Owned. */
+  /* Desktop-file IDs (see keyboard-passthrough.list) of desktop apps with no
+   * native gamepad support: while one owns the screen, the D-pad is also
+   * forwarded as arrow keys and the left stick as a mouse pointer. Owned. */
   GHashTable        *keyboard_passthrough_ids;
 
   /* The evdev keycode the shell itself is currently holding down via the
@@ -64,6 +66,13 @@ typedef struct
    * even if the launcher opened (and overlay_visible flipped true) while
    * the stick was still held, instead of leaving the key stuck down. */
   guint16            passthrough_keycode;
+
+  /* Current stick-driven pointer position, in output pixels. There is no
+   * on-screen glyph of our own for this: it relies entirely on the
+   * compositor's own cursor (see MIR_SERVER_CURSOR in session.conf), which
+   * only ever draws once real pointer motion arrives - i.e. exactly when
+   * pointer_context_active() has already let a motion through. */
+  double      pointer_x, pointer_y;
 
   GtkWindow  *background_window;
   GtkWindow  *overlay_window;
@@ -107,6 +116,8 @@ static void hide_osk (HhShell *shell);
 static void rebuild_app_grid (HhShell *shell);
 static void rebuild_switcher (HhShell *shell);
 static void update_running_badges (HhShell *shell);
+static gboolean pointer_context_active (HhShell *shell);
+static void park_pointer_offscreen (HhShell *shell);
 
 /* ------------------------------------------------------------ wallpaper */
 
@@ -961,6 +972,13 @@ hide_overlay (HhShell *shell)
   shell->overlay_visible = FALSE;
   shell->view = HH_VIEW_HOME;
 
+  /* Leaving the shell view: park the pointer out of the way unless the app
+   * taking over wants it too. The compositor's cursor has no "hide" of its
+   * own once shown, so a stray one left in the middle of a running game
+   * would otherwise just sit there, visibly and obviously wrong. */
+  if (!pointer_context_active (shell))
+    park_pointer_offscreen (shell);
+
   sync_gamepad_grab (shell);
 }
 
@@ -1128,6 +1146,92 @@ forward_direction_as_arrow_key (HhShell *shell, HhPadButton button, gboolean pre
     }
 }
 
+/* ------------------------------------------------------------- pointer */
+
+/* True wherever the left stick should drive the pointer instead of doing
+ * nothing: the shell's own launcher/switcher, or a desktop app that opted
+ * into keyboard-passthrough.list (which, despite the name, marks apps that
+ * need help from both the virtual keyboard and the virtual pointer). */
+static gboolean
+pointer_context_active (HhShell *shell)
+{
+  HhToplevel *active;
+
+  if (shell->overlay_visible)
+    return TRUE;
+
+  active = find_active_toplevel (shell);
+  return active != NULL && app_wants_keyboard_passthrough (shell, active);
+}
+
+static void
+get_output_size (HhShell *shell, int *width, int *height)
+{
+  GdkDisplay *display = gtk_widget_get_display (GTK_WIDGET (shell->overlay_window));
+  GListModel *monitors = gdk_display_get_monitors (display);
+  guint n = g_list_model_get_n_items (monitors);
+
+  /* A guess for the pathological case of no monitor reported at all; real
+   * use always has exactly one (the panel), which is the whole point of
+   * this being a fixed-geometry handheld shell rather than a desktop one. */
+  *width = 1920;
+  *height = 1200;
+
+  if (n > 0)
+    {
+      g_autoptr (GdkMonitor) monitor = g_list_model_get_item (monitors, 0);
+      GdkRectangle geometry;
+
+      gdk_monitor_get_geometry (monitor, &geometry);
+      *width = geometry.width;
+      *height = geometry.height;
+    }
+}
+
+/* Tucks the pointer into the top-left corner rather than truly hiding it:
+ * the compositor's own cursor (see the pointer_x/y field comment) has no
+ * "hide" of its own once real motion has made it visible, so this is the
+ * closest thing to making it unobtrusive when a native-gamepad game takes
+ * over. Only meaningful once hh_vpointer has actually sent a motion. */
+static void
+park_pointer_offscreen (HhShell *shell)
+{
+  int width, height;
+
+  if (shell->vpointer == NULL)
+    return;
+
+  get_output_size (shell, &width, &height);
+  hh_vpointer_send_motion_absolute (shell->vpointer, 0, 0, width, height);
+}
+
+static void
+on_stick_motion (HhGamepad *gamepad, double dx, double dy, gpointer user_data)
+{
+  HhShell *shell = user_data;
+  int width, height;
+
+  if (shell->vpointer == NULL || shell->osk_visible || !pointer_context_active (shell))
+    return;
+
+  get_output_size (shell, &width, &height);
+
+  shell->pointer_x = CLAMP (shell->pointer_x + dx, 0, width);
+  shell->pointer_y = CLAMP (shell->pointer_y + dy, 0, height);
+
+  hh_vpointer_send_motion_absolute (shell->vpointer, shell->pointer_x, shell->pointer_y,
+                                    width, height);
+}
+
+static void
+forward_stick_click (HhShell *shell, gboolean pressed)
+{
+  if (shell->vpointer == NULL || shell->osk_visible || !pointer_context_active (shell))
+    return;
+
+  hh_vpointer_send_button (shell->vpointer, BTN_LEFT, pressed);
+}
+
 static void
 navigate (HhShell *shell, GtkDirectionType direction)
 {
@@ -1226,6 +1330,12 @@ on_pad_button (HhGamepad *gamepad, int button_value, gboolean pressed, gpointer 
   if (button == HH_PAD_UP || button == HH_PAD_DOWN ||
       button == HH_PAD_LEFT || button == HH_PAD_RIGHT)
     forward_direction_as_arrow_key (shell, button, pressed);
+
+  if (button == HH_PAD_STICK_CLICK)
+    {
+      forward_stick_click (shell, pressed);
+      return;
+    }
 
   if (!shell->overlay_visible || !pressed)
     return;
@@ -1590,6 +1700,17 @@ on_activate (GtkApplication *application, gpointer user_data)
   shell->vkbd = hh_vkbd_new ();
   build_osk_window (shell);
 
+  /* NULL when the compositor does not offer the protocol; the stick then
+   * simply does nothing outside the launcher's own d-pad-driven nav. */
+  shell->vpointer = hh_vpointer_new ();
+  {
+    int width, height;
+
+    get_output_size (shell, &width, &height);
+    shell->pointer_x = width / 2.0;
+    shell->pointer_y = height / 2.0;
+  }
+
   /* Must come after the windows exist: binding the protocol needs a display,
    * and the manager immediately reports any toplevels already open. */
   shell->toplevels = hh_toplevel_manager_new ();
@@ -1605,6 +1726,7 @@ on_activate (GtkApplication *application, gpointer user_data)
   g_signal_connect (hh_app_catalog_get_model (shell->catalog), "items-changed",
                     G_CALLBACK (on_catalog_changed), shell);
   g_signal_connect (shell->gamepad, "button", G_CALLBACK (on_pad_button), shell);
+  g_signal_connect (shell->gamepad, "stick-motion", G_CALLBACK (on_stick_motion), shell);
   g_signal_connect (shell->ipc, "command", G_CALLBACK (on_ipc_command), shell);
 
   rebuild_app_grid (shell);
@@ -1617,11 +1739,13 @@ shell_dispose (HhShell *shell)
   g_clear_handle_id (&shell->guide_hold_source, g_source_remove);
   g_clear_handle_id (&shell->launch_timeout, g_source_remove);
   g_clear_pointer (&shell->switcher_cards, g_ptr_array_unref);
+  g_clear_pointer (&shell->keyboard_passthrough_ids, g_hash_table_unref);
   g_clear_object (&shell->catalog);
   g_clear_object (&shell->gamepad);
   g_clear_object (&shell->toplevels);
   g_clear_object (&shell->ipc);
   g_clear_object (&shell->vkbd);
+  g_clear_object (&shell->vpointer);
   g_clear_object (&shell->settings);
 }
 

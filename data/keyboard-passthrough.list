@@ -1,18 +1,21 @@
-# Ubuntu Handheld Shell - keyboard-only apps
+# Ubuntu Handheld Shell - desktop apps needing input help
 #
 # One freedesktop desktop-file ID per line. The ".desktop" suffix is
 # optional. Blank lines and lines starting with "#" are ignored.
 #
-# While one of these apps owns the screen, the D-pad and left stick are
-# also forwarded as arrow-key presses (via zwp_virtual_keyboard_manager_v1),
-# in addition to whatever the app already reads from the raw gamepad device.
+# While one of these apps owns the screen: the d-pad is also forwarded as
+# arrow-key presses (via zwp_virtual_keyboard_manager_v1), and the left
+# stick moves a real pointer with a click on stick-press (via
+# zwlr_virtual_pointer_manager_v1) - in addition to whatever the app already
+# reads from the raw gamepad device. The same forwarding is always on in
+# the shell's own launcher and switcher, regardless of this list.
 #
 # This is deliberately opt-in and empty by default: most games read the
 # gamepad natively (that is the whole point of Steam's -gamepadui mode),
-# and forwarding arrow keys to one that already handles the pad itself
-# would double up input - e.g. moving twice as fast, or a menu that
-# advances two entries per nudge. Only list apps here that have no native
-# gamepad support and are built assuming a physical keyboard.
+# and forwarding arrow keys or a pointer to one that already handles the
+# pad itself would double up input - e.g. moving twice as fast, or a menu
+# that advances two entries per nudge. Only list apps here that are built
+# assuming a physical keyboard and/or mouse, with no native gamepad support.
 #
 # Lookup order, most specific wins:
 #   ~/.config/ubuntu-handheld-shell/keyboard-passthrough.list
@@ -23,3 +26,8 @@
 #   ls /usr/share/applications ~/.local/share/applications
 
 org.gnome.TwentyFortyEight
+
+# GNOME Settings: a mouse-and-keyboard desktop app with no gamepad support
+# at all, listed under both names it ships under across GNOME versions.
+org.gnome.Settings
+gnome-control-center

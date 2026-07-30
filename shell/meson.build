@@ -35,6 +35,20 @@ virtual_keyboard_header = custom_target('virtual-keyboard-header',
   command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
 )
 
+virtual_pointer_xml = files('protocol/wlr-virtual-pointer-unstable-v1.xml')
+
+virtual_pointer_code = custom_target('virtual-pointer-code',
+  input: virtual_pointer_xml,
+  output: 'wlr-virtual-pointer-unstable-v1-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
+
+virtual_pointer_header = custom_target('virtual-pointer-header',
+  input: virtual_pointer_xml,
+  output: 'wlr-virtual-pointer-unstable-v1-client-protocol.h',
+  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+)
+
 shell_resources = gnome.compile_resources('hh-resources',
   'hh-resources.gresource.xml',
   source_dir: '.',
@@ -50,12 +64,15 @@ executable('ubuntu-handheld-shell',
     'hh-ipc.c',
     'hh-status.c',
     'hh-vkbd.c',
+    'hh-vpointer.c',
     'hh-osk.c',
   ),
   foreign_toplevel_code,
   foreign_toplevel_header,
   virtual_keyboard_code,
   virtual_keyboard_header,
+  virtual_pointer_code,
+  virtual_pointer_header,
   shell_resources,
   dependencies: [gtk_dep, adw_dep, layer_shell_dep, wayland_client_dep, gio_unix_dep, xkbcommon_dep],
   c_args: [

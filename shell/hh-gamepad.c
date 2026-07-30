@@ -11,6 +11,7 @@
 #include <gio/gio.h>
 #include <glib-unix.h>
 #include <linux/input.h>
+#include <math.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -22,9 +23,14 @@
 #define REPEAT_DELAY_MS  380
 #define REPEAT_PERIOD_MS 110
 
-/* Fraction of each axis' half-range that counts as centre. Generous, because
- * worn handheld sticks drift and a launcher must not scroll on its own. */
-#define STICK_DEADZONE 0.45
+/* Fraction of the left stick's half-range that counts as centre for the
+ * analog pointer reading (see axis_analog()). */
+#define POINTER_DEADZONE 0.20
+
+/* Pointer pump: how often we turn "stick is pushed this far" into a cursor
+ * move, and how fast full deflection moves it. */
+#define POINTER_TICK_MS        16
+#define POINTER_MAX_PX_PER_TICK 18.0
 
 #define LONG_BITS (sizeof (unsigned long) * 8)
 #define NBITS(x)  ((((x) - 1) / LONG_BITS) + 1)
@@ -47,9 +53,13 @@ typedef struct
   gboolean             has_abs_x;
   gboolean             has_abs_y;
 
-  /* Latest stick and hat positions, each in {-1, 0, 1}. */
-  int stick_x, stick_y;
+  /* Latest hat (d-pad) position, in {-1, 0, 1}. The sole driver of
+   * HH_PAD_UP/DOWN/LEFT/RIGHT - see update_direction(). */
   int hat_x, hat_y;
+
+  /* Continuous left-stick position after POINTER_DEADZONE, each in [-1, 1].
+   * Drives analog pointer motion instead. */
+  double stick_ax, stick_ay;
 
   /* The direction currently being auto-repeated. */
   HhPadButton repeating;
@@ -64,6 +74,11 @@ struct _HhGamepad
   GFileMonitor *dir_monitor;
   gboolean      grabbed;
   guint         rescan_source;
+
+  /* Runs at POINTER_TICK_MS while any device's stick is off-centre, turning
+   * position into motion. Shared across devices rather than per-device:
+   * two controllers nudging the same pointer is a feature, not a conflict. */
+  guint         pointer_pump_source;
 };
 
 G_DEFINE_FINAL_TYPE (HhGamepad, hh_gamepad, G_TYPE_OBJECT)
@@ -71,6 +86,7 @@ G_DEFINE_FINAL_TYPE (HhGamepad, hh_gamepad, G_TYPE_OBJECT)
 enum
 {
   SIGNAL_BUTTON,
+  SIGNAL_STICK_MOTION,
   SIGNAL_DEVICES_CHANGED,
   N_SIGNALS
 };
@@ -95,6 +111,7 @@ hh_pad_button_to_string (HhPadButton button)
     case HH_PAD_START:  return "start";
     case HH_PAD_SELECT: return "select";
     case HH_PAD_GUIDE:  return "guide";
+    case HH_PAD_STICK_CLICK: return "stick-click";
     case HH_PAD_NONE:
     default:            return "none";
     }
@@ -148,12 +165,14 @@ start_repeat (HhDevice *device, HhPadButton button)
   device->repeat_source = g_timeout_add (REPEAT_DELAY_MS, on_repeat_delay, device);
 }
 
-/* Collapse stick and d-pad into one direction, so either works everywhere. */
+/* The d-pad alone drives discrete UI/keyboard-style navigation now; the
+ * stick is an analog pointer instead (see stick_ax/ay and the pointer pump
+ * below), everywhere including the shell's own launcher and switcher. */
 static void
 update_direction (HhDevice *device)
 {
-  int x = device->hat_x != 0 ? device->hat_x : device->stick_x;
-  int y = device->hat_y != 0 ? device->hat_y : device->stick_y;
+  int x = device->hat_x;
+  int y = device->hat_y;
   HhPadButton button = HH_PAD_NONE;
 
   /* Vertical wins ties: grids are taller than they are wide to navigate. */
@@ -183,23 +202,67 @@ update_direction (HhDevice *device)
   start_repeat (device, button);
 }
 
-static int
-axis_direction (const struct input_absinfo *info, int value)
+/* [-1, 1], zero within POINTER_DEADZONE, rescaled past it so the deadzone
+ * edge reads as 0 rather than a sudden jump to some nonzero value. */
+static double
+axis_analog (const struct input_absinfo *info, int value)
 {
   double centre = (info->maximum + info->minimum) / 2.0;
   double half = (info->maximum - info->minimum) / 2.0;
+  double normalised;
 
   if (half <= 0)
     return 0;
 
-  double normalised = (value - centre) / half;
+  normalised = (value - centre) / half;
 
-  if (normalised <= -STICK_DEADZONE)
-    return -1;
-  if (normalised >= STICK_DEADZONE)
-    return 1;
+  if (fabs (normalised) < POINTER_DEADZONE)
+    return 0;
 
-  return 0;
+  return CLAMP ((normalised - copysign (POINTER_DEADZONE, normalised)) / (1.0 - POINTER_DEADZONE),
+                -1.0, 1.0);
+}
+
+/* Sums every device's stick into one pointer motion, so two controllers
+ * nudging it at once just adds up rather than fighting. */
+static gboolean
+on_pointer_pump (gpointer user_data)
+{
+  HhGamepad *self = user_data;
+  double dx = 0, dy = 0;
+  gboolean any_active = FALSE;
+
+  for (guint i = 0; i < self->devices->len; i++)
+    {
+      HhDevice *device = g_ptr_array_index (self->devices, i);
+
+      dx += device->stick_ax;
+      dy += device->stick_ay;
+
+      if (device->stick_ax != 0 || device->stick_ay != 0)
+        any_active = TRUE;
+    }
+
+  if (dx != 0 || dy != 0)
+    g_signal_emit (self, signals[SIGNAL_STICK_MOTION], 0,
+                  dx * POINTER_MAX_PX_PER_TICK, dy * POINTER_MAX_PX_PER_TICK);
+
+  if (!any_active)
+    {
+      self->pointer_pump_source = 0;
+      return G_SOURCE_REMOVE;
+    }
+
+  return G_SOURCE_CONTINUE;
+}
+
+static void
+update_stick_analog (HhDevice *device)
+{
+  HhGamepad *self = device->pad;
+
+  if ((device->stick_ax != 0 || device->stick_ay != 0) && self->pointer_pump_source == 0)
+    self->pointer_pump_source = g_timeout_add (POINTER_TICK_MS, on_pointer_pump, self);
 }
 
 static HhPadButton
@@ -218,6 +281,7 @@ button_for_key (guint16 code)
     case BTN_START:  return HH_PAD_START;
     case BTN_SELECT: return HH_PAD_SELECT;
     case BTN_MODE:   return HH_PAD_GUIDE;
+    case BTN_THUMBL: return HH_PAD_STICK_CLICK;
 
     /* Some pads report the d-pad as buttons rather than a hat. */
     case BTN_DPAD_UP:    return HH_PAD_UP;
@@ -277,16 +341,16 @@ handle_event (HhDevice *device, const struct input_event *event)
     case ABS_X:
       if (device->has_abs_x)
         {
-          device->stick_x = axis_direction (&device->abs_x, event->value);
-          update_direction (device);
+          device->stick_ax = axis_analog (&device->abs_x, event->value);
+          update_stick_analog (device);
         }
       break;
 
     case ABS_Y:
       if (device->has_abs_y)
         {
-          device->stick_y = axis_direction (&device->abs_y, event->value);
-          update_direction (device);
+          device->stick_ay = axis_analog (&device->abs_y, event->value);
+          update_stick_analog (device);
         }
       break;
 
@@ -511,6 +575,7 @@ hh_gamepad_finalize (GObject *object)
   HhGamepad *self = HH_GAMEPAD (object);
 
   g_clear_handle_id (&self->rescan_source, g_source_remove);
+  g_clear_handle_id (&self->pointer_pump_source, g_source_remove);
   g_clear_object (&self->dir_monitor);
   g_clear_pointer (&self->devices, g_ptr_array_unref);
 
@@ -530,6 +595,20 @@ hh_gamepad_class_init (HhGamepadClass *klass)
   signals[SIGNAL_BUTTON] =
     g_signal_new ("button", HH_TYPE_GAMEPAD, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                   G_TYPE_NONE, 2, G_TYPE_INT, G_TYPE_BOOLEAN);
+
+  /**
+   * HhGamepad::stick-motion:
+   * @dx: pointer displacement on the x-axis, in pixels, this tick
+   * @dy: pointer displacement on the y-axis, in pixels, this tick
+   *
+   * Emitted at a steady tick rate while the left stick is pushed past
+   * POINTER_DEADZONE, for driving an on-screen pointer. The d-pad does not
+   * feed this: it drives ::button's HH_PAD_UP/DOWN/LEFT/RIGHT instead, for
+   * discrete UI/keyboard-style navigation.
+   */
+  signals[SIGNAL_STICK_MOTION] =
+    g_signal_new ("stick-motion", HH_TYPE_GAMEPAD, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                  G_TYPE_NONE, 2, G_TYPE_DOUBLE, G_TYPE_DOUBLE);
 
   signals[SIGNAL_DEVICES_CHANGED] =
     g_signal_new ("devices-changed", HH_TYPE_GAMEPAD, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
@@ -590,9 +669,13 @@ hh_gamepad_set_grabbed (HhGamepad *self, gboolean grabbed)
           emit_button (self, device->repeating, FALSE);
           stop_repeat (device);
         }
-      device->stick_x = device->stick_y = 0;
       device->hat_x = device->hat_y = 0;
+      device->stick_ax = device->stick_ay = 0;
     }
+
+  /* Same idea for the pointer: do not leave it drifting from a stick that
+   * was held over when the grab (and whatever owned the pointer) changed. */
+  g_clear_handle_id (&self->pointer_pump_source, g_source_remove);
 }
 
 gboolean

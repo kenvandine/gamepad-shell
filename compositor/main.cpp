@@ -87,6 +87,10 @@ int main(int argc, char const* argv[])
         // reason as the other two: an arbitrary client should not get to
         // synthesise keystrokes into other applications.
         .conditionally_enable(miral::WaylandExtensions::zwp_virtual_keyboard_manager_v1, shell_only)
+        // Lets the shell drive the pointer with the left stick, for desktop
+        // apps with no gamepad support and for the shell's own launcher.
+        // Same reasoning as the virtual keyboard: not for arbitrary clients.
+        .conditionally_enable(miral::WaylandExtensions::zwlr_virtual_pointer_manager_v1, shell_only)
         .enable(miral::WaylandExtensions::zxdg_output_manager_v1);
 
     // MirAL owns the policy for the lifetime of the server; this observer lets
