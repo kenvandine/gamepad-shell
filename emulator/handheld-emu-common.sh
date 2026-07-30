@@ -103,10 +103,11 @@ find_source_dir() {
 build_deb() {
     local source_dir="$1"
     local outdir="$2"
+    local pkg_prefix="${3:-ubuntu-handheld-shell}"
 
     require_tool dpkg-buildpackage dpkg-dev
 
-    log "building ubuntu-handheld-shell.deb from $source_dir"
+    log "building ${pkg_prefix}.deb from $source_dir"
 
     mkdir -p "$outdir"
 
@@ -114,8 +115,8 @@ build_deb() {
 
     # dpkg-buildpackage drops artefacts next to the source tree.
     local deb
-    deb="$(ls -t "$(dirname "$source_dir")"/ubuntu-handheld-shell_*.deb 2>/dev/null | head -n1 || true)"
-    [ -n "$deb" ] || die "the build did not produce a .deb"
+    deb="$(ls -t "$(dirname "$source_dir")"/${pkg_prefix}_*.deb 2>/dev/null | head -n1 || true)"
+    [ -n "$deb" ] || die "building $pkg_prefix did not produce a .deb"
 
     cp -f "$deb" "$outdir/"
     printf '%s' "$outdir/$(basename "$deb")"

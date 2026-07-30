@@ -85,21 +85,35 @@ trap 'rm -rf "$WORK"' EXIT
 if [ -n "$DEB_OVERRIDE" ]; then
     [ -f "$DEB_OVERRIDE" ] || die "no such file: $DEB_OVERRIDE"
     DEB="$DEB_OVERRIDE"
+    SETTINGS_DEB=""
 else
     if [ -z "$SOURCE_DIR" ]; then
         SOURCE_DIR="$(find_source_dir)" \
             || die "cannot find the source tree; pass --source-dir or --deb"
     fi
     DEB="$(build_deb "$SOURCE_DIR" "$WORK")"
+
+    SETTINGS_DIR="$(dirname "$SOURCE_DIR")/ubuntu-handheld-settings"
+    if [ -f "$SETTINGS_DIR/debian/control" ]; then
+        SETTINGS_DEB="$(build_deb "$SETTINGS_DIR" "$WORK" "ubuntu-handheld-settings")"
+    else
+        SETTINGS_DEB=""
+    fi
 fi
 
 # --------------------------------------------------------------- install
 
-log "copying $(basename "$DEB") to the emulator"
+log "copying packages to the emulator"
 emu_scp "$DEB" "${EMU_GUEST_USER}@localhost:/tmp/ubuntu-handheld-shell.deb"
 
+INSTALL_FILES="/tmp/ubuntu-handheld-shell.deb"
+if [ -n "$SETTINGS_DEB" ]; then
+    emu_scp "$SETTINGS_DEB" "${EMU_GUEST_USER}@localhost:/tmp/ubuntu-handheld-settings.deb"
+    INSTALL_FILES="$INSTALL_FILES /tmp/ubuntu-handheld-settings.deb"
+fi
+
 log "installing"
-emu_ssh "sudo apt-get install -y --allow-downgrades --reinstall /tmp/ubuntu-handheld-shell.deb"
+emu_ssh "sudo apt-get install -y --allow-downgrades --reinstall $INSTALL_FILES"
 
 # The compositor caches nothing across runs, but GSettings schemas are
 # compiled at install time and the running session holds the old binaries.

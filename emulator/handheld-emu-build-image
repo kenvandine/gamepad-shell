@@ -135,6 +135,13 @@ SEED_DIR="$WORK/seed"
 mkdir -p "$SEED_DIR"
 cp -f "$DEB" "$SEED_DIR/ubuntu-handheld-shell.deb"
 
+SETTINGS_DIR="$(dirname "$SOURCE_DIR")/ubuntu-handheld-settings"
+if [ -f "$SETTINGS_DIR/debian/control" ]; then
+    log "building local ubuntu-handheld-settings from $SETTINGS_DIR"
+    SETTINGS_DEB="$(build_deb "$SETTINGS_DIR" "$WORK" "ubuntu-handheld-settings")"
+    cp -f "$SETTINGS_DEB" "$SEED_DIR/ubuntu-handheld-settings.deb"
+fi
+
 DESKTOP_PKG_SPEC=""
 if [ -n "$DESKTOP_PACKAGE" ]; then
     DESKTOP_PKG_SPEC="  - ${DESKTOP_PACKAGE}"
@@ -228,7 +235,6 @@ write_files:
     content: |
       # Emulator default library. Edit and the launcher reloads on the fly.
       steam_steam
-      gnome-2048_gnome-2048
       org.gnome.TwentyFortyEight
 
   # Overrides the steam snap's own desktop file (which just runs
@@ -264,13 +270,13 @@ write_files:
 
 runcmd:
   - [ systemctl, stop, apt-daily.service, apt-daily.timer, apt-daily-upgrade.service, apt-daily-upgrade.timer, unattended-upgrades.service ]
-  # The .deb rides along on the cloud-init seed volume.
+  # The .debs ride along on the cloud-init seed volume.
   - [ mkdir, -p, /mnt/seed ]
   - [ sh, -c, "mount -o ro /dev/disk/by-label/cidata /mnt/seed" ]
   - [ sh, -c, "while fuser /var/lib/dpkg/lock* /var/lib/apt/lists/lock >/dev/null 2>&1; do sleep 1; done" ]
   - [ dpkg, --configure, -a ]
   - [ sh, -c, "apt-get update" ]
-  - [ sh, -c, "apt-get install -y --no-install-recommends /mnt/seed/ubuntu-handheld-shell.deb" ]
+  - [ sh, -c, "apt-get install -y --no-install-recommends /mnt/seed/*.deb" ]
   - [ umount, /mnt/seed ]
   # snapd is installed and needs to finish seeding before it will install anything.
   - [ snap, wait, system, seed.loaded ]
