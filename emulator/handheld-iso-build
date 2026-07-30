@@ -87,15 +87,23 @@ while [ $# -gt 0 ]; do
         --force)                    FORCE=1; shift ;;
         --desktop)                  DESKTOP_PACKAGE="ubuntu-desktop"; shift ;;
         --minimal)                  DESKTOP_PACKAGE="ubuntu-desktop-minimal"; shift ;;
-        --deb)                      DEB_OVERRIDE="$2"; shift 2 ;;
-        --source-dir)               SOURCE_DIR="$2"; shift 2 ;;
-        --settings-dir)             SETTINGS_DIR="$2"; shift 2 ;;
-        --iso)                      ISO_PATH="$2"; shift 2 ;;
-        --user)                     GUEST_USER="$2"; shift 2 ;;
-        --password)                 GUEST_PASSWORD="$2"; shift 2 ;;
+        --deb)                      [ $# -ge 2 ] || die "--deb requires a path"; DEB_OVERRIDE="$2"; shift 2 ;;
+        --source-dir)               [ $# -ge 2 ] || die "--source-dir requires a path"; SOURCE_DIR="$2"; shift 2 ;;
+        --settings-dir)             [ $# -ge 2 ] || die "--settings-dir requires a path"; SETTINGS_DIR="$2"; shift 2 ;;
+        --iso)                      [ $# -ge 2 ] || die "--iso requires a path"; ISO_PATH="$2"; shift 2 ;;
+        --user)                     [ $# -ge 2 ] || die "--user requires a username"; GUEST_USER="$2"; shift 2 ;;
+        --password)                 [ $# -ge 2 ] || die "--password requires a password"; GUEST_PASSWORD="$2"; shift 2 ;;
         --continue)                 CONTINUE_ON_CONFIRM_FAIL=1; shift ;;
-        --output)                   ISO_FILE="$2"; shift 2 ;;
-        --update-autoinstall)       UPDATE_AUTOINSTALL="$2"; shift 2 ;;
+        --output)                   [ $# -ge 2 ] || die "--output requires a path"; ISO_FILE="$2"; shift 2 ;;
+        --update-autoinstall)
+            if [ $# -ge 2 ] && [[ "${2:-}" != -* ]]; then
+                UPDATE_AUTOINSTALL="$2"
+                shift 2
+            else
+                UPDATE_AUTOINSTALL="auto"
+                shift 1
+            fi
+            ;;
         -h|--help)                  usage; exit 0 ;;
         *)                          die "unknown option: $1 (try --help)" ;;
     esac
@@ -118,27 +126,6 @@ fi
 
 if [ ! -f "$LIVEFS_ISO_FOR_CHECK" ]; then
     require_tool curl curl
-fi
-
-# ---------------------------------------------------- update-autoinstall
-
-if [ -n "$UPDATE_AUTOINSTALL" ]; then
-    [ -f "$UPDATE_AUTOINSTALL" ] || die "no such file: $UPDATE_AUTOINSTALL"
-    UPDATE_ISO="$ISO_PATH"
-    if [ -z "$UPDATE_ISO" ]; then
-        UPDATE_ISO="$ISO_FILE"
-    fi
-    [ -f "$UPDATE_ISO" ] || die "no such file: $UPDATE_ISO"
-    log "updating autoinstall.yaml in existing ISO: $UPDATE_ISO"
-    sudo livefs-edit "$UPDATE_ISO" "$ISO_FILE" \
-        --add-autoinstall-config "$UPDATE_AUTOINSTALL" \
-        --add-cmdline-arg "autoinstall" \
-        --add-cmdline-arg "priority=critical" \
-        || die "livefs-edit failed"
-    chown "$USER:$USER" "$ISO_FILE" 2>/dev/null || true
-    ISO_SIZE="$(du -h "$ISO_FILE" | cut -f1)"
-    log "ISO updated: $ISO_FILE (${ISO_SIZE})"
-    exit 0
 fi
 
 mkdir -p "$ISO_DIR"
@@ -409,6 +396,32 @@ ${SETTINGS_DEB:+    - chroot /target dpkg -i /tmp/ubuntu-handheld-settings.deb}
 AUTOSNIPPET
 
 log "autoinstall.yaml written to $WORK/autoinstall.yaml"
+
+# ---------------------------------------------------- update-autoinstall
+
+if [ -n "$UPDATE_AUTOINSTALL" ]; then
+    UPDATE_ISO="${ISO_PATH:-$ISO_FILE}"
+    [ -f "$UPDATE_ISO" ] || die "no target ISO found at: $UPDATE_ISO"
+
+    if [ "$UPDATE_AUTOINSTALL" != "auto" ]; then
+        [ -f "$UPDATE_AUTOINSTALL" ] || die "no such file: $UPDATE_AUTOINSTALL"
+        AUTOINSTALL_CONFIG="$UPDATE_AUTOINSTALL"
+    else
+        AUTOINSTALL_CONFIG="$WORK/autoinstall.yaml"
+    fi
+
+    log "updating autoinstall.yaml and setup-target.sh in ISO: $UPDATE_ISO"
+    sudo livefs-edit "$UPDATE_ISO" "$ISO_FILE" \
+        --add-autoinstall-config "$AUTOINSTALL_CONFIG" \
+        --add-cmdline-arg "autoinstall" \
+        --add-cmdline-arg "priority=critical" \
+        --cp "$WORK/setup-target.sh" "/cdrom/setup-target.sh" \
+        || die "livefs-edit failed"
+    chown "$USER:$USER" "$ISO_FILE" 2>/dev/null || true
+    ISO_SIZE="$(du -h "$ISO_FILE" | cut -f1)"
+    log "ISO updated successfully: $ISO_FILE (${ISO_SIZE})"
+    exit 0
+fi
 
 # -------------------------------------------------------- download desktop ISO
 
