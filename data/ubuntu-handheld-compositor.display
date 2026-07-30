@@ -19,6 +19,11 @@
 #
 # Mir watches this file while running, so editing it applies live.
 #
+# At 1920x1200 on an 8" panel (~283 ppi), scale 1 renders UI text and icons
+# far smaller than they appear on real hardware: Lenovo ships the Legion Go S
+# at 200% Windows scaling out of the box and recommends 150% as the more
+# usable setting. 1.5 here matches that real-device sizing.
+#
 # Copyright (C) 2026 Canonical Ltd.
 # SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -31,7 +36,7 @@ layouts:
         mode: 1920x1200@59.9
         position: [0, 0]
         orientation: normal
-        scale: 1
+        scale: 1.5
         group: 0
 
   performance:
