@@ -357,6 +357,16 @@ chown -R __GUEST_USER__:__GUEST_USER__ /home/__GUEST_USER__/.config
 # Enable graphical target and gdm3.
 systemctl -r /target enable snapd
 
+# Configure gaming PPA for future online updates
+mkdir -p /target/etc/apt/sources.list.d
+cat > /target/etc/apt/sources.list.d/ppa-ken-vandine-gaming.sources <<'EOF'
+Types: deb
+URIs: https://ppa.launchpadcontent.net/ken-vandine/gaming/ubuntu
+Suites: resolute
+Components: main
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+EOF
+
 chroot /target systemctl set-default graphical.target
 chroot /target systemctl enable gdm3
 SETUPEOF
@@ -390,6 +400,7 @@ autoinstall:
     realname: Handheld Player
   apt:
     search_drivers: false
+    preserve_sources_list: false
     packages:
       - ${DESKTOP_PACKAGE}
       - gdm3
@@ -506,7 +517,6 @@ log "injecting packages, PPA, and autoinstall config with livefs-edit"
 LIVEFS_ARGS=(
     "$LIVEFS_ISO"
     "$ISO_FILE"
-    --add-apt-repository "ppa:ken-vandine/gaming"
     --add-autoinstall-config "$WORK/autoinstall.yaml"
     --add-cmdline-arg "autoinstall"
     --add-cmdline-arg "priority=critical"
