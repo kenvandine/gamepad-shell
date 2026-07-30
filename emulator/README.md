@@ -18,6 +18,13 @@ log in automatically to the Ubuntu Handheld session. The shell is installed
 from a locally built `.deb`, so the emulator exercises the same packaging a
 shipping device would use.
 
+The curated library ships GNOME's 2048, Calculator, and the Steam snap, so
+there is something to launch and switch between out of the box. Steam's
+desktop file is overridden to launch with `-gamepadui` and `SteamDeck=1`,
+which puts it straight into its Deck-style, controller-first interface
+instead of the desktop client — the same trick real Deck-less Linux
+handhelds use.
+
 ## Create the image
 
 ```sh

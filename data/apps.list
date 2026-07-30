@@ -19,6 +19,7 @@
 # Press Y in the launcher to temporarily show everything installed.
 
 # --- Games and game stores -------------------------------------------
+steam_steam
 steam
 com.valvesoftware.Steam
 net.lutris.Lutris

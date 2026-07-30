@@ -205,8 +205,31 @@ write_files:
     permissions: '0644'
     content: |
       # Emulator default library. Edit and the launcher reloads on the fly.
+      steam_steam
       org.gnome.TwentyFortyEight
       org.gnome.Calculator
+
+  # Overrides the steam snap's own desktop file (which just runs
+  # /snap/bin/steam %U) so that launching Steam from the handheld launcher
+  # comes up in gamepadui - the Deck-style interface - rather than the
+  # desktop client. SteamDeck=1 is the same override real Deck-less Linux
+  # handhelds use to get Deck-tuned Proton/FSR behaviour out of Steam.
+  # /usr/share/applications is earlier in $XDG_DATA_DIRS than snapd's own
+  # /var/lib/snapd/desktop/applications, so this shadows it everywhere, not
+  # just in this launcher.
+  - path: /usr/share/applications/steam_steam.desktop
+    permissions: '0644'
+    content: |
+      [Desktop Entry]
+      Name=Steam
+      Comment=Application for managing and playing games on Steam, in Deck mode
+      Exec=env SteamDeck=1 /snap/bin/steam -gamepadui %U
+      Icon=/snap/steam/current/usr/share/icons/hicolor/256x256/apps/steam.png
+      Terminal=false
+      Type=Application
+      Categories=Network;FileTransfer;Game;
+      MimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;
+      PrefersNonDefaultGPU=true
 
   - path: /etc/ubuntu-handheld-shell/session.conf
     permissions: '0644'
@@ -222,6 +245,10 @@ runcmd:
   - [ sh, -c, "mount -o ro /dev/disk/by-label/cidata /mnt/seed" ]
   - [ sh, -c, "apt-get install -y --no-install-recommends /mnt/seed/ubuntu-handheld-shell.deb" ]
   - [ umount, /mnt/seed ]
+  # snapd is a fresh install (pulled in by ubuntu-desktop above) and needs
+  # to finish seeding before it will install anything.
+  - [ snap, wait, system, seed.loaded ]
+  - [ snap, install, steam ]
   - [ systemctl, set-default, graphical.target ]
   - [ systemctl, enable, gdm3 ]
   # Prove the session is registered before we declare the image good.

@@ -261,8 +261,15 @@ Wallpaper resolution: `com.ubuntu.HandheldShell wallpaper-uri` →
 
 * `handheld-emu-build-image` — builds the `.deb`, downloads the Ubuntu 26.04
   cloud image, generates a cloud-init seed carrying the `.deb` and the
-  autologin config, boots once headless to install `ubuntu-desktop`, powers
-  off by itself and verifies a `UHS-PROVISION-OK` marker.
+  autologin config, boots once headless to install `ubuntu-desktop` and the
+  Steam snap, powers off by itself and verifies a `UHS-PROVISION-OK` marker.
+  The curated `apps.list` ships `steam_steam`, `org.gnome.TwentyFortyEight`
+  and `org.gnome.Calculator`. Steam's own desktop file just runs
+  `/snap/bin/steam %U`; `write_files` overrides
+  `/usr/share/applications/steam_steam.desktop` (earlier in `$XDG_DATA_DIRS`
+  than snapd's own copy, so this shadows it everywhere) to add `-gamepadui`
+  and `SteamDeck=1`, which is what launches Steam straight into its
+  Deck-style interface instead of the desktop client.
 * `handheld-emu` — boots at **1920x1200** (an 8", 16:10 panel matching
   Legion-Go-S-class handhelds) with `virtio-vga-gl`, and passes a controller
   through with `virtio-input-host-pci`, which forwards the **raw evdev
@@ -405,6 +412,11 @@ host-side QEMU flag into the guest's persisted display config.
 - [x] Xbox controller detected and passed through to the guest
       (`virtio-input-host-pci`); `handheld-emu` logged
       "passing through controller: Controller"
+- [x] Steam snap installs in the emulator; the `steam_steam.desktop`
+      override is confirmed to shadow snapd's own copy (checked with
+      `Gio.DesktopAppInfo.new()` in the guest: resolves to
+      `/usr/share/applications/steam_steam.desktop`, commandline
+      `env SteamDeck=1 /snap/bin/steam -gamepadui %U`)
 
 ### Remaining
 
@@ -416,7 +428,9 @@ host-side QEMU flag into the guest's persisted display config.
       *behavior* inside the guest is not yet
 - [ ] Verify controller passthrough with real target hardware (not the QEMU
       emulator)
-- [ ] `README.md`
+- [ ] Confirm Steam actually renders in `-gamepadui` mode and not just that
+      the override resolves correctly (needs a GPU-capable run watched
+      visually; not exercised beyond confirming the commandline is right)
 
 ---
 
