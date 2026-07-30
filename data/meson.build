@@ -19,6 +19,11 @@ install_data('apps.list', install_dir: pkgdatadir)
 install_data('keyboard-passthrough.list', install_dir: pkgdatadir)
 
 install_data(
+  'ubuntu-handheld-portals.conf',
+  install_dir: datadir / 'xdg-desktop-portal',
+)
+
+install_data(
   'com.ubuntu.HandheldShell.gschema.xml',
   install_dir: datadir / 'glib-2.0/schemas',
 )

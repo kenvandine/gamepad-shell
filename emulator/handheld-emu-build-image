@@ -25,7 +25,7 @@ fi
 # shellcheck source=handheld-emu-common.sh
 . "$COMMON"
 
-DESKTOP_PACKAGE="ubuntu-desktop"
+DESKTOP_PACKAGE="ubuntu-desktop-minimal"
 GUEST_PASSWORD="ubuntu"
 FORCE=0
 DEB_OVERRIDE=""
@@ -36,19 +36,20 @@ usage() {
 Usage: handheld-emu-build-image [OPTIONS]
 
 Creates ~/.local/share/ubuntu-handheld-emu/handheld.qcow2: an Ubuntu
-${EMU_RELEASE_VERSION} desktop VM that autologs the "ubuntu" user into the
+${EMU_RELEASE_VERSION} minimal VM that autologs the "ubuntu" user into the
 Ubuntu Handheld session, with ubuntu-handheld-shell installed as a .deb.
 
 Options:
   --force               Rebuild even if an image already exists.
-  --minimal             Install ubuntu-desktop-minimal instead of ubuntu-desktop.
+  --desktop             Install full ubuntu-desktop meta-package.
+  --minimal             Install ubuntu-desktop-minimal (default).
   --deb PATH            Use this .deb instead of building one.
   --source-dir PATH     Source tree to build the .deb from.
   --password PASSWORD   Password for the ubuntu user (default: ubuntu).
   --disk-size SIZE      Virtual disk size (default: ${EMU_DISK_SIZE}).
   -h, --help            Show this help.
 
-The first boot installs a full desktop and takes a while; progress is
+The first boot installs ubuntu-desktop-minimal and takes a while; progress is
 written to $EMU_LOG.
 EOF
 }
@@ -56,6 +57,7 @@ EOF
 while [ $# -gt 0 ]; do
     case "$1" in
         --force)       FORCE=1; shift ;;
+        --desktop)     DESKTOP_PACKAGE="ubuntu-desktop"; shift ;;
         --minimal)     DESKTOP_PACKAGE="ubuntu-desktop-minimal"; shift ;;
         --deb)         DEB_OVERRIDE="$2"; shift 2 ;;
         --source-dir)  SOURCE_DIR="$2"; shift 2 ;;
@@ -133,6 +135,11 @@ SEED_DIR="$WORK/seed"
 mkdir -p "$SEED_DIR"
 cp -f "$DEB" "$SEED_DIR/ubuntu-handheld-shell.deb"
 
+DESKTOP_PKG_SPEC=""
+if [ -n "$DESKTOP_PACKAGE" ]; then
+    DESKTOP_PKG_SPEC="  - ${DESKTOP_PACKAGE}"
+fi
+
 cat > "$SEED_DIR/meta-data" <<EOF
 instance-id: ubuntu-handheld-emu
 local-hostname: handheld
@@ -160,15 +167,30 @@ chpasswd:
 
 ssh_pwauth: true
 
+apt:
+  sources:
+    ppa_gaming:
+      source: "ppa:ken-vandine/gaming"
+
 package_update: true
 package_upgrade: false
 
 packages:
-  - ${DESKTOP_PACKAGE}
+${DESKTOP_PKG_SPEC}
   - gdm3
   - xwayland
-  - gnome-2048
-  - gnome-calculator
+  - snapd
+  - accountsservice
+  - gnome-control-center
+  - ubuntu-handheld-settings
+  - network-manager
+  - upower
+  - pipewire
+  - wireplumber
+  - polkitd
+  - dbus-user-session
+  - fonts-ubuntu
+  - yaru-theme-icon
 
 write_files:
   # Log the device into the handheld session with no login prompt, the way a
@@ -200,16 +222,14 @@ write_files:
       SessionType=wayland
       SystemAccount=false
 
-  # A curated list that shows something useful on a fresh desktop image.
+  # A curated list that shows something useful on a fresh minimal image.
   - path: /etc/xdg/ubuntu-handheld-shell/apps.list
     permissions: '0644'
     content: |
       # Emulator default library. Edit and the launcher reloads on the fly.
       steam_steam
+      gnome-2048_gnome-2048
       org.gnome.TwentyFortyEight
-      org.gnome.Calculator
-      org.gnome.Settings
-      gnome-control-center
 
   # Overrides the steam snap's own desktop file (which just runs
   # /snap/bin/steam %U) so that launching Steam from the handheld launcher
@@ -243,14 +263,18 @@ write_files:
       export MIR_SERVER_IDLE_TIMEOUT=0
 
 runcmd:
+  - [ systemctl, stop, apt-daily.service, apt-daily.timer, apt-daily-upgrade.service, apt-daily-upgrade.timer, unattended-upgrades.service ]
   # The .deb rides along on the cloud-init seed volume.
   - [ mkdir, -p, /mnt/seed ]
   - [ sh, -c, "mount -o ro /dev/disk/by-label/cidata /mnt/seed" ]
+  - [ sh, -c, "while fuser /var/lib/dpkg/lock* /var/lib/apt/lists/lock >/dev/null 2>&1; do sleep 1; done" ]
+  - [ dpkg, --configure, -a ]
+  - [ sh, -c, "apt-get update" ]
   - [ sh, -c, "apt-get install -y --no-install-recommends /mnt/seed/ubuntu-handheld-shell.deb" ]
   - [ umount, /mnt/seed ]
-  # snapd is a fresh install (pulled in by ubuntu-desktop above) and needs
-  # to finish seeding before it will install anything.
+  # snapd is installed and needs to finish seeding before it will install anything.
   - [ snap, wait, system, seed.loaded ]
+  - [ snap, install, gnome-2048 ]
   - [ snap, install, steam ]
   - [ systemctl, set-default, graphical.target ]
   - [ systemctl, enable, gdm3 ]

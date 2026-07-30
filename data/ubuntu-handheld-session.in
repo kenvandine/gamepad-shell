@@ -32,6 +32,26 @@ GTK_THEME="${GTK_THEME:-Yaru-dark}"
 XCURSOR_THEME="${XCURSOR_THEME:-Yaru}"
 export GTK_THEME XCURSOR_THEME
 
+# Ensure snap desktop files in /var/lib/snapd/desktop are in XDG_DATA_DIRS
+XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:/var/lib/snapd/desktop"
+export XDG_DATA_DIRS
+
+# Pass session environment variables to D-Bus and systemd user services so that
+# D-Bus activated applications (such as org.gnome.Settings) inherit XDG_CURRENT_DESKTOP.
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment --systemd \
+        XDG_SESSION_TYPE \
+        XDG_CURRENT_DESKTOP \
+        XDG_SESSION_DESKTOP \
+        XDG_DATA_DIRS \
+        GDK_BACKEND \
+        QT_QPA_PLATFORM \
+        SDL_VIDEODRIVER \
+        MOZ_ENABLE_WAYLAND \
+        GTK_THEME \
+        XCURSOR_THEME
+fi
+
 # A handheld has no mouse, but the shell forwards the left stick as a
 # pointer for desktop apps and its own launcher (see
 # keyboard-passthrough.list). This draws the compositor's own cursor glyph

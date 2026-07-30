@@ -101,6 +101,30 @@ window.shell-overlay {
   color: #F04A32;
 }
 
+button.settings-button {
+  padding: 8px;
+  border-radius: 999px;
+  border: 1px solid alpha(#FFFFFF, 0.15);
+  background-image: none;
+  background-color: alpha(#FFFFFF, 0.08);
+  color: @shell_fg;
+  min-width: 38px;
+  min-height: 38px;
+  margin-left: 10px;
+  transition: background-color 140ms ease-out,
+              border-color 140ms ease-out,
+              box-shadow 140ms ease-out;
+}
+
+button.settings-button:hover,
+button.settings-button.selected,
+button.settings-button:focus {
+  background-color: alpha(@ubuntu_orange, 0.35);
+  border-color: @ubuntu_orange;
+  box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.4);
+  outline: none;
+}
+
 /* ------------------------------------------------------------- app grid */
 
 .grid-scroller {

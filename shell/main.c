@@ -86,6 +86,7 @@ typedef struct
   GtkWidget  *empty_state;
   GtkWidget  *source_label;
   GtkWidget  *y_hint_label;
+  GtkWidget  *settings_button;
 
   GtkWidget  *switcher_strip;
   GtkWidget  *switcher_scroller;
@@ -404,6 +405,74 @@ launch_app (HhShell *shell, HhApp *app)
 }
 
 static void
+launch_settings (HhShell *shell)
+{
+  g_autoptr (GDesktopAppInfo) info = NULL;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GdkAppLaunchContext) context = NULL;
+  GListModel *model;
+  guint n;
+
+  /* Check if Settings is already open */
+  if (shell->toplevels != NULL)
+    {
+      model = hh_toplevel_manager_get_model (shell->toplevels);
+      n = g_list_model_get_n_items (model);
+
+      for (guint i = 0; i < n; i++)
+        {
+          g_autoptr (HhToplevel) toplevel = g_list_model_get_item (model, i);
+          GAppInfo *app_info = hh_toplevel_get_app_info (toplevel);
+          const char *app_id = hh_toplevel_get_app_id (toplevel);
+
+          if ((app_info != NULL && (g_strcmp0 (g_app_info_get_id (app_info), "org.gnome.Settings.desktop") == 0 ||
+                                    g_strcmp0 (g_app_info_get_id (app_info), "gnome-control-center.desktop") == 0)) ||
+              (app_id != NULL && (g_str_has_prefix (app_id, "gnome-control-center") ||
+                                 g_str_has_prefix (app_id, "org.gnome.Settings"))))
+            {
+              hh_toplevel_activate (toplevel);
+              hide_overlay (shell);
+              return;
+            }
+        }
+    }
+
+  info = g_desktop_app_info_new ("org.gnome.Settings.desktop");
+  if (info == NULL)
+    info = g_desktop_app_info_new ("gnome-control-center.desktop");
+
+  context = gdk_display_get_app_launch_context (
+    gtk_widget_get_display (GTK_WIDGET (shell->overlay_window)));
+
+  if (info != NULL)
+    {
+      if (!g_app_info_launch (G_APP_INFO (info), NULL, G_APP_LAUNCH_CONTEXT (context), &error))
+        {
+          g_warning ("cannot launch Settings: %s", error->message);
+          return;
+        }
+    }
+  else
+    {
+      g_autoptr (GAppInfo) cmd_info = g_app_info_create_from_commandline (
+        "gnome-control-center", "Settings", G_APP_INFO_CREATE_NONE, &error);
+
+      if (cmd_info == NULL || !g_app_info_launch (cmd_info, NULL, G_APP_LAUNCH_CONTEXT (context), &error))
+        {
+          g_warning ("cannot launch Settings: %s", error != NULL ? error->message : "not found");
+          return;
+        }
+    }
+
+  gtk_label_set_text (GTK_LABEL (shell->launch_label), "Starting Settings…");
+  gtk_widget_set_visible (shell->launch_banner, TRUE);
+  gtk_widget_set_sensitive (shell->app_grid, FALSE);
+
+  g_clear_handle_id (&shell->launch_timeout, g_source_remove);
+  shell->launch_timeout = g_timeout_add (LAUNCH_TIMEOUT_MS, on_launch_timeout, shell);
+}
+
+static void
 on_app_card_clicked (GtkButton *button, gpointer user_data)
 {
   HhShell *shell = user_data;
@@ -649,6 +718,14 @@ build_home_page (HhShell *shell)
   }
 
   gtk_box_append (GTK_BOX (top_bar), hh_status_new ());
+
+  shell->settings_button = gtk_button_new_from_icon_name ("emblem-system-symbolic");
+  gtk_widget_add_css_class (shell->settings_button, "settings-button");
+  gtk_widget_set_tooltip_text (shell->settings_button, "Settings");
+  gtk_widget_set_valign (shell->settings_button, GTK_ALIGN_CENTER);
+  g_signal_connect_swapped (shell->settings_button, "clicked", G_CALLBACK (launch_settings), shell);
+  gtk_box_append (GTK_BOX (top_bar), shell->settings_button);
+
   gtk_box_append (GTK_BOX (page), top_bar);
 
   /* --- app grid ------------------------------------------------------ */
@@ -1244,11 +1321,22 @@ navigate (HhShell *shell, GtkDirectionType direction)
       return;
     }
 
+  GtkWidget *focus = gtk_window_get_focus (shell->overlay_window);
+
+  if (focus == shell->settings_button)
+    {
+      if (direction == GTK_DIR_DOWN)
+        focus_first_app (shell);
+      return;
+    }
+
   if (!gtk_widget_child_focus (shell->app_grid, direction))
     {
-      /* At the edge of the grid: keep focus where it is rather than letting
-       * it escape to the hint bar. */
-      GtkWidget *focus = gtk_window_get_focus (shell->overlay_window);
+      if (direction == GTK_DIR_UP && shell->settings_button != NULL)
+        {
+          gtk_widget_grab_focus (shell->settings_button);
+          return;
+        }
 
       if (focus == NULL)
         focus_first_app (shell);
@@ -1546,7 +1634,8 @@ on_focus_widget_changed (GtkWindow *window, GParamSpec *pspec, gpointer user_dat
 
   shell->selected_card = NULL;
 
-  if (focus != NULL && gtk_widget_has_css_class (focus, "app-card"))
+  if (focus != NULL && (gtk_widget_has_css_class (focus, "app-card") ||
+                        gtk_widget_has_css_class (focus, "settings-button")))
     {
       gtk_widget_add_css_class (focus, "selected");
       shell->selected_card = focus;
