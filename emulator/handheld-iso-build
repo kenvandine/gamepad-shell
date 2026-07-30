@@ -330,8 +330,7 @@ autoinstall:
   identity:
     hostname: handheld
     username: ${GUEST_USER}
-    password:
-      hashed_password: "\$(openssl passwd -6 '${GUEST_PASSWORD}')"
+    hashed_password: "\$(openssl passwd -6 '${GUEST_PASSWORD}')"
     realname: Handheld Player
   apt:
     search_drivers: false
