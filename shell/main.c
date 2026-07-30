@@ -358,8 +358,16 @@ rebuild_app_grid (HhShell *shell)
   for (guint i = 0; i < n; i++)
     {
       g_autoptr (HhApp) app = g_list_model_get_item (model, i);
+      GtkWidget *button = build_app_card (shell, app);
 
-      gtk_flow_box_append (GTK_FLOW_BOX (shell->app_grid), build_app_card (shell, app));
+      gtk_flow_box_append (GTK_FLOW_BOX (shell->app_grid), button);
+
+      /* GtkFlowBox wraps each child in a focusable GtkFlowBoxChild, which
+       * would otherwise take an extra keynav step of its own before the
+       * button inside it: right would deselect the current card and land on
+       * the next card's wrapper, then need a second press to reach its
+       * button. Skipping the wrapper makes one stick move one card. */
+      gtk_widget_set_focusable (gtk_widget_get_parent (button), FALSE);
     }
 
   gtk_widget_set_visible (shell->empty_state, n == 0);
