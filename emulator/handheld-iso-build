@@ -386,8 +386,8 @@ AUTOSNIPPET
 fi
 
 cat >> "$WORK/autoinstall.yaml" <<AUTOSNIPPET
-    - chroot /target dpkg -i /tmp/ubuntu-handheld-shell.deb
-${SETTINGS_DEB:+    - chroot /target dpkg -i /tmp/ubuntu-handheld-settings.deb}
+    - chroot /target apt-get update
+    - chroot /target apt-get install -y /tmp/ubuntu-handheld-shell.deb ${SETTINGS_DEB:+/tmp/ubuntu-handheld-settings.deb}
     # Run the target setup script.
     - chmod +x /target/tmp/setup-target.sh
     - chroot /target /tmp/setup-target.sh
