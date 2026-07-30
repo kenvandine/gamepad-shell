@@ -56,10 +56,10 @@ typedef struct
   HhVpointer        *vpointer;
   GSettings         *settings;
 
-  /* Desktop-file IDs (see keyboard-passthrough.list) of desktop apps with no
-   * native gamepad support: while one owns the screen, the D-pad is also
-   * forwarded as arrow keys and the left stick as a mouse pointer. Owned. */
-  GHashTable        *keyboard_passthrough_ids;
+  /* Desktop-file IDs (see native-gamepad.list) of apps with native gamepad
+   * support (such as Steam). By default, all other apps receive D-pad -> Arrow,
+   * A -> Enter, and left-stick pointer emulation. Owned. */
+  GHashTable        *native_gamepad_ids;
 
   /* The evdev keycode the shell itself is currently holding down via the
    * virtual keyboard, or 0. Tracked so a direction release is forwarded
@@ -253,31 +253,36 @@ find_data_list (const char *filename)
   return NULL;
 }
 
-/* See keyboard-passthrough.list: desktop-file IDs of apps with no native
- * gamepad support, opted into having the D-pad/stick forwarded as arrow
- * keys. Empty (not NULL) if the list is missing, so callers need not check. */
+/* See native-gamepad.list: desktop-file IDs of apps with native gamepad
+ * support (such as Steam) that should NOT receive keyboard/pointer emulation.
+ * Checks both native-gamepad.list and legacy keyboard-passthrough.list. */
 static GHashTable *
-load_keyboard_passthrough_list (void)
+load_native_gamepad_list (void)
 {
   GHashTable *ids = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-  g_autofree char *path = find_data_list ("keyboard-passthrough.list");
-  g_autofree char *contents = NULL;
-  g_auto (GStrv) lines = NULL;
+  const char *list_names[] = { "native-gamepad.list", "keyboard-passthrough.list", NULL };
 
-  if (path == NULL || !g_file_get_contents (path, &contents, NULL, NULL))
-    return ids;
-
-  lines = g_strsplit (contents, "\n", -1);
-
-  for (gsize i = 0; lines[i] != NULL; i++)
+  for (gsize n = 0; list_names[n] != NULL; n++)
     {
-      char *line = g_strstrip (lines[i]);
+      g_autofree char *path = find_data_list (list_names[n]);
+      g_autofree char *contents = NULL;
+      g_auto (GStrv) lines = NULL;
 
-      if (*line == '\0' || *line == '#')
+      if (path == NULL || !g_file_get_contents (path, &contents, NULL, NULL))
         continue;
 
-      g_hash_table_add (ids, g_str_has_suffix (line, ".desktop")
-                              ? g_strdup (line) : g_strconcat (line, ".desktop", NULL));
+      lines = g_strsplit (contents, "\n", -1);
+
+      for (gsize i = 0; lines[i] != NULL; i++)
+        {
+          char *line = g_strstrip (lines[i]);
+
+          if (*line == '\0' || *line == '#')
+            continue;
+
+          g_hash_table_add (ids, g_str_has_suffix (line, ".desktop")
+                                  ? g_strdup (line) : g_strconcat (line, ".desktop", NULL));
+        }
     }
 
   return ids;
@@ -339,9 +344,19 @@ app_wants_keyboard_passthrough (HhShell *shell, HhToplevel *toplevel)
   GAppInfo *info = hh_toplevel_get_app_info (toplevel);
 
   if (info == NULL)
+    return TRUE;
+
+  const char *id = g_app_info_get_id (info);
+  if (id == NULL)
+    return TRUE;
+
+  /* Apps in native_gamepad_ids (e.g. Steam) handle raw gamepad input
+   * natively and do not want keyboard/pointer emulation. All other apps
+   * default to receiving D-pad -> Arrow, A -> Enter, and left-stick pointer. */
+  if (g_hash_table_contains (shell->native_gamepad_ids, id))
     return FALSE;
 
-  return g_hash_table_contains (shell->keyboard_passthrough_ids, g_app_info_get_id (info));
+  return TRUE;
 }
 
 static gboolean
@@ -1180,13 +1195,12 @@ activate_focused (HhShell *shell)
     focus_first_app (shell);
 }
 
-/* Forwards a D-pad/stick direction as an arrow-key press or release to
- * whatever app currently owns the screen, if it opted into
- * keyboard-passthrough.list. Tracks the one keycode the shell itself is
- * holding down so a release is still delivered even if the launcher opened
- * (see the passthrough_keycode field comment) while the direction was held. */
+/* Forwards D-pad directions as arrow keys and button A as Enter key to the
+ * currently active app (unless the app has native gamepad support and is listed
+ * in native-gamepad.list). Tracks the one keycode held down so a release is
+ * delivered even if the launcher opened while the button was held. */
 static void
-forward_direction_as_arrow_key (HhShell *shell, HhPadButton button, gboolean pressed)
+forward_pad_as_keyboard_key (HhShell *shell, HhPadButton button, gboolean pressed)
 {
   guint16 keycode;
 
@@ -1196,6 +1210,7 @@ forward_direction_as_arrow_key (HhShell *shell, HhPadButton button, gboolean pre
     case HH_PAD_DOWN:  keycode = KEY_DOWN;  break;
     case HH_PAD_LEFT:  keycode = KEY_LEFT;  break;
     case HH_PAD_RIGHT: keycode = KEY_RIGHT; break;
+    case HH_PAD_A:     keycode = KEY_ENTER; break;
     default: return;
     }
 
@@ -1416,8 +1431,9 @@ on_pad_button (HhGamepad *gamepad, int button_value, gboolean pressed, gpointer 
     }
 
   if (button == HH_PAD_UP || button == HH_PAD_DOWN ||
-      button == HH_PAD_LEFT || button == HH_PAD_RIGHT)
-    forward_direction_as_arrow_key (shell, button, pressed);
+      button == HH_PAD_LEFT || button == HH_PAD_RIGHT ||
+      button == HH_PAD_A)
+    forward_pad_as_keyboard_key (shell, button, pressed);
 
   if (button == HH_PAD_STICK_CLICK)
     {
@@ -1768,7 +1784,7 @@ on_activate (GtkApplication *application, gpointer user_data)
 
   shell->settings = try_get_settings ();
   shell->catalog = hh_app_catalog_new ();
-  shell->keyboard_passthrough_ids = load_keyboard_passthrough_list ();
+  shell->native_gamepad_ids = load_native_gamepad_list ();
   shell->gamepad = hh_gamepad_new ();
   shell->ipc = hh_ipc_new ();
   shell->switcher_cards = g_ptr_array_new ();
@@ -1828,7 +1844,7 @@ shell_dispose (HhShell *shell)
   g_clear_handle_id (&shell->guide_hold_source, g_source_remove);
   g_clear_handle_id (&shell->launch_timeout, g_source_remove);
   g_clear_pointer (&shell->switcher_cards, g_ptr_array_unref);
-  g_clear_pointer (&shell->keyboard_passthrough_ids, g_hash_table_unref);
+  g_clear_pointer (&shell->native_gamepad_ids, g_hash_table_unref);
   g_clear_object (&shell->catalog);
   g_clear_object (&shell->gamepad);
   g_clear_object (&shell->toplevels);

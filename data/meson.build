@@ -17,6 +17,7 @@ configure_file(
 
 install_data('apps.list', install_dir: pkgdatadir)
 install_data('keyboard-passthrough.list', install_dir: pkgdatadir)
+install_data('native-gamepad.list', install_dir: pkgdatadir)
 
 install_data(
   'ubuntu-handheld-portals.conf',

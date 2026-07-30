@@ -1,0 +1,14 @@
+# Ubuntu Handheld Shell - applications with native gamepad support
+#
+# One freedesktop desktop-file ID per line. The ".desktop" suffix is
+# optional. Blank lines and lines starting with "#" are ignored.
+#
+# By default, all applications receive D-pad -> Arrow key and A button -> Enter
+# forwarding, as well as left-stick pointer emulation.
+#
+# Applications listed here (such as Steam) handle raw gamepad input natively,
+# so keyboard/pointer emulation is disabled for them to avoid double input.
+
+steam_steam
+steam
+com.valvesoftware.Steam
