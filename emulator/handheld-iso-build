@@ -412,26 +412,6 @@ autoinstall:
     username: ${GUEST_USER}
     password: "${GUEST_PASS_HASH}"
     realname: Handheld Player
-  apt:
-    search_drivers: false
-    preserve_sources_list: false
-    conf: |
-      APT::Get::Update::SourceList "/dev/null";
-    packages:
-      - ${DESKTOP_PACKAGE}
-      - gdm3
-      - xwayland
-      - snapd
-      - accountsservice
-      - gnome-control-center
-      - network-manager
-      - upower
-      - pipewire
-      - wireplumber
-      - polkitd
-      - dbus-user-session
-      - fonts-ubuntu
-      - yaru-theme-icon
   storage:
     layout:
       name: direct
@@ -439,18 +419,10 @@ autoinstall:
   late-commands:
     # Stop apt daily timers.
     - systemctl stop apt-daily.service apt-daily.timer
-    # Bind-mount live media into target chroot.
-    - mkdir -p /target/cdrom
-    - mount --bind /cdrom /target/cdrom
     # Copy local .deb packages.
     - sh -c "cp /cdrom/*.deb /target/tmp/ 2>/dev/null || true"
-    # Create temporary local cdrom apt source inside target.
-    - sh -c "echo 'deb [trusted=yes] file:///cdrom resolute main' > /target/etc/apt/sources.list.d/cdrom.list"
-    - chroot /target apt-get update -o Dir::Etc::sourcelist="sources.list.d/cdrom.list"
-    - chroot /target sh -c "apt-get install -y /tmp/*.deb"
-    # Clean up temporary cdrom apt source and bind mount.
-    - rm -f /target/etc/apt/sources.list.d/cdrom.list
-    - umount /target/cdrom
+    # Install local debs using dpkg.
+    - chroot /target sh -c "dpkg -i /tmp/*.deb"
     # Run the target setup script.
     - chmod +x /target/tmp/setup-target.sh
     - chroot /target /tmp/setup-target.sh
@@ -492,7 +464,7 @@ if [ -n "$UPDATE_AUTOINSTALL" ]; then
         UPDATE_LIVEFS_ARGS+=( --cp "$SETTINGS_DEB" "new/iso/ubuntu-handheld-settings.deb" )
     fi
     if [ -e "${DOWNLOADED_DEBS[0]:-}" ]; then
-        UPDATE_LIVEFS_ARGS+=( --add-debs-to-pool "${DOWNLOADED_DEBS[@]}" )
+        UPDATE_LIVEFS_ARGS+=( --install-debs "${DOWNLOADED_DEBS[@]}" )
     fi
 
     sudo livefs-edit "${UPDATE_LIVEFS_ARGS[@]}" || die "livefs-edit failed"
@@ -553,7 +525,7 @@ LIVEFS_ARGS=(
 )
 
 if [ -e "${DOWNLOADED_DEBS[0]:-}" ]; then
-    LIVEFS_ARGS+=( --add-debs-to-pool "${DOWNLOADED_DEBS[@]}" )
+    LIVEFS_ARGS+=( --install-debs "${DOWNLOADED_DEBS[@]}" )
 fi
 
 if [ -f "$WORK/ubuntu-handheld-compositor.deb" ]; then
