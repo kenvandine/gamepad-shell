@@ -172,6 +172,38 @@ elif [ -n "$SETTINGS_DIR" ]; then
     die "no debian/control found in $SETTINGS_DIR"
 fi
 
+# ----------------------------------------------- download pool dependencies
+# Download dependency debs on host to inject directly into the ISO package pool via --add-debs-to-pool.
+
+log "downloading dependency packages for ISO package pool..."
+DEB_DOWNLOAD_DIR="$WORK/pool-debs"
+mkdir -p "$DEB_DOWNLOAD_DIR"
+
+(
+    cd "$DEB_DOWNLOAD_DIR"
+    sudo add-apt-repository -y ppa:ken-vandine/gaming >/dev/null 2>&1 || true
+    sudo apt-get update >/dev/null 2>&1 || true
+
+    DEP_PKGS=(
+        mir-graphics-drivers-desktop
+        libgtk4-layer-shell0
+        libmiral7
+        libmircore2t64
+    )
+
+    ALL_DEPS=$(apt-cache depends --recurse --no-recommends --no-suggests \
+        --no-conflicts --no-breaks --no-replaces --no-enhances "${DEP_PKGS[@]}" 2>/dev/null | grep "^\w" | sort -u || true)
+
+    if [ -n "$ALL_DEPS" ]; then
+        # shellcheck disable=SC2086
+        apt-get download $ALL_DEPS 2>/dev/null || apt-get download "${DEP_PKGS[@]}" 2>/dev/null || true
+    else
+        apt-get download "${DEP_PKGS[@]}" 2>/dev/null || true
+    fi
+)
+
+DOWNLOADED_DEBS=( "$DEB_DOWNLOAD_DIR"/*.deb )
+
 # ---------------------------------------------------- setup-target.sh
 # Write the target setup script that late-commands will execute.
 # Using a separate script avoids YAML block scalar issues with
@@ -424,6 +456,9 @@ if [ -n "$UPDATE_AUTOINSTALL" ]; then
     if [ -n "$SETTINGS_DEB" ]; then
         UPDATE_LIVEFS_ARGS+=( --cp "$SETTINGS_DEB" "new/iso/ubuntu-handheld-settings.deb" )
     fi
+    if [ -e "${DOWNLOADED_DEBS[0]:-}" ]; then
+        UPDATE_LIVEFS_ARGS+=( --add-debs-to-pool "${DOWNLOADED_DEBS[@]}" )
+    fi
 
     sudo livefs-edit "${UPDATE_LIVEFS_ARGS[@]}" || die "livefs-edit failed"
     chown "$USER:$USER" "$ISO_FILE" 2>/dev/null || true
@@ -472,7 +507,6 @@ LIVEFS_ARGS=(
     "$LIVEFS_ISO"
     "$ISO_FILE"
     --add-apt-repository "ppa:ken-vandine/gaming"
-    --add-packages-to-pool mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64
     --add-autoinstall-config "$WORK/autoinstall.yaml"
     --add-cmdline-arg "autoinstall"
     --add-cmdline-arg "priority=critical"
@@ -483,6 +517,10 @@ LIVEFS_ARGS=(
     --cp "$DEB" "new/iso/ubuntu-handheld-shell.deb"
     --cp "$WORK/setup-target.sh" "new/iso/setup-target.sh"
 )
+
+if [ -e "${DOWNLOADED_DEBS[0]:-}" ]; then
+    LIVEFS_ARGS+=( --add-debs-to-pool "${DOWNLOADED_DEBS[@]}" )
+fi
 
 if [ -f "$WORK/ubuntu-handheld-compositor.deb" ]; then
     LIVEFS_ARGS+=( --cp "$WORK/ubuntu-handheld-compositor.deb" "new/iso/ubuntu-handheld-compositor.deb" )
