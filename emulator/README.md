@@ -1,8 +1,17 @@
 # Handheld emulator
 
 A QEMU virtual machine that behaves like an OEM gaming handheld: a
-**1280x800, 16:10** panel matching a Steam Deck, 3D acceleration, and a real
-Xbox controller passed through to the guest.
+**1920x1200, 16:10, 8"** panel matching a Legion-Go-S-class device, 3D
+acceleration, and a real Xbox controller passed through to the guest.
+
+The compositor picks its own resolution once it starts, independent of
+QEMU's boot-time framebuffer size — it defaults to the native 1920x1200 but
+also ships a lighter 1280x800 layout for games that need the GPU headroom
+more than the native resolution. Select it by setting
+`MIR_SERVER_DISPLAY_LAYOUT=performance` in the guest's
+`/etc/ubuntu-handheld-shell/session.conf` and restarting the session; see
+`handheld-emu --help` for what `--resolution`/`--performance` change
+instead (the QEMU window, not the compositor).
 
 The image runs **Ubuntu 26.04 desktop** with an `ubuntu` user configured to
 log in automatically to the Ubuntu Handheld session. The shell is installed

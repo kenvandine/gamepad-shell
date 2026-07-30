@@ -27,3 +27,12 @@ install_data(
   'examples/session.conf',
   install_dir: pkgdatadir / 'examples',
 )
+
+# Read by miral::DisplayConfiguration (see compositor/main.cpp). Fixes a
+# QEMU virtio-gpu quirk where the emulator's preferred mode defaults to
+# 720x400 regardless of the panel size it was started with; harmless on
+# real hardware, which reports its native mode as preferred correctly.
+install_data(
+  'ubuntu-handheld-compositor.display',
+  install_dir: sysconfdir / 'xdg',
+)

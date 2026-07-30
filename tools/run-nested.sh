@@ -2,9 +2,9 @@
 #
 # Ubuntu Handheld Shell - run from the build tree, nested in your desktop
 #
-# Starts the compositor as a window inside your existing session at Steam
-# Deck geometry, running the freshly built shell against the in-tree data
-# files. Nothing needs to be installed.
+# Starts the compositor as a window inside your existing session at the
+# target handheld's panel geometry, running the freshly built shell against
+# the in-tree data files. Nothing needs to be installed.
 #
 # Copyright (C) 2026 Canonical Ltd.
 # SPDX-License-Identifier: GPL-3.0-or-later
@@ -13,7 +13,7 @@ set -euo pipefail
 
 SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$SOURCE_DIR/build}"
-RESOLUTION="${RESOLUTION:-1280x800}"
+RESOLUTION="${RESOLUTION:-1920x1200}"
 
 log() { printf '\033[1;38;5;208m==>\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31m error:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -52,7 +52,7 @@ export UBUNTU_HANDHELD_SHELL_BINARY="$SHELL_BIN"
 export WAYLAND_DISPLAY="${NESTED_WAYLAND_DISPLAY:-wayland-handheld}"
 
 # Nesting on the X11 platform, because it is the only one that takes an
-# exact output size, which is the whole point of testing at 1280x800.
+# exact output size, which is the whole point of testing at panel geometry.
 #
 # Over ssh there is no display to nest into, so fall back to Mir's virtual
 # platform: the session runs with nothing on screen, and tools/hh-shot

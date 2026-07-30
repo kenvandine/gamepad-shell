@@ -48,8 +48,17 @@ install_data(
   'emulator/handheld-emu',
   'emulator/handheld-emu-build-image',
   'emulator/handheld-emu-update',
-  'emulator/handheld-emu-common.sh',
   install_dir: bindir,
+  install_mode: 'rwxr-xr-x',
+)
+
+# Not a user-facing command, so it does not belong in bindir: kept out of
+# $PATH and out of shell completion, next to the emulator's other private
+# data. The scripts fall back to this path when they are not run from a
+# source checkout (see SELF_DIR in each of them).
+install_data(
+  'emulator/handheld-emu-common.sh',
+  install_dir: datadir / 'ubuntu-handheld-emulator',
   install_mode: 'rwxr-xr-x',
 )
 

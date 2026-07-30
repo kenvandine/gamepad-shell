@@ -2,9 +2,9 @@
 #
 # Ubuntu Handheld Shell - run the emulator
 #
-# Boots the emulator image on a display matching a Steam Deck panel
-# (1280x800, 16:10) and hands an Xbox controller through to the guest with
-# full button and axis fidelity.
+# Boots the emulator image on a display matching a Legion-Go-S-class handheld
+# panel (1920x1200, 16:10, 8") and hands an Xbox controller through to the
+# guest with full button and axis fidelity.
 #
 # Copyright (C) 2026 Canonical Ltd.
 # SPDX-License-Identifier: GPL-3.0-or-later
@@ -12,8 +12,17 @@
 set -euo pipefail
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Installed, handheld-emu-common.sh lives out of bindir in its own package
+# data directory (it is not a command in its own right); uninstalled, it is
+# a sibling in this same checkout.
+if [ -r "$SELF_DIR/handheld-emu-common.sh" ]; then
+    COMMON="$SELF_DIR/handheld-emu-common.sh"
+else
+    COMMON="/usr/share/ubuntu-handheld-emulator/handheld-emu-common.sh"
+fi
 # shellcheck source=handheld-emu-common.sh
-. "$SELF_DIR/handheld-emu-common.sh"
+. "$COMMON"
 
 FULLSCREEN=0
 NO_CONTROLLER=0
@@ -25,7 +34,7 @@ usage() {
     cat <<EOF
 Usage: handheld-emu [OPTIONS] [-- QEMU_ARGS...]
 
-Runs the Ubuntu Handheld emulator at ${EMU_WIDTH}x${EMU_HEIGHT} (Steam Deck
+Runs the Ubuntu Handheld emulator at ${EMU_WIDTH}x${EMU_HEIGHT} (handheld
 panel geometry) with 3D acceleration and controller passthrough.
 
 Options:
@@ -33,9 +42,21 @@ Options:
   --controller NODE     Pass this /dev/input/eventN through to the guest.
   --no-controller       Do not pass any controller through.
   --snapshot            Discard disk writes on exit (throwaway run).
-  --resolution WxH      Override the panel size (default ${EMU_WIDTH}x${EMU_HEIGHT}).
+  --resolution WxH      Override the QEMU window and boot framebuffer size
+                        (default ${EMU_WIDTH}x${EMU_HEIGHT}). The compositor
+                        picks its own resolution once it starts (see below),
+                        so this mostly matters for a smaller host display.
+  --performance         Shorthand for --resolution 1280x800.
   --memory MB           Guest RAM in MiB (default ${EMU_MEMORY}).
   -h, --help            Show this help.
+
+Compositor resolution:
+  The compositor ignores QEMU's boot-time framebuffer and requests its own
+  mode once running, defaulting to the native 1920x1200 (see
+  /etc/xdg/ubuntu-handheld-compositor.display in the guest). To render at
+  the lighter 1280x800 layout it also ships, set
+  MIR_SERVER_DISPLAY_LAYOUT=performance in the guest's
+  /etc/ubuntu-handheld-shell/session.conf and restart the session.
 
 Guest access:
   ssh -i $EMU_KEY -p $EMU_SSH_PORT ${EMU_GUEST_USER}@localhost
@@ -61,6 +82,7 @@ while [ $# -gt 0 ]; do
             EMU_HEIGHT="${2#*x}"
             shift 2
             ;;
+        --performance)  EMU_WIDTH=1280; EMU_HEIGHT=800; shift ;;
         --memory)       EMU_MEMORY="$2"; shift 2 ;;
         -h|--help)      usage; exit 0 ;;
         --)             shift; EXTRA_ARGS=("$@"); break ;;

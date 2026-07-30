@@ -8,7 +8,9 @@
 #include "shell_ipc.h"
 
 #include <miral/application.h>
+#include <miral/configuration_option.h>
 #include <miral/cursor_theme.h>
+#include <miral/display_configuration.h>
 #include <miral/display_configuration_option.h>
 #include <miral/external_client.h>
 #include <miral/keymap.h>
@@ -63,6 +65,7 @@ int main(int argc, char const* argv[])
 
     miral::ExternalClientLauncher external_client;
     uhs::ShellIpc ipc{runner};
+    miral::DisplayConfiguration display_config{runner};
 
     std::string shell_binary = UHS_SHELL_BINARY;
     if (auto const override_path = getenv("UBUNTU_HANDHELD_SHELL_BINARY"))
@@ -79,6 +82,11 @@ int main(int argc, char const* argv[])
     extensions
         .conditionally_enable(miral::WaylandExtensions::zwlr_layer_shell_v1, shell_only)
         .conditionally_enable(miral::WaylandExtensions::zwlr_foreign_toplevel_manager_v1, shell_only)
+        // Lets the shell type into whatever surface has keyboard focus, for
+        // its on-screen keyboard. Restricted to the shell for the same
+        // reason as the other two: an arbitrary client should not get to
+        // synthesise keystrokes into other applications.
+        .conditionally_enable(miral::WaylandExtensions::zwp_virtual_keyboard_manager_v1, shell_only)
         .enable(miral::WaylandExtensions::zxdg_output_manager_v1);
 
     // MirAL owns the policy for the lifetime of the server; this observer lets
@@ -159,6 +167,8 @@ int main(int argc, char const* argv[])
         miral::CursorTheme{"Yaru"},
         miral::Keymap{},
         miral::display_configuration_options,
+        display_config,
+        display_config.layout_option(),
         miral::X11Support{}.default_to_enabled(),
     });
 }

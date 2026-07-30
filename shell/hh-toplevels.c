@@ -204,14 +204,10 @@ move_to_front (HhToplevelManager *self, HhToplevel *toplevel)
   if (!g_list_store_find (self->model, toplevel, &position) || position == 0)
     return;
 
-  g_debug ("move_to_front from %u of %u", position,
-           g_list_model_get_n_items (G_LIST_MODEL (self->model)));
-
   g_object_ref (toplevel);
   g_list_store_remove (self->model, position);
   g_list_store_insert (self->model, 0, toplevel);
   g_object_unref (toplevel);
-  g_debug ("  model now holds %u", g_list_model_get_n_items (G_LIST_MODEL (self->model)));
 }
 
 void
@@ -314,10 +310,6 @@ handle_done (void *data, struct zwlr_foreign_toplevel_handle_v1 *handle)
        * switcher default to "the app you were in before this one". */
       if (self->activated && self->manager != NULL)
         move_to_front (self->manager, self);
-
-      g_debug ("toplevel done: app_id=%s title=%s activated=%d model=%u",
-               self->app_id, self->title, self->activated,
-               self->manager ? g_list_model_get_n_items (G_LIST_MODEL (self->manager->model)) : 0);
     }
 }
 
@@ -329,9 +321,6 @@ handle_closed (void *data, struct zwlr_foreign_toplevel_handle_v1 *handle)
 
   if (self->closed)
     return;
-
-  g_debug ("toplevel closed: %s (%s)", self->app_id ? self->app_id : "?",
-           self->title ? self->title : "?");
 
   self->closed = TRUE;
 
@@ -364,8 +353,6 @@ manager_toplevel (void *data, struct zwlr_foreign_toplevel_manager_v1 *manager,
   HhToplevelManager *self = data;
   HhToplevel *toplevel = g_object_new (HH_TYPE_TOPLEVEL, NULL);
 
-  g_debug ("new toplevel handle %p", (void *) handle);
-
   toplevel->handle = handle;
   toplevel->manager = self;
 
@@ -374,7 +361,6 @@ manager_toplevel (void *data, struct zwlr_foreign_toplevel_manager_v1 *manager,
   /* New windows go to the front: the user just asked for this one. */
   g_list_store_insert (self->model, 0, toplevel);
   g_object_unref (toplevel);
-  g_debug ("  model now holds %u", g_list_model_get_n_items (G_LIST_MODEL (self->model)));
 }
 
 static void
@@ -382,8 +368,6 @@ manager_finished (void *data, struct zwlr_foreign_toplevel_manager_v1 *manager)
 {
   HhToplevelManager *self = data;
 
-  g_debug ("manager finished; dropping %u toplevel(s)",
-           g_list_model_get_n_items (G_LIST_MODEL (self->model)));
   zwlr_foreign_toplevel_manager_v1_destroy (manager);
   self->manager = NULL;
   g_list_store_remove_all (self->model);

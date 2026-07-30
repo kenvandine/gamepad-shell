@@ -3,8 +3,10 @@ builddir/
 obj-*/
 .ninja_*
 debian/.debhelper/
+debian/tmp/
 debian/ubuntu-handheld-shell/
 debian/ubuntu-handheld-shell-dbgsym/
+debian/ubuntu-handheld-emulator/
 debian/debhelper-build-stamp
 debian/files
 debian/*.log

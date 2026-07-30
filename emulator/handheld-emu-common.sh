@@ -9,9 +9,11 @@
 
 set -euo pipefail
 
-# Steam Deck LCD and OLED are both 1280x800, 16:10, 7 inch.
-: "${EMU_WIDTH:=1280}"
-: "${EMU_HEIGHT:=800}"
+# An 8" 1920x1200, 16:10 panel, matching Legion-Go-S-class handhelds. Pass
+# --resolution 1280x800 (or --performance) to handheld-emu for a lighter
+# panel that costs the GPU less to composite and encode.
+: "${EMU_WIDTH:=1920}"
+: "${EMU_HEIGHT:=1200}"
 
 : "${EMU_MEMORY:=4096}"
 : "${EMU_CPUS:=4}"

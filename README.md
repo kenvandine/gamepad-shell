@@ -40,9 +40,10 @@ The system uses a clean two-process architecture separating compositor window ma
 * **Gamepad-First Navigation**: Direct `/dev/input/event*` evdev access with Linux kernel input normalization (`BTN_SOUTH`, etc.), hotplug monitoring, analogue stick deadzones, and exclusive input grabbing (`EVIOCGRAB`) when the shell overlay is active.
 * **Curated App Launcher**: Supports a prioritized `apps.list` configuration (XDG user config → `/etc/xdg` OEM config → default system catalog). Live-reloaded via `GFileMonitor`.
 * **Task Switcher**: Controller-friendly task switching powered by `zwlr_foreign_toplevel_manager_v1` with Most Recently Used (MRU) order.
+* **On-Screen Keyboard**: A gamepad-navigable keyboard panel (`shell/hh-osk.c`) summoned over a running app with Start, for logging into things like a Steam account without a physical keyboard. Types into whatever has keyboard focus via `zwp_virtual_keyboard_manager_v1` (`shell/hh-vkbd.c`), restricted to the shell the same way layer-shell and foreign-toplevel are.
 * **Ubuntu Yaru Styling**: Authentic Ubuntu 26.04 "Resolute Raccoon" look-and-feel with Yaru dark theme integration, status bar (UPower, NetworkManager, clock), and custom animated tile focus feedback.
 * **Session & GDM Integration**: Includes a Wayland session entry (`ubuntu-handheld.desktop`) and GDM autologin configuration helpers for handheld appliances.
-* **Testing & Emulator Suite**: Nested runner (`tools/run-nested.sh`) for rapid desktop iteration, plus QEMU emulator tools tailored for 1280x800 Steam Deck resolution with raw input passthrough.
+* **Testing & Emulator Suite**: Nested runner (`tools/run-nested.sh`) for rapid desktop iteration, plus QEMU emulator tools tailored for a 1920x1200 Legion-Go-S-class panel (with a `performance` display layout that drops to 1280x800, selected via `MIR_SERVER_DISPLAY_LAYOUT`) and raw input passthrough.
 
 ---
 
@@ -57,9 +58,12 @@ The system uses a clean two-process architecture separating compositor window ma
 | **X** | `Delete` | Close / Quit highlighted application |
 | **Y** | `F5` | Toggle between curated library and all installed applications |
 | **LB / RB** | `←` / `→` (in switcher), `Up` / `Down` | Step through task switcher entries or grid rows |
-| **≡ (Start) / ⧉ (Select)** | — | Open / step task switcher from home page |
-| **D-pad / Left Stick** | Arrow Keys | Navigate app grid / launcher selection |
+| **≡ (Start)** (while a game is running) | — | Show / hide the on-screen keyboard |
+| **≡ (Start) / ⧉ (Select)** (in the launcher) | — | Step the task switcher |
+| **D-pad / Left Stick** | Arrow Keys | Navigate app grid / launcher selection / keyboard |
 | — | `Ctrl` + `Alt` + `Backspace` | Request session end / exit |
+
+While the on-screen keyboard is open: **A** types the highlighted key, **B** closes it, **X** is a Backspace shortcut, **Y** toggles Shift.
 
 ---
 
@@ -116,7 +120,7 @@ dpkg-buildpackage -us -uc -b
 
 ### Nested Development Mode
 
-Run the compositor and shell inside a 1280x800 window on your current X11 or Wayland desktop without installing:
+Run the compositor and shell inside a 1920x1200 window on your current X11 or Wayland desktop without installing (override with `RESOLUTION=WxH`):
 
 ```bash
 ./tools/run-nested.sh
@@ -124,7 +128,7 @@ Run the compositor and shell inside a 1280x800 window on your current X11 or Way
 
 ### QEMU Emulator Tooling
 
-The repository provides tools to create and test against an Ubuntu 26.04 cloud image configured for Steam Deck display geometry (1280x800) and gamepad passthrough:
+The repository provides tools to create and test against an Ubuntu 26.04 cloud image configured for Legion-Go-S-class display geometry (1920x1200, 16:10, 8") and gamepad passthrough:
 
 ```bash
 # Build the emulator cloud image with ubuntu-handheld-shell installed
@@ -136,6 +140,13 @@ The repository provides tools to create and test against an Ubuntu 26.04 cloud i
 # Update the running emulator VM with a freshly compiled .deb
 ./emulator/handheld-emu-update
 ```
+
+The compositor picks its own resolution once it starts — 1920x1200 by
+default — independent of `handheld-emu`'s own `--resolution`/`--performance`
+flags, which only affect the QEMU window and boot framebuffer. To have the
+running session itself use the lighter 1280x800 layout it also ships, set
+`MIR_SERVER_DISPLAY_LAYOUT=performance` in the guest's
+`/etc/ubuntu-handheld-shell/session.conf` and restart the session.
 
 ---
 

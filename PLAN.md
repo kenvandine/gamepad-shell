@@ -22,9 +22,10 @@ From the original request:
 | G5 | Standard Linux/freedesktop mechanisms for config and app discovery | XDG dirs, GSettings, `GDesktopAppInfo`, evdev |
 | G6 | Slick, polished, Ubuntu 26.04 Yaru theming + default wallpaper | `shell/style.css` |
 | G7 | Appears as a session in GDM; autologin for OEM, manual for testing | `data/` |
-| G8 | QEMU emulator matching a Steam Deck panel, Xbox controller input | `emulator/` |
+| G8 | QEMU emulator matching a Legion-Go-S-class panel, Xbox controller input | `emulator/` |
 | G9 | Emulator image is Ubuntu 26.04 desktop, `ubuntu` user autologin, shell installed as a `.deb`, create + update workflows | `emulator/`, `debian/` |
 | G10 | Debian packaging | `debian/` |
+| G11 | Gamepad-navigable on-screen keyboard, for logging into things like a Steam account | `shell/hh-osk.c`, `shell/hh-vkbd.c` |
 
 ---
 
@@ -36,8 +37,9 @@ From the original request:
                       │                                          │
    evdev ────────────►│  • fullscreen-only window policy         │
    (gamepad, direct)  │  • global shortcut event filter          │
-        │             │  • layer-shell + foreign-toplevel,       │
-        │             │    granted only to the shell binary      │
+        │             │  • layer-shell + foreign-toplevel +      │
+        │             │    virtual-keyboard, granted only to     │
+        │             │    the shell binary                      │
         │             │  • control socket (owner)                │
         │             └───────────┬──────────────────────────────┘
         │                         │ Wayland          ▲ unix socket
@@ -47,6 +49,7 @@ From the original request:
                       │                                          │
                       │  background layer  → wallpaper           │
                       │  overlay layer     → launcher + switcher │
+                      │  keyboard layer    → on-screen keyboard  │
                       └──────────────────────────────────────────┘
 ```
 
@@ -65,8 +68,9 @@ Two processes, deliberately:
 | Enumerating and activating running apps | `zwlr_foreign_toplevel_manager_v1` | The shell is a client, not the compositor, so it cannot see the window list any other way. `ext_foreign_toplevel_list_v1` is read-only — it cannot activate |
 | Global shortcuts | `miral::PrependEventFilter` | See §4.1 — the window-management policy never sees them |
 | Controller input | Raw evdev (`/dev/input/event*`) | Wayland has **no** game-controller protocol. Reading evdev also means the shell sees the guide button while a fullscreen game holds keyboard focus |
+| Typing into a running app from the on-screen keyboard | `zwp_virtual_keyboard_manager_v1` | The keyboard panel is a separate surface that must not take Wayland keyboard focus away from the app; injecting synthetic key events is the only way to reach whatever surface the compositor currently has focused |
 
-Both privileged protocols are granted with `conditionally_enable()` and a
+All three privileged protocols are granted with `conditionally_enable()` and a
 predicate that resolves the connecting client's PID to `/proc/PID/exe` and
 compares it against the shell binary path. Privilege is tied to the
 executable, not to a name a client could claim.
@@ -88,6 +92,7 @@ session.
 | `switcher-next` / `switcher-prev` | Alt-Tab stepping |
 | `switcher-commit` | Alt released; activate the highlighted app |
 | `apps-present` / `apps-empty` | Whether any application window exists |
+| `osk-toggle` | `UBUNTU_HANDHELD_DEBUG_KEYS=1` alias for Start, for keyboard-only testing |
 | `quit-request` | Ctrl+Alt+Backspace |
 
 **Shell → compositor**
@@ -110,7 +115,9 @@ fixed during testing.
 ### 3.1 Compositor (`compositor/`)
 
 * `main.cpp` — MirAL wiring: extension policy, event filter, external client
-  launch, environment for child apps, `CursorTheme{"Yaru"}`.
+  launch, environment for child apps, `CursorTheme{"Yaru"}`,
+  `miral::DisplayConfiguration` (reads `/etc/xdg/ubuntu-handheld-compositor.display`,
+  see §4.6).
 * `handheld_window_manager.{h,cpp}` — derives `miral::MinimalWindowManager`.
   * Every normal/freestyle toplevel is forced to `mir_window_state_fullscreen`
     with `server_side_decorated = false`, on map **and** on any later
@@ -138,9 +145,11 @@ C++ would only add interop friction.
 | `hh-toplevels.{c,h}` | `zwlr_foreign_toplevel_manager_v1` client, MRU order |
 | `hh-ipc.{c,h}` | Compositor control channel with reconnect |
 | `hh-status.{c,h}` | Clock, battery (UPower), network (NetworkManager) |
+| `hh-vkbd.{c,h}` | `zwp_virtual_keyboard_manager_v1` client: xkb keymap upload, char → evdev keycode |
+| `hh-osk.{c,h}` | On-screen keyboard grid: focus navigation, Shift, key press → `hh-vkbd` |
 | `style.css` | The entire visual design |
 
-Two windows:
+Three windows:
 
 1. **Background** — `GTK_LAYER_SHELL_LAYER_BACKGROUND`, keyboard `NONE`,
    exclusive zone `-1`. Wallpaper + scrim. Always mapped, so there is never a
@@ -148,6 +157,12 @@ Two windows:
 2. **Overlay** — `GTK_LAYER_SHELL_LAYER_OVERLAY`, keyboard `EXCLUSIVE` when
    shown. A `GtkStack` with `home` and `switcher` pages. Unmapped while a
    game is playing, which is what returns keyboard focus to the game.
+3. **On-screen keyboard** — `GTK_LAYER_SHELL_LAYER_OVERLAY`, anchored to the
+   bottom edge, keyboard mode **always** `NONE`. It never takes Wayland
+   keyboard focus, on purpose: whatever the user is typing into (a game, a
+   Steam login prompt) keeps it, and keys picked on the panel go out through
+   `hh-vkbd` instead. Mutually exclusive with the overlay — showing one hides
+   the other — and shares the same gamepad grab bookkeeping.
 
 #### Launcher behaviour
 
@@ -188,7 +203,22 @@ input is a gamepad.
 | Y | `F5` | Curated list ⇄ all installed |
 | LB / RB | `←` / `→` | Step the switcher |
 | D-pad / left stick | arrows | Move around the grid |
+| Start (while a game is running) | — (`F11` debug alias) | Show / hide the on-screen keyboard |
 | — | `Ctrl`+`Alt`+`Backspace` | End session |
+
+#### On-screen keyboard
+
+Summoned with Start while a game owns the screen (`shell/hh-osk.c`,
+`shell/hh-vkbd.c`). A-Z, 0-9, `@ - _ .`, space, enter and backspace — enough
+for a username, email or password, not a full symbol set. Shift is
+single-shot, like a mobile keyboard: arm it, type one capital, it drops back
+down. D-pad moves the highlight (GTK's own directional focus algorithm, the
+same mechanism as the app grid); A presses the highlighted key; B closes the
+panel; X and Y are Backspace/Shift shortcuts so the common cases do not need
+a d-pad trip. The panel itself is not a text-input client — the compositor
+grants it `zwp_virtual_keyboard_manager_v1` and it injects synthetic key
+events, which the compositor delivers to whatever surface actually has
+keyboard focus, i.e. the app underneath.
 
 ### 3.3 Gamepad input
 
@@ -233,11 +263,14 @@ Wallpaper resolution: `com.ubuntu.HandheldShell wallpaper-uri` →
   cloud image, generates a cloud-init seed carrying the `.deb` and the
   autologin config, boots once headless to install `ubuntu-desktop`, powers
   off by itself and verifies a `UHS-PROVISION-OK` marker.
-* `handheld-emu` — boots at **1280x800** (Steam Deck LCD and OLED are both
-  1280x800, 16:10, 7") with `virtio-vga-gl`, and passes a controller through
-  with `virtio-input-host-pci`, which forwards the **raw evdev device** so the
-  guest sees a genuine gamepad with correct buttons and axes. `usb-host` is
-  documented as an alternative.
+* `handheld-emu` — boots at **1920x1200** (an 8", 16:10 panel matching
+  Legion-Go-S-class handhelds) with `virtio-vga-gl`, and passes a controller
+  through with `virtio-input-host-pci`, which forwards the **raw evdev
+  device** so the guest sees a genuine gamepad with correct buttons and axes.
+  `usb-host` is documented as an alternative. `--performance` (or
+  `--resolution 1280x800`) resizes the QEMU window and boot framebuffer —
+  see §4.6 for why that alone does not change what the compositor renders
+  at, and `data/ubuntu-handheld-compositor.display` for the actual switch.
 * `handheld-emu-update` — rebuilds the `.deb`, scp's it into the running VM,
   installs it and restarts the session. This is the inner development loop.
 
@@ -249,9 +282,10 @@ Depends on `mir-graphics-drivers-desktop`, Yaru, `ubuntu-wallpapers`,
 
 ### 3.7 Development tools (`tools/`)
 
-* `run-nested.sh` — runs the compositor as a 1280x800 window inside an
-  existing desktop using Mir's X11 platform (the only platform that takes an
-  exact output size), against in-tree data files. Nothing needs installing.
+* `run-nested.sh` — runs the compositor as a 1920x1200 window (override with
+  `RESOLUTION=WxH`) inside an existing desktop using Mir's X11 platform (the
+  only platform that takes an exact output size), against in-tree data
+  files. Nothing needs installing.
 * `hh-shot.c` — a minimal `zwlr_screencopy_v1` client that writes a PNG.
   Screenshotting a Mir session is otherwise surprisingly hard: the host
   compositor's screenshot API is blocked, and rootless XWayland's root window
@@ -299,6 +333,36 @@ transition, giving the same "tile grows and lights up" read.
   with X input focus confirmed. The emulator (QEMU `sendkey` + `screendump`)
   is the reliable path for input-driven testing.
 
+### 4.6 The emulator booted at 720x400, not 1920x1200
+
+Found by actually booting the built image and checking `journalctl` for
+"Initial display configuration", after `handheld-emu` reported "booting
+1920x1200" but the compositor's own log showed `Current mode 720x400
+143.98Hz`. `/sys/class/drm/card0-Virtual-1/modes` on the guest confirmed
+1920x1200 (and many other sizes) were genuinely available — QEMU's
+`virtio-vga-gl,xres=,yres=` sets the *boot-time* framebuffer, not what the
+guest driver reports as its *preferred* mode, and Mir picks preferred with
+no configuration. 720x400 is apparently what virtio-gpu falls back to.
+
+Fixed with `miral::DisplayConfiguration`, which Mir already ships for
+exactly this (a YAML file it watches live, matched by output name). Two
+gotchas finding the right values: the mode string needs an exact refresh
+match (`1920x1200@59.9`, not just `1920x1200`) or the layout is rejected —
+found by enabling the mechanism with no file present and reading the
+default template Mir writes, which lists every mode the connector actually
+supports with its refresh; and per-user config
+(`$HOME/.config/<app-name>.display`) is only auto-written when *no* file is
+found anywhere, so shipping ours to `/etc/xdg/` up front means it is always
+what a fresh device finds — an existing per-user file from before this fix
+existed still shadows it on an image built earlier in this session.
+
+This also quietly meant `--resolution`/`--performance` never changed what
+the compositor actually rendered at, before or after this fix — they only
+ever touched the QEMU-side framebuffer. The fix ships a second
+`performance` layout (1280x800) in the same file, switched with
+`MIR_SERVER_DISPLAY_LAYOUT=performance`, since there is no channel from a
+host-side QEMU flag into the guest's persisted display config.
+
 ---
 
 ## 5. Status
@@ -306,7 +370,8 @@ transition, giving the same "tile grows and lights up" read.
 ### Verified by running it
 
 - [x] Both binaries build clean (`-Wall -Wextra`, no warnings)
-- [x] Compositor starts nested at exactly 1280x800
+- [x] Compositor starts nested at exactly 1280x800 (verified before the panel
+      default moved to 1920x1200; the mechanism is resolution-agnostic)
 - [x] Shell connects to the control socket
 - [x] Launcher renders: Resolute Raccoon wallpaper, Ubuntu Sans, Yaru icons,
       orange accent, status bar, hint bar — screenshot captured
@@ -316,14 +381,41 @@ transition, giving the same "tile grows and lights up" read.
 - [x] `apps-present` / `overlay-hide` observed over IPC; overlay auto-hides
 - [x] `zwlr_foreign_toplevel_manager_v1` binds successfully
 - [x] Global shortcut filter receives keys ahead of clients
+- [x] Switcher view renders correctly (needs a real frame-callback-producing
+      display; captured nested in a host Wayland session, not the headless
+      `mir:virtual` platform — see §4.5)
+- [x] `dpkg-buildpackage -us -uc -b` produces a clean `.deb`; `lintian` reports
+      only `no-manual-page` and `script-with-language-extension`, no errors
+- [x] On-screen keyboard renders correctly over a running app, gated on the
+      overlay being hidden, and toggles closed again — screenshot captured
+      headless (a freshly-mapped surface paints fine even under
+      `mir:virtual`; it is *page transitions within* an existing surface
+      that need real frame callbacks)
+- [x] `zwp_virtual_keyboard_manager_v1` binds and a keymap uploads without
+      warnings under the real compositor
+- [x] `ubuntu-handheld-shell` and `ubuntu-handheld-emulator` build as separate
+      binary packages; `lintian` clean on both (`no-manual-page` only)
+- [x] Emulator image built end to end (`handheld-emu-build-image`), booted,
+      updated in place (`handheld-emu-update --deb`), autologin into the
+      handheld session confirmed via SSH + journalctl on each of three
+      successive updates
+- [x] Compositor negotiates the correct **1920x1200** panel resolution in
+      the real emulator, not just nested/headless dev testing (see §4.6 —
+      this needed a real fix, it was not already working)
+- [x] Xbox controller detected and passed through to the guest
+      (`virtio-input-host-pci`); `handheld-emu` logged
+      "passing through controller: Controller"
 
 ### Remaining
 
-- [ ] Capture the switcher view rendering (blocked only by host input grabs;
-      drive it over IPC or in the emulator)
-- [ ] Build the `.deb` and run `lintian`
-- [ ] Build and boot the emulator image end to end
-- [ ] Verify controller passthrough with real hardware
+- [ ] Verify on-screen keyboard keystrokes actually land in a focused text
+      field (needs a real controller or a receiving app driven end to end,
+      not yet exercised)
+- [ ] Drive the emulator with the real controller end to end (launcher nav,
+      switcher, on-screen keyboard) — passthrough is confirmed, controller
+      *behavior* inside the guest is not yet
+- [ ] Verify controller passthrough with real target hardware (not the QEMU
+      emulator)
 - [ ] `README.md`
 
 ---

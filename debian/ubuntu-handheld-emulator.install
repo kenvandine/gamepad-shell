@@ -1,0 +1,4 @@
+usr/bin/handheld-emu
+usr/bin/handheld-emu-build-image
+usr/bin/handheld-emu-update
+usr/share/ubuntu-handheld-emulator/

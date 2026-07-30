@@ -12,8 +12,10 @@
 #include "hh-app-catalog.h"
 #include "hh-gamepad.h"
 #include "hh-ipc.h"
+#include "hh-osk.h"
 #include "hh-status.h"
 #include "hh-toplevels.h"
+#include "hh-vkbd.h"
 
 #include <adwaita.h>
 #include <gtk4-layer-shell.h>
@@ -48,10 +50,14 @@ typedef struct
   HhGamepad         *gamepad;
   HhToplevelManager *toplevels;
   HhIpc             *ipc;
+  HhVkbd            *vkbd;
   GSettings         *settings;
 
   GtkWindow  *background_window;
   GtkWindow  *overlay_window;
+  GtkWindow  *osk_window;
+  HhOsk      *osk;
+  gboolean    osk_visible;
 
   GtkStack   *stack;
   GtkWidget  *app_grid;
@@ -85,6 +91,7 @@ typedef struct
 
 static void show_overlay (HhShell *shell, HhView view);
 static void hide_overlay (HhShell *shell);
+static void hide_osk (HhShell *shell);
 static void rebuild_app_grid (HhShell *shell);
 static void rebuild_switcher (HhShell *shell);
 static void update_running_badges (HhShell *shell);
@@ -692,8 +699,6 @@ rebuild_switcher (HhShell *shell)
         }
     }
 
-  g_debug ("rebuild_switcher: %u toplevel(s), %u card(s)", n, shell->switcher_cards->len);
-
   gtk_widget_set_visible (shell->switcher_empty, n == 0);
   gtk_widget_set_visible (shell->switcher_scroller, n > 0);
 }
@@ -759,12 +764,20 @@ focus_first_app (HhShell *shell)
   gtk_widget_grab_focus (button != NULL ? button : first);
 }
 
+/* The controller belongs to exactly one of: the running app, the launcher
+ * overlay, or the on-screen keyboard. */
+static void
+sync_gamepad_grab (HhShell *shell)
+{
+  hh_gamepad_set_grabbed (shell->gamepad, shell->overlay_visible || shell->osk_visible);
+}
+
 static void
 show_overlay (HhShell *shell, HhView view)
 {
   gboolean was_visible = shell->overlay_visible;
 
-  g_debug ("show_overlay view=%d was_visible=%d", (int) view, was_visible);
+  hide_osk (shell);
 
   shell->view = view;
 
@@ -772,9 +785,6 @@ show_overlay (HhShell *shell, HhView view)
     {
       rebuild_switcher (shell);
       gtk_stack_set_visible_child_name (shell->stack, "switcher");
-      g_debug ("stack now shows %s (switcher page visible=%d)",
-               gtk_stack_get_visible_child_name (shell->stack),
-               gtk_widget_get_visible (gtk_stack_get_child_by_name (shell->stack, "switcher")));
     }
   else
     {
@@ -791,7 +801,7 @@ show_overlay (HhShell *shell, HhView view)
 
       /* Take the controller away from whatever is running underneath, so
        * navigating the launcher does not also press buttons in the game. */
-      hh_gamepad_set_grabbed (shell->gamepad, TRUE);
+      sync_gamepad_grab (shell);
     }
 
   if (view == HH_VIEW_HOME)
@@ -826,7 +836,43 @@ hide_overlay (HhShell *shell)
   shell->overlay_visible = FALSE;
   shell->view = HH_VIEW_HOME;
 
-  hh_gamepad_set_grabbed (shell->gamepad, FALSE);
+  sync_gamepad_grab (shell);
+}
+
+/* ------------------------------------------------------- on-screen keyboard */
+
+static void
+show_osk (HhShell *shell)
+{
+  if (shell->osk_window == NULL || shell->osk_visible || shell->overlay_visible)
+    return;
+
+  hh_osk_reset (shell->osk);
+  gtk_window_present (shell->osk_window);
+  shell->osk_visible = TRUE;
+
+  sync_gamepad_grab (shell);
+}
+
+static void
+hide_osk (HhShell *shell)
+{
+  if (!shell->osk_visible)
+    return;
+
+  gtk_widget_set_visible (GTK_WIDGET (shell->osk_window), FALSE);
+  shell->osk_visible = FALSE;
+
+  sync_gamepad_grab (shell);
+}
+
+static void
+toggle_osk (HhShell *shell)
+{
+  if (shell->osk_visible)
+    hide_osk (shell);
+  else
+    show_osk (shell);
 }
 
 static void
@@ -993,6 +1039,22 @@ on_pad_button (HhGamepad *gamepad, int button_value, gboolean pressed, gpointer 
       return;
     }
 
+  /* Start summons the on-screen keyboard over whatever is running, the same
+   * way Guide summons the launcher. It only makes sense while a game owns
+   * the screen; inside our own overlay there is nothing to type into. */
+  if (button == HH_PAD_START && pressed && !shell->overlay_visible)
+    {
+      toggle_osk (shell);
+      return;
+    }
+
+  if (shell->osk_visible)
+    {
+      if (pressed)
+        hh_osk_handle_button (shell->osk, button);
+      return;
+    }
+
   if (!shell->overlay_visible || !pressed)
     return;
 
@@ -1117,6 +1179,8 @@ on_ipc_command (HhIpc *ipc, const char *command, gpointer user_data)
     step_switcher (shell, -1);
   else if (g_strcmp0 (command, "switcher-commit") == 0)
     activate_switcher_selection (shell);
+  else if (g_strcmp0 (command, "osk-toggle") == 0)
+    toggle_osk (shell);
   else if (g_strcmp0 (command, "apps-present") == 0)
     shell->apps_running = TRUE;
   else if (g_strcmp0 (command, "apps-empty") == 0)
@@ -1132,9 +1196,6 @@ on_toplevels_changed (GListModel *model, guint position, guint removed, guint ad
                       gpointer user_data)
 {
   HhShell *shell = user_data;
-
-  g_debug ("toplevels changed: pos=%u removed=%u added=%u total=%u",
-           position, removed, added, g_list_model_get_n_items (model));
 
   shell->apps_running = g_list_model_get_n_items (model) > 0;
 
@@ -1262,6 +1323,53 @@ build_overlay_window (HhShell *shell)
 }
 
 static void
+on_osk_closed (HhOsk *osk, gpointer user_data)
+{
+  hide_osk (user_data);
+}
+
+static void
+build_osk_window (HhShell *shell)
+{
+  GtkWidget *window = gtk_window_new ();
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  static const char * const hints[] = {
+    "A", "Type",
+    "B", "Close",
+    "X", "Backspace",
+    "Y", "Shift",
+    NULL
+  };
+
+  gtk_layer_init_for_window (GTK_WINDOW (window));
+  gtk_layer_set_namespace (GTK_WINDOW (window), "ubuntu-handheld-shell-osk");
+  gtk_layer_set_layer (GTK_WINDOW (window), GTK_LAYER_SHELL_LAYER_OVERLAY);
+
+  /* Never takes keyboard focus: the whole point of the panel is that the
+   * game or app underneath keeps it, and keys typed here go out through the
+   * virtual keyboard protocol instead of Wayland keyboard focus. */
+  gtk_layer_set_keyboard_mode (GTK_WINDOW (window), GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
+
+  gtk_layer_set_anchor (GTK_WINDOW (window), GTK_LAYER_SHELL_EDGE_BOTTOM, TRUE);
+  gtk_layer_set_anchor (GTK_WINDOW (window), GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
+  gtk_layer_set_anchor (GTK_WINDOW (window), GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
+
+  gtk_widget_add_css_class (window, "osk-window");
+
+  shell->osk = HH_OSK (hh_osk_new (shell->vkbd));
+  g_signal_connect (shell->osk, "closed", G_CALLBACK (on_osk_closed), shell);
+
+  gtk_box_append (GTK_BOX (box), GTK_WIDGET (shell->osk));
+  gtk_box_append (GTK_BOX (box), build_hint_bar (hints));
+
+  gtk_window_set_child (GTK_WINDOW (window), box);
+
+  shell->osk_window = GTK_WINDOW (window);
+
+  gtk_application_add_window (GTK_APPLICATION (shell->application), GTK_WINDOW (window));
+}
+
+static void
 on_activate (GtkApplication *application, gpointer user_data)
 {
   HhShell *shell = user_data;
@@ -1304,6 +1412,11 @@ on_activate (GtkApplication *application, gpointer user_data)
   build_background_window (shell);
   build_overlay_window (shell);
 
+  /* NULL when the compositor does not offer the protocol (e.g. run outside
+   * ubuntu-handheld-compositor); the keyboard still shows but cannot type. */
+  shell->vkbd = hh_vkbd_new ();
+  build_osk_window (shell);
+
   /* Must come after the windows exist: binding the protocol needs a display,
    * and the manager immediately reports any toplevels already open. */
   shell->toplevels = hh_toplevel_manager_new ();
@@ -1335,6 +1448,7 @@ shell_dispose (HhShell *shell)
   g_clear_object (&shell->gamepad);
   g_clear_object (&shell->toplevels);
   g_clear_object (&shell->ipc);
+  g_clear_object (&shell->vkbd);
   g_clear_object (&shell->settings);
 }
 

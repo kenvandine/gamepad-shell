@@ -1,9 +1,9 @@
 /*
  * Ubuntu Handheld Shell - visual style
  *
- * Ubuntu 26.04 "Resolute Raccoon" palette. Sizes are tuned for a 7"
- * 1280x800 handheld held at arm's length, so everything is a step or two
- * larger than a desktop equivalent.
+ * Ubuntu 26.04 "Resolute Raccoon" palette. Sizes are tuned for a handheld
+ * panel held at arm's length, so everything is a step or two larger than a
+ * desktop equivalent.
  *
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -303,4 +303,44 @@ tooltip {
   background-color: alpha(#1B0D16, 0.96);
   color: @shell_fg;
   border-radius: 10px;
+}
+
+/* --------------------------------------------------- on-screen keyboard */
+
+window.osk-window {
+  background-color: alpha(#1B0D16, 0.94);
+  border-top: 2px solid alpha(#FFFFFF, 0.10);
+}
+
+.osk {
+  padding: 20px 24px 8px 24px;
+}
+
+button.osk-key {
+  min-width: 52px;
+  min-height: 52px;
+  padding: 8px;
+  border-radius: 14px;
+  border: 2px solid alpha(#FFFFFF, 0.10);
+  background-image: none;
+  background-color: alpha(#FFFFFF, 0.08);
+  color: @shell_fg;
+  font-size: 16px;
+  font-weight: 600;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+button.osk-key:focus {
+  background-color: alpha(@ubuntu_orange, 0.30);
+  border-color: @ubuntu_orange;
+  outline: none;
+}
+
+button.osk-key.active {
+  background-color: @ubuntu_orange;
+  border-color: @ubuntu_orange_bright;
+}
+
+button.osk-key-wide {
+  min-width: 160px;
 }

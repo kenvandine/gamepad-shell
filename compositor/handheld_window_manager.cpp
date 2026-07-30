@@ -237,6 +237,9 @@ bool uhs::HandheldWindowManager::handle_global_event(MirEvent const* raw_event)
             case XKB_KEY_F10:
                 ipc.send("switcher-commit");
                 return true;
+            case XKB_KEY_F11:
+                ipc.send("osk-toggle");
+                return true;
             case XKB_KEY_F12:
                 ipc.send("home-toggle");
                 return true;
