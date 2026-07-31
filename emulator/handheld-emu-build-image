@@ -339,6 +339,13 @@ runcmd:
   - [ dpkg, --configure, -a ]
   - [ sh, -c, "apt-get update" ]
   - [ sh, -c, "apt-get install -y --no-install-recommends /mnt/seed/*.deb gnome-2048" ]
+  # xdg-desktop-portal-gnome and -gtk (pulled in by gnome-control-center's own
+  # Recommends above) both hang waiting for GNOME-shell/mutter-specific D-Bus
+  # interfaces that don't exist under this Mir-based compositor - see
+  # handheld-iso-build for the fuller explanation. xdg-desktop-portal-wlr
+  # (pulled in as ubuntu-handheld-shell.deb's own Depends, just installed
+  # above) is the correct backend for a generic wlr-protocol compositor.
+  - [ sh, -c, "apt-get remove -y xdg-desktop-portal-gnome xdg-desktop-portal-gtk || true" ]
   - [ umount, /mnt/seed ]
   # snapd is installed and needs to finish seeding before it will install anything.
   - [ snap, wait, system, seed.loaded ]

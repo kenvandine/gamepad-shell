@@ -24,6 +24,7 @@ Architecture: any
 Depends: fonts-ubuntu,
          mir-graphics-drivers-desktop,
          ubuntu-wallpapers,
+         xdg-desktop-portal-wlr,
          yaru-theme-gtk,
          yaru-theme-icon,
          ${misc:Depends},

@@ -279,13 +279,10 @@ cat > /target/etc/ubuntu-handheld-shell/session.conf <<'EOF'
 export MIR_SERVER_IDLE_TIMEOUT=0
 EOF
 
-# Install Portal configuration.
-mkdir -p /target/etc/xdg
-cat > /target/etc/xdg/ubuntu-handheld-portals.conf <<'EOF'
-[preferred]
-default=gtk;gnome;
-org.freedesktop.impl.portal.Secret=gnome-keyring;
-EOF
+# Portal configuration ships as part of the .deb itself, correctly installed
+# to /usr/share/xdg-desktop-portal/ubuntu-handheld-portals.conf (this used to
+# duplicate it at /etc/xdg/, which xdg-desktop-portal never actually reads -
+# see data/ubuntu-handheld-portals.conf for the real one).
 
 # Install Mir display configuration.
 mkdir -p /target/etc/xdg
@@ -592,6 +589,15 @@ autoinstall:
     - sh -c "echo 'deb [trusted=yes] file:///cdrom resolute main restricted' > /target/etc/apt/sources.list.d/cdrom-install.list"
     - chroot /target apt-get update -o Dir::Etc::sourcelist="sources.list.d/cdrom-install.list" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0"
     - chroot /target sh -c "apt-get install -y --no-install-recommends /tmp/*.deb gnome-2048 ${DEVDEBUG_APT_PACKAGES}"
+    # xdg-desktop-portal-gnome and -gtk (pulled in by ubuntu-desktop-minimal's
+    # own Recommends) both hang waiting for GNOME-shell/mutter-specific D-Bus
+    # interfaces that don't exist under this Mir-based compositor, causing
+    # every portal call (and so most GTK app startups, e.g. Settings and
+    # gnome-2048) to sit out a timeout. xdg-desktop-portal-wlr, a generic
+    # wlr-protocol backend Mir also implements, doesn't have that problem -
+    # confirmed directly: removing these two and installing wlr instead made
+    # both start immediately.
+    - sh -c "chroot /target apt-get remove -y xdg-desktop-portal-gnome xdg-desktop-portal-gtk || true"
     - rm -f /target/etc/apt/sources.list.d/cdrom-install.list
     - umount /target/cdrom
     # Run the target setup script. It runs unchrooted (its own commands
@@ -746,7 +752,7 @@ LIVEFS_ARGS=(
     "$LIVEFS_ISO"
     "$ISO_FILE"
     --add-apt-repository "ppa:ken-vandine/gaming"
-    --add-packages-to-pool mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64 gnome-2048 $DEVDEBUG_APT_PACKAGES
+    --add-packages-to-pool mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64 gnome-2048 xdg-desktop-portal-wlr $DEVDEBUG_APT_PACKAGES
     --python "$DISABLE_NETWORK_APT_PYTHON"
     --add-autoinstall-config "$WORK/autoinstall.yaml"
     --add-cmdline-arg "autoinstall"
