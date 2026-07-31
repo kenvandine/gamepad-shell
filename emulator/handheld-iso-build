@@ -596,6 +596,12 @@ autoinstall:
     # confirmed directly: removing these two and installing wlr instead made
     # both start immediately.
     - sh -c "chroot /target apt-get remove -y xdg-desktop-portal-gnome xdg-desktop-portal-gtk || true"
+    # kdump-tools.service (kernel crash-dump collection - irrelevant to a
+    # gaming handheld) can hang for minutes at boot on real hardware probing
+    # for a crash-kernel memory reservation; never seen in the VM, only on
+    # real hardware. Remove it outright rather than just disabling the
+    # service, since a later apt upgrade could re-enable it.
+    - sh -c "chroot /target apt-get remove -y kdump-tools || true"
     - rm -f /target/etc/apt/sources.list.d/cdrom-install.list
     - umount /target/cdrom
     # Run the target setup script. It runs unchrooted (its own commands

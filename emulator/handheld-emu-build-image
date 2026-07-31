@@ -346,6 +346,11 @@ runcmd:
   # (pulled in as ubuntu-handheld-shell.deb's own Depends, just installed
   # above) is the correct backend for a generic wlr-protocol compositor.
   - [ sh, -c, "apt-get remove -y xdg-desktop-portal-gnome xdg-desktop-portal-gtk || true" ]
+  # kdump-tools.service (kernel crash-dump collection) is irrelevant to a
+  # gaming handheld and has been seen hanging for minutes at boot on real
+  # hardware probing for a crash-kernel reservation (not reproduced in this
+  # VM, but removed here too for consistency with the ISO image).
+  - [ sh, -c, "apt-get remove -y kdump-tools || true" ]
   - [ umount, /mnt/seed ]
   # snapd is installed and needs to finish seeding before it will install anything.
   - [ snap, wait, system, seed.loaded ]
