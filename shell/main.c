@@ -12,6 +12,7 @@
 #include "hh-app-catalog.h"
 #include "hh-gamepad.h"
 #include "hh-ipc.h"
+#include "hh-network-info.h"
 #include "hh-osk.h"
 #include "hh-status.h"
 #include "hh-toplevels.h"
@@ -674,7 +675,9 @@ static GtkWidget *
 build_home_page (HhShell *shell)
 {
   GtkWidget *page = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  GtkWidget *top_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 16);
+  GtkWidget *top_bar = gtk_center_box_new ();
+  GtkWidget *top_bar_end = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 16);
+  GtkWidget *network_info;
   GtkWidget *title_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   GtkWidget *title = gtk_label_new ("Ubuntu");
   GtkWidget *content = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
@@ -724,23 +727,24 @@ build_home_page (HhShell *shell)
 
   gtk_box_append (GTK_BOX (title_box), title);
   gtk_box_append (GTK_BOX (title_box), shell->source_label);
-  gtk_box_append (GTK_BOX (top_bar), title_box);
+  gtk_center_box_set_start_widget (GTK_CENTER_BOX (top_bar), title_box);
 
-  {
-    GtkWidget *spacer = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  /* Only present on a --developer-debug build, and only once the matching
+   * "Ubuntu Debug" GRUB entry was actually picked at boot - otherwise a
+   * device built that way still looks and behaves like an ordinary one. */
+  network_info = hh_network_info_new ();
+  if (network_info != NULL)
+    gtk_center_box_set_center_widget (GTK_CENTER_BOX (top_bar), network_info);
 
-    gtk_widget_set_hexpand (spacer, TRUE);
-    gtk_box_append (GTK_BOX (top_bar), spacer);
-  }
-
-  gtk_box_append (GTK_BOX (top_bar), hh_status_new ());
+  gtk_box_append (GTK_BOX (top_bar_end), hh_status_new ());
 
   shell->settings_button = gtk_button_new_from_icon_name ("emblem-system-symbolic");
   gtk_widget_add_css_class (shell->settings_button, "settings-button");
   gtk_widget_set_tooltip_text (shell->settings_button, "Settings");
   gtk_widget_set_valign (shell->settings_button, GTK_ALIGN_CENTER);
   g_signal_connect_swapped (shell->settings_button, "clicked", G_CALLBACK (launch_settings), shell);
-  gtk_box_append (GTK_BOX (top_bar), shell->settings_button);
+  gtk_box_append (GTK_BOX (top_bar_end), shell->settings_button);
+  gtk_center_box_set_end_widget (GTK_CENTER_BOX (top_bar), top_bar_end);
 
   gtk_box_append (GTK_BOX (page), top_bar);
 

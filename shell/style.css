@@ -101,6 +101,13 @@ window.shell-overlay {
   color: #F04A32;
 }
 
+.network-info {
+  color: @shell_fg_dim;
+  font-size: 15px;
+  font-weight: 600;
+  font-feature-settings: "tnum";
+}
+
 button.settings-button {
   padding: 8px;
   border-radius: 999px;
