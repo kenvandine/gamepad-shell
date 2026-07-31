@@ -317,43 +317,6 @@ layouts:
         group: 0
 EOF
 
-# Install GSettings schema.
-mkdir -p /target/usr/share/glib-2.0/schemas
-cat > /target/usr/share/glib-2.0/schemas/99_ubuntu-handheld-shell.gschema.xml <<'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<schemalist>
-  <enum id="com.ubuntu.HandheldShell.SortOrder">
-    <value nick="curated" value="0"/>
-    <value nick="alphabetical" value="1"/>
-    <value nick="recent" value="2"/>
-  </enum>
-  <schema id="com.ubuntu.HandheldShell" path="/com/ubuntu/HandheldShell/">
-    <key name="wallpaper-uri" type="s">
-      <default>''</default>
-      <summary>Wallpaper URI</summary>
-      <description>
-        File URI of the shell wallpaper. When empty, the shell follows
-        org.gnome.desktop.background picture-uri-dark.
-      </description>
-    </key>
-    <key name="show-all-apps" type="b">
-      <default>false</default>
-      <summary>Show every installed application</summary>
-      <description>
-        When false the launcher shows only the curated apps.list.
-      </description>
-    </key>
-    <key name="sort-order" enum="com.ubuntu.HandheldShell.SortOrder">
-      <default>'curated'</default>
-      <summary>Order of applications in the launcher</summary>
-      <description>
-        'curated' keeps the order of apps.list.
-      </description>
-    </key>
-  </schema>
-</schemalist>
-EOF
-
 # Set up user config directory.
 mkdir -p /target/home/__GUEST_USER__/.config/ubuntu-handheld-shell
 cp /target/etc/xdg/ubuntu-handheld-shell/apps.list /target/home/__GUEST_USER__/.config/ubuntu-handheld-shell/apps.list
@@ -575,6 +538,21 @@ autoinstall:
       name: direct
       wipe: superblock-sequential
   late-commands:
+    # logind's dynamic per-session ACLs on /dev/dri/renderD* (and input
+    # devices) are applied asynchronously and are not guaranteed to be in
+    # place by the moment the compositor's very first process starts -
+    # confirmed on real hardware, where losing that race meant Mir silently
+    # fell back to software rendering (llvmpipe) for the entire session, no
+    # error, just everything laggy. Static group membership is set on the
+    # process's credentials at login, before anything execs, so it has no
+    # such race. handheld-emu-build-image's cloud-init `users:` list already
+    # does this (groups: [... video, render ...]) for the emulator - this is
+    # the same fix for the real subiquity-installed path, which has no
+    # equivalent `groups:` key under `identity:` and needs a late-command
+    # instead. ubuntu-handheld-session.in also waits briefly for the render
+    # node to become accessible as a second line of defense, but should not
+    # need to now that the user is in the right group from first boot.
+    - chroot /target usermod -aG render,video,input ${GUEST_USER}
     # Stop apt daily timers.
     - systemctl stop apt-daily.service apt-daily.timer
     # Copy local .deb packages and the target setup script.

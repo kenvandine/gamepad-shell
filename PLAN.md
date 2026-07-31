@@ -571,6 +571,57 @@ Display page now says up front that it applies "the next time the session
 starts" and points at Power → Restart. Honest and simple beats a live-apply
 mechanism that doesn't actually work.
 
+### 4.11 First real-hardware run: silently stuck in software rendering
+
+Installed on a real laptop (AMD Radeon 840M/860M, `amdgpu`) for the first
+time this project has run outside a VM/emulator. Reported symptom: choppy
+cursor, ~20 second click response, painful list scrolling everywhere in the
+shell, not just Settings. Diagnosed over SSH (`journalctl` — the `player`
+user is in `adm`, no `sudo` password needed to read it) rather than
+guessed: `GL renderer: llvmpipe (LLVM 21.1.8, 256 bits)` — Mesa's CPU
+rasterizer — instead of `radeonsi`. Mir's own driver-selection log showed
+why: `mir:gbm-kms`'s rendering platform rated the AMD render node priority
+0 (should be the winning driver), and right above that,
+`libEGL warning: failed to open /dev/dri/renderD128: Permission denied` —
+so Mir fell back to `mir:egl-generic`, which resolved to software
+rendering. The *display*/KMS driver selection (a different device node,
+`/dev/dri/card1`) succeeded fine, which is why the compositor still drew
+something — just entirely on the CPU.
+
+Confirmed this was a boot-time race, not a real permissions bug: opening
+the same render node directly (`os.open(..., O_RDWR)`) as the same user
+minutes later succeeded without issue, and `getfacl` showed the expected
+`user:player:rw-` entry — logind's dynamic per-session `uaccess` ACL on
+`/dev/dri/renderD*` was granted, just not yet by the exact moment the
+compositor's first process opened it. Mir does not retry after an initial
+platform-selection failure, so the whole session was stuck in software
+rendering from that point on, with nothing about the symptoms looking like
+a permissions error to whoever hit it.
+
+Fixed at two layers:
+
+* **Root cause**: static group membership doesn't have this race — it's
+  set on the process's credentials at login, before anything execs, unlike
+  a dynamically-applied device ACL. `emulator/handheld-emu-build-image`'s
+  cloud-init `users:` list already put its guest user in `render`/`video`/
+  `input` (which is exactly why this was never seen in the emulator);
+  `emulator/handheld-iso-build`'s subiquity `identity:` block has no
+  equivalent `groups:` key, so the real-hardware install path never got
+  the same treatment. Added a `late-commands` step there
+  (`usermod -aG render,video,input`) to close that gap, and corrected
+  `data/examples/autologin.conf`'s comment, which had flatly (and now
+  provably incorrectly) asserted group membership was unnecessary.
+* **Defense in depth**: `ubuntu-handheld-session.in` now waits (bounded at
+  2s, polling every 100ms, opening each `/dev/dri/renderD*` node
+  read-write via a plain shell `<>` redirection - no extra tooling needed)
+  for a render node to actually be usable before launching the compositor
+  at all. Same shape of fix as the pre-existing 300ms udev-ACL delay
+  `shell/hh-gamepad.c` already applies before opening a freshly-hotplugged
+  controller node (§3.3) - just for a device class nothing previously
+  waited for. Should rarely matter once the group-membership fix is in
+  place, but is cheap insurance against whatever *other* startup race
+  might exist on hardware not yet tested against.
+
 ---
 
 ## 5. Status
@@ -642,6 +693,14 @@ mechanism that doesn't actually work.
 
 ### Remaining
 
+- [ ] Confirm the render-node race fix (§4.11) actually resolves the
+      real-hardware lag it was diagnosed from — the group-membership fix
+      needs a fresh ISO/re-provision to test properly (or a manual
+      `usermod` + session restart on the already-installed laptop), and the
+      session-script wait has only been unit-tested in isolation
+      (`dash -n`, and the `<>` redirection trick verified directly against
+      real success/EACCES/ENOENT cases), not against a real repeat of the
+      original race
 - [ ] Verify on-screen keyboard keystrokes actually land in a focused text
       field (needs a real controller or a receiving app driven end to end,
       not yet exercised)

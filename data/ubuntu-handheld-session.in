@@ -156,6 +156,32 @@ fi
 
 COMPOSITOR="${BINDIR}/ubuntu-handheld-compositor"
 
+# GDM does not guarantee the seat's /dev/dri/renderD* ACL is already applied
+# by the moment a brand-new session's first process starts. If the
+# compositor loses that race, Mir opens the render node, gets EACCES, and
+# falls back to software rendering (llvmpipe) for the entire session - it
+# never retries once running. Confirmed on real hardware: the ACL was
+# genuinely in place moments later, but the already-running compositor had
+# no way to know that, and nothing about "everything is laggy" looks like a
+# permissions error. Same shape of problem as the 300ms udev-ACL delay
+# shell/hh-gamepad.c already applies before opening a freshly-hotplugged
+# controller node, just for a different device class that nothing
+# previously waited for. Bounded at 2s so a genuinely GPU-less or
+# permission-misconfigured system does not hang session start forever - it
+# just starts in software rendering the way it always has.
+n=0
+while [ "$n" -lt 20 ]; do
+    for node in /dev/dri/renderD*; do
+        [ -e "$node" ] || continue
+        if ( exec 3<>"$node" ) 2>/dev/null; then
+            n=20
+            break
+        fi
+    done
+    n=$((n + 1))
+    [ "$n" -lt 20 ] && sleep 0.1
+done
+
 # GDM normally provides a session bus, but a bare `startx`-style launch or a
 # minimal image may not; the shell needs one for GSettings and app launching.
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
