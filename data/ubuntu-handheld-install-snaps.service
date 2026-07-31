@@ -1,0 +1,13 @@
+[Unit]
+Description=Install snaps bundled with this Ubuntu Handheld image
+After=snapd.seeded.service
+Wants=snapd.seeded.service
+ConditionPathIsDirectory=/var/lib/ubuntu-handheld-shell/snaps
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/share/ubuntu-handheld-shell/ubuntu-handheld-install-snaps.sh
+
+[Install]
+WantedBy=multi-user.target

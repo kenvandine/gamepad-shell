@@ -360,27 +360,20 @@ chroot /target chown -R __GUEST_USER__:__GUEST_USER__ /home/__GUEST_USER__/.conf
 # Enable graphical target and gdm3.
 systemctl --root=/target enable snapd
 
-# Seed steam and gaming-graphics-core24 directly into /target's own snapd
-# seed - the same mechanism the stock image already uses for
-# firefox/thunderbird/etc (see seed.yaml's existing entries below). snapd's
-# own snapd.seeded.service (already enabled) processes this on the target's
-# first real boot and installs/mounts them for real, fully offline. This
-# works because both snaps' base (core24) is already part of the stock
-# image's own seed, so nothing else needs adding alongside them.
-cp /target/tmp/steam.snap /target/var/lib/snapd/seed/snaps/steam.snap
-cp /target/tmp/steam.assert /target/var/lib/snapd/seed/assertions/steam.assert
-cp /target/tmp/gaming-graphics-core24.snap /target/var/lib/snapd/seed/snaps/gaming-graphics-core24.snap
-cp /target/tmp/gaming-graphics-core24.assert /target/var/lib/snapd/seed/assertions/gaming-graphics-core24.assert
-cat >> /target/var/lib/snapd/seed/seed.yaml <<'EOF'
-  -
-    name: steam
-    channel: stable
-    file: steam.snap
-  -
-    name: gaming-graphics-core24
-    channel: kisak-fresh/stable
-    file: gaming-graphics-core24.snap
-EOF
+# Stage steam and gaming-graphics-core24 for ubuntu-handheld-install-snaps.service
+# (part of the ubuntu-handheld-shell package) to actually install on first
+# real boot. Appending to /var/lib/snapd/seed/seed.yaml, tried first, does
+# NOT work on a preseeded image like this one: the whole installed-state
+# database (/var/lib/snapd/state.json) is computed once at build time by
+# snap-preseed and baked in as-is, so first boot just "unfreezes" that
+# pre-computed state rather than reprocessing seed.yaml - confirmed directly
+# by checking the target after install: the files and the seed.yaml edit
+# were both genuinely there, but snap list/snap changes showed no trace of
+# either snap ever being considered.
+mkdir -p /target/var/lib/ubuntu-handheld-shell/snaps
+cp /target/tmp/steam.snap /target/tmp/steam.assert /target/var/lib/ubuntu-handheld-shell/snaps/
+cp /target/tmp/gaming-graphics-core24.snap /target/tmp/gaming-graphics-core24.assert /target/var/lib/ubuntu-handheld-shell/snaps/
+systemctl --root=/target enable ubuntu-handheld-install-snaps.service
 
 # Configure Ubuntu sources and gaming PPA for future online updates
 mkdir -p /target/etc/apt/sources.list.d

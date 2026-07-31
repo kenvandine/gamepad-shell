@@ -20,6 +20,17 @@ install_data('keyboard-passthrough.list', install_dir: pkgdatadir)
 install_data('native-gamepad.list', install_dir: pkgdatadir)
 
 install_data(
+  'ubuntu-handheld-install-snaps.sh',
+  install_dir: pkgdatadir,
+  install_mode: 'rwxr-xr-x',
+)
+
+install_data(
+  'ubuntu-handheld-install-snaps.service',
+  install_dir: '/usr/lib/systemd/system',
+)
+
+install_data(
   'ubuntu-handheld-portals.conf',
   install_dir: datadir / 'xdg-desktop-portal',
 )

@@ -5,4 +5,5 @@ usr/share/wayland-sessions/
 usr/share/ubuntu-handheld-shell/
 usr/share/glib-2.0/schemas/
 usr/share/xdg-desktop-portal/
+usr/lib/systemd/system/ubuntu-handheld-install-snaps.service
 etc/xdg/ubuntu-handheld-compositor.display

@@ -350,6 +350,7 @@ runcmd:
   # snapd is installed and needs to finish seeding before it will install anything.
   - [ snap, wait, system, seed.loaded ]
   - [ snap, install, steam ]
+  - [ snap, install, gaming-graphics-core24, --channel=kisak-fresh/stable ]
   - [ systemctl, set-default, graphical.target ]
   - [ systemctl, enable, gdm3 ]
   # Prove the session is registered before we declare the image good.
