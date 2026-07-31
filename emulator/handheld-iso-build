@@ -187,6 +187,14 @@ elif [ -n "$SETTINGS_DIR" ]; then
     die "no debian/control found in $SETTINGS_DIR"
 fi
 
+# No local checkout to build from - fall back to the published apt package
+# (same PPA as everything else here) instead of silently shipping without it.
+SETTINGS_APT_PACKAGE=""
+if [ -z "$SETTINGS_DEB" ]; then
+    log "no local ubuntu-handheld-settings checkout found; installing from apt instead"
+    SETTINGS_APT_PACKAGE="ubuntu-handheld-settings"
+fi
+
 # ---------------------------------------------------- setup-target.sh
 # Write the target setup script that late-commands will execute.
 # Using a separate script avoids YAML block scalar issues with
@@ -359,12 +367,44 @@ Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 EOF
 
+# Signed-By is this PPA's own Launchpad signing key (embedded, not a
+# keyring file path) - it is not signed by, and must not be pinned to, the
+# general ubuntu-archive-keyring used above. Getting this wrong doesn't fail
+# the install (this file isn't used until after reboot, for online updates)
+# but breaks apt update with an unverifiable-signature error.
 cat > /target/etc/apt/sources.list.d/ppa-ken-vandine-gaming.sources <<'EOF'
 Types: deb
-URIs: https://ppa.launchpadcontent.net/ken-vandine/gaming/ubuntu
+URIs: https://ppa.launchpadcontent.net/ken-vandine/gaming/ubuntu/
 Suites: resolute
 Components: main
-Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+Signed-By: -----BEGIN PGP PUBLIC KEY BLOCK-----
+ .
+ mQINBGYo3zsBEADKluOTs+aa2TTd9+KWlhIZmWf5aXKYrrUz5R0Kp4Q4lQkjE1MP
+ +aipMKaWb0yTJA7uFyxEfGGnJifhVVhyEWEHGlqqaGivENT4z+cZDyNQKdhPeLBj
+ e4ujyaw6DkhuJjdxrN0aLFOzYQpxzBC60QIPQ+PNyhi+Whr4SgmUqLGGDtC0ksl4
+ zuhkIVXlZQ4oBGxVTldPF/yvgOSRGWKRDgpw/WlM9p06mXm5k9X9DSWLafFBFp7E
+ QO+27vT/6YCxfBbd88g+U4ZKlceoICb8NwyWv0ZnmNXDSkZNTj70semOdPwK1hGK
+ gTxoztVhDlqdWjqGfRgdzF8r8OJYz17Yycl/adisnZ1SLATk+k1PDVfvBZtiPRES
+ EtBAYZOIU+5hlD3ydjnX3Fh93VB/29FsQZjkPdZZsXgywDiIqghrSBFyRIgWMQB0
+ LKcgNulLgVcPxeZfdC7pIH7irRWfgWL2fCyZ1I5X+V2YeKyYXZprPkURFC6WxLgR
+ WWR2lx9PSl/XMhxBOih6ZrBmusKaC0VLfoAkloI+fn0Jo9vO1C4TaNemAHhWx8yy
+ oaKlSit40+n3VVoPL4RQ/AM+HvJtVM2wtrJIqicEGeoje42kHq9SnyiOKkHwTKNu
+ baHCRPEVUU2WuPQjqNzbfeqNS2R5CINP8VRggRFYr7mpU53d4Bgp9xEvLwARAQAB
+ tB1MYXVuY2hwYWQgUFBBIGZvciBLZW4gVmFuRGluZYkCTgQTAQoAOBYhBOiLMQwz
+ 8ANQjqJ9uwNdGzV2o4EXBQJmKN87AhsDBQsJCAcCBhUKCQgLAgQWAgMBAh4BAheA
+ AAoJEANdGzV2o4EXF9IQAIDs3ZetV50tTXDcXrcZlZAF+kpd48nO9wsfSmwl1I6y
+ 4ZT0HbmBjMhHSRLQE3uLLXtvbI4/IIxsN1xLZoP0B3QRxKfOolqZtK9ovq/t9INA
+ g69sQ849uP1mH39jr7PAK+YqeCeUABEv4Obfstwpr8McpwFvTHDFODWiY1AGINBl
+ J7S2kjnWL4YvnHiudLWRiCVBNCZE8L0X267/ggZQe+ph2KriGwiTr4/0W6pA0kEj
+ sSiXUJYo1J86J8WXWVXhe0tdguvmaoX3iy3e7alrNCWwa/Lsyd4bCVg+Bfe89A+r
+ gtPyOsgdzs3vvD86HCQg/xpZljHetZxVbqbHb2BHGJi/1S9emzyLKOkNGTjHQE15
+ MuffNB2OIvmshbH7j21zDinOXA6LhjkP6gB1Un/AmErZJf8vFsNZmIhPV4C4HqTH
+ zODTZTbpwj+Kb8p21Xg5byzh/iUJe3X1pckwuOf0+kloXW8kOE4QFIkxECFcgFxj
+ dTMl5KFp951ayyiHx+Vgcd/A0hRWjqkHJmFAgO7w7SK2F9RE7fycQDSFyINLkodK
+ tqe0X5Fwy6Gc19/KhWcr4pOiP0sR7TGx6oFPeMLWSfWL4Ejvn7Cv4tW0VFQPkgyM
+ CnXUwxf3gTVcDU6BHX+wxhIUyoXq3xwgX52gl2Gxd6ZNAZrv65aBa3yfYkeNT8Hl
+ =bPbB
+ -----END PGP PUBLIC KEY BLOCK-----
 EOF
 
 chroot /target systemctl set-default graphical.target
@@ -516,7 +556,7 @@ autoinstall:
     - mount --bind /cdrom /target/cdrom
     - sh -c "echo 'deb [trusted=yes] file:///cdrom resolute main restricted' > /target/etc/apt/sources.list.d/cdrom-install.list"
     - chroot /target apt-get update -o Dir::Etc::sourcelist="sources.list.d/cdrom-install.list" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0"
-    - chroot /target sh -c "apt-get install -y --no-install-recommends /tmp/*.deb gnome-2048 ${DEVDEBUG_APT_PACKAGES}"
+    - chroot /target sh -c "apt-get install -y --no-install-recommends /tmp/*.deb gnome-2048 ${SETTINGS_APT_PACKAGE} ${DEVDEBUG_APT_PACKAGES}"
     - rm -f /target/etc/apt/sources.list.d/cdrom-install.list
     - umount /target/cdrom
     # Run the target setup script. It runs unchrooted (its own commands
@@ -655,7 +695,7 @@ LIVEFS_ARGS=(
     "$LIVEFS_ISO"
     "$ISO_FILE"
     --add-apt-repository "ppa:ken-vandine/gaming"
-    --add-packages-to-pool mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64 gnome-2048 $DEVDEBUG_APT_PACKAGES
+    --add-packages-to-pool mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64 gnome-2048 $SETTINGS_APT_PACKAGE $DEVDEBUG_APT_PACKAGES
     --python "$DISABLE_NETWORK_APT_PYTHON"
     --add-autoinstall-config "$WORK/autoinstall.yaml"
     --add-cmdline-arg "autoinstall"
