@@ -380,6 +380,12 @@ autoinstall:
     username: ${GUEST_USER}
     password: "${GUEST_PASS_HASH}"
     realname: Handheld Player
+  apt:
+    # The live image only carries a working file:///cdrom apt source (no
+    # network at install time), so keep it as-is instead of letting curtin
+    # regenerate sources.list against an unreachable mirror.
+    preserve_sources_list: true
+    search_drivers: false
   storage:
     layout:
       name: direct
@@ -475,14 +481,39 @@ log "injecting packages, PPA, and autoinstall config with livefs-edit"
 # during the install. We use --cp to place it at the ISO root.
 # livefs-edit will handle the squashfs modifications.
 
-CLEAN_CDROM_PYTHON="import pathlib; base = pathlib.Path(ctxt.edit_squashfs(get_squash_names(ctxt)[0])); [p.unlink() for p in (base / 'etc' / 'apt').rglob('*') if p.is_file() and 'cdrom' in p.name.lower()]; [p.write_text(p.read_text(errors='ignore').replace('file:/cdrom', 'http://archive.ubuntu.com/ubuntu').replace('file:///cdrom', 'http://archive.ubuntu.com/ubuntu')) for p in (base / 'etc' / 'apt').rglob('*') if p.is_file() and 'cdrom' in p.read_text(errors='ignore')]; [p.unlink() for p in (base / 'var' / 'lib' / 'apt' / 'lists').rglob('*cdrom*') if p.is_file()]"
+# The build host has no /cdrom mount, so file:///cdrom would make apt-get
+# update fail during --install-packages. Move cdrom.sources aside so that
+# step resolves packages against the real archive (with full component
+# coverage) instead.
+PRE_INSTALL_APT_PYTHON="import pathlib
+apt_dir = pathlib.Path(ctxt.edit_squashfs(get_squash_names(ctxt)[0])) / 'etc' / 'apt' / 'sources.list.d'
+(apt_dir / 'cdrom.sources').rename(apt_dir / 'cdrom.sources.orig')
+"
+
+# Restore the original cdrom.sources and disable every network apt source so
+# the on-device installer (offline, no network) only ever sees file:///cdrom.
+# The stale apt cache built against the archive above is cleared so subiquity
+# rebuilds it fresh from the real cdrom mount during the target install.
+POST_INSTALL_APT_PYTHON="import pathlib
+base = pathlib.Path(ctxt.edit_squashfs(get_squash_names(ctxt)[0]))
+apt_dir = base / 'etc' / 'apt' / 'sources.list.d'
+(apt_dir / 'cdrom.sources.orig').rename(apt_dir / 'cdrom.sources')
+for f in list(apt_dir.iterdir()):
+    if f.name != 'cdrom.sources' and f.suffix in ('.sources', '.list'):
+        f.rename(apt_dir / (f.name + '.disabled'))
+lists_dir = base / 'var' / 'lib' / 'apt' / 'lists'
+for p in lists_dir.glob('*'):
+    if p.is_file():
+        p.unlink()
+"
 
 LIVEFS_ARGS=(
     "$LIVEFS_ISO"
     "$ISO_FILE"
     --add-apt-repository "ppa:ken-vandine/gaming"
-    --python "$CLEAN_CDROM_PYTHON"
+    --python "$PRE_INSTALL_APT_PYTHON"
     --install-packages mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64
+    --python "$POST_INSTALL_APT_PYTHON"
     --add-autoinstall-config "$WORK/autoinstall.yaml"
     --add-cmdline-arg "autoinstall"
     --add-cmdline-arg "priority=critical"
