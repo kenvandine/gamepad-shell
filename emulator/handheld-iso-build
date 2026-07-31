@@ -376,7 +376,7 @@ cp /target/tmp/gaming-graphics-core24.snap /target/tmp/gaming-graphics-core24.as
 # A local-file install has no store channel to track (snap list would show
 # no Tracking); these tell ubuntu-handheld-install-snaps.sh what channel to
 # amend onto each one after installing it.
-echo stable > /target/var/lib/ubuntu-handheld-shell/snaps/steam.channel
+echo latest/stable > /target/var/lib/ubuntu-handheld-shell/snaps/steam.channel
 echo kisak-fresh/stable > /target/var/lib/ubuntu-handheld-shell/snaps/gaming-graphics-core24.channel
 systemctl --root=/target enable ubuntu-handheld-install-snaps.service
 
