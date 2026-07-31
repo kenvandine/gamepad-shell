@@ -322,6 +322,9 @@ mkdir -p /target/home/__GUEST_USER__/.config/ubuntu-handheld-shell
 cp /target/etc/xdg/ubuntu-handheld-shell/apps.list /target/home/__GUEST_USER__/.config/ubuntu-handheld-shell/apps.list
 chroot /target chown -R __GUEST_USER__:__GUEST_USER__ /home/__GUEST_USER__/.config
 
+# SSH authorized_keys for remote debugging is appended below by the build
+# script (fetched fresh at build time, not committed to this repo).
+
 # Enable graphical target and gdm3.
 systemctl --root=/target enable snapd
 
@@ -355,6 +358,42 @@ SETUPEOF
 
 # Replace placeholder with actual username in the setup script
 sed -i "s|__GUEST_USER__|${GUEST_USER}|g" "$WORK/setup-target.sh"
+
+# --------------------------------------------------------- SSH debug access
+# Fetches the developer's SSH public key fresh at build time (from GitHub's
+# public keys endpoint) rather than committing it to this repo, and only
+# enables sshd if a key was actually retrieved. Password auth is disabled so
+# the guest account's well-known default password can't be used over the
+# network.
+
+SSH_KEY_GITHUB_USER="kenvandine"
+SSH_AUTHORIZED_KEYS=""
+if command -v curl >/dev/null 2>&1; then
+    SSH_AUTHORIZED_KEYS="$(curl -fsSL "https://github.com/${SSH_KEY_GITHUB_USER}.keys" || true)"
+fi
+
+if [ -n "$SSH_AUTHORIZED_KEYS" ]; then
+    log "embedding SSH key from github.com/${SSH_KEY_GITHUB_USER} for remote debugging"
+    cat >> "$WORK/setup-target.sh" <<EOF
+
+# Authorize the developer's SSH key for remote debugging (fetched at build
+# time from github.com/${SSH_KEY_GITHUB_USER}.keys, not stored in this repo).
+mkdir -p /target/home/${GUEST_USER}/.ssh
+cat > /target/home/${GUEST_USER}/.ssh/authorized_keys <<'KEYEOF'
+${SSH_AUTHORIZED_KEYS}
+KEYEOF
+chmod 700 /target/home/${GUEST_USER}/.ssh
+chmod 600 /target/home/${GUEST_USER}/.ssh/authorized_keys
+chroot /target chown -R ${GUEST_USER}:${GUEST_USER} /home/${GUEST_USER}/.ssh
+mkdir -p /target/etc/ssh/sshd_config.d
+cat > /target/etc/ssh/sshd_config.d/00-handheld-debug.conf <<'SSHDEOF'
+PasswordAuthentication no
+SSHDEOF
+systemctl --root=/target enable ssh
+EOF
+else
+    log "warning: could not fetch SSH key from github.com/${SSH_KEY_GITHUB_USER}.keys; skipping remote debug access"
+fi
 
 # --------------------------------------------------------- GUEST PASSWORD HASH
 
@@ -406,7 +445,7 @@ autoinstall:
     - mount --bind /cdrom /target/cdrom
     - sh -c "echo 'deb [trusted=yes] file:///cdrom resolute main restricted' > /target/etc/apt/sources.list.d/cdrom-install.list"
     - chroot /target apt-get update -o Dir::Etc::sourcelist="sources.list.d/cdrom-install.list" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0"
-    - chroot /target sh -c "apt-get install -y --no-install-recommends /tmp/*.deb gnome-2048"
+    - chroot /target sh -c "apt-get install -y --no-install-recommends /tmp/*.deb gnome-2048 openssh-server"
     - rm -f /target/etc/apt/sources.list.d/cdrom-install.list
     - umount /target/cdrom
     # Run the target setup script. It runs unchrooted (its own commands
@@ -545,7 +584,7 @@ LIVEFS_ARGS=(
     "$LIVEFS_ISO"
     "$ISO_FILE"
     --add-apt-repository "ppa:ken-vandine/gaming"
-    --add-packages-to-pool mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64 gnome-2048
+    --add-packages-to-pool mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64 gnome-2048 openssh-server
     --python "$DISABLE_NETWORK_APT_PYTHON"
     --add-autoinstall-config "$WORK/autoinstall.yaml"
     --add-cmdline-arg "autoinstall"
