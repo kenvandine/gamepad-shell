@@ -128,6 +128,13 @@ hh_toplevel_get_activated (HhToplevel *self)
   return self->activated;
 }
 
+gboolean
+hh_toplevel_get_closed (HhToplevel *self)
+{
+  g_return_val_if_fail (HH_IS_TOPLEVEL (self), TRUE);
+  return self->closed;
+}
+
 /* Toolkits set app_id from a few different places, so try the obvious
  * spellings before falling back to a StartupWMClass scan. */
 static GAppInfo *

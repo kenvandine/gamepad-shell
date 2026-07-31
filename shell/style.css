@@ -309,6 +309,31 @@ button.switcher-card:focus {
   outline: none;
 }
 
+/* Hover-only quit emblem, top-right of a switcher card. Visibility is
+ * toggled in C (motion enter/leave), not CSS, so it only appears with the
+ * pointer genuinely over the card. */
+button.switcher-close {
+  margin: 4px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 999px;
+  background-color: alpha(#000000, 0.68);
+  border: 1px solid alpha(#FFFFFF, 0.22);
+  color: #FFFFFF;
+  box-shadow: 0 2px 8px alpha(#000000, 0.45);
+}
+
+button.switcher-close:hover {
+  background-color: @ubuntu_orange;
+  border-color: @ubuntu_orange;
+}
+
+button.switcher-close image {
+  min-width: 14px;
+  min-height: 14px;
+}
+
 .switcher-name {
   font-size: 17px;
   font-weight: 700;

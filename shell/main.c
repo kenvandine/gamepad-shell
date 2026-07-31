@@ -21,9 +21,12 @@
 #include "hh-vpointer.h"
 
 #include <adwaita.h>
+#include <gio/gdesktopappinfo.h>
 #include <gtk4-layer-shell.h>
 #include <gtk/gtk.h>
 #include <linux/input-event-codes.h>
+#include <signal.h>
+#include <unistd.h>
 
 #define SETTINGS_SCHEMA "com.ubuntu.HandheldShell"
 
@@ -58,6 +61,11 @@ typedef struct
   HhVkbd            *vkbd;
   HhVpointer        *vpointer;
   GSettings         *settings;
+
+  /* Desktop-file ID -> PID (GINT_TO_POINTER) of apps this shell itself
+   * launched, each started in its own session via setsid(). Lets a close
+   * that a game never acknowledges fall back to killpg(). Owned. */
+  GHashTable        *launch_pids;
 
   /* Desktop-file IDs (see native-gamepad.list) of apps with native gamepad
    * support (such as Steam). By default, all other apps receive D-pad -> Arrow,
@@ -125,6 +133,7 @@ static void hide_osk (HhShell *shell);
 static void rebuild_app_grid (HhShell *shell);
 static void rebuild_switcher (HhShell *shell);
 static void update_running_badges (HhShell *shell);
+static void force_close_toplevel (HhShell *shell, HhToplevel *toplevel);
 static gboolean pointer_context_active (HhShell *shell);
 static void park_pointer_offscreen (HhShell *shell);
 
@@ -387,6 +396,29 @@ clear_launch_state (HhShell *shell)
   gtk_widget_set_sensitive (shell->app_grid, TRUE);
 }
 
+/* Runs in the forked child, before exec. A new session (and process group)
+ * means a force-kill later can take out the whole tree with killpg()
+ * instead of just the immediate child. */
+static void
+new_session_child_setup (gpointer user_data)
+{
+  setsid ();
+}
+
+typedef struct
+{
+  HhShell    *shell;
+  const char *app_id;
+} LaunchPidContext;
+
+static void
+on_app_launch_pid (GDesktopAppInfo *appinfo, GPid pid, gpointer user_data)
+{
+  LaunchPidContext *ctx = user_data;
+
+  g_hash_table_insert (ctx->shell->launch_pids, g_strdup (ctx->app_id), GINT_TO_POINTER (pid));
+}
+
 static void
 launch_app (HhShell *shell, HhApp *app)
 {
@@ -394,6 +426,7 @@ launch_app (HhShell *shell, HhApp *app)
   g_autoptr (GdkAppLaunchContext) context = NULL;
   g_autofree char *banner = NULL;
   HhToplevel *running;
+  LaunchPidContext pid_ctx;
 
   /* Selecting something already open should switch to it, not start a
    * second copy: on a handheld there is no visible window list to notice. */
@@ -407,8 +440,15 @@ launch_app (HhShell *shell, HhApp *app)
 
   context = gdk_display_get_app_launch_context (gtk_widget_get_display (GTK_WIDGET (shell->overlay_window)));
 
-  if (!g_app_info_launch (G_APP_INFO (hh_app_get_info (app)), NULL,
-                          G_APP_LAUNCH_CONTEXT (context), &error))
+  pid_ctx.shell = shell;
+  pid_ctx.app_id = hh_app_get_id (app);
+
+  if (!g_desktop_app_info_launch_uris_as_manager (hh_app_get_info (app), NULL,
+                                                   G_APP_LAUNCH_CONTEXT (context),
+                                                   G_SPAWN_SEARCH_PATH,
+                                                   new_session_child_setup, NULL,
+                                                   on_app_launch_pid, &pid_ctx,
+                                                   &error))
     {
       g_warning ("cannot launch %s: %s", hh_app_get_id (app), error->message);
       return;
@@ -952,10 +992,46 @@ on_switcher_card_clicked (GtkButton *button, gpointer user_data)
   activate_switcher_selection (shell);
 }
 
+/* The little X in the corner of a switcher card: a mouse/touch/stick-pointer
+ * equivalent of pressing the gamepad's X button on the selected card. */
+static void
+on_switcher_close_clicked (GtkButton *button, gpointer user_data)
+{
+  HhShell *shell = user_data;
+  guint index = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (button), "hh-index"));
+  GListModel *model;
+  g_autoptr (HhToplevel) toplevel = NULL;
+
+  if (shell->toplevels == NULL)
+    return;
+
+  model = hh_toplevel_manager_get_model (shell->toplevels);
+  toplevel = g_list_model_get_item (model, index);
+
+  if (toplevel != NULL)
+    force_close_toplevel (shell, toplevel);
+}
+
+static void
+on_switcher_card_motion_enter (GtkEventControllerMotion *controller, double x, double y,
+                               gpointer user_data)
+{
+  gtk_widget_set_visible (GTK_WIDGET (user_data), TRUE);
+}
+
+static void
+on_switcher_card_motion_leave (GtkEventControllerMotion *controller, gpointer user_data)
+{
+  gtk_widget_set_visible (GTK_WIDGET (user_data), FALSE);
+}
+
 static GtkWidget *
 build_switcher_card (HhShell *shell, HhToplevel *toplevel, guint index)
 {
+  GtkWidget *overlay;
   GtkWidget *button = gtk_button_new ();
+  GtkWidget *close_button;
+  GtkEventController *motion;
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 14);
   GtkWidget *icon;
   GtkWidget *name_label;
@@ -992,7 +1068,31 @@ build_switcher_card (HhShell *shell, HhToplevel *toplevel, guint index)
   g_object_set_data (G_OBJECT (button), "hh-index", GUINT_TO_POINTER (index));
   g_signal_connect (button, "clicked", G_CALLBACK (on_switcher_card_clicked), shell);
 
-  return button;
+  /* A sibling of the card, not a child of it - two independently clickable
+   * buttons stacked via GtkOverlay pick cleanly by z-order, unlike a button
+   * nested inside another button. */
+  close_button = gtk_button_new_from_icon_name ("window-close-symbolic");
+  gtk_widget_add_css_class (close_button, "switcher-close");
+  gtk_widget_set_halign (close_button, GTK_ALIGN_END);
+  gtk_widget_set_valign (close_button, GTK_ALIGN_START);
+  gtk_widget_set_visible (close_button, FALSE);
+  gtk_widget_set_tooltip_text (close_button, "Quit app");
+  g_object_set_data (G_OBJECT (close_button), "hh-index", GUINT_TO_POINTER (index));
+  g_signal_connect (close_button, "clicked", G_CALLBACK (on_switcher_close_clicked), shell);
+
+  overlay = gtk_overlay_new ();
+  gtk_overlay_set_child (GTK_OVERLAY (overlay), button);
+  gtk_overlay_add_overlay (GTK_OVERLAY (overlay), close_button);
+  g_object_set_data (G_OBJECT (overlay), "hh-inner-button", button);
+
+  /* Shown only on hover so it never competes with the icon/name for
+   * attention; the gamepad's X hint below is the primary way to close. */
+  motion = gtk_event_controller_motion_new ();
+  g_signal_connect (motion, "enter", G_CALLBACK (on_switcher_card_motion_enter), close_button);
+  g_signal_connect (motion, "leave", G_CALLBACK (on_switcher_card_motion_leave), close_button);
+  gtk_widget_add_controller (overlay, motion);
+
+  return overlay;
 }
 
 static void
@@ -1016,9 +1116,10 @@ rebuild_switcher (HhShell *shell)
         {
           g_autoptr (HhToplevel) toplevel = g_list_model_get_item (model, i);
           GtkWidget *card = build_switcher_card (shell, toplevel, i);
+          GtkWidget *inner = g_object_get_data (G_OBJECT (card), "hh-inner-button");
 
           gtk_box_append (GTK_BOX (shell->switcher_strip), card);
-          g_ptr_array_add (shell->switcher_cards, card);
+          g_ptr_array_add (shell->switcher_cards, inner);
         }
     }
 
@@ -1254,6 +1355,69 @@ step_switcher (HhShell *shell, int delta)
   select_switcher_index (shell, (shell->switcher_index + count + delta) % count);
 }
 
+/* Grace period between the polite close request and giving up on it. Most
+ * game engines never wire up a close handler at all, so without a fallback
+ * X would just do nothing for them. */
+#define FORCE_CLOSE_GRACE_MS 3000
+
+typedef struct
+{
+  HhShell    *shell;
+  HhToplevel *toplevel; /* owned */
+} ForceCloseData;
+
+static gboolean
+on_force_close_timeout (gpointer user_data)
+{
+  ForceCloseData *data = user_data;
+
+  if (!hh_toplevel_get_closed (data->toplevel))
+    {
+      GAppInfo *info = hh_toplevel_get_app_info (data->toplevel);
+      const char *id = info != NULL ? g_app_info_get_id (info) : NULL;
+      gpointer pid_value;
+
+      if (id != NULL &&
+          g_hash_table_lookup_extended (data->shell->launch_pids, id, NULL, &pid_value))
+        {
+          GPid pid = GPOINTER_TO_INT (pid_value);
+
+          /* pid <= 1 should be impossible (pid_callback only fires with a
+           * real child pid) but killpg(0, ...) would take out our own
+           * session, so refuse to gamble on that. */
+          if (pid > 1)
+            {
+              g_message ("%s ignored the close request; killing pid %d", id, (int) pid);
+              killpg (pid, SIGKILL);
+            }
+
+          g_hash_table_remove (data->shell->launch_pids, id);
+        }
+    }
+
+  g_object_unref (data->toplevel);
+  g_free (data);
+  return G_SOURCE_REMOVE;
+}
+
+/* zwlr_foreign_toplevel_handle_v1_close() only asks nicely; a game that never
+ * hooks up a close handler (the common case) would otherwise sit there
+ * forever. Back it up with killpg() if the toplevel is still around after a
+ * few seconds. Only apps this shell itself launched (see launch_app(), which
+ * gives each its own session) can be force-killed this way. */
+static void
+force_close_toplevel (HhShell *shell, HhToplevel *toplevel)
+{
+  ForceCloseData *data;
+
+  hh_toplevel_close (toplevel);
+
+  data = g_new0 (ForceCloseData, 1);
+  data->shell = shell;
+  data->toplevel = g_object_ref (toplevel);
+  g_timeout_add (FORCE_CLOSE_GRACE_MS, on_force_close_timeout, data);
+}
+
 static void
 close_selection (HhShell *shell)
 {
@@ -1269,7 +1433,7 @@ close_selection (HhShell *shell)
       toplevel = g_list_model_get_item (model, shell->switcher_index);
 
       if (toplevel != NULL)
-        hh_toplevel_close (toplevel);
+        force_close_toplevel (shell, toplevel);
 
       return;
     }
@@ -1281,7 +1445,7 @@ close_selection (HhShell *shell)
     HhToplevel *toplevel = app != NULL ? find_running_toplevel (shell, app) : NULL;
 
     if (toplevel != NULL)
-      hh_toplevel_close (toplevel);
+      force_close_toplevel (shell, toplevel);
   }
 }
 
@@ -1740,6 +1904,36 @@ on_ipc_command (HhIpc *ipc, const char *command, gpointer user_data)
     g_debug ("ignoring unknown compositor command: %s", command);
 }
 
+/* Drops launch_pids entries for apps that are no longer running, whether
+ * they quit on their own, were closed politely, or were force-killed.
+ * Without this a PID could eventually be recycled by the kernel and a later
+ * force-close would kill an unrelated process. */
+static void
+prune_launch_pids (HhShell *shell, GListModel *model)
+{
+  g_autoptr (GHashTable) running_ids = g_hash_table_new (g_str_hash, g_str_equal);
+  guint n = g_list_model_get_n_items (model);
+  GHashTableIter iter;
+  gpointer key;
+
+  for (guint i = 0; i < n; i++)
+    {
+      g_autoptr (HhToplevel) toplevel = g_list_model_get_item (model, i);
+      GAppInfo *info = hh_toplevel_get_app_info (toplevel);
+      const char *id = info != NULL ? g_app_info_get_id (info) : NULL;
+
+      if (id != NULL)
+        g_hash_table_add (running_ids, (gpointer) id);
+    }
+
+  g_hash_table_iter_init (&iter, shell->launch_pids);
+  while (g_hash_table_iter_next (&iter, &key, NULL))
+    {
+      if (!g_hash_table_contains (running_ids, key))
+        g_hash_table_iter_remove (&iter);
+    }
+}
+
 static void
 on_toplevels_changed (GListModel *model, guint position, guint removed, guint added,
                       gpointer user_data)
@@ -1748,6 +1942,7 @@ on_toplevels_changed (GListModel *model, guint position, guint removed, guint ad
 
   shell->apps_running = g_list_model_get_n_items (model) > 0;
 
+  prune_launch_pids (shell, model);
   update_running_badges (shell);
 
   if (shell->overlay_visible && shell->view == HH_VIEW_SWITCHER)
@@ -1957,6 +2152,7 @@ on_activate (GtkApplication *application, gpointer user_data)
   shell->settings = try_get_settings ();
   shell->catalog = hh_app_catalog_new ();
   shell->native_gamepad_ids = load_native_gamepad_list ();
+  shell->launch_pids = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   shell->gamepad = hh_gamepad_new ();
   shell->ipc = hh_ipc_new ();
   shell->switcher_cards = g_ptr_array_new ();
@@ -2017,6 +2213,7 @@ shell_dispose (HhShell *shell)
   g_clear_handle_id (&shell->launch_timeout, g_source_remove);
   g_clear_pointer (&shell->switcher_cards, g_ptr_array_unref);
   g_clear_pointer (&shell->native_gamepad_ids, g_hash_table_unref);
+  g_clear_pointer (&shell->launch_pids, g_hash_table_unref);
   g_clear_object (&shell->catalog);
   g_clear_object (&shell->gamepad);
   g_clear_object (&shell->toplevels);

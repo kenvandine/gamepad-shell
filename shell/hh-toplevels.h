@@ -18,6 +18,11 @@ const char *hh_toplevel_get_title       (HhToplevel *self);
 const char *hh_toplevel_get_app_id      (HhToplevel *self);
 gboolean    hh_toplevel_get_activated   (HhToplevel *self);
 
+/* TRUE once the compositor has confirmed the toplevel is gone (the "closed"
+ * event fired). Lets a caller that is holding its own ref notice that a
+ * close it asked for actually happened. */
+gboolean    hh_toplevel_get_closed      (HhToplevel *self);
+
 /* Best-effort desktop entry for the toplevel's app_id, for icon and name.
  * NULL when the app_id does not match an installed desktop file. */
 GAppInfo   *hh_toplevel_get_app_info    (HhToplevel *self);
