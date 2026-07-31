@@ -482,29 +482,45 @@ log "injecting packages, PPA, and autoinstall config with livefs-edit"
 # livefs-edit will handle the squashfs modifications.
 
 # The build host has no /cdrom mount, so file:///cdrom would make apt-get
-# update fail during --install-packages. Move cdrom.sources aside so that
-# step resolves packages against the real archive (with full component
-# coverage) instead.
+# update fail during --install-packages. Blank cdrom.sources' *content* (not
+# rename/delete it - renaming or unlinking files here forces overlayfs to
+# copy up the directory and record whiteouts, and baking that into the
+# repacked squashfs corrupts it enough to crash the kernel's overlay code
+# the next time the layers are merged) so that step resolves packages
+# against the real archive (with full component coverage) instead.
 PRE_INSTALL_APT_PYTHON="import pathlib
 apt_dir = pathlib.Path(ctxt.edit_squashfs(get_squash_names(ctxt)[0])) / 'etc' / 'apt' / 'sources.list.d'
-(apt_dir / 'cdrom.sources').rename(apt_dir / 'cdrom.sources.orig')
+(apt_dir / 'cdrom.sources').write_text('# disabled for image build; restored after --install-packages\n')
 "
 
-# Restore the original cdrom.sources and disable every network apt source so
+# Restore cdrom.sources' real content (hardcoded from the stock image, since
+# no backup file was created) and blank every network apt source's content so
 # the on-device installer (offline, no network) only ever sees file:///cdrom.
-# The stale apt cache built against the archive above is cleared so subiquity
-# rebuilds it fresh from the real cdrom mount during the target install.
+# Only existing files are rewritten in place - never renamed/created/deleted -
+# to avoid the overlayfs whiteout corruption described above.
 POST_INSTALL_APT_PYTHON="import pathlib
 base = pathlib.Path(ctxt.edit_squashfs(get_squash_names(ctxt)[0]))
 apt_dir = base / 'etc' / 'apt' / 'sources.list.d'
-(apt_dir / 'cdrom.sources.orig').rename(apt_dir / 'cdrom.sources')
+(apt_dir / 'cdrom.sources').write_text('''Types: deb
+URIs: file:///cdrom
+Suites: resolute
+Components: restricted main
+Check-Date: no
+Signed-By:
+ -----BEGIN PGP PUBLIC KEY BLOCK-----
+ .
+ mDMEael6XRYJKwYBBAHaRw8BAQdABSYIMIQr7xglnfq9Ibdd0xt+NK/jAu8PXAh0
+ uX8aUMy0N1VidW50dSBJU08gT25lLVRpbWUgU2lnbmluZyBLZXkgPG5vb25lQG5v
+ d2hlcmUuaW52YWxpZD6IkAQTFgoAOBYhBGUBvBc18x9fvZpmMxvE2wpHWVXIBQJp
+ 6XpdAhsDBQsJCAcCBhUKCQgLAgQWAgMBAh4BAheAAAoJEBvE2wpHWVXI05sA/jPd
+ yCC7l/9prswb4y9jeNZsUPAz+zm2kwCKumBTgdbxAP4mdZK47fhw9sWOYcMHzck1
+ 95ipNwGdbIq/ad71mtIFAw==
+ =vOpd
+ -----END PGP PUBLIC KEY BLOCK-----
+''')
 for f in list(apt_dir.iterdir()):
     if f.name != 'cdrom.sources' and f.suffix in ('.sources', '.list'):
-        f.rename(apt_dir / (f.name + '.disabled'))
-lists_dir = base / 'var' / 'lib' / 'apt' / 'lists'
-for p in lists_dir.glob('*'):
-    if p.is_file():
-        p.unlink()
+        f.write_text('# network apt source disabled for offline install\n')
 "
 
 LIVEFS_ARGS=(
