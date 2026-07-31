@@ -79,6 +79,8 @@ for gtk_ver in gtk-3.0 gtk-4.0; do
 
 /* Ubuntu Handheld Shell window controls override */
 windowcontrols,
+windowcontrols button,
+windowcontrols > button,
 headerbar button.titlebutton,
 headerbar button.minimize,
 headerbar button.maximize,
@@ -87,13 +89,29 @@ titlebar button.titlebutton,
 titlebar button.minimize,
 titlebar button.maximize,
 titlebar button.close,
-button.titlebutton {
-    display: none !important;
+button.titlebutton,
+button.minimize,
+button.maximize,
+button.close {
+    min-width: 0px;
+    min-height: 0px;
+    padding: 0px;
+    margin: 0px;
+    opacity: 0;
+    border-style: none;
+    background-image: none;
+    background-color: transparent;
+    box-shadow: none;
 }
 
 headerbar.default-decoration,
 titlebar.default-decoration {
-    display: none !important;
+    min-height: 0px;
+    padding: 0px;
+    margin: 0px;
+    border-style: none;
+    background-image: none;
+    background-color: transparent;
 }
 EOF
     fi

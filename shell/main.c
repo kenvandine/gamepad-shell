@@ -2061,6 +2061,73 @@ shell_dispose (HhShell *shell)
   g_clear_object (&shell->settings);
 }
 
+static void
+setup_gtk_decoration_overrides (void)
+{
+  GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
+  g_autoptr (GSettingsSchema) schema = NULL;
+
+  if (source != NULL)
+    schema = g_settings_schema_source_lookup (source, "org.gnome.desktop.wm.preferences", TRUE);
+
+  if (schema != NULL)
+    {
+      g_autoptr (GSettings) wm_settings = g_settings_new ("org.gnome.desktop.wm.preferences");
+      if (wm_settings != NULL)
+        g_settings_set_string (wm_settings, "button-layout", "");
+    }
+
+  static const char * const gtk_versions[] = { "gtk-3.0", "gtk-4.0", NULL };
+  const char *config_dir = g_get_user_config_dir ();
+
+  static const char css_rules[] =
+    "/* Ubuntu Handheld Shell window controls override */\n"
+    "windowcontrols,\n"
+    "windowcontrols button,\n"
+    "windowcontrols > button,\n"
+    "headerbar button.titlebutton,\n"
+    "headerbar button.minimize,\n"
+    "headerbar button.maximize,\n"
+    "headerbar button.close,\n"
+    "titlebar button.titlebutton,\n"
+    "titlebar button.minimize,\n"
+    "titlebar button.maximize,\n"
+    "titlebar button.close,\n"
+    "button.titlebutton,\n"
+    "button.minimize,\n"
+    "button.maximize,\n"
+    "button.close {\n"
+    "    min-width: 0px;\n"
+    "    min-height: 0px;\n"
+    "    padding: 0px;\n"
+    "    margin: 0px;\n"
+    "    opacity: 0;\n"
+    "    border-style: none;\n"
+    "    background-image: none;\n"
+    "    background-color: transparent;\n"
+    "    box-shadow: none;\n"
+    "}\n\n"
+    "headerbar.default-decoration,\n"
+    "titlebar.default-decoration {\n"
+    "    min-height: 0px;\n"
+    "    padding: 0px;\n"
+    "    margin: 0px;\n"
+    "    border-style: none;\n"
+    "    background-image: none;\n"
+    "    background-color: transparent;\n"
+    "}\n";
+
+  for (gsize i = 0; gtk_versions[i] != NULL; i++)
+    {
+      g_autofree char *dir = g_build_filename (config_dir, gtk_versions[i], NULL);
+      g_autofree char *file = g_build_filename (dir, "gtk.css", NULL);
+
+      g_mkdir_with_parents (dir, 0755);
+
+      g_file_set_contents (file, css_rules, -1, NULL);
+    }
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -2070,6 +2137,8 @@ main (int argc, char *argv[])
 
   g_set_prgname ("ubuntu-handheld-shell");
   g_set_application_name ("Ubuntu Handheld Shell");
+
+  setup_gtk_decoration_overrides ();
 
   application = adw_application_new ("com.ubuntu.HandheldShell", G_APPLICATION_DEFAULT_FLAGS);
   shell.application = application;
