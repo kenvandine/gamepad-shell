@@ -201,6 +201,11 @@ fi
 # KeyError the first time this was tried.
 if [ -z "$SETTINGS_DEB" ]; then
     log "no local ubuntu-handheld-settings checkout found; downloading from apt instead"
+    # apt-get download resolves against this host's own cached package
+    # indexes, not what is actually published on the PPA right now - without
+    # this, a host that has not run `apt update` since the last PPA upload
+    # silently ships a stale version with no error of any kind.
+    sudo apt-get update || die "apt-get update failed on this host"
     ( cd "$WORK" && apt-get download ubuntu-handheld-settings ) \
         || die "could not download ubuntu-handheld-settings (is ppa:ken-vandine/gaming enabled on this host?)"
     SETTINGS_DEB="$(ls "$WORK"/ubuntu-handheld-settings_*.deb | head -n1)"
