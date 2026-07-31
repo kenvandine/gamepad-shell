@@ -348,6 +348,16 @@ echo latest/stable > /target/var/lib/ubuntu-handheld-shell/snaps/steam.channel
 echo kisak-fresh/stable > /target/var/lib/ubuntu-handheld-shell/snaps/gaming-graphics-core24.channel
 systemctl --root=/target enable ubuntu-handheld-install-snaps.service
 
+# Remove desktop-integration snaps ubuntu-desktop-minimal preseeds that this
+# fullscreen, gamepad-driven shell has no use for - snapd-desktop-integration
+# in particular crash-loops under this session, and the resulting CPU
+# contention measurably delayed the compositor's own GPU driver
+# initialization on real hardware, minutes not milliseconds. Same
+# preseeded-image reasoning as the install-snaps unit above for why this has
+# to be a first-boot unit with a real running snapd rather than an
+# image-build-time seed.yaml edit - see the script for the full explanation.
+systemctl --root=/target enable ubuntu-handheld-remove-unwanted-snaps.service
+
 # Configure Ubuntu sources and gaming PPA for future online updates
 mkdir -p /target/etc/apt/sources.list.d
 cat > /target/etc/apt/sources.list.d/ubuntu.sources <<'EOF'

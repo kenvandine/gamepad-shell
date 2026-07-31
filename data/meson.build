@@ -31,6 +31,17 @@ install_data(
 )
 
 install_data(
+  'ubuntu-handheld-remove-unwanted-snaps.sh',
+  install_dir: pkgdatadir,
+  install_mode: 'rwxr-xr-x',
+)
+
+install_data(
+  'ubuntu-handheld-remove-unwanted-snaps.service',
+  install_dir: '/usr/lib/systemd/system',
+)
+
+install_data(
   'ubuntu-handheld-portals.conf',
   install_dir: datadir / 'xdg-desktop-portal',
 )

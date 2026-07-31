@@ -622,6 +622,50 @@ Fixed at two layers:
   place, but is cheap insurance against whatever *other* startup race
   might exist on hardware not yet tested against.
 
+### 4.12 A pre-existing crash loop was quietly costing 2.5 minutes of boot
+
+With §4.11's render-node fix in place, real GPU rendering started working -
+but the same laptop then took a genuine ~2m36s to reach the launcher
+(black screen the whole time), immediately reported as "gdm3 is broken
+again." It was not: `journalctl` showed
+`snap.snapd-desktop-integration.snapd-desktop-integration.service`
+restarting 67 times, roughly every 2 seconds, for the entire gap
+("Failed to do gtk init ... Loop exited. Forcing reload" on each cycle),
+with the kernel logging repeated `workqueue ... hogged CPU` warnings and
+load average sitting at 13.64 throughout - genuine, sustained CPU
+contention, not a coincidence. The compositor's own stalled `gbm-kms`
+driver-selection code resumed at the exact same second the 67th restart
+finally succeeded.
+
+This service is not part of this project and never was - it ships as part
+of `ubuntu-desktop-minimal`'s default snap preseed, exists purely to show
+desktop/GNOME-Shell notifications for Snap Store activity, and this
+fullscreen gamepad shell has no notification surface for it to integrate
+with. Best explanation for why this was never seen before §4.11: with the
+render node inaccessible, Mir failed into software rendering in well under
+a second, so nothing ever gave this background crash loop enough time to
+matter. Once real GPU init took the slower, more failure-sensitive path,
+it was exposed for the first time.
+
+Verified live before committing to a fix: `systemctl --user mask
+snap.snapd-desktop-integration...service` on the already-running laptop,
+followed by a reboot, brought the compositor back up in the normal ~1-2s
+- confirming causation, not just correlation.
+
+Fixed by removing it (and four sibling snaps with the same "GNOME
+desktop integration nothing here uses" shape -
+`desktop-security-center`, `firmware-updater`, `snap-store`,
+`prompting-client`) via a new first-boot oneshot systemd unit,
+`data/ubuntu-handheld-remove-unwanted-snaps.service` +
+`.sh`, mirroring the existing `ubuntu-handheld-install-snaps.service`
+pattern exactly (`After=`/`Wants=snapd.seeded.service`,
+`Before=graphical.target`). Not a build-time seed.yaml edit, for the same
+reason `ubuntu-handheld-install-snaps.sh` already documents: this image is
+snap-*preseeded* (state.json computed once by `snap-preseed` and
+"unfrozen" on first real boot, seed.yaml never reprocessed), so only a
+real running snapd on the target's own first boot can remove them
+properly.
+
 ---
 
 ## 5. Status
@@ -690,17 +734,25 @@ Fixed at two layers:
       `hh-bluetooth-manager.c` added — no new build dependency was needed
       (BlueZ has no client library the way NetworkManager has libnm; this
       is plain `GDBusObjectManager`/`GDBusProxy`)
+- [x] Real GPU rendering confirmed working on real hardware after the
+      §4.11 render-node/group-membership fix: `GL renderer: AMD Radeon
+      860M Graphics (radeonsi, krackan1, ACO, ...)` in `journalctl` after a
+      clean reboot, no more `llvmpipe`
+- [x] §4.12's diagnosis confirmed live before committing to a fix, not
+      just theorized: masking `snapd-desktop-integration`'s service by
+      hand on the already-running laptop and rebooting brought the
+      compositor up in the normal ~1-2s instead of ~2m36s
 
 ### Remaining
 
-- [ ] Confirm the render-node race fix (§4.11) actually resolves the
-      real-hardware lag it was diagnosed from — the group-membership fix
-      needs a fresh ISO/re-provision to test properly (or a manual
-      `usermod` + session restart on the already-installed laptop), and the
-      session-script wait has only been unit-tested in isolation
-      (`dash -n`, and the `<>` redirection trick verified directly against
-      real success/EACCES/ENOENT cases), not against a real repeat of the
-      original race
+- [ ] Rebuild a real ISO with `handheld-iso-build` end to end (autoinstall,
+      `render`/`video`/`input` group membership, the new
+      `ubuntu-handheld-remove-unwanted-snaps.service`) and confirm a truly
+      *fresh* install boots straight to the launcher in a couple of
+      seconds, GPU-accelerated, no crash-looping snaps - §4.11/§4.12 were
+      both diagnosed and fixed against an *already-installed* laptop
+      (manual `usermod` + a live `systemctl --user mask` test), not by
+      building and installing from a fresh image with these fixes in place
 - [ ] Verify on-screen keyboard keystrokes actually land in a focused text
       field (needs a real controller or a receiving app driven end to end,
       not yet exercised)

@@ -1,0 +1,21 @@
+[Unit]
+Description=Remove desktop-integration snaps this image has no use for
+After=snapd.seeded.service
+Wants=snapd.seeded.service
+# Same reasoning as ubuntu-handheld-install-snaps.service: finish before the
+# graphical session starts, on whichever boot actually has something to
+# remove (first boot only, in practice - the loop below is a fast no-op
+# once everything is already gone). Here it matters even more than there:
+# snapd-desktop-integration crash-loops under this session (see the script
+# for why), and the resulting sustained CPU contention measurably delayed
+# the compositor's own GPU driver initialization on real hardware - not
+# just wasted a few cycles in the background.
+Before=graphical.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/share/ubuntu-handheld-shell/ubuntu-handheld-remove-unwanted-snaps.sh
+
+[Install]
+WantedBy=multi-user.target
