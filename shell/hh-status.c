@@ -97,10 +97,12 @@ update_battery (HhStatus *self)
   g_autoptr (GVariant) percentage = NULL;
   g_autoptr (GVariant) state = NULL;
   g_autoptr (GVariant) present = NULL;
+  g_autoptr (GVariant) type = NULL;
   g_autofree char *text = NULL;
   const char *icon_name;
   double level;
   guint32 battery_state;
+  gboolean is_battery_device = FALSE;
 
   if (self->upower == NULL)
     {
@@ -109,19 +111,21 @@ update_battery (HhStatus *self)
     }
 
   present = g_dbus_proxy_get_cached_property (self->upower, "IsPresent");
-  if (present == NULL || !g_variant_get_boolean (present))
-    {
-      /* A desktop or a dev laptop on AC with no battery: show nothing rather
-       * than a permanently wrong icon. */
-      gtk_widget_set_visible (self->battery_box, FALSE);
-      return;
-    }
-
+  type = g_dbus_proxy_get_cached_property (self->upower, "Type");
   percentage = g_dbus_proxy_get_cached_property (self->upower, "Percentage");
   state = g_dbus_proxy_get_cached_property (self->upower, "State");
 
-  if (percentage == NULL)
+  if (present != NULL)
+    is_battery_device = g_variant_get_boolean (present);
+  else if (type != NULL)
+    is_battery_device = (g_variant_get_uint32 (type) == 2); /* 2 = Battery */
+  else if (percentage != NULL)
+    is_battery_device = TRUE;
+
+  if (!is_battery_device || percentage == NULL)
     {
+      /* A desktop or a dev laptop on AC with no battery: show nothing rather
+       * than a permanently wrong icon. */
       gtk_widget_set_visible (self->battery_box, FALSE);
       return;
     }
@@ -227,6 +231,19 @@ connect_system_services (HhStatus *self)
     "/org/freedesktop/UPower/devices/DisplayDevice",
     "org.freedesktop.UPower.Device",
     NULL, &upower_error);
+
+  if (self->upower != NULL && g_dbus_proxy_get_cached_property (self->upower, "Percentage") == NULL)
+    {
+      g_clear_object (&self->upower);
+      self->upower = g_dbus_proxy_new_for_bus_sync (
+        G_BUS_TYPE_SYSTEM,
+        G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START,
+        NULL,
+        "org.freedesktop.UPower",
+        "/org/freedesktop/UPower/devices/battery_BAT0",
+        "org.freedesktop.UPower.Device",
+        NULL, NULL);
+    }
 
   if (self->upower != NULL)
     g_signal_connect (self->upower, "g-properties-changed",

@@ -88,6 +88,10 @@ typedef struct
   GtkWidget  *source_label;
   GtkWidget  *y_hint_label;
   GtkWidget  *settings_button;
+  GtkWidget  *power_button;
+  GtkWidget  *power_popover;
+  GtkWidget  *reboot_button;
+  GtkWidget  *poweroff_button;
 
   GtkWidget  *switcher_strip;
   GtkWidget  *switcher_scroller;
@@ -671,6 +675,101 @@ build_hint_bar (const char * const *pairs)
   return bar;
 }
 
+static void
+do_system_reboot (void)
+{
+  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, NULL);
+
+  if (bus != NULL)
+    {
+      g_dbus_connection_call (bus,
+                              "org.freedesktop.login1",
+                              "/org/freedesktop/login1",
+                              "org.freedesktop.login1.Manager",
+                              "Reboot",
+                              g_variant_new ("(b)", TRUE),
+                              NULL,
+                              G_DBUS_CALL_FLAGS_NONE,
+                              -1, NULL, NULL, NULL);
+    }
+  else
+    {
+      g_spawn_command_line_async ("systemctl reboot", NULL);
+    }
+}
+
+static void
+do_system_poweroff (void)
+{
+  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, NULL);
+
+  if (bus != NULL)
+    {
+      g_dbus_connection_call (bus,
+                              "org.freedesktop.login1",
+                              "/org/freedesktop/login1",
+                              "org.freedesktop.login1.Manager",
+                              "PowerOff",
+                              g_variant_new ("(b)", TRUE),
+                              NULL,
+                              G_DBUS_CALL_FLAGS_NONE,
+                              -1, NULL, NULL, NULL);
+    }
+  else
+    {
+      g_spawn_command_line_async ("systemctl poweroff", NULL);
+    }
+}
+
+static void
+on_power_button_clicked (GtkButton *button, gpointer user_data)
+{
+  HhShell *shell = user_data;
+
+  if (shell->power_popover != NULL)
+    {
+      if (gtk_widget_get_visible (shell->power_popover))
+        {
+          gtk_popover_popdown (GTK_POPOVER (shell->power_popover));
+        }
+      else
+        {
+          gtk_popover_popup (GTK_POPOVER (shell->power_popover));
+          if (shell->reboot_button != NULL)
+            gtk_widget_grab_focus (shell->reboot_button);
+        }
+    }
+}
+
+static void
+on_power_popover_closed (GtkPopover *popover, gpointer user_data)
+{
+  HhShell *shell = user_data;
+
+  if (shell->power_button != NULL && shell->overlay_visible)
+    gtk_widget_grab_focus (shell->power_button);
+}
+
+static void
+on_reboot_clicked (GtkButton *button, gpointer user_data)
+{
+  HhShell *shell = user_data;
+
+  if (shell->power_popover != NULL)
+    gtk_popover_popdown (GTK_POPOVER (shell->power_popover));
+  do_system_reboot ();
+}
+
+static void
+on_poweroff_clicked (GtkButton *button, gpointer user_data)
+{
+  HhShell *shell = user_data;
+
+  if (shell->power_popover != NULL)
+    gtk_popover_popdown (GTK_POPOVER (shell->power_popover));
+  do_system_poweroff ();
+}
+
 static GtkWidget *
 build_home_page (HhShell *shell)
 {
@@ -744,6 +843,57 @@ build_home_page (HhShell *shell)
   gtk_widget_set_valign (shell->settings_button, GTK_ALIGN_CENTER);
   g_signal_connect_swapped (shell->settings_button, "clicked", G_CALLBACK (launch_settings), shell);
   gtk_box_append (GTK_BOX (top_bar_end), shell->settings_button);
+
+  /* Power button & popover */
+  shell->power_button = gtk_button_new_from_icon_name ("system-shutdown-symbolic");
+  gtk_widget_add_css_class (shell->power_button, "power-button");
+  gtk_widget_set_tooltip_text (shell->power_button, "Power Options");
+  gtk_widget_set_valign (shell->power_button, GTK_ALIGN_CENTER);
+  gtk_box_append (GTK_BOX (top_bar_end), shell->power_button);
+
+  shell->power_popover = gtk_popover_new ();
+  gtk_widget_add_css_class (shell->power_popover, "power-popover");
+  gtk_popover_set_has_arrow (GTK_POPOVER (shell->power_popover), TRUE);
+  gtk_widget_set_parent (shell->power_popover, shell->power_button);
+
+  GtkWidget *popover_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
+  gtk_widget_add_css_class (popover_box, "power-popover-box");
+
+  GtkWidget *popover_title = gtk_label_new ("Power Options");
+  gtk_widget_add_css_class (popover_title, "power-popover-title");
+  gtk_widget_set_halign (popover_title, GTK_ALIGN_START);
+  gtk_box_append (GTK_BOX (popover_box), popover_title);
+
+  /* Reboot option */
+  shell->reboot_button = gtk_button_new ();
+  GtkWidget *reboot_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+  GtkWidget *reboot_icon = gtk_image_new_from_icon_name ("system-reboot-symbolic");
+  GtkWidget *reboot_label = gtk_label_new ("Restart");
+  gtk_image_set_pixel_size (GTK_IMAGE (reboot_icon), 20);
+  gtk_box_append (GTK_BOX (reboot_box), reboot_icon);
+  gtk_box_append (GTK_BOX (reboot_box), reboot_label);
+  gtk_button_set_child (GTK_BUTTON (shell->reboot_button), reboot_box);
+  gtk_widget_add_css_class (shell->reboot_button, "power-option-button");
+  g_signal_connect (shell->reboot_button, "clicked", G_CALLBACK (on_reboot_clicked), shell);
+  gtk_box_append (GTK_BOX (popover_box), shell->reboot_button);
+
+  /* Power Off option */
+  shell->poweroff_button = gtk_button_new ();
+  GtkWidget *poweroff_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+  GtkWidget *poweroff_icon = gtk_image_new_from_icon_name ("system-shutdown-symbolic");
+  GtkWidget *poweroff_label = gtk_label_new ("Power Off");
+  gtk_image_set_pixel_size (GTK_IMAGE (poweroff_icon), 20);
+  gtk_box_append (GTK_BOX (poweroff_box), poweroff_icon);
+  gtk_box_append (GTK_BOX (poweroff_box), poweroff_label);
+  gtk_button_set_child (GTK_BUTTON (shell->poweroff_button), poweroff_box);
+  gtk_widget_add_css_class (shell->poweroff_button, "power-option-button");
+  g_signal_connect (shell->poweroff_button, "clicked", G_CALLBACK (on_poweroff_clicked), shell);
+  gtk_box_append (GTK_BOX (popover_box), shell->poweroff_button);
+
+  gtk_popover_set_child (GTK_POPOVER (shell->power_popover), popover_box);
+  g_signal_connect (shell->power_button, "clicked", G_CALLBACK (on_power_button_clicked), shell);
+  g_signal_connect (shell->power_popover, "closed", G_CALLBACK (on_power_popover_closed), shell);
+
   gtk_center_box_set_end_widget (GTK_CENTER_BOX (top_bar), top_bar_end);
 
   gtk_box_append (GTK_BOX (page), top_bar);
@@ -1062,6 +1212,9 @@ hide_overlay (HhShell *shell)
   if (!shell->overlay_visible)
     return;
 
+  if (shell->power_popover != NULL && gtk_widget_get_visible (shell->power_popover))
+    gtk_popover_popdown (GTK_POPOVER (shell->power_popover));
+
   clear_launch_state (shell);
 
   gtk_layer_set_keyboard_mode (shell->overlay_window, GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
@@ -1341,20 +1494,52 @@ navigate (HhShell *shell, GtkDirectionType direction)
       return;
     }
 
+  if (shell->power_popover != NULL && gtk_widget_get_visible (shell->power_popover))
+    {
+      gtk_widget_child_focus (shell->power_popover, direction);
+      return;
+    }
+
   GtkWidget *focus = gtk_window_get_focus (shell->overlay_window);
 
   if (focus == shell->settings_button)
     {
+      if (direction == GTK_DIR_RIGHT && shell->power_button != NULL)
+        {
+          gtk_widget_grab_focus (shell->power_button);
+          return;
+        }
       if (direction == GTK_DIR_DOWN)
-        focus_first_app (shell);
+        {
+          focus_first_app (shell);
+          return;
+        }
+      return;
+    }
+
+  if (focus == shell->power_button)
+    {
+      if (direction == GTK_DIR_LEFT && shell->settings_button != NULL)
+        {
+          gtk_widget_grab_focus (shell->settings_button);
+          return;
+        }
+      if (direction == GTK_DIR_DOWN)
+        {
+          focus_first_app (shell);
+          return;
+        }
       return;
     }
 
   if (!gtk_widget_child_focus (shell->app_grid, direction))
     {
-      if (direction == GTK_DIR_UP && shell->settings_button != NULL)
+      if (direction == GTK_DIR_UP)
         {
-          gtk_widget_grab_focus (shell->settings_button);
+          if (shell->settings_button != NULL)
+            gtk_widget_grab_focus (shell->settings_button);
+          else if (shell->power_button != NULL)
+            gtk_widget_grab_focus (shell->power_button);
           return;
         }
 
@@ -1457,7 +1642,18 @@ on_pad_button (HhGamepad *gamepad, int button_value, gboolean pressed, gpointer 
     case HH_PAD_RIGHT:  navigate (shell, GTK_DIR_RIGHT); break;
 
     case HH_PAD_A:      activate_focused (shell); break;
-    case HH_PAD_B:      hide_overlay (shell); break;
+    case HH_PAD_B:
+      if (shell->power_popover != NULL && gtk_widget_get_visible (shell->power_popover))
+        {
+          gtk_popover_popdown (GTK_POPOVER (shell->power_popover));
+          if (shell->power_button != NULL)
+            gtk_widget_grab_focus (shell->power_button);
+        }
+      else
+        {
+          hide_overlay (shell);
+        }
+      break;
     case HH_PAD_X:      close_selection (shell); break;
 
     case HH_PAD_Y:
@@ -1500,10 +1696,14 @@ on_overlay_key (GtkEventControllerKey *controller, guint keyval, guint keycode,
   switch (keyval)
     {
     case GDK_KEY_Escape:
-      hide_overlay (shell);
-      return GDK_EVENT_STOP;
-
     case GDK_KEY_BackSpace:
+      if (shell->power_popover != NULL && gtk_widget_get_visible (shell->power_popover))
+        {
+          gtk_popover_popdown (GTK_POPOVER (shell->power_popover));
+          if (shell->power_button != NULL)
+            gtk_widget_grab_focus (shell->power_button);
+          return GDK_EVENT_STOP;
+        }
       hide_overlay (shell);
       return GDK_EVENT_STOP;
 
@@ -1656,7 +1856,9 @@ on_focus_widget_changed (GtkWindow *window, GParamSpec *pspec, gpointer user_dat
   shell->selected_card = NULL;
 
   if (focus != NULL && (gtk_widget_has_css_class (focus, "app-card") ||
-                        gtk_widget_has_css_class (focus, "settings-button")))
+                        gtk_widget_has_css_class (focus, "settings-button") ||
+                        gtk_widget_has_css_class (focus, "power-button") ||
+                        gtk_widget_has_css_class (focus, "power-option-button")))
     {
       gtk_widget_add_css_class (focus, "selected");
       shell->selected_card = focus;

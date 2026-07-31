@@ -108,7 +108,8 @@ window.shell-overlay {
   font-feature-settings: "tnum";
 }
 
-button.settings-button {
+button.settings-button,
+button.power-button {
   padding: 8px;
   border-radius: 999px;
   border: 1px solid alpha(#FFFFFF, 0.15);
@@ -125,7 +126,52 @@ button.settings-button {
 
 button.settings-button:hover,
 button.settings-button.selected,
-button.settings-button:focus {
+button.settings-button:focus,
+button.power-button:hover,
+button.power-button.selected,
+button.power-button:focus {
+  background-color: alpha(@ubuntu_orange, 0.35);
+  border-color: @ubuntu_orange;
+  box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.4);
+  outline: none;
+}
+
+/* -------------------------------------------------------- power popover */
+
+popover.power-popover contents {
+  padding: 14px;
+  background-color: #262626;
+  border: 1px solid alpha(#FFFFFF, 0.18);
+  border-radius: 16px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+}
+
+.power-popover-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: @shell_fg;
+  margin-bottom: 6px;
+  margin-left: 4px;
+}
+
+button.power-option-button {
+  padding: 10px 18px;
+  border-radius: 10px;
+  border: 1px solid alpha(#FFFFFF, 0.12);
+  background-image: none;
+  background-color: alpha(#FFFFFF, 0.06);
+  color: @shell_fg;
+  font-size: 15px;
+  font-weight: 600;
+  min-width: 160px;
+  transition: background-color 140ms ease-out,
+              border-color 140ms ease-out,
+              box-shadow 140ms ease-out;
+}
+
+button.power-option-button:hover,
+button.power-option-button.selected,
+button.power-option-button:focus {
   background-color: alpha(@ubuntu_orange, 0.35);
   border-color: @ubuntu_orange;
   box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.4);
