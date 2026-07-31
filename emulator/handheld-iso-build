@@ -393,8 +393,9 @@ autoinstall:
   late-commands:
     # Stop apt daily timers.
     - systemctl stop apt-daily.service apt-daily.timer
-    # Copy local .deb packages.
+    # Copy local .deb packages and the target setup script.
     - sh -c "cp /cdrom/*.deb /target/tmp/ 2>/dev/null || true"
+    - cp /cdrom/setup-target.sh /target/tmp/setup-target.sh
     # Install local debs (and their dependencies, added to the cdrom pool at
     # build time) via apt so dependencies resolve correctly. dpkg -i alone
     # can't see them: the live image's dpkg database is shadowed by a
