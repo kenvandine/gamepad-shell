@@ -323,7 +323,7 @@ cp /target/etc/xdg/ubuntu-handheld-shell/apps.list /target/home/__GUEST_USER__/.
 chroot /target chown -R __GUEST_USER__:__GUEST_USER__ /home/__GUEST_USER__/.config
 
 # Enable graphical target and gdm3.
-systemctl -r /target enable snapd
+systemctl --root=/target enable snapd
 
 # Configure Ubuntu sources and gaming PPA for future online updates
 mkdir -p /target/etc/apt/sources.list.d
