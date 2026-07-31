@@ -318,9 +318,9 @@ cat > /target/usr/share/glib-2.0/schemas/99_ubuntu-handheld-shell.gschema.xml <<
 EOF
 
 # Set up user config directory.
-mkdir -p /home/__GUEST_USER__/.config/ubuntu-handheld-shell
-cp /etc/xdg/ubuntu-handheld-shell/apps.list /home/__GUEST_USER__/.config/ubuntu-handheld-shell/apps.list
-chown -R __GUEST_USER__:__GUEST_USER__ /home/__GUEST_USER__/.config
+mkdir -p /target/home/__GUEST_USER__/.config/ubuntu-handheld-shell
+cp /target/etc/xdg/ubuntu-handheld-shell/apps.list /target/home/__GUEST_USER__/.config/ubuntu-handheld-shell/apps.list
+chroot /target chown -R __GUEST_USER__:__GUEST_USER__ /home/__GUEST_USER__/.config
 
 # Enable graphical target and gdm3.
 systemctl -r /target enable snapd
