@@ -91,7 +91,8 @@ int main(int argc, char const* argv[])
         // apps with no gamepad support and for the shell's own launcher.
         // Same reasoning as the virtual keyboard: not for arbitrary clients.
         .conditionally_enable(miral::WaylandExtensions::zwlr_virtual_pointer_manager_v1, shell_only)
-        .enable(miral::WaylandExtensions::zxdg_output_manager_v1);
+        .enable(miral::WaylandExtensions::zxdg_output_manager_v1)
+        .enable(miral::WaylandExtensions::zwlr_screencopy_manager_v1);
 
     // MirAL owns the policy for the lifetime of the server; this observer lets
     // the IPC callback reach it without taking ownership.

@@ -129,21 +129,15 @@ void uhs::HandheldWindowManager::handle_modify_window(
 {
     auto spec = modifications;
 
-    // Applications do not get to un-fullscreen themselves; a windowed game on
-    // a handheld is never what the user wants.
-    if (is_application_window(window_info) && spec.state().is_set())
+    // Applications do not get to un-fullscreen or minimize themselves; a windowed
+    // or minimized app on a handheld breaks window management.
+    if (is_application_window(window_info))
     {
-        switch (spec.state().value())
+        if (spec.state().is_set() && spec.state().value() != mir_window_state_fullscreen)
         {
-        case mir_window_state_restored:
-        case mir_window_state_maximized:
-        case mir_window_state_vertmaximized:
-        case mir_window_state_horizmaximized:
             spec.state() = mir_window_state_fullscreen;
-            break;
-        default:
-            break;
         }
+        spec.server_side_decorated() = false;
     }
 
     MinimalWindowManager::handle_modify_window(window_info, spec);

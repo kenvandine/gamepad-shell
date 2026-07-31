@@ -110,5 +110,4 @@ log "Super = launcher, Alt+Tab = switcher, Ctrl+Alt+Backspace = quit"
 exec "$COMPOSITOR" \
     --cursor=auto \
     --idle-timeout=0 \
-    --add-wayland-extensions=zwlr_screencopy_manager_v1 \
     "$@"

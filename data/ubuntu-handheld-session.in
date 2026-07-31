@@ -33,7 +33,9 @@ GDK_BACKEND="${GDK_BACKEND:-wayland}"
 QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
 SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland,x11}"
 MOZ_ENABLE_WAYLAND=1
-export GDK_BACKEND QT_QPA_PLATFORM SDL_VIDEODRIVER MOZ_ENABLE_WAYLAND
+GTK_CSD="${GTK_CSD:-0}"
+QT_WAYLAND_DISABLE_WINDOWDECORATION="${QT_WAYLAND_DISABLE_WINDOWDECORATION:-1}"
+export GDK_BACKEND QT_QPA_PLATFORM SDL_VIDEODRIVER MOZ_ENABLE_WAYLAND GTK_CSD QT_WAYLAND_DISABLE_WINDOWDECORATION
 
 # Yaru and Ubuntu Sans, matching the rest of Ubuntu 26.04.
 GTK_THEME="${GTK_THEME:-Yaru-dark}"
@@ -56,9 +58,46 @@ if command -v dbus-update-activation-environment >/dev/null 2>&1; then
         QT_QPA_PLATFORM \
         SDL_VIDEODRIVER \
         MOZ_ENABLE_WAYLAND \
+        GTK_CSD \
+        QT_WAYLAND_DISABLE_WINDOWDECORATION \
         GTK_THEME \
         XCURSOR_THEME
 fi
+
+# Disable window controls (minimize, maximize, close) in GTK/GNOME applications.
+if command -v gsettings >/dev/null 2>&1; then
+    gsettings set org.gnome.desktop.wm.preferences button-layout "" >/dev/null 2>&1 || true
+fi
+
+# Ensure GTK applications drop window controls and title bar decorations.
+for gtk_ver in gtk-3.0 gtk-4.0; do
+    conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/${gtk_ver}"
+    mkdir -p "${conf_dir}"
+    css_file="${conf_dir}/gtk.css"
+    if [ ! -f "${css_file}" ] || ! grep -q "Ubuntu Handheld Shell window controls override" "${css_file}" 2>/dev/null; then
+        cat << 'EOF' >> "${css_file}"
+
+/* Ubuntu Handheld Shell window controls override */
+windowcontrols,
+headerbar button.titlebutton,
+headerbar button.minimize,
+headerbar button.maximize,
+headerbar button.close,
+titlebar button.titlebutton,
+titlebar button.minimize,
+titlebar button.maximize,
+titlebar button.close,
+button.titlebutton {
+    display: none !important;
+}
+
+headerbar.default-decoration,
+titlebar.default-decoration {
+    display: none !important;
+}
+EOF
+    fi
+done
 
 # A handheld has no mouse, but the shell forwards the left stick as a
 # pointer for desktop apps and its own launcher (see
