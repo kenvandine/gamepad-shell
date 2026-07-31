@@ -30,7 +30,8 @@ Depends: fonts-ubuntu,
          yaru-theme-icon,
          ${misc:Depends},
          ${shlibs:Depends}
-Recommends: network-manager,
+Recommends: bluez,
+            network-manager,
             polkitd,
             upower,
             xwayland

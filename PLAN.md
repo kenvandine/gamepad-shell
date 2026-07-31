@@ -26,7 +26,8 @@ From the original request:
 | G9 | Emulator image is Ubuntu 26.04 desktop, `ubuntu` user autologin, shell installed as a `.deb`, create + update workflows | `emulator/`, `debian/` |
 | G10 | Debian packaging | `debian/` |
 | G11 | Gamepad-navigable on-screen keyboard, for logging into things like a Steam account | `shell/hh-osk.c`, `shell/hh-vkbd.c` |
-| G12 | Integrated Settings (About, Network, Display, Time) built into the shell; nothing launches `gnome-control-center` anymore | `shell/hh-settings*.c`, `shell/hh-network-manager.c` |
+| G12 | Integrated Settings (About, Network, Bluetooth, Display, Time) built into the shell; nothing launches `gnome-control-center` anymore | `shell/hh-settings*.c`, `shell/hh-network-manager.c`, `shell/hh-bluetooth-manager.c` |
+| G13 | Bluetooth pairing/management, and Xbox One/PS5/Steam Controller support over both USB and Bluetooth | `shell/hh-bluetooth-manager.c`, `shell/hh-gamepad.c` |
 
 ---
 
@@ -156,6 +157,8 @@ C++ would only add interop friction.
 | `hh-settings-about.{c,h}` | About page: local `/proc`, `/sys`, `/etc/os-release` reads |
 | `hh-settings-network.{c,h}` | Network page UI: Wi-Fi scan/connect/forget, Ethernet DHCP/static |
 | `hh-network-manager.{c,h}` | `NMClient` (libnm) wrapper backing the Network page |
+| `hh-settings-bluetooth.{c,h}` | Bluetooth page UI: adapter power, discovery, pair/connect/forget |
+| `hh-bluetooth-manager.{c,h}` | `org.bluez` (BlueZ) `GDBusObjectManager`/`GDBusProxy` wrapper + pairing agent backing the Bluetooth page |
 | `hh-settings-display.{c,h}` | Display page UI: lists and selects layouts over the control socket |
 | `hh-settings-time.{c,h}` | Time page: timezone/NTP/manual time over `org.freedesktop.timedate1` |
 | `style.css` | The entire visual design |
@@ -262,6 +265,24 @@ app, or Home if nothing is running).
   separate connection from `hh-status.c`'s own lightweight, read-only NM
   status proxy used for the top-bar icon. Degrades to an "unavailable"
   message if NetworkManager isn't running.
+* **Bluetooth** — adapter power, discovery, and pair/connect/forget for any
+  nearby device (not filtered to a "controller" class — a general device
+  list, like a real Bluetooth panel), over BlueZ's `org.bluez` D-Bus API
+  (`hh-bluetooth-manager.c`). There is no client library for Bluetooth the
+  way libnm exists for NetworkManager, so this is plain
+  `GDBusObjectManager`/`GDBusProxy`, closer in style to `hh-status.c`'s
+  proxies than to the Network page's `NMClient`. Registers the shell as the
+  system's pairing agent with `NoInputNoOutput` capability — every pairing
+  request is auto-accepted, no PIN-entry UI exists here or is needed: Xbox
+  One, PS5 (DualSense) and Steam Controller all pair via Just Works /
+  Secure Simple Pairing. A device that genuinely requires a displayed PIN
+  (some older headsets/keyboards) cannot be paired from this page.
+  Degrades to "unavailable" if `bluetoothd` is not reachable — which is the
+  case in the QEMU emulator itself, since it passes through no Bluetooth
+  adapter at all (`bluetooth.service` has
+  `ConditionPathIsDirectory=/sys/class/bluetooth`, which never exists
+  there), so real pairing has only been checked by code review, not
+  end-to-end against real hardware.
 * **Display** — lists the named layouts `data/ubuntu-handheld-compositor.display`
   defines (see §4.6) and picks one to apply **the next time the session
   starts** (§4.10: `miral::DisplayConfiguration::select_layout()`, called at
@@ -289,15 +310,26 @@ navigating the launcher does not also press buttons in the game underneath.
 SDL keeps its own file descriptors, so a second grabbing descriptor would
 simply steal events from SDL.
 
-The kernel's `xpad`, `hid-playstation` and `hid-nintendo` drivers already
-normalise face buttons to `BTN_SOUTH`/`EAST`/`WEST`/`NORTH`, so no
-per-controller mapping database is required. Devices are recognised by
-`BTN_SOUTH` plus an analogue or hat axis. Hotplug via `GFileMonitor` on
+The kernel's `xpad`, `hid-playstation`, `hid-nintendo` and `hid-steam`
+drivers already normalise face buttons to `BTN_SOUTH`/`EAST`/`WEST`/`NORTH`,
+so no per-controller mapping database is required. Devices are recognised
+by `BTN_SOUTH` plus an analogue or hat axis. Hotplug via `GFileMonitor` on
 `/dev/input`, with a 300 ms delay because udev applies the seat ACL just after
-the node appears.
+the node appears. This is transport-agnostic by construction — a Bluetooth
+HID gamepad creates the same `/dev/input/eventN` node the same way a USB one
+does, so Xbox One, PS5 (DualSense) and Steam Controller pads all Just Work
+once connected, over USB or Bluetooth, with no controller-specific code
+here. Confirmed by code review, not by testing each of those three over
+Bluetooth against real hardware (none was attached to the dev environment
+this was checked in) — DualSense's extra motion-sensor and touchpad evdev
+interfaces are excluded correctly since neither reports `BTN_SOUTH`.
 
 Deadzone is a generous 45 % of half-range: worn handheld sticks drift, and a
 launcher that scrolls on its own is unusable.
+
+The actual gap for "supports Xbox One/PS5/Steam Controller out of the box"
+was never gamepad *recognition* — it was that nothing in the shell could
+*pair* a Bluetooth controller in the first place. See "Settings" below.
 
 ### 3.4 Session (`data/`)
 
@@ -598,6 +630,15 @@ mechanism that doesn't actually work.
       showed up as the previously-picked `compact` layout (`display-current
       compact`) after multiple independent `handheld-emu-update` session
       restarts, not just immediately after being set
+- [x] Settings > Bluetooth loads and degrades correctly with no crash and no
+      warnings when `bluetoothd` cannot start at all (confirmed directly:
+      `bluetooth.service` never starts in the emulator -
+      `ConditionPathIsDirectory=/sys/class/bluetooth` is never met, since
+      QEMU passes through no Bluetooth adapter here)
+- [x] `dpkg-buildpackage`/`lintian` clean with the Bluetooth page and
+      `hh-bluetooth-manager.c` added — no new build dependency was needed
+      (BlueZ has no client library the way NetworkManager has libnm; this
+      is plain `GDBusObjectManager`/`GDBusProxy`)
 
 ### Remaining
 
@@ -620,6 +661,18 @@ mechanism that doesn't actually work.
       the polkit prompt for `timedate1` and
       `NetworkManager.settings.modify.system` (needs `pkaction`/a real
       polkitd, not exercised)
+- [ ] Pair, connect and forget a real Bluetooth device end to end — the
+      QEMU emulator has no Bluetooth adapter to test against at all (see
+      above), so this needs either real target hardware or a USB Bluetooth
+      dongle passed through to the VM the way the Xbox controller already
+      is (`virtio-input-host-pci` is for input devices specifically, not
+      applicable here — a generic `usb-host` passthrough of a BT dongle
+      would be the equivalent)
+- [ ] Pair and use an Xbox One controller, a PS5 (DualSense) controller and
+      a Steam Controller over Bluetooth on real hardware — §3.3's claim
+      that all three Just Work is by code review of how the kernel drivers
+      and `hh-gamepad.c` interact, not by testing any of the three over
+      Bluetooth (none was attached to the dev environment this was built in)
 
 ---
 

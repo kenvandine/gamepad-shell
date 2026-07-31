@@ -14,6 +14,7 @@
 
 #include "hh-osk.h"
 #include "hh-settings-about.h"
+#include "hh-settings-bluetooth.h"
 #include "hh-settings-display.h"
 #include "hh-settings-network.h"
 #include "hh-settings-time.h"
@@ -26,10 +27,11 @@ typedef struct
 } Category;
 
 static const Category categories[] = {
-  { "about",   "About",   "dialog-information-symbolic" },
-  { "network", "Network", "network-wireless-symbolic" },
-  { "display", "Display", "video-display-symbolic" },
-  { "time",    "Time",    "preferences-system-time-symbolic" },
+  { "about",     "About",     "dialog-information-symbolic" },
+  { "network",   "Network",   "network-wireless-symbolic" },
+  { "bluetooth", "Bluetooth", "bluetooth-active-symbolic" },
+  { "display",   "Display",   "video-display-symbolic" },
+  { "time",      "Time",      "preferences-system-time-symbolic" },
 };
 
 struct _HhSettings
@@ -216,6 +218,7 @@ hh_settings_init (HhSettings *self)
 
   gtk_stack_add_named (GTK_STACK (self->content), hh_settings_about_new (), "about");
   gtk_stack_add_named (GTK_STACK (self->content), hh_settings_network_new (), "network");
+  gtk_stack_add_named (GTK_STACK (self->content), hh_settings_bluetooth_new (), "bluetooth");
   gtk_stack_add_named (GTK_STACK (self->content), hh_settings_time_new (), "time");
 
   gtk_box_append (GTK_BOX (self), self->content);
