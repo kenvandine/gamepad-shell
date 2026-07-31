@@ -34,4 +34,14 @@ for snap_file in "$SNAP_DIR"/*.snap; do
         snap ack "$assert_file"
     fi
     snap install "$snap_file"
+
+    # A local-file install has no store channel to track, so `snap list`
+    # shows no Tracking and `snap refresh` would never update it. --amend
+    # tells snapd to adopt a channel for a revision the store doesn't know
+    # came from there. Best-effort: needs the store to be reachable, which
+    # this offline-first install can't assume.
+    channel_file="$SNAP_DIR/$name.channel"
+    if [ -f "$channel_file" ]; then
+        snap refresh --amend --channel="$(cat "$channel_file")" "$name" || true
+    fi
 done

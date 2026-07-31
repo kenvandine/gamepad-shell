@@ -373,6 +373,11 @@ systemctl --root=/target enable snapd
 mkdir -p /target/var/lib/ubuntu-handheld-shell/snaps
 cp /target/tmp/steam.snap /target/tmp/steam.assert /target/var/lib/ubuntu-handheld-shell/snaps/
 cp /target/tmp/gaming-graphics-core24.snap /target/tmp/gaming-graphics-core24.assert /target/var/lib/ubuntu-handheld-shell/snaps/
+# A local-file install has no store channel to track (snap list would show
+# no Tracking); these tell ubuntu-handheld-install-snaps.sh what channel to
+# amend onto each one after installing it.
+echo stable > /target/var/lib/ubuntu-handheld-shell/snaps/steam.channel
+echo kisak-fresh/stable > /target/var/lib/ubuntu-handheld-shell/snaps/gaming-graphics-core24.channel
 systemctl --root=/target enable ubuntu-handheld-install-snaps.service
 
 # Configure Ubuntu sources and gaming PPA for future online updates

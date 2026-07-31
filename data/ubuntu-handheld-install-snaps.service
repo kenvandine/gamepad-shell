@@ -2,6 +2,16 @@
 Description=Install snaps bundled with this Ubuntu Handheld image
 After=snapd.seeded.service
 Wants=snapd.seeded.service
+# The shell's own app grid loads icons like /snap/steam/current/.../steam.png
+# as an absolute path, not an icon *name* - GTK only auto-refreshes icons it
+# resolved by name through a monitored icon theme directory, so if the
+# graphical session started before this unit finished installing a snap, its
+# icon stays a broken-image placeholder even after the snap is ready. This
+# delays reaching graphical.target (and so the login screen) until this unit
+# is done, on whichever boot actually has snaps left to install - first boot
+# only, in practice, since the loop below is a fast no-op once everything is
+# already installed.
+Before=graphical.target
 ConditionPathIsDirectory=/var/lib/ubuntu-handheld-shell/snaps
 
 [Service]
