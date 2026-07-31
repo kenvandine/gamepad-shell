@@ -30,6 +30,7 @@ GUEST_PASSWORD="ubuntu"
 FORCE=0
 DEB_OVERRIDE=""
 SOURCE_DIR=""
+DEVELOPER_DEBUG=0
 
 usage() {
     cat <<EOF
@@ -47,6 +48,12 @@ Options:
   --source-dir PATH     Source tree to build the .deb from.
   --password PASSWORD   Password for the ubuntu user (default: ubuntu).
   --disk-size SIZE      Virtual disk size (default: ${EMU_DISK_SIZE}).
+  --developer-debug     Add a "Ubuntu Debug" GRUB menu entry (5s timeout
+                        instead of hidden) that boots with an extra kernel
+                        param so the shell displays the device's IP address.
+                        The emulator always has its own SSH access already
+                        (see EMU_KEY above), so this only affects the GRUB
+                        entry, not SSH setup.
   -h, --help            Show this help.
 
 The first boot installs ubuntu-desktop-minimal and takes a while; progress is
@@ -63,6 +70,7 @@ while [ $# -gt 0 ]; do
         --source-dir)  SOURCE_DIR="$2"; shift 2 ;;
         --password)    GUEST_PASSWORD="$2"; shift 2 ;;
         --disk-size)   EMU_DISK_SIZE="$2"; shift 2 ;;
+        --developer-debug) DEVELOPER_DEBUG=1; shift ;;
         -h|--help)     usage; exit 0 ;;
         *)             die "unknown option: $1 (try --help)" ;;
     esac
@@ -145,6 +153,60 @@ fi
 DESKTOP_PKG_SPEC=""
 if [ -n "$DESKTOP_PACKAGE" ]; then
     DESKTOP_PKG_SPEC="  - ${DESKTOP_PACKAGE}"
+fi
+
+# --developer-debug adds a "Ubuntu Debug" GRUB entry (see handheld-iso-build
+# for the matching, more heavily-commented version of this same mechanism).
+# The emulator already always has its own SSH access via EMU_KEY, so this
+# only affects the GRUB entry, not sshd.
+DEVDEBUG_WRITE_FILES=""
+DEVDEBUG_RUNCMD=""
+if [ "$DEVELOPER_DEBUG" -eq 1 ]; then
+    DEVDEBUG_WRITE_FILES="$(cat <<'BLOCK'
+
+  # Re-detects the newest kernel/initrd/root UUID at grub-mkconfig time
+  # rather than hardcoding paths, so it keeps working across kernel updates.
+  - path: /etc/grub.d/41_ubuntu_debug
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      set -e
+      . /usr/share/grub/grub-mkconfig_lib
+
+      vmlinuz="$(ls -1 /boot/vmlinuz-* 2>/dev/null | sort -V | tail -n1)"
+      initrd="$(ls -1 /boot/initrd.img-* 2>/dev/null | sort -V | tail -n1)"
+      root_uuid="$(grub-probe --target=fs_uuid / 2>/dev/null || true)"
+
+      if [ -n "$vmlinuz" ] && [ -n "$initrd" ] && [ -n "$root_uuid" ]; then
+          cat <<GRUBENTRY
+      menuentry 'Ubuntu Debug' {
+      	insmod gzio
+      	insmod part_gpt
+      	insmod ext2
+      	search --no-floppy --fs-uuid --set=root ${root_uuid}
+      	linux ${vmlinuz} root=UUID=${root_uuid} ro quiet splash ubuntu-handheld-debug
+      	initrd ${initrd}
+      }
+      GRUBENTRY
+      fi
+
+  - path: /usr/local/sbin/handheld-enable-debug-grub.sh
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      set -e
+      sed -i \
+          -e 's/^GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=menu/' \
+          -e 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=5/' \
+          -e '/^GRUB_HIDDEN_TIMEOUT/d' \
+          /etc/default/grub
+      update-grub
+BLOCK
+)"
+    DEVDEBUG_RUNCMD="$(cat <<'BLOCK'
+  - [ /usr/local/sbin/handheld-enable-debug-grub.sh ]
+BLOCK
+)"
 fi
 
 cat > "$SEED_DIR/meta-data" <<EOF
@@ -267,7 +329,7 @@ write_files:
       # instead, which does not track zwlr_virtual_pointer_v1 motion at
       # all, silently breaking stick-as-pointer in the emulator.
       export MIR_SERVER_IDLE_TIMEOUT=0
-
+${DEVDEBUG_WRITE_FILES}
 runcmd:
   - [ systemctl, stop, apt-daily.service, apt-daily.timer, apt-daily-upgrade.service, apt-daily-upgrade.timer, unattended-upgrades.service ]
   # The .debs ride along on the cloud-init seed volume.
@@ -286,7 +348,7 @@ runcmd:
   # Prove the session is registered before we declare the image good.
   - [ sh, -c, "test -f /usr/share/wayland-sessions/ubuntu-handheld.desktop" ]
   - [ sh, -c, "echo UHS-PROVISION-OK > /dev/console" ]
-
+${DEVDEBUG_RUNCMD}
 power_state:
   mode: poweroff
   message: handheld emulator image provisioned
