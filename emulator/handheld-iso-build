@@ -188,12 +188,23 @@ elif [ -n "$SETTINGS_DIR" ]; then
     die "no debian/control found in $SETTINGS_DIR"
 fi
 
-# No local checkout to build from - fall back to the published apt package
-# (same PPA as everything else here) instead of silently shipping without it.
-SETTINGS_APT_PACKAGE=""
+# No local checkout to build from - fall back to downloading the published
+# apt package (same PPA as everything else here) on the build host and
+# shipping it as a local .deb, same as the locally-built case above.
+#
+# This can't instead be added to --add-packages-to-pool's package list like
+# gnome-2048: that action resolves against a mount of the *pristine* source
+# ISO (ctxt.mount_squash uses old/iso/casper/*.squashfs directly), entirely
+# separate from the --add-apt-repository-edited squashfs overlay, so a
+# PPA-only package is invisible to it no matter what already ran earlier in
+# this same livefs-edit invocation - confirmed by hitting exactly that
+# KeyError the first time this was tried.
 if [ -z "$SETTINGS_DEB" ]; then
-    log "no local ubuntu-handheld-settings checkout found; installing from apt instead"
-    SETTINGS_APT_PACKAGE="ubuntu-handheld-settings"
+    log "no local ubuntu-handheld-settings checkout found; downloading from apt instead"
+    ( cd "$WORK" && apt-get download ubuntu-handheld-settings ) \
+        || die "could not download ubuntu-handheld-settings (is ppa:ken-vandine/gaming enabled on this host?)"
+    SETTINGS_DEB="$(ls "$WORK"/ubuntu-handheld-settings_*.deb | head -n1)"
+    cp -f "$SETTINGS_DEB" "$WORK/ubuntu-handheld-settings.deb"
 fi
 
 # ---------------------------------------------------- setup-target.sh
@@ -580,7 +591,7 @@ autoinstall:
     - mount --bind /cdrom /target/cdrom
     - sh -c "echo 'deb [trusted=yes] file:///cdrom resolute main restricted' > /target/etc/apt/sources.list.d/cdrom-install.list"
     - chroot /target apt-get update -o Dir::Etc::sourcelist="sources.list.d/cdrom-install.list" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0"
-    - chroot /target sh -c "apt-get install -y --no-install-recommends /tmp/*.deb gnome-2048 ${SETTINGS_APT_PACKAGE} ${DEVDEBUG_APT_PACKAGES}"
+    - chroot /target sh -c "apt-get install -y --no-install-recommends /tmp/*.deb gnome-2048 ${DEVDEBUG_APT_PACKAGES}"
     - rm -f /target/etc/apt/sources.list.d/cdrom-install.list
     - umount /target/cdrom
     # Run the target setup script. It runs unchrooted (its own commands
@@ -735,7 +746,7 @@ LIVEFS_ARGS=(
     "$LIVEFS_ISO"
     "$ISO_FILE"
     --add-apt-repository "ppa:ken-vandine/gaming"
-    --add-packages-to-pool mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64 gnome-2048 $SETTINGS_APT_PACKAGE $DEVDEBUG_APT_PACKAGES
+    --add-packages-to-pool mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64 gnome-2048 $DEVDEBUG_APT_PACKAGES
     --python "$DISABLE_NETWORK_APT_PYTHON"
     --add-autoinstall-config "$WORK/autoinstall.yaml"
     --add-cmdline-arg "autoinstall"
