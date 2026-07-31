@@ -16,12 +16,12 @@ SYSCONFDIR="@SYSCONFDIR@"
 
 # GNOME is appended as a second, colon-separated desktop identity (same
 # pattern as stock Ubuntu's own XDG_CURRENT_DESKTOP=ubuntu:GNOME) so that
-# GNOME components which hard-check XDG_CURRENT_DESKTOP for "GNOME" - e.g.
-# gnome-control-center, which otherwise refuses to start at all ("only
-# supported under GNOME and Unity") - work under this session too. It also
-# gives xdg-desktop-portal a working fallback (/usr/share/xdg-desktop-portal/
-# gnome-portals.conf, shipped by xdg-desktop-portal-gnome) if this package's
-# own ubuntu-handheld-portals.conf ever isn't found for some reason.
+# GNOME apps which hard-check XDG_CURRENT_DESKTOP for "GNOME" - e.g. Files,
+# or any other GTK app that only enables GNOME-specific integration under
+# that check - work under this session too. It also gives xdg-desktop-portal
+# a working fallback (/usr/share/xdg-desktop-portal/gnome-portals.conf,
+# shipped by xdg-desktop-portal-gnome) if this package's own
+# ubuntu-handheld-portals.conf ever isn't found for some reason.
 XDG_SESSION_TYPE=wayland
 XDG_CURRENT_DESKTOP=ubuntu-handheld:GNOME
 XDG_SESSION_DESKTOP=ubuntu-handheld
@@ -46,8 +46,8 @@ export GTK_THEME XCURSOR_THEME
 XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:/var/lib/snapd/desktop"
 export XDG_DATA_DIRS
 
-# Pass session environment variables to D-Bus and systemd user services so that
-# D-Bus activated applications (such as org.gnome.Settings) inherit XDG_CURRENT_DESKTOP.
+# Pass session environment variables to D-Bus and systemd user services so
+# that D-Bus activated applications inherit XDG_CURRENT_DESKTOP.
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
     dbus-update-activation-environment --systemd \
         XDG_SESSION_TYPE \
@@ -139,6 +139,15 @@ export MIR_SERVER_CURSOR
 # the idle-inhibit protocol.
 MIR_SERVER_IDLE_TIMEOUT="${MIR_SERVER_IDLE_TIMEOUT:-300}"
 export MIR_SERVER_IDLE_TIMEOUT
+
+# A layout picked from the in-shell Settings > Display page, if any. This is
+# a plain default, not an override: an explicit MIR_SERVER_DISPLAY_LAYOUT
+# from session.conf below still wins, the same as it always has.
+STATE_DISPLAY_LAYOUT="${XDG_STATE_HOME:-$HOME/.local/state}/ubuntu-handheld-shell/display-layout"
+if [ -z "${MIR_SERVER_DISPLAY_LAYOUT:-}" ] && [ -r "${STATE_DISPLAY_LAYOUT}" ]; then
+    MIR_SERVER_DISPLAY_LAYOUT="$(cat "${STATE_DISPLAY_LAYOUT}")"
+    export MIR_SERVER_DISPLAY_LAYOUT
+fi
 
 # Site-wide overrides for an OEM image.
 if [ -r "${SYSCONFDIR}/ubuntu-handheld-shell/session.conf" ]; then

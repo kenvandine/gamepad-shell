@@ -40,6 +40,7 @@ The system uses a clean two-process architecture separating compositor window ma
 * **Gamepad-First Navigation**: Direct `/dev/input/event*` evdev access with Linux kernel input normalization (`BTN_SOUTH`, etc.), hotplug monitoring, analogue stick deadzones, and exclusive input grabbing (`EVIOCGRAB`) when the shell overlay is active.
 * **Curated App Launcher**: Supports a prioritized `apps.list` configuration (XDG user config → `/etc/xdg` OEM config → default system catalog). Live-reloaded via `GFileMonitor`.
 * **Task Switcher**: Controller-friendly task switching powered by `zwlr_foreign_toplevel_manager_v1` with Most Recently Used (MRU) order.
+* **Integrated Settings**: A fourth full-screen page, opened from the gear icon in the top bar, built directly into the shell instead of launching an external app - About (device/OS/hardware info), Network (Wi-Fi and Ethernet, via NetworkManager/libnm), Display (a curated set of resolution/refresh/scale layouts), and Time (timezone, network time, manual override). The shell no longer launches `gnome-control-center`; the emulator/ISO images deliberately still ship it *installed* (just unused) rather than removing it, because removing it cascades to removing GDM itself - see PLAN.md §4.8.
 * **On-Screen Keyboard**: A gamepad-navigable keyboard panel (`shell/hh-osk.c`) summoned over a running app with Start, for logging into things like a Steam account without a physical keyboard. Types into whatever has keyboard focus via `zwp_virtual_keyboard_manager_v1` (`shell/hh-vkbd.c`), restricted to the shell the same way layer-shell and foreign-toplevel are.
 * **Ubuntu Yaru Styling**: Authentic Ubuntu 26.04 "Resolute Raccoon" look-and-feel with Yaru dark theme integration, status bar (UPower, NetworkManager, clock), and custom animated tile focus feedback.
 * **Session & GDM Integration**: Includes a Wayland session entry (`ubuntu-handheld.desktop`) and GDM autologin configuration helpers for handheld appliances.
@@ -143,10 +144,13 @@ The repository provides tools to create and test against an Ubuntu 26.04 cloud i
 
 The compositor picks its own resolution once it starts — 1920x1200 by
 default — independent of `handheld-emu`'s own `--resolution`/`--performance`
-flags, which only affect the QEMU window and boot framebuffer. To have the
-running session itself use the lighter 1280x800 layout it also ships, set
-`MIR_SERVER_DISPLAY_LAYOUT=performance` in the guest's
-`/etc/ubuntu-handheld-shell/session.conf` and restart the session.
+flags, which only affect the QEMU window and boot framebuffer. The running
+session's actual layout (resolution, refresh rate, scale) is chosen from a
+curated set defined in `data/ubuntu-handheld-compositor.display` — pick one
+live from Settings > Display in the shell itself, which persists the choice
+across restarts, or set `MIR_SERVER_DISPLAY_LAYOUT=performance` (or any
+other layout name from that file) in the guest's
+`/etc/ubuntu-handheld-shell/session.conf` for a site-wide default.
 
 ---
 

@@ -20,6 +20,7 @@
 #include <miral/wayland_extensions.h>
 #include <miral/x11_support.h>
 
+#include <algorithm>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
@@ -67,6 +68,14 @@ int main(int argc, char const* argv[])
     uhs::ShellIpc ipc{runner};
     miral::DisplayConfiguration display_config{runner};
 
+    // miral::DisplayConfiguration has no getter for the active layout, only
+    // select_layout()/list_layouts(), so this mirrors what
+    // display_config.layout_option() itself resolves MIR_SERVER_DISPLAY_LAYOUT
+    // (or --display-layout) to at startup: "default" when neither is given.
+    std::string current_layout = "default";
+    if (auto const env_layout = getenv("MIR_SERVER_DISPLAY_LAYOUT"))
+        current_layout = env_layout;
+
     std::string shell_binary = UHS_SHELL_BINARY;
     if (auto const override_path = getenv("UBUNTU_HANDHELD_SHELL_BINARY"))
         shell_binary = override_path;
@@ -111,6 +120,35 @@ int main(int argc, char const* argv[])
         if (command == "quit")
         {
             runner.stop();
+            return;
+        }
+        if (command == "display-list")
+        {
+            auto const layouts = display_config.list_layouts();
+            std::string joined;
+            for (auto const& name : layouts)
+            {
+                if (!joined.empty())
+                    joined += ",";
+                joined += name;
+            }
+            ipc.send("display-layouts " + joined);
+            ipc.send("display-current " + current_layout);
+            return;
+        }
+        if (std::string const prefix = "display-select "; command.rfind(prefix, 0) == 0)
+        {
+            auto const name = command.substr(prefix.size());
+            auto const layouts = display_config.list_layouts();
+
+            // Never hand an arbitrary string from the shell straight to Mir;
+            // only apply names this compositor's own layout file actually has.
+            if (std::find(layouts.begin(), layouts.end(), name) != layouts.end())
+            {
+                display_config.select_layout(name);
+                current_layout = name;
+                ipc.send("display-current " + current_layout);
+            }
             return;
         }
         if (window_manager)

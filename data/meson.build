@@ -54,3 +54,11 @@ install_data(
   'ubuntu-handheld-compositor.display',
   install_dir: sysconfdir / 'xdg',
 )
+
+# Lets Settings > Time and Settings > Network (static IP) act without a
+# polkit authentication agent, which this session does not run - see the
+# comment in the rules file itself.
+install_data(
+  '50-ubuntu-handheld-settings.rules',
+  install_dir: datadir / 'polkit-1/rules.d',
+)

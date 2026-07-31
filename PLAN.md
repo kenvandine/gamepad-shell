@@ -26,6 +26,7 @@ From the original request:
 | G9 | Emulator image is Ubuntu 26.04 desktop, `ubuntu` user autologin, shell installed as a `.deb`, create + update workflows | `emulator/`, `debian/` |
 | G10 | Debian packaging | `debian/` |
 | G11 | Gamepad-navigable on-screen keyboard, for logging into things like a Steam account | `shell/hh-osk.c`, `shell/hh-vkbd.c` |
+| G12 | Integrated Settings (About, Network, Display, Time) built into the shell; nothing launches `gnome-control-center` anymore | `shell/hh-settings*.c`, `shell/hh-network-manager.c` |
 
 ---
 
@@ -94,6 +95,8 @@ session.
 | `apps-present` / `apps-empty` | Whether any application window exists |
 | `osk-toggle` | `UBUNTU_HANDHELD_DEBUG_KEYS=1` alias for Start, for keyboard-only testing |
 | `quit-request` | Ctrl+Alt+Backspace |
+| `display-layouts <name,…>` | Reply to `display-list`: the named layouts `data/ubuntu-handheld-compositor.display` defines |
+| `display-current <name>` | The active layout, sent with `display-layouts` and again after any `display-select` |
 
 **Shell → compositor**
 
@@ -102,6 +105,8 @@ session.
 | `close-active` | Ask the focused app to quit |
 | `quit` | End the session |
 | `ping` | Liveness check (replies `pong`) |
+| `display-list` | Settings > Display asking what layouts exist and which is active |
+| `display-select <name>` | Settings > Display applying a layout live via `miral::DisplayConfiguration::select_layout()`; ignored if `<name>` isn't one `display-list` reported |
 
 Ordering matters: `apps-present` **must** precede `overlay-hide`, because the
 shell refuses to hide its overlay while it believes nothing is running (that
@@ -146,7 +151,13 @@ C++ would only add interop friction.
 | `hh-ipc.{c,h}` | Compositor control channel with reconnect |
 | `hh-status.{c,h}` | Clock, battery (UPower), network (NetworkManager) |
 | `hh-vkbd.{c,h}` | `zwp_virtual_keyboard_manager_v1` client: xkb keymap upload, char → evdev keycode |
-| `hh-osk.{c,h}` | On-screen keyboard grid: focus navigation, Shift, key press → `hh-vkbd` |
+| `hh-osk.{c,h}` | On-screen keyboard grid: focus navigation, Shift, key press → `hh-vkbd`, or straight into a local `GtkEditable` (see hh_osk_set_entry()) |
+| `hh-settings.{c,h}` | Settings page: sidebar (About/Network/Display/Time) + content pane, gamepad router for all of them |
+| `hh-settings-about.{c,h}` | About page: local `/proc`, `/sys`, `/etc/os-release` reads |
+| `hh-settings-network.{c,h}` | Network page UI: Wi-Fi scan/connect/forget, Ethernet DHCP/static |
+| `hh-network-manager.{c,h}` | `NMClient` (libnm) wrapper backing the Network page |
+| `hh-settings-display.{c,h}` | Display page UI: lists and selects layouts over the control socket |
+| `hh-settings-time.{c,h}` | Time page: timezone/NTP/manual time over `org.freedesktop.timedate1` |
 | `style.css` | The entire visual design |
 
 Three windows:
@@ -155,14 +166,22 @@ Three windows:
    exclusive zone `-1`. Wallpaper + scrim. Always mapped, so there is never a
    black flash between apps.
 2. **Overlay** — `GTK_LAYER_SHELL_LAYER_OVERLAY`, keyboard `EXCLUSIVE` when
-   shown. A `GtkStack` with `home` and `switcher` pages. Unmapped while a
-   game is playing, which is what returns keyboard focus to the game.
+   shown. A `GtkStack` with `home`, `switcher` and `settings` pages. Unmapped
+   while a game is playing, which is what returns keyboard focus to the game.
 3. **On-screen keyboard** — `GTK_LAYER_SHELL_LAYER_OVERLAY`, anchored to the
    bottom edge, keyboard mode **always** `NONE`. It never takes Wayland
    keyboard focus, on purpose: whatever the user is typing into (a game, a
    Steam login prompt) keeps it, and keys picked on the panel go out through
    `hh-vkbd` instead. Mutually exclusive with the overlay — showing one hides
    the other — and shares the same gamepad grab bookkeeping.
+
+   The Settings pages that need text entry (Network, Time) do **not** use
+   this window: it can never be shown at the same time as the overlay, but
+   their fields live inside the overlay itself. Each embeds its own private
+   `HhOsk` instance directly in its layout (hidden until a field is
+   activated) and types straight into the focused `GtkEditable` rather than
+   injecting via `hh-vkbd` — see `hh-settings.c`'s `get_page_osk()` for how
+   the shared gamepad router finds and drives whichever one is active.
 
 #### Launcher behaviour
 
@@ -206,6 +225,9 @@ input is a gamepad.
 | Start (while a game is running) | — (`F11` debug alias) | Show / hide the on-screen keyboard |
 | — | `Ctrl`+`Alt`+`Backspace` | End session |
 
+The gear icon in the top bar (focused like any other button, `A` to open)
+opens Settings — see below — instead of launching an external app.
+
 #### On-screen keyboard
 
 Summoned with Start while a game owns the screen (`shell/hh-osk.c`,
@@ -219,6 +241,44 @@ a d-pad trip. The panel itself is not a text-input client — the compositor
 grants it `zwp_virtual_keyboard_manager_v1` and it injects synthetic key
 events, which the compositor delivers to whatever surface actually has
 keyboard focus, i.e. the app underneath.
+
+#### Settings
+
+A fourth overlay page (`shell/hh-settings.c`), replacing what used to be an
+external `gnome-control-center`/`org.gnome.Settings` launch. Sidebar on the
+left (About / Network / Display / Time, `GtkButton`s styled and
+focus-highlighted the same way as everything else — see Navigation above),
+content pane on the right. D-pad moves between and within both; `A`
+activates whatever is focused; `B` steps back one level at a time (a text
+field's own on-screen keyboard, if one is showing → the sidebar → `closed`,
+which the shell treats exactly like `B` anywhere else: back to the running
+app, or Home if nothing is running).
+
+* **About** — read-only local facts (OS, kernel, device model, CPU, memory,
+  storage, GPU driver, shell version), no D-Bus or network dependency, so it
+  always has something to show.
+* **Network** — Wi-Fi (scan, connect with a PSK, forget) and Ethernet (DHCP
+  or static IPv4), via `libnm`'s `NMClient` (`hh-network-manager.c`) — a
+  separate connection from `hh-status.c`'s own lightweight, read-only NM
+  status proxy used for the top-bar icon. Degrades to an "unavailable"
+  message if NetworkManager isn't running.
+* **Display** — lists the named layouts `data/ubuntu-handheld-compositor.display`
+  defines (see §4.6) and switches between them live over the control socket
+  (§2.2's `display-list`/`display-select`). Not a free-form resolution/
+  refresh/scale picker: Mir has no protocol for that here (no
+  `zwlr_output_manager_v1`), and `miral::DisplayConfiguration` itself only
+  ever supported switching between pre-authored layouts — this exposes that
+  same mechanism at runtime instead of only via `MIR_SERVER_DISPLAY_LAYOUT`
+  at session start. The choice is persisted to
+  `$XDG_STATE_HOME/ubuntu-handheld-shell/display-layout`, which
+  `ubuntu-handheld-session.in` reads on the next login (an explicit
+  `MIR_SERVER_DISPLAY_LAYOUT` from `session.conf` still wins, unchanged).
+* **Time** — timezone, network-time toggle and manual date/time, over
+  `org.freedesktop.timedate1` on the system bus (same `GDBusProxy` pattern
+  as `hh-status.c`'s UPower/NM usage, no new library). See §4.7: this page
+  does nothing at all without the polkit rule in `data/`, because there is
+  no authentication agent in this session to answer the prompt its actions
+  would otherwise trigger.
 
 ### 3.3 Gamepad input
 
@@ -370,6 +430,79 @@ ever touched the QEMU-side framebuffer. The fix ships a second
 `MIR_SERVER_DISPLAY_LAYOUT=performance`, since there is no channel from a
 host-side QEMU flag into the guest's persisted display config.
 
+### 4.7 Settings > Time silently does nothing without a polkit rule
+
+`org.freedesktop.timedate1`'s `SetTime`/`SetTimezone`/`SetNTP` are
+`auth_admin` by default upstream — meant to pop a "type your password"
+dialog. This session has no polkit authentication agent running to answer
+one (no desktop shell, no login prompt, single user with no separate admin
+account), so the D-Bus call would not fail loudly, it would just hang.
+`NetworkManager.settings.modify.system` (needed by the Network page to edit
+an Ethernet connection profile it does not itself own — e.g. static IP on
+one NetworkManager auto-created) has the same shape of problem, though most
+other NM actions already default to `allow_active=yes` and need nothing
+extra.
+
+Fixed by shipping `data/50-ubuntu-handheld-settings.rules`, a polkit rule
+that grants exactly those actions to the active local session — the same
+scope `allow_active` itself already means for the actions that ship with a
+more permissive default. Installed to `/usr/share/polkit-1/rules.d/` (not
+`/etc/`, which is for local sysadmin overrides, not package-shipped rules).
+
+### 4.8 `apt-get remove gnome-control-center` took GDM down with it
+
+The image build scripts originally force-removed `gnome-control-center`
+outright once the shell stopped launching it, on the assumption that an
+unused package is just dead weight. Booting the resulting emulator image
+landed on a bare console login instead of the handheld session — found by
+SSHing in (autologin's SSH access survives even when the graphical session
+does not) and checking `systemctl status gdm3` (a hollow LSB-compat unit,
+`active (exited)`, no actual process) and `dpkg -l gdm3` (`rc`: removed,
+not just purged of configs — the binary package was gone).
+
+`grep -A2 Remove: /var/log/apt/history.log` showed why: GDM's own greeter
+session is itself a `gnome-shell` instance, and `gnome-shell-ubuntu-extensions`
+— which that greeter session depends on — itself has a hard
+`Depends: gnome-control-center` (confirmed with
+`apt-cache depends gnome-shell-ubuntu-extensions`). Removing
+gnome-control-center therefore forces apt to remove
+`gnome-shell-ubuntu-extensions` too, which forces removing `gnome-shell`,
+which forces removing `gdm3` — all in the same transaction, all silently
+accepted by `apt-get remove -y … || true`.
+
+Fixed by not removing the package at all: leaving `gnome-control-center`
+installed-but-unused is harmless (a few MB), losing GDM is not. The `||
+true`-wrapped removal in both `handheld-emu-build-image` and
+`handheld-iso-build` was deleted outright rather than guarded further —
+there is no flag that means "remove X but not anything X's own reverse
+dependents need", because such a system would be broken by definition.
+
+### 4.9 Settings > Time: "Could not list timezones" every time
+
+`hh-settings-time.c`'s `org.freedesktop.timedate1` proxy copied
+`hh-status.c`'s `G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START` verbatim. That flag
+means what it says for *any* call through the proxy, not just at
+construction (confirmed straight from `gioenums.h`'s doc comment: "do not
+ask the bus to launch an owner during proxy initialization **or a method
+call**") — harmless for `hh-status.c`'s UPower/NetworkManager proxies,
+which are always-running services, but `systemd-timedated` is D-Bus
+*activated on demand* and stops itself after a short idle timeout
+(confirmed with `systemctl status systemd-timedated`: repeated
+start/"Deactivated successfully" cycles). Any `ListTimezones` call made
+while it happened to be stopped failed outright, with no activation
+attempted - which given the idle timeout was most of the time.
+`busctl`/`gdbus` calls made directly from a shell worked fine, which is
+what made this look like a timedated problem rather than a proxy-flags one
+at first.
+
+Fixed by switching to `G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START_AT_CONSTRUCTION`
+instead - it skips launching the service just because a proxy was created
+(so opening the page doesn't needlessly wake it up) while still letting an
+actual method call activate it. Also added `g_warning()` around every
+failed D-Bus call in this file and in `hh-network-manager.c`'s `emit_error()`
+- neither logged the real reason before, which is exactly why this took an
+SSH session and `busctl` to diagnose instead of a `journalctl` grep.
+
 ---
 
 ## 5. Status
@@ -417,6 +550,10 @@ host-side QEMU flag into the guest's persisted display config.
       `Gio.DesktopAppInfo.new()` in the guest: resolves to
       `/usr/share/applications/steam_steam.desktop`, commandline
       `env SteamDeck=1 /snap/bin/steam -gamepadui %U`)
+- [x] Compositor and shell build clean against `libnm-dev` and link
+      successfully; shell starts, connects to the control socket and renders
+      the launcher unchanged with the Settings code paths compiled in
+      (screenshot captured, nested, after each milestone)
 
 ### Remaining
 
@@ -431,6 +568,23 @@ host-side QEMU flag into the guest's persisted display config.
 - [ ] Confirm Steam actually renders in `-gamepadui` mode and not just that
       the override resolves correctly (needs a GPU-capable run watched
       visually; not exercised beyond confirming the commandline is right)
+- [ ] Drive the Settings pages interactively (gamepad or keyboard) and
+      confirm the sidebar/content/embedded-OSK navigation actually feels
+      right — the nested dev environment this was built in has no working
+      key/click injection into the Mir/XWayland test window (see §4.5), so
+      this has only been verified by code review and by confirming the
+      shell starts and renders with no warnings, not by driving it
+- [ ] Exercise each Network action against a real AP and a real Ethernet
+      link (scan, connect open, connect PSK, forget, DHCP, static IPv4) —
+      the libnm calls compile against the real headers but have not been
+      run against a live NetworkManager
+- [ ] Confirm `data/50-ubuntu-handheld-settings.rules` actually suppresses
+      the polkit prompt for `timedate1` and
+      `NetworkManager.settings.modify.system` (needs `pkaction`/a real
+      polkitd, not exercised)
+- [ ] Confirm Settings > Display's `display-select` actually changes the
+      live resolution/scale and that the choice survives a session restart
+      via the persisted `$XDG_STATE_HOME` file
 
 ---
 

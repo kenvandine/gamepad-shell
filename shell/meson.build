@@ -4,6 +4,7 @@ layer_shell_dep = dependency('gtk4-layer-shell-0', version: '>= 1.0')
 wayland_client_dep = dependency('wayland-client')
 gio_unix_dep = dependency('gio-unix-2.0')
 xkbcommon_dep = dependency('xkbcommon')
+libnm_dep = dependency('libnm')
 
 wayland_scanner = find_program('wayland-scanner')
 
@@ -67,6 +68,12 @@ executable('ubuntu-handheld-shell',
     'hh-vkbd.c',
     'hh-vpointer.c',
     'hh-osk.c',
+    'hh-settings.c',
+    'hh-settings-about.c',
+    'hh-settings-display.c',
+    'hh-settings-network.c',
+    'hh-network-manager.c',
+    'hh-settings-time.c',
   ),
   foreign_toplevel_code,
   foreign_toplevel_header,
@@ -75,7 +82,7 @@ executable('ubuntu-handheld-shell',
   virtual_pointer_code,
   virtual_pointer_header,
   shell_resources,
-  dependencies: [gtk_dep, adw_dep, layer_shell_dep, wayland_client_dep, gio_unix_dep, xkbcommon_dep],
+  dependencies: [gtk_dep, adw_dep, layer_shell_dep, wayland_client_dep, gio_unix_dep, xkbcommon_dep, libnm_dep],
   c_args: [
     '-DHH_VERSION="' + meson.project_version() + '"',
     '-DHH_PKGDATADIR="' + prefix / pkgdatadir + '"',

@@ -14,6 +14,7 @@
 #include "hh-ipc.h"
 #include "hh-network-info.h"
 #include "hh-osk.h"
+#include "hh-settings.h"
 #include "hh-status.h"
 #include "hh-toplevels.h"
 #include "hh-vkbd.h"
@@ -43,6 +44,7 @@ typedef enum
 {
   HH_VIEW_HOME,
   HH_VIEW_SWITCHER,
+  HH_VIEW_SETTINGS,
 } HhView;
 
 typedef struct
@@ -80,6 +82,7 @@ typedef struct
   GtkWindow  *osk_window;
   HhOsk      *osk;
   gboolean    osk_visible;
+  HhSettings *settings_page;
 
   GtkStack   *stack;
   GtkWidget  *app_grid;
@@ -427,70 +430,7 @@ launch_app (HhShell *shell, HhApp *app)
 static void
 launch_settings (HhShell *shell)
 {
-  g_autoptr (GDesktopAppInfo) info = NULL;
-  g_autoptr (GError) error = NULL;
-  g_autoptr (GdkAppLaunchContext) context = NULL;
-  GListModel *model;
-  guint n;
-
-  /* Check if Settings is already open */
-  if (shell->toplevels != NULL)
-    {
-      model = hh_toplevel_manager_get_model (shell->toplevels);
-      n = g_list_model_get_n_items (model);
-
-      for (guint i = 0; i < n; i++)
-        {
-          g_autoptr (HhToplevel) toplevel = g_list_model_get_item (model, i);
-          GAppInfo *app_info = hh_toplevel_get_app_info (toplevel);
-          const char *app_id = hh_toplevel_get_app_id (toplevel);
-
-          if ((app_info != NULL && (g_strcmp0 (g_app_info_get_id (app_info), "org.gnome.Settings.desktop") == 0 ||
-                                    g_strcmp0 (g_app_info_get_id (app_info), "gnome-control-center.desktop") == 0)) ||
-              (app_id != NULL && (g_str_has_prefix (app_id, "gnome-control-center") ||
-                                 g_str_has_prefix (app_id, "org.gnome.Settings"))))
-            {
-              hh_toplevel_activate (toplevel);
-              hide_overlay (shell);
-              return;
-            }
-        }
-    }
-
-  info = g_desktop_app_info_new ("org.gnome.Settings.desktop");
-  if (info == NULL)
-    info = g_desktop_app_info_new ("gnome-control-center.desktop");
-
-  context = gdk_display_get_app_launch_context (
-    gtk_widget_get_display (GTK_WIDGET (shell->overlay_window)));
-  g_app_launch_context_setenv (G_APP_LAUNCH_CONTEXT (context), "XDG_CURRENT_DESKTOP", "GNOME");
-
-  if (info != NULL)
-    {
-      if (!g_app_info_launch (G_APP_INFO (info), NULL, G_APP_LAUNCH_CONTEXT (context), &error))
-        {
-          g_warning ("cannot launch Settings: %s", error->message);
-          return;
-        }
-    }
-  else
-    {
-      g_autoptr (GAppInfo) cmd_info = g_app_info_create_from_commandline (
-        "gnome-control-center", "Settings", G_APP_INFO_CREATE_NONE, &error);
-
-      if (cmd_info == NULL || !g_app_info_launch (cmd_info, NULL, G_APP_LAUNCH_CONTEXT (context), &error))
-        {
-          g_warning ("cannot launch Settings: %s", error != NULL ? error->message : "not found");
-          return;
-        }
-    }
-
-  gtk_label_set_text (GTK_LABEL (shell->launch_label), "Starting Settings…");
-  gtk_widget_set_visible (shell->launch_banner, TRUE);
-  gtk_widget_set_sensitive (shell->app_grid, FALSE);
-
-  g_clear_handle_id (&shell->launch_timeout, g_source_remove);
-  shell->launch_timeout = g_timeout_add (LAUNCH_TIMEOUT_MS, on_launch_timeout, shell);
+  show_overlay (shell, HH_VIEW_SETTINGS);
 }
 
 static void
@@ -1169,6 +1109,10 @@ show_overlay (HhShell *shell, HhView view)
       rebuild_switcher (shell);
       gtk_stack_set_visible_child_name (shell->stack, "switcher");
     }
+  else if (view == HH_VIEW_SETTINGS)
+    {
+      gtk_stack_set_visible_child_name (shell->stack, "settings");
+    }
   else
     {
       update_running_badges (shell);
@@ -1195,6 +1139,13 @@ show_overlay (HhShell *shell, HhView view)
        * not scroll you back to the top of the library. */
       if (focus == NULL || !gtk_widget_is_ancestor (focus, shell->app_grid))
         focus_first_app (shell);
+    }
+  else if (view == HH_VIEW_SETTINGS)
+    {
+      GtkWidget *focus = gtk_window_get_focus (shell->overlay_window);
+
+      if (focus == NULL || !gtk_widget_is_ancestor (focus, GTK_WIDGET (shell->settings_page)))
+        hh_settings_focus_default (shell->settings_page);
     }
 }
 
@@ -1620,6 +1571,13 @@ on_pad_button (HhGamepad *gamepad, int button_value, gboolean pressed, gpointer 
       return;
     }
 
+  if (shell->overlay_visible && shell->view == HH_VIEW_SETTINGS)
+    {
+      if (pressed)
+        hh_settings_handle_button (shell->settings_page, button);
+      return;
+    }
+
   if (button == HH_PAD_UP || button == HH_PAD_DOWN ||
       button == HH_PAD_LEFT || button == HH_PAD_RIGHT ||
       button == HH_PAD_A)
@@ -1858,7 +1816,10 @@ on_focus_widget_changed (GtkWindow *window, GParamSpec *pspec, gpointer user_dat
   if (focus != NULL && (gtk_widget_has_css_class (focus, "app-card") ||
                         gtk_widget_has_css_class (focus, "settings-button") ||
                         gtk_widget_has_css_class (focus, "power-button") ||
-                        gtk_widget_has_css_class (focus, "power-option-button")))
+                        gtk_widget_has_css_class (focus, "power-option-button") ||
+                        gtk_widget_has_css_class (focus, "settings-row") ||
+                        gtk_widget_has_css_class (focus, "settings-option-row") ||
+                        gtk_widget_has_css_class (focus, "settings-entry")))
     {
       gtk_widget_add_css_class (focus, "selected");
       shell->selected_card = focus;
@@ -1902,6 +1863,10 @@ build_overlay_window (HhShell *shell)
 
   gtk_stack_add_named (GTK_STACK (stack), build_home_page (shell), "home");
   gtk_stack_add_named (GTK_STACK (stack), build_switcher_page (shell), "switcher");
+
+  shell->settings_page = HH_SETTINGS (hh_settings_new (shell->ipc));
+  g_signal_connect_swapped (shell->settings_page, "closed", G_CALLBACK (hide_overlay), shell);
+  gtk_stack_add_named (GTK_STACK (stack), GTK_WIDGET (shell->settings_page), "settings");
 
   gtk_window_set_child (GTK_WINDOW (window), stack);
 

@@ -421,3 +421,151 @@ button.osk-key.active {
 button.osk-key-wide {
   min-width: 160px;
 }
+
+/* ------------------------------------------------------------- settings */
+
+.settings-page {
+  background-image: linear-gradient(to bottom,
+                                    alpha(#150610, 0.72) 0%,
+                                    alpha(#150610, 0.40) 40%,
+                                    alpha(#150610, 0.86) 100%);
+  color: @shell_fg;
+}
+
+.settings-sidebar {
+  padding: 32px 18px;
+  min-width: 260px;
+}
+
+button.settings-row {
+  padding: 14px 18px;
+  border-radius: 14px;
+  border: 2px solid transparent;
+  background-image: none;
+  background-color: transparent;
+  color: @shell_fg_dim;
+  font-size: 16px;
+  font-weight: 600;
+  transition: background-color 140ms ease-out,
+              border-color 140ms ease-out,
+              color 140ms ease-out;
+}
+
+button.settings-row image {
+  color: @shell_fg_dim;
+}
+
+button.settings-row:hover {
+  background-color: alpha(#FFFFFF, 0.06);
+  color: @shell_fg;
+}
+
+button.settings-row.selected,
+button.settings-row:focus {
+  background-color: alpha(@ubuntu_orange, 0.30);
+  border-color: @ubuntu_orange;
+  color: @shell_fg;
+  outline: none;
+}
+
+button.settings-row.selected image,
+button.settings-row:focus image {
+  color: @shell_fg;
+}
+
+.settings-content {
+  padding: 40px 60px;
+}
+
+.about-row {
+  padding: 16px 4px;
+  border-bottom: 1px solid alpha(#FFFFFF, 0.08);
+}
+
+.about-row-label {
+  font-size: 15px;
+  font-weight: 600;
+  color: @shell_fg_dim;
+}
+
+.about-row-value {
+  font-size: 15px;
+  font-weight: 500;
+  color: @shell_fg;
+}
+
+.settings-status-label {
+  font-size: 14px;
+  color: @shell_fg_dim;
+}
+
+button.settings-option-row {
+  padding: 16px 20px;
+  border-radius: 14px;
+  border: 2px solid alpha(#FFFFFF, 0.10);
+  background-image: none;
+  background-color: alpha(#1B0D16, 0.58);
+  color: @shell_fg;
+  transition: background-color 140ms ease-out,
+              border-color 140ms ease-out,
+              box-shadow 140ms ease-out;
+}
+
+button.settings-option-row image {
+  color: transparent;
+  -gtk-icon-filter: opacity(0);
+}
+
+button.settings-option-row.current image {
+  color: @ubuntu_orange_bright;
+  -gtk-icon-filter: none;
+}
+
+button.settings-option-row:hover {
+  background-color: alpha(#2A1522, 0.72);
+}
+
+button.settings-option-row.selected,
+button.settings-option-row:focus {
+  border-color: @ubuntu_orange;
+  box-shadow: 0 0 0 3px alpha(@ubuntu_orange, 0.35);
+  outline: none;
+}
+
+.settings-option-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: @shell_fg;
+}
+
+.settings-option-description {
+  font-size: 13px;
+  color: @shell_fg_dim;
+}
+
+.settings-section-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+  color: @shell_fg_dim;
+}
+
+entry.settings-entry {
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 2px solid alpha(#FFFFFF, 0.14);
+  background-color: alpha(#1B0D16, 0.58);
+  color: @shell_fg;
+}
+
+entry.settings-entry.selected,
+entry.settings-entry:focus-within {
+  border-color: @ubuntu_orange;
+  box-shadow: 0 0 0 3px alpha(@ubuntu_orange, 0.35);
+  outline: none;
+}
+
+button.settings-option-row.current .settings-option-description {
+  color: @ubuntu_orange_bright;
+}

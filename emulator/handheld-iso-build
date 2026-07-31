@@ -590,12 +590,23 @@ autoinstall:
     # xdg-desktop-portal-gnome and -gtk (pulled in by ubuntu-desktop-minimal's
     # own Recommends) both hang waiting for GNOME-shell/mutter-specific D-Bus
     # interfaces that don't exist under this Mir-based compositor, causing
-    # every portal call (and so most GTK app startups, e.g. Settings and
-    # gnome-2048) to sit out a timeout. xdg-desktop-portal-wlr, a generic
-    # wlr-protocol backend Mir also implements, doesn't have that problem -
-    # confirmed directly: removing these two and installing wlr instead made
-    # both start immediately.
+    # every portal call (and so most GTK app startups, e.g. gnome-2048) to
+    # sit out a timeout. xdg-desktop-portal-wlr, a generic wlr-protocol
+    # backend Mir also implements, doesn't have that problem - confirmed
+    # directly: removing these two and installing wlr instead made both
+    # start immediately.
     - sh -c "chroot /target apt-get remove -y xdg-desktop-portal-gnome xdg-desktop-portal-gtk || true"
+    # gnome-control-center comes along with ubuntu-desktop-minimal too, and
+    # nothing launches it anymore - Settings is now built into the shell
+    # itself (the gear icon in the top bar) - see shell/hh-settings.c. It is
+    # deliberately *not* removed from the image, though: confirmed directly
+    # (in handheld-emu-build-image, which hits the same package set) that
+    # `apt-get remove gnome-control-center` cascades all the way to removing
+    # gdm3 itself (gnome-shell-ubuntu-extensions, which GDM's own greeter
+    # session depends on, itself Depends: gnome-control-center), leaving the
+    # image booting to a bare console login instead of the handheld session.
+    # Leaving the package installed and simply unused is harmless; losing
+    # GDM is not.
     # kdump-tools.service (kernel crash-dump collection - irrelevant to a
     # gaming handheld) can hang for minutes at boot on real hardware probing
     # for a crash-kernel memory reservation; never seen in the VM, only on

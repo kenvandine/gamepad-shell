@@ -1,0 +1,30 @@
+/*
+ * Ubuntu Handheld Shell - Settings: Display page
+ *
+ * Copyright (C) 2026 Canonical Ltd.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#pragma once
+
+#include "hh-ipc.h"
+
+#include <gtk/gtk.h>
+
+G_BEGIN_DECLS
+
+/**
+ * hh_settings_display_new:
+ * @ipc: the compositor control channel (unowned; must outlive the returned
+ *   widget - main.c holds it for the whole app lifetime, same as every
+ *   other user).
+ *
+ * Lists the named display layouts the compositor's own display-config file
+ * offers (see data/ubuntu-handheld-compositor.display) and lets the user
+ * pick one, applied live via a "display-select" control-socket message.
+ * There is no free-form resolution/refresh/scale picker: Mir has no
+ * protocol for that here, only switching between layouts pre-authored into
+ * that file - see PLAN.md SS2.2 and SS4.6 for why.
+ */
+GtkWidget *hh_settings_display_new (HhIpc *ipc);
+
+G_END_DECLS

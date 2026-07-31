@@ -250,7 +250,6 @@ ${DESKTOP_PKG_SPEC}
   - xwayland
   - snapd
   - accountsservice
-  - gnome-control-center
   - ubuntu-handheld-settings
   - network-manager
   - upower
@@ -339,13 +338,23 @@ runcmd:
   - [ dpkg, --configure, -a ]
   - [ sh, -c, "apt-get update" ]
   - [ sh, -c, "apt-get install -y --no-install-recommends /mnt/seed/*.deb gnome-2048" ]
-  # xdg-desktop-portal-gnome and -gtk (pulled in by gnome-control-center's own
-  # Recommends above) both hang waiting for GNOME-shell/mutter-specific D-Bus
-  # interfaces that don't exist under this Mir-based compositor - see
+  # xdg-desktop-portal-gnome and -gtk (pulled in by the desktop meta-package's
+  # own Recommends above) both hang waiting for GNOME-shell/mutter-specific
+  # D-Bus interfaces that don't exist under this Mir-based compositor - see
   # handheld-iso-build for the fuller explanation. xdg-desktop-portal-wlr
   # (pulled in as ubuntu-handheld-shell.deb's own Depends, just installed
   # above) is the correct backend for a generic wlr-protocol compositor.
   - [ sh, -c, "apt-get remove -y xdg-desktop-portal-gnome xdg-desktop-portal-gtk || true" ]
+  # gnome-control-center comes along with the desktop meta-package too, and
+  # nothing launches it anymore - Settings is now built into the shell
+  # itself (the gear icon in the top bar) - see shell/hh-settings.c. It is
+  # deliberately *not* removed from the image, though: confirmed directly
+  # that `apt-get remove gnome-control-center` cascades all the way to
+  # removing gdm3 itself (gnome-shell-ubuntu-extensions, which GDM's own
+  # greeter session depends on, itself Depends: gnome-control-center), which
+  # left the image booting to a bare console login instead of the handheld
+  # session. Leaving the package installed and simply unused is harmless;
+  # losing GDM is not.
   # kdump-tools.service (kernel crash-dump collection) is irrelevant to a
   # gaming handheld and has been seen hanging for minutes at boot on real
   # hardware probing for a crash-kernel reservation (not reproduced in this

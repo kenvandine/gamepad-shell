@@ -2,10 +2,12 @@
  * Ubuntu Handheld Shell - on-screen keyboard
  *
  * A gamepad-navigable key grid. Keys are activated the same way as anything
- * else in the shell - moved to with the d-pad, pressed with A - and typed
- * characters go out through #HhVkbd rather than into this window: the
+ * else in the shell - moved to with the d-pad, pressed with A. By default,
+ * typed characters go out through #HhVkbd rather than into this window: the
  * keyboard panel itself never takes Wayland keyboard focus, so whatever the
- * user is actually typing into (a game, a login prompt) keeps it.
+ * user is actually typing into (a game, a login prompt) keeps it. When
+ * hh_osk_set_entry() targets a widget in this same process (e.g. a Settings
+ * text field), keys are applied to it directly instead - see there for why.
  *
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -68,10 +70,11 @@ struct _HhOsk
 {
   GtkBox parent_instance;
 
-  HhVkbd    *vkbd;  /* unowned; outlives us */
-  GtkWidget *first_key;
-  GtkWidget *shift_button;
-  gboolean   shift_active;
+  HhVkbd      *vkbd;         /* unowned; outlives us */
+  GtkEditable *local_entry;  /* unowned; nullable, see hh_osk_set_entry() */
+  GtkWidget   *first_key;
+  GtkWidget   *shift_button;
+  gboolean     shift_active;
 };
 
 G_DEFINE_FINAL_TYPE (HhOsk, hh_osk, GTK_TYPE_BOX)
@@ -96,6 +99,33 @@ set_shift (HhOsk *self, gboolean active)
 }
 
 static void
+local_entry_backspace (HhOsk *self)
+{
+  int pos = gtk_editable_get_position (self->local_entry);
+
+  if (pos > 0)
+    gtk_editable_delete_text (self->local_entry, pos - 1, pos);
+}
+
+static void
+local_entry_insert (HhOsk *self, const char *text)
+{
+  int pos = gtk_editable_get_position (self->local_entry);
+
+  gtk_editable_insert_text (self->local_entry, text, -1, &pos);
+  gtk_editable_set_position (self->local_entry, pos);
+}
+
+static void
+osk_backspace (HhOsk *self)
+{
+  if (self->local_entry != NULL)
+    local_entry_backspace (self);
+  else if (self->vkbd != NULL)
+    hh_vkbd_send_backspace (self->vkbd);
+}
+
+static void
 press_key (HhOsk *self, KeyKind kind, gunichar ch)
 {
   switch (kind)
@@ -105,23 +135,36 @@ press_key (HhOsk *self, KeyKind kind, gunichar ch)
       return;
 
     case KEY_BACKSPACE:
-      if (self->vkbd != NULL)
-        hh_vkbd_send_backspace (self->vkbd);
+      osk_backspace (self);
       return;
 
     case KEY_ENTER:
-      if (self->vkbd != NULL)
+      if (self->local_entry != NULL)
+        gtk_widget_activate (GTK_WIDGET (self->local_entry));
+      else if (self->vkbd != NULL)
         hh_vkbd_send_enter (self->vkbd);
       return;
 
     case KEY_SPACE:
-      if (self->vkbd != NULL)
+      if (self->local_entry != NULL)
+        local_entry_insert (self, " ");
+      else if (self->vkbd != NULL)
         hh_vkbd_send_space (self->vkbd);
       return;
 
     case KEY_CHAR:
-      if (self->vkbd != NULL)
-        hh_vkbd_send_char (self->vkbd, self->shift_active ? g_unichar_toupper (ch) : ch);
+      {
+        gunichar typed = self->shift_active ? g_unichar_toupper (ch) : ch;
+
+        if (self->local_entry != NULL)
+          {
+            char utf8[6] = { 0, };
+            g_unichar_to_utf8 (typed, utf8);
+            local_entry_insert (self, utf8);
+          }
+        else if (self->vkbd != NULL)
+          hh_vkbd_send_char (self->vkbd, typed);
+      }
 
       /* Shift is single-shot, like a mobile keyboard: arm it, type one
        * capital, then drop back down. Toupper() on a symbol is a no-op, so
@@ -210,8 +253,7 @@ hh_osk_handle_button (HhOsk *self, HhPadButton button)
       break;
 
     case HH_PAD_X:
-      if (self->vkbd != NULL)
-        hh_vkbd_send_backspace (self->vkbd);
+      osk_backspace (self);
       break;
 
     case HH_PAD_Y:
@@ -223,9 +265,40 @@ hh_osk_handle_button (HhOsk *self, HhPadButton button)
     }
 }
 
+void
+hh_osk_set_entry (HhOsk *self, GtkEditable *entry)
+{
+  g_return_if_fail (HH_IS_OSK (self));
+
+  if (self->local_entry == entry)
+    return;
+
+  if (self->local_entry != NULL)
+    g_object_remove_weak_pointer (G_OBJECT (self->local_entry), (gpointer *) &self->local_entry);
+
+  self->local_entry = entry;
+
+  if (self->local_entry != NULL)
+    g_object_add_weak_pointer (G_OBJECT (self->local_entry), (gpointer *) &self->local_entry);
+}
+
+static void
+hh_osk_dispose (GObject *object)
+{
+  HhOsk *self = HH_OSK (object);
+
+  hh_osk_set_entry (self, NULL);
+
+  G_OBJECT_CLASS (hh_osk_parent_class)->dispose (object);
+}
+
 static void
 hh_osk_class_init (HhOskClass *klass)
 {
+  GObjectClass *object_class = G_OBJECT_CLASS (klass);
+
+  object_class->dispose = hh_osk_dispose;
+
   signals[SIGNAL_CLOSED] =
     g_signal_new ("closed", HH_TYPE_OSK, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                   G_TYPE_NONE, 0);

@@ -1,0 +1,33 @@
+// Ubuntu Handheld Shell - polkit rules for the in-shell Settings pages
+//
+// The Time page (SetTime/SetTimezone/SetNTP on org.freedesktop.timedate1)
+// and the Network page's wired static-IP editing
+// (NetworkManager.settings.modify.system, needed to change a connection
+// profile that is not owned by the calling user) are both `auth_admin` by
+// default upstream - meant to pop an authentication dialog. This session
+// has no polkit authentication agent running to answer one: it is a
+// single-user, controller-only appliance with no login prompt and no
+// concept of a separate admin account, so a prompt here would not fail
+// loudly, it would just hang forever with the Settings page looking
+// unresponsive.
+//
+// Scoped to the active local session (seat0, not a remote one) - the same
+// scope polkit's own "allow_active" already means for actions that ship
+// with a friendlier default than these two happen to have.
+//
+// Copyright (C) 2026 Canonical Ltd.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+polkit.addRule(function(action, subject) {
+    var timedateActions = [
+        "org.freedesktop.timedate1.set-time",
+        "org.freedesktop.timedate1.set-timezone",
+        "org.freedesktop.timedate1.set-ntp"
+    ];
+
+    if (subject.active && subject.local &&
+        (timedateActions.indexOf(action.id) !== -1 ||
+         action.id == "org.freedesktop.NetworkManager.settings.modify.system")) {
+        return polkit.Result.YES;
+    }
+});

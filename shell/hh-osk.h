@@ -28,6 +28,21 @@ GtkWidget *hh_osk_new (HhVkbd *vkbd);
 void hh_osk_reset (HhOsk *self);
 
 /**
+ * hh_osk_set_entry:
+ * @entry: (nullable): a widget inside the shell's own process to type into
+ *   directly, or %NULL to go back to injecting via #HhVkbd.
+ *
+ * By default the keyboard injects synthetic key events via #HhVkbd, which
+ * the compositor delivers to whatever *other* Wayland surface currently has
+ * keyboard focus (a game, a login prompt) - the keyboard panel itself never
+ * takes focus. That is wrong for typing into a widget that lives in this
+ * same process, such as a Wi-Fi password field in the Settings pages: there
+ * is no other surface to receive the injected keys. When @entry is set,
+ * key presses are applied directly to it with the GtkEditable API instead.
+ */
+void hh_osk_set_entry (HhOsk *self, GtkEditable *entry);
+
+/**
  * hh_osk_handle_button:
  *
  * Routes one gamepad button to the keyboard: d-pad moves the highlight, A

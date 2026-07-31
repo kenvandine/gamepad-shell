@@ -8,6 +8,7 @@ Build-Depends: debhelper-compat (= 13),
                libgtk-4-dev (>= 4.10),
                libgtk4-layer-shell-dev (>= 1.0),
                libmiral-dev (>= 5.0),
+               libnm-dev,
                libwayland-dev,
                libxkbcommon-dev,
                meson (>= 1.0),
@@ -30,6 +31,7 @@ Depends: fonts-ubuntu,
          ${misc:Depends},
          ${shlibs:Depends}
 Recommends: network-manager,
+            polkitd,
             upower,
             xwayland
 Description: controller-driven gaming shell for handheld devices
