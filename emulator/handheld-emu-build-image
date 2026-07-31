@@ -276,11 +276,10 @@ runcmd:
   - [ sh, -c, "while fuser /var/lib/dpkg/lock* /var/lib/apt/lists/lock >/dev/null 2>&1; do sleep 1; done" ]
   - [ dpkg, --configure, -a ]
   - [ sh, -c, "apt-get update" ]
-  - [ sh, -c, "apt-get install -y --no-install-recommends /mnt/seed/*.deb" ]
+  - [ sh, -c, "apt-get install -y --no-install-recommends /mnt/seed/*.deb gnome-2048" ]
   - [ umount, /mnt/seed ]
   # snapd is installed and needs to finish seeding before it will install anything.
   - [ snap, wait, system, seed.loaded ]
-  - [ snap, install, gnome-2048 ]
   - [ snap, install, steam ]
   - [ systemctl, set-default, graphical.target ]
   - [ systemctl, enable, gdm3 ]
