@@ -14,8 +14,16 @@ set -eu
 BINDIR="@BINDIR@"
 SYSCONFDIR="@SYSCONFDIR@"
 
+# GNOME is appended as a second, colon-separated desktop identity (same
+# pattern as stock Ubuntu's own XDG_CURRENT_DESKTOP=ubuntu:GNOME) so that
+# GNOME components which hard-check XDG_CURRENT_DESKTOP for "GNOME" - e.g.
+# gnome-control-center, which otherwise refuses to start at all ("only
+# supported under GNOME and Unity") - work under this session too. It also
+# gives xdg-desktop-portal a working fallback (/usr/share/xdg-desktop-portal/
+# gnome-portals.conf, shipped by xdg-desktop-portal-gnome) if this package's
+# own ubuntu-handheld-portals.conf ever isn't found for some reason.
 XDG_SESSION_TYPE=wayland
-XDG_CURRENT_DESKTOP=ubuntu-handheld
+XDG_CURRENT_DESKTOP=ubuntu-handheld:GNOME
 XDG_SESSION_DESKTOP=ubuntu-handheld
 export XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP
 
