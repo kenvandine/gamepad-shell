@@ -395,8 +395,19 @@ autoinstall:
     - systemctl stop apt-daily.service apt-daily.timer
     # Copy local .deb packages.
     - sh -c "cp /cdrom/*.deb /target/tmp/ 2>/dev/null || true"
-    # Install local debs using dpkg.
-    - chroot /target sh -c "dpkg -i /tmp/*.deb"
+    # Install local debs (and their dependencies, added to the cdrom pool at
+    # build time) via apt so dependencies resolve correctly. dpkg -i alone
+    # can't see them: the live image's dpkg database is shadowed by a
+    # higher-priority squashfs layer, so ubuntu-handheld-shell.deb's deps
+    # must instead be resolved for real, against /target once it's a normal
+    # single filesystem.
+    - mkdir -p /target/cdrom
+    - mount --bind /cdrom /target/cdrom
+    - sh -c "echo 'deb [trusted=yes] file:///cdrom resolute main restricted' > /target/etc/apt/sources.list.d/cdrom-install.list"
+    - chroot /target apt-get update -o Dir::Etc::sourcelist="sources.list.d/cdrom-install.list" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0"
+    - chroot /target sh -c "apt-get install -y --no-install-recommends /tmp/*.deb"
+    - rm -f /target/etc/apt/sources.list.d/cdrom-install.list
+    - umount /target/cdrom
     # Run the target setup script.
     - chmod +x /target/tmp/setup-target.sh
     - chroot /target /tmp/setup-target.sh
@@ -481,43 +492,32 @@ log "injecting packages, PPA, and autoinstall config with livefs-edit"
 # during the install. We use --cp to place it at the ISO root.
 # livefs-edit will handle the squashfs modifications.
 
-# The build host has no /cdrom mount, so file:///cdrom would make apt-get
-# update fail during --install-packages. Blank cdrom.sources' *content* (not
-# rename/delete it - renaming or unlinking files here forces overlayfs to
-# copy up the directory and record whiteouts, and baking that into the
-# repacked squashfs corrupts it enough to crash the kernel's overlay code
-# the next time the layers are merged) so that step resolves packages
-# against the real archive (with full component coverage) instead.
-PRE_INSTALL_APT_PYTHON="import pathlib
-apt_dir = pathlib.Path(ctxt.edit_squashfs(get_squash_names(ctxt)[0])) / 'etc' / 'apt' / 'sources.list.d'
-(apt_dir / 'cdrom.sources').write_text('# disabled for image build; restored after --install-packages\n')
-"
+# --add-packages-to-pool resolves/downloads packages using the squashfs's own
+# apt sources, unconditionally including file:///cdrom - it always mounts the
+# pristine source ISO, so it can't be worked around by editing the squashfs.
+# Bind-mounting the source ISO at /cdrom for the build makes that source
+# resolvable, exactly like casper does for real at boot, so nothing about the
+# shipped cdrom.sources needs to be rewritten or restored.
+#
+# mir-graphics-drivers-desktop and friends must go through the pool (not
+# --install-packages, baking them straight into the live squashfs) because
+# this is a layered image: minimal.standard.squashfs carries its own complete
+# /var/lib/dpkg/status that shadows anything written to minimal.squashfs's
+# copy, so dpkg on the booted system never sees packages installed only into
+# the base layer. Adding them to the pool and letting late-commands apt-get
+# install them onto /target (a normal single filesystem after extraction)
+# avoids that shadowing entirely.
+sudo umount -q -l /cdrom 2>/dev/null || true
+sudo mkdir -p /cdrom
+sudo mount -o loop,ro "$LIVEFS_ISO" /cdrom || die "failed to mount $LIVEFS_ISO at /cdrom for the build"
 
-# Restore cdrom.sources' real content (hardcoded from the stock image, since
-# no backup file was created) and blank every network apt source's content so
-# the on-device installer (offline, no network) only ever sees file:///cdrom.
-# Only existing files are rewritten in place - never renamed/created/deleted -
-# to avoid the overlayfs whiteout corruption described above.
-POST_INSTALL_APT_PYTHON="import pathlib
-base = pathlib.Path(ctxt.edit_squashfs(get_squash_names(ctxt)[0]))
-apt_dir = base / 'etc' / 'apt' / 'sources.list.d'
-(apt_dir / 'cdrom.sources').write_text('''Types: deb
-URIs: file:///cdrom
-Suites: resolute
-Components: restricted main
-Check-Date: no
-Signed-By:
- -----BEGIN PGP PUBLIC KEY BLOCK-----
- .
- mDMEael6XRYJKwYBBAHaRw8BAQdABSYIMIQr7xglnfq9Ibdd0xt+NK/jAu8PXAh0
- uX8aUMy0N1VidW50dSBJU08gT25lLVRpbWUgU2lnbmluZyBLZXkgPG5vb25lQG5v
- d2hlcmUuaW52YWxpZD6IkAQTFgoAOBYhBGUBvBc18x9fvZpmMxvE2wpHWVXIBQJp
- 6XpdAhsDBQsJCAcCBhUKCQgLAgQWAgMBAh4BAheAAAoJEBvE2wpHWVXI05sA/jPd
- yCC7l/9prswb4y9jeNZsUPAz+zm2kwCKumBTgdbxAP4mdZK47fhw9sWOYcMHzck1
- 95ipNwGdbIq/ad71mtIFAw==
- =vOpd
- -----END PGP PUBLIC KEY BLOCK-----
-''')
+# Once built for shipping, blank every network apt source's *content* (never
+# rename/delete - that forces overlayfs to copy up the directory and record
+# whiteouts, and baking that into the repacked squashfs was enough to crash
+# the kernel's overlay code the next time the image's layers were merged) so
+# the offline on-device installer only ever sees file:///cdrom.
+DISABLE_NETWORK_APT_PYTHON="import pathlib
+apt_dir = pathlib.Path(ctxt.edit_squashfs(get_squash_names(ctxt)[0])) / 'etc' / 'apt' / 'sources.list.d'
 for f in list(apt_dir.iterdir()):
     if f.name != 'cdrom.sources' and f.suffix in ('.sources', '.list'):
         f.write_text('# network apt source disabled for offline install\n')
@@ -527,9 +527,8 @@ LIVEFS_ARGS=(
     "$LIVEFS_ISO"
     "$ISO_FILE"
     --add-apt-repository "ppa:ken-vandine/gaming"
-    --python "$PRE_INSTALL_APT_PYTHON"
-    --install-packages mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64
-    --python "$POST_INSTALL_APT_PYTHON"
+    --add-packages-to-pool mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64
+    --python "$DISABLE_NETWORK_APT_PYTHON"
     --add-autoinstall-config "$WORK/autoinstall.yaml"
     --add-cmdline-arg "autoinstall"
     --add-cmdline-arg "priority=critical"
@@ -553,7 +552,13 @@ log "running livefs-edit with elevated privileges (needs losetup)"
 
 sudo umount -q -l /tmp/snapd-preseed 2>/dev/null || true
 sudo rm -rf /tmp/snapd-preseed 2>/dev/null || true
-sudo livefs-edit "${LIVEFS_ARGS[@]}" || die "livefs-edit failed; the ISO may be partially modified"
+if sudo livefs-edit "${LIVEFS_ARGS[@]}"; then
+    LIVEFS_STATUS=0
+else
+    LIVEFS_STATUS=$?
+fi
+sudo umount -q -l /cdrom 2>/dev/null || true
+[ "$LIVEFS_STATUS" -eq 0 ] || die "livefs-edit failed; the ISO may be partially modified"
 
 # livefs-edit ran under sudo so the output may be root-owned
 if [ -f "$ISO_FILE" ]; then
