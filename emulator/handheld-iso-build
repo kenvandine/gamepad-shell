@@ -128,6 +128,7 @@ require_tool livefs-edit livefs-edit
 require_tool xorriso xorriso
 require_tool openssl openssl
 require_tool sudo sudo
+require_tool snap snapd
 
 # curl is only needed if the desktop ISO isn't already available
 LIVEFS_ISO_FOR_CHECK=""
@@ -351,6 +352,28 @@ chroot /target chown -R __GUEST_USER__:__GUEST_USER__ /home/__GUEST_USER__/.conf
 # Enable graphical target and gdm3.
 systemctl --root=/target enable snapd
 
+# Seed steam and gaming-graphics-core24 directly into /target's own snapd
+# seed - the same mechanism the stock image already uses for
+# firefox/thunderbird/etc (see seed.yaml's existing entries below). snapd's
+# own snapd.seeded.service (already enabled) processes this on the target's
+# first real boot and installs/mounts them for real, fully offline. This
+# works because both snaps' base (core24) is already part of the stock
+# image's own seed, so nothing else needs adding alongside them.
+cp /target/tmp/steam.snap /target/var/lib/snapd/seed/snaps/steam.snap
+cp /target/tmp/steam.assert /target/var/lib/snapd/seed/assertions/steam.assert
+cp /target/tmp/gaming-graphics-core24.snap /target/var/lib/snapd/seed/snaps/gaming-graphics-core24.snap
+cp /target/tmp/gaming-graphics-core24.assert /target/var/lib/snapd/seed/assertions/gaming-graphics-core24.assert
+cat >> /target/var/lib/snapd/seed/seed.yaml <<'EOF'
+  -
+    name: steam
+    channel: stable
+    file: steam.snap
+  -
+    name: gaming-graphics-core24
+    channel: kisak-fresh/stable
+    file: gaming-graphics-core24.snap
+EOF
+
 # Configure Ubuntu sources and gaming PPA for future online updates
 mkdir -p /target/etc/apt/sources.list.d
 cat > /target/etc/apt/sources.list.d/ubuntu.sources <<'EOF'
@@ -546,6 +569,7 @@ autoinstall:
     # Copy local .deb packages and the target setup script.
     - sh -c "cp /cdrom/*.deb /target/tmp/ 2>/dev/null || true"
     - cp /cdrom/setup-target.sh /target/tmp/setup-target.sh
+    - sh -c "cp /cdrom/*.snap /cdrom/*.assert /target/tmp/ 2>/dev/null || true"
     # Install local debs (and their dependencies, added to the cdrom pool at
     # build time) via apt so dependencies resolve correctly. dpkg -i alone
     # can't see them: the live image's dpkg database is shadowed by a
@@ -691,6 +715,22 @@ Signed-By: /etc/apt/trusted.gpg.d/custom-iso-key.gpg
 ''')
 "
 
+# steam and gaming-graphics-core24 are downloaded here and seeded straight
+# into /target's own snapd seed by setup-target.sh, rather than via
+# livefs-edit's --add-snap-from-store: that preseeds into a live-session-only
+# squashfs layer (minimal.standard.live[.custom]) that subiquity's own
+# install-sources.yaml never includes when copying to /target, so those
+# snaps silently never made it onto the installed disk. gtk-common-themes
+# needs neither path - it's already part of the stock desktop image's seed.
+# Both snaps declare base: core24, confinement: strict (checked against the
+# actual downloaded snap.yaml), and core24 is already seeded by the stock
+# image too, so nothing else needs adding alongside them.
+log "downloading steam and gaming-graphics-core24 snaps for target seeding"
+snap download steam --channel=stable --basename=steam --target-directory="$WORK" \
+    || die "could not download the steam snap"
+snap download gaming-graphics-core24 --channel=kisak-fresh/stable --basename=gaming-graphics-core24 --target-directory="$WORK" \
+    || die "could not download the gaming-graphics-core24 snap"
+
 LIVEFS_ARGS=(
     "$LIVEFS_ISO"
     "$ISO_FILE"
@@ -701,11 +741,12 @@ LIVEFS_ARGS=(
     --add-cmdline-arg "autoinstall"
     --add-cmdline-arg "priority=critical"
     --add-cmdline-arg "subiquity.refresh=0"
-    --add-snap-from-store steam stable
-    --add-snap-from-store gaming-graphics-core24 kisak-fresh/stable
-    --add-snap-from-store gtk-common-themes stable
     --cp "$DEB" "new/iso/ubuntu-handheld-shell.deb"
     --cp "$WORK/setup-target.sh" "new/iso/setup-target.sh"
+    --cp "$WORK/steam.snap" "new/iso/steam.snap"
+    --cp "$WORK/steam.assert" "new/iso/steam.assert"
+    --cp "$WORK/gaming-graphics-core24.snap" "new/iso/gaming-graphics-core24.snap"
+    --cp "$WORK/gaming-graphics-core24.assert" "new/iso/gaming-graphics-core24.assert"
 )
 
 if [ -f "$WORK/ubuntu-handheld-compositor.deb" ]; then
