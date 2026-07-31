@@ -98,6 +98,9 @@ typedef struct
   GtkWidget  *empty_state;
   GtkWidget  *source_label;
   GtkWidget  *y_hint_label;
+  GtkWidget  *shoulder_hint_label;  /* the switcher's combined "LB/RB"/"L1/R1" hint */
+  GPtrArray  *hint_glyphs;    /* of HintGlyph*, owned - every per-button on-screen hint,
+                               * relabelled together when the controller kind changes */
   GtkWidget  *settings_button;
   GtkWidget  *power_button;
   GtkWidget  *power_popover;
@@ -626,11 +629,112 @@ update_running_badges (HhShell *shell)
     }
 }
 
+/* Every on-screen hint names a logical button (A/B/X/Y/L1/R1/Guide), never a
+ * literal glyph - what to actually print for it depends on which brand of
+ * controller is in the user's hands right now. */
+typedef struct
+{
+  GtkWidget  *label;   /* the glyph GtkLabel, unowned */
+  HhPadButton button;
+} HintGlyph;
+
+static void
+hint_glyph_free (HintGlyph *glyph)
+{
+  g_free (glyph);
+}
+
+static const char *
+button_glyph (HhPadKind kind, HhPadButton button)
+{
+  if (kind == HH_PAD_KIND_PLAYSTATION)
+    {
+      switch (button)
+        {
+        case HH_PAD_A:     return "✕";
+        case HH_PAD_B:     return "○";
+        case HH_PAD_X:     return "□";
+        case HH_PAD_Y:     return "△";
+        case HH_PAD_L1:    return "L1";
+        case HH_PAD_R1:    return "R1";
+        case HH_PAD_GUIDE: return "PS";
+        default:           break;
+        }
+    }
+
+  switch (button)
+    {
+    case HH_PAD_A:     return "A";
+    case HH_PAD_B:     return "B";
+    case HH_PAD_X:     return "X";
+    case HH_PAD_Y:     return "Y";
+    case HH_PAD_L1:    return "LB";
+    case HH_PAD_R1:    return "RB";
+    case HH_PAD_GUIDE: return "Guide";
+    default:           return "?";
+    }
+}
+
+static const char *
+shoulder_pair_glyph (HhPadKind kind)
+{
+  return kind == HH_PAD_KIND_PLAYSTATION ? "L1/R1" : "LB/RB";
+}
+
+/* Re-labels every tracked hint glyph in place - called once at startup and
+ * again whenever HhGamepad::kind-changed fires (controller plugged,
+ * unplugged, or a different one picked up). */
+static void
+refresh_hint_glyphs (HhShell *shell)
+{
+  HhPadKind kind = hh_gamepad_get_kind (shell->gamepad);
+
+  for (guint i = 0; i < shell->hint_glyphs->len; i++)
+    {
+      HintGlyph *glyph = g_ptr_array_index (shell->hint_glyphs, i);
+
+      gtk_label_set_text (GTK_LABEL (glyph->label), button_glyph (kind, glyph->button));
+    }
+
+  if (shell->shoulder_hint_label != NULL)
+    gtk_label_set_text (GTK_LABEL (shell->shoulder_hint_label), shoulder_pair_glyph (kind));
+}
+
+/* @capture_label: optional out param for a hint whose *text* (not glyph)
+ * changes later for reasons unrelated to controller kind - e.g. the home
+ * page's Y hint, whose text flips between "All apps" and "Library". NULL
+ * for every hint that never needs that. */
 static GtkWidget *
-build_hint (const char *glyph, const char *text)
+build_hint (HhShell *shell, HhPadButton button, const char *text, GtkWidget **capture_label)
 {
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
-  GtkWidget *key = gtk_label_new (glyph);
+  GtkWidget *key = gtk_label_new (button_glyph (hh_gamepad_get_kind (shell->gamepad), button));
+  GtkWidget *label = gtk_label_new (text);
+  HintGlyph *glyph = g_new0 (HintGlyph, 1);
+
+  gtk_widget_add_css_class (key, "hint-glyph");
+  gtk_widget_add_css_class (label, "hint-label");
+  gtk_box_append (GTK_BOX (box), key);
+  gtk_box_append (GTK_BOX (box), label);
+
+  glyph->label = key;
+  glyph->button = button;
+  g_ptr_array_add (shell->hint_glyphs, glyph);
+
+  if (capture_label != NULL)
+    *capture_label = label;
+
+  return box;
+}
+
+/* The switcher's one hint that names both shoulder buttons together, since
+ * "Move" applies to either direction. Tracked separately from HintGlyph,
+ * which assumes a single logical button. */
+static GtkWidget *
+build_shoulder_hint (HhShell *shell, const char *text)
+{
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  GtkWidget *key = gtk_label_new (shoulder_pair_glyph (hh_gamepad_get_kind (shell->gamepad)));
   GtkWidget *label = gtk_label_new (text);
 
   gtk_widget_add_css_class (key, "hint-glyph");
@@ -638,19 +742,29 @@ build_hint (const char *glyph, const char *text)
   gtk_box_append (GTK_BOX (box), key);
   gtk_box_append (GTK_BOX (box), label);
 
+  shell->shoulder_hint_label = key;
+
   return box;
 }
 
+typedef struct
+{
+  HhPadButton button;
+  const char *text;
+  GtkWidget **capture_label;  /* optional, see build_hint()'s @capture_label */
+} HintSpec;
+
 static GtkWidget *
-build_hint_bar (const char * const *pairs)
+build_hint_bar (HhShell *shell, const HintSpec *specs)
 {
   GtkWidget *bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 28);
 
   gtk_widget_add_css_class (bar, "hint-bar");
   gtk_widget_set_halign (bar, GTK_ALIGN_CENTER);
 
-  for (gsize i = 0; pairs[i] != NULL; i += 2)
-    gtk_box_append (GTK_BOX (bar), build_hint (pairs[i], pairs[i + 1]));
+  for (gsize i = 0; specs[i].text != NULL; i++)
+    gtk_box_append (GTK_BOX (bar),
+                    build_hint (shell, specs[i].button, specs[i].text, specs[i].capture_label));
 
   return bar;
 }
@@ -761,37 +875,14 @@ build_home_page (HhShell *shell)
   GtkWidget *title = gtk_label_new ("Ubuntu");
   GtkWidget *content = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   GtkWidget *banner_box;
-  GtkWidget *hint_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 28);
-  static const struct {
-    const char *glyph;
-    const char *text;
-  } home_hints[] = {
-    { "A", "Play" },
-    { "Y", "All apps" },
-    { "X", "Close" },
-    { "≡", "Switch" },
-    { NULL, NULL }
+  const HintSpec home_hints[] = {
+    { HH_PAD_A,     "Play",      NULL },
+    { HH_PAD_Y,     "All apps",  &shell->y_hint_label },
+    { HH_PAD_X,     "Close",     NULL },
+    { HH_PAD_GUIDE, "Switch",    NULL },
+    { HH_PAD_NONE,  NULL,        NULL }
   };
-
-  gtk_widget_add_css_class (hint_bar, "hint-bar");
-  gtk_widget_set_halign (hint_bar, GTK_ALIGN_CENTER);
-
-  for (gsize i = 0; home_hints[i].glyph != NULL; i++)
-    {
-      GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
-      GtkWidget *key = gtk_label_new (home_hints[i].glyph);
-      GtkWidget *label = gtk_label_new (home_hints[i].text);
-
-      gtk_widget_add_css_class (key, "hint-glyph");
-      gtk_widget_add_css_class (label, "hint-label");
-      gtk_box_append (GTK_BOX (box), key);
-      gtk_box_append (GTK_BOX (box), label);
-
-      if (g_strcmp0 (home_hints[i].glyph, "Y") == 0)
-        shell->y_hint_label = label;
-
-      gtk_box_append (GTK_BOX (hint_bar), box);
-    }
+  GtkWidget *hint_bar = build_hint_bar (shell, home_hints);
 
   gtk_widget_add_css_class (page, "home-page");
 
@@ -1132,13 +1223,13 @@ build_switcher_page (HhShell *shell)
 {
   GtkWidget *page = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   GtkWidget *heading = gtk_label_new ("Switch app");
-  static const char * const hints[] = {
-    "A", "Switch to",
-    "B", "Cancel",
-    "X", "Quit app",
-    "LB/RB", "Move",
-    NULL
+  static const HintSpec hints[] = {
+    { HH_PAD_A, "Switch to", NULL },
+    { HH_PAD_B, "Cancel", NULL },
+    { HH_PAD_X, "Quit app", NULL },
+    { HH_PAD_NONE, NULL, NULL }
   };
+  GtkWidget *hint_bar;
 
   gtk_widget_add_css_class (page, "switcher-page");
 
@@ -1168,7 +1259,10 @@ build_switcher_page (HhShell *shell)
 
   gtk_box_append (GTK_BOX (page), shell->switcher_scroller);
   gtk_box_append (GTK_BOX (page), shell->switcher_empty);
-  gtk_box_append (GTK_BOX (page), build_hint_bar (hints));
+
+  hint_bar = build_hint_bar (shell, hints);
+  gtk_box_append (GTK_BOX (hint_bar), build_shoulder_hint (shell, "Move"));
+  gtk_box_append (GTK_BOX (page), hint_bar);
 
   return page;
 }
@@ -2087,12 +2181,12 @@ build_osk_window (HhShell *shell)
 {
   GtkWidget *window = gtk_window_new ();
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  static const char * const hints[] = {
-    "A", "Type",
-    "B", "Close",
-    "X", "Backspace",
-    "Y", "Shift",
-    NULL
+  static const HintSpec hints[] = {
+    { HH_PAD_A, "Type", NULL },
+    { HH_PAD_B, "Close", NULL },
+    { HH_PAD_X, "Backspace", NULL },
+    { HH_PAD_Y, "Shift", NULL },
+    { HH_PAD_NONE, NULL, NULL }
   };
 
   gtk_layer_init_for_window (GTK_WINDOW (window));
@@ -2114,7 +2208,7 @@ build_osk_window (HhShell *shell)
   g_signal_connect (shell->osk, "closed", G_CALLBACK (on_osk_closed), shell);
 
   gtk_box_append (GTK_BOX (box), GTK_WIDGET (shell->osk));
-  gtk_box_append (GTK_BOX (box), build_hint_bar (hints));
+  gtk_box_append (GTK_BOX (box), build_hint_bar (shell, hints));
 
   gtk_window_set_child (GTK_WINDOW (window), box);
 
@@ -2156,6 +2250,7 @@ on_activate (GtkApplication *application, gpointer user_data)
   shell->gamepad = hh_gamepad_new ();
   shell->ipc = hh_ipc_new ();
   shell->switcher_cards = g_ptr_array_new ();
+  shell->hint_glyphs = g_ptr_array_new_with_free_func ((GDestroyNotify) hint_glyph_free);
 
   if (shell->settings != NULL)
     {
@@ -2200,6 +2295,8 @@ on_activate (GtkApplication *application, gpointer user_data)
                     G_CALLBACK (on_catalog_changed), shell);
   g_signal_connect (shell->gamepad, "button", G_CALLBACK (on_pad_button), shell);
   g_signal_connect (shell->gamepad, "stick-motion", G_CALLBACK (on_stick_motion), shell);
+  g_signal_connect_swapped (shell->gamepad, "kind-changed",
+                            G_CALLBACK (refresh_hint_glyphs), shell);
   g_signal_connect (shell->ipc, "command", G_CALLBACK (on_ipc_command), shell);
 
   rebuild_app_grid (shell);
@@ -2212,6 +2309,7 @@ shell_dispose (HhShell *shell)
   g_clear_handle_id (&shell->guide_hold_source, g_source_remove);
   g_clear_handle_id (&shell->launch_timeout, g_source_remove);
   g_clear_pointer (&shell->switcher_cards, g_ptr_array_unref);
+  g_clear_pointer (&shell->hint_glyphs, g_ptr_array_unref);
   g_clear_pointer (&shell->native_gamepad_ids, g_hash_table_unref);
   g_clear_pointer (&shell->launch_pids, g_hash_table_unref);
   g_clear_object (&shell->catalog);

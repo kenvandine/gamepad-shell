@@ -36,6 +36,16 @@ typedef enum
 
 const char *hh_pad_button_to_string (HhPadButton button);
 
+/* What glyphs the on-screen hints should show. Everything not recognised
+ * (including Microsoft's) falls back to HH_PAD_KIND_XBOX, since A/B/X/Y and
+ * LB/RB/Guide are what this shell has always shown and are the closest
+ * generic fit for an unlabelled/unknown pad. */
+typedef enum
+{
+  HH_PAD_KIND_XBOX,
+  HH_PAD_KIND_PLAYSTATION,
+} HhPadKind;
+
 #define HH_TYPE_GAMEPAD (hh_gamepad_get_type ())
 G_DECLARE_FINAL_TYPE (HhGamepad, hh_gamepad, HH, GAMEPAD, GObject)
 
@@ -65,5 +75,21 @@ gboolean   hh_gamepad_get_grabbed (HhGamepad *self);
 
 /* Number of controllers currently open. */
 guint      hh_gamepad_get_n_devices (HhGamepad *self);
+
+/**
+ * hh_gamepad_get_kind:
+ *
+ * Best guess at which brand's glyphs on-screen hints should show: whichever
+ * connected controller last sent an event, or the most recently connected
+ * one if none has yet. HH_PAD_KIND_XBOX with nothing connected.
+ */
+HhPadKind  hh_gamepad_get_kind (HhGamepad *self);
+
+/**
+ * HhGamepad::kind-changed
+ *
+ * Emitted when hh_gamepad_get_kind()'s answer changes, so on-screen hints
+ * know to relabel themselves.
+ */
 
 G_END_DECLS

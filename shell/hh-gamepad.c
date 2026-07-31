@@ -18,6 +18,12 @@
 
 #define DEVICE_DIR "/dev/input"
 
+/* USB/Bluetooth vendor ID Sony ships on every DualShock/DualSense pad,
+ * reported identically over both transports. Anything else (Microsoft,
+ * unrecognised third parties, ...) is treated as Xbox-style - see
+ * HhPadKind. */
+#define VENDOR_SONY 0x054c
+
 /* Directional auto-repeat, tuned to feel like a console UI rather than a
  * text cursor: deliberate first step, brisk once you are holding it. */
 #define REPEAT_DELAY_MS  380
@@ -53,6 +59,8 @@ typedef struct
   gboolean             has_abs_x;
   gboolean             has_abs_y;
 
+  HhPadKind kind;
+
   /* Latest hat (d-pad) position, in {-1, 0, 1}. The sole driver of
    * HH_PAD_UP/DOWN/LEFT/RIGHT - see update_direction(). */
   int hat_x, hat_y;
@@ -71,6 +79,7 @@ struct _HhGamepad
   GObject parent_instance;
 
   GPtrArray    *devices;      /* of HhDevice*, owned */
+  HhDevice     *primary;      /* whichever device drives get_kind(), or NULL; borrowed */
   GFileMonitor *dir_monitor;
   gboolean      grabbed;
   guint         rescan_source;
@@ -88,6 +97,7 @@ enum
   SIGNAL_BUTTON,
   SIGNAL_STICK_MOTION,
   SIGNAL_DEVICES_CHANGED,
+  SIGNAL_KIND_CHANGED,
   N_SIGNALS
 };
 
@@ -125,6 +135,25 @@ static void
 emit_button (HhGamepad *self, HhPadButton button, gboolean pressed)
 {
   g_signal_emit (self, signals[SIGNAL_BUTTON], 0, (int) button, pressed);
+}
+
+static HhPadKind
+current_kind (HhGamepad *self)
+{
+  return self->primary != NULL ? self->primary->kind : HH_PAD_KIND_XBOX;
+}
+
+/* Newest-connected wins immediately (swapping controllers needs no button
+ * press to take effect); whichever device is actually used next then wins
+ * back over it if more than one stays connected. Only emits when the answer
+ * actually changes, so on-screen hints are not rebuilt on every event. */
+static void
+set_primary (HhGamepad *self, HhDevice *device, HhPadKind old_kind)
+{
+  self->primary = device;
+
+  if (current_kind (self) != old_kind)
+    g_signal_emit (self, signals[SIGNAL_KIND_CHANGED], 0);
 }
 
 static gboolean
@@ -296,6 +325,9 @@ button_for_key (guint16 code)
 static void
 handle_event (HhDevice *device, const struct input_event *event)
 {
+  if (device->pad->primary != device)
+    set_primary (device->pad, device, current_kind (device->pad));
+
   if (event->type == EV_KEY)
     {
       HhPadButton button = button_for_key (event->code);
@@ -402,10 +434,25 @@ on_readable (gint fd, GIOCondition condition, gpointer user_data)
 unplugged:
   {
     HhGamepad *pad = device->pad;
+    gboolean was_primary = (pad->primary == device);
+    HhPadKind old_kind = current_kind (pad);
 
     g_debug ("controller disconnected: %s", device->path);
     device->source = 0;
+
+    /* device is about to be freed by the g_ptr_array_remove() below; drop
+     * the dangling reference before that happens rather than after. */
+    if (was_primary)
+      pad->primary = NULL;
+
     g_ptr_array_remove (pad->devices, device);
+
+    if (was_primary)
+      set_primary (pad, pad->devices->len > 0
+                        ? g_ptr_array_index (pad->devices, pad->devices->len - 1)
+                        : NULL,
+                   old_kind);
+
     g_signal_emit (pad, signals[SIGNAL_DEVICES_CHANGED], 0);
 
     return G_SOURCE_REMOVE;
@@ -486,6 +533,14 @@ try_open_device (HhGamepad *self, const char *path)
   device->has_abs_x = ioctl (fd, EVIOCGABS (ABS_X), &device->abs_x) == 0;
   device->has_abs_y = ioctl (fd, EVIOCGABS (ABS_Y), &device->abs_y) == 0;
 
+  device->kind = HH_PAD_KIND_XBOX;
+  {
+    struct input_id id;
+
+    if (ioctl (fd, EVIOCGID, &id) == 0 && id.vendor == VENDOR_SONY)
+      device->kind = HH_PAD_KIND_PLAYSTATION;
+  }
+
   if (self->grabbed)
     ioctl (fd, EVIOCGRAB, 1);
 
@@ -493,6 +548,10 @@ try_open_device (HhGamepad *self, const char *path)
 
   g_ptr_array_add (self->devices, device);
   g_message ("controller connected: %s (%s)", name, path);
+
+  /* Newest connection wins immediately, so swapping controllers relabels
+   * the hints without needing a button press first. */
+  set_primary (self, device, current_kind (self));
 
   g_signal_emit (self, signals[SIGNAL_DEVICES_CHANGED], 0);
 }
@@ -613,6 +672,10 @@ hh_gamepad_class_init (HhGamepadClass *klass)
   signals[SIGNAL_DEVICES_CHANGED] =
     g_signal_new ("devices-changed", HH_TYPE_GAMEPAD, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                   G_TYPE_NONE, 0);
+
+  signals[SIGNAL_KIND_CHANGED] =
+    g_signal_new ("kind-changed", HH_TYPE_GAMEPAD, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                  G_TYPE_NONE, 0);
 }
 
 static void
@@ -690,4 +753,11 @@ hh_gamepad_get_n_devices (HhGamepad *self)
 {
   g_return_val_if_fail (HH_IS_GAMEPAD (self), 0);
   return self->devices->len;
+}
+
+HhPadKind
+hh_gamepad_get_kind (HhGamepad *self)
+{
+  g_return_val_if_fail (HH_IS_GAMEPAD (self), HH_PAD_KIND_XBOX);
+  return current_kind (self);
 }
