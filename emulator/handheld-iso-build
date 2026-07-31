@@ -409,9 +409,12 @@ autoinstall:
     - chroot /target sh -c "apt-get install -y --no-install-recommends /tmp/*.deb"
     - rm -f /target/etc/apt/sources.list.d/cdrom-install.list
     - umount /target/cdrom
-    # Run the target setup script.
+    # Run the target setup script. It runs unchrooted (its own commands
+    # reference /target/... directly and chroot only where they specifically
+    # need to) - chrooting here first would double every /target/... path
+    # inside it onto a nonexistent nested location.
     - chmod +x /target/tmp/setup-target.sh
-    - chroot /target /tmp/setup-target.sh
+    - /target/tmp/setup-target.sh
 AUTOSNIPPET
 
 log "autoinstall.yaml written to $WORK/autoinstall.yaml"
