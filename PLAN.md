@@ -106,7 +106,7 @@ session.
 | `quit` | End the session |
 | `ping` | Liveness check (replies `pong`) |
 | `display-list` | Settings > Display asking what layouts exist and which is active |
-| `display-select <name>` | Settings > Display applying a layout live via `miral::DisplayConfiguration::select_layout()`; ignored if `<name>` isn't one `display-list` reported |
+| `display-select <name>` | Settings > Display picking a layout for the *next* session start (see §4.10 — `select_layout()` does not reconfigure the running server); ignored if `<name>` isn't one `display-list` reported |
 
 Ordering matters: `apps-present` **must** precede `overlay-hide`, because the
 shell refuses to hide its overlay while it believes nothing is running (that
@@ -263,16 +263,17 @@ app, or Home if nothing is running).
   status proxy used for the top-bar icon. Degrades to an "unavailable"
   message if NetworkManager isn't running.
 * **Display** — lists the named layouts `data/ubuntu-handheld-compositor.display`
-  defines (see §4.6) and switches between them live over the control socket
-  (§2.2's `display-list`/`display-select`). Not a free-form resolution/
-  refresh/scale picker: Mir has no protocol for that here (no
-  `zwlr_output_manager_v1`), and `miral::DisplayConfiguration` itself only
-  ever supported switching between pre-authored layouts — this exposes that
-  same mechanism at runtime instead of only via `MIR_SERVER_DISPLAY_LAYOUT`
-  at session start. The choice is persisted to
-  `$XDG_STATE_HOME/ubuntu-handheld-shell/display-layout`, which
-  `ubuntu-handheld-session.in` reads on the next login (an explicit
-  `MIR_SERVER_DISPLAY_LAYOUT` from `session.conf` still wins, unchanged).
+  defines (see §4.6) and picks one to apply **the next time the session
+  starts** (§4.10: `miral::DisplayConfiguration::select_layout()`, called at
+  runtime over the control socket via §2.2's `display-list`/`display-select`,
+  does not reconfigure the already-running server — confirmed empirically,
+  not just undocumented). Not a free-form resolution/refresh/scale picker
+  either way: Mir has no protocol for that here (no `zwlr_output_manager_v1`).
+  The choice is persisted to `$XDG_STATE_HOME/ubuntu-handheld-shell/display-layout`,
+  which `ubuntu-handheld-session.in` reads on the next login (an explicit
+  `MIR_SERVER_DISPLAY_LAYOUT` from `session.conf` still wins, unchanged) —
+  the page says as much and points at Power → Restart for anyone who wants
+  it applied immediately.
 * **Time** — timezone, network-time toggle and manual date/time, over
   `org.freedesktop.timedate1` on the system bus (same `GDBusProxy` pattern
   as `hh-status.c`'s UPower/NM usage, no new library). See §4.7: this page
@@ -503,6 +504,41 @@ failed D-Bus call in this file and in `hh-network-manager.c`'s `emit_error()`
 - neither logged the real reason before, which is exactly why this took an
 SSH session and `busctl` to diagnose instead of a `journalctl` grep.
 
+### 4.10 Settings > Display's `display-select` doesn't actually apply live
+
+Originally documented (here and in the Settings page's own §3.2 write-up)
+as applying instantly, on the assumption that a live-callable method named
+`select_layout()` on an object the running compositor already holds a
+reference to would, in fact, reconfigure the running server. Asked
+directly whether Display settings apply immediately or need a restart,
+this got tested for real instead of re-asserted: sent `display-select
+performance` straight at the emulator's control socket by hand (Python,
+`AF_UNIX` to `$XDG_RUNTIME_DIR/ubuntu-handheld-shell-*.sock`, bypassing the
+UI entirely), got back the expected `display-current performance`
+acknowledgement — and a screenshot straight after (`hh-shot`, copied into
+the guest and run against its own Wayland socket) was still 1920x1200, not
+`performance`'s 1280x800.
+
+Also tried, none of it working: touching the main `.display` file to force
+a reparse (re-applied whichever layout was active *at session start*, not
+the newly `select_layout()`-ed one - so that selection call really does
+appear to have zero effect on the running server); writing the
+`<file>-layout` companion override the `miral::DisplayConfiguration` class
+docs describe, both next to the system file at `/etc/xdg/` and at the
+per-user `$XDG_CONFIG_HOME` path. No combination produced a live change,
+and Mir's own logs never showed a new "New display configuration" entry
+correlated with any of it except the file-touch (which, again, reapplied
+the *original* layout, not the requested one). Mir's source wasn't
+available locally to resolve this definitively (no `deb-src` configured),
+so this is an empirical finding, not a root-caused one.
+
+Fixed by no longer claiming it: the picked layout is still sent to the
+compositor and still persisted to `$XDG_STATE_HOME` exactly as before (so
+it correctly becomes the layout the *next* session picks up), but the
+Display page now says up front that it applies "the next time the session
+starts" and points at Power → Restart. Honest and simple beats a live-apply
+mechanism that doesn't actually work.
+
 ---
 
 ## 5. Status
@@ -554,6 +590,14 @@ SSH session and `busctl` to diagnose instead of a `journalctl` grep.
       successfully; shell starts, connects to the control socket and renders
       the launcher unchanged with the Settings code paths compiled in
       (screenshot captured, nested, after each milestone)
+- [x] Settings driven interactively in the real emulator (not nested) — the
+      About, Time and Display pages have all actually been navigated and
+      used, not just started and left idle. Found and fixed two real bugs
+      this way (§4.9, §4.10) that code review alone had missed
+- [x] A Display layout choice persists across a real session restart: it
+      showed up as the previously-picked `compact` layout (`display-current
+      compact`) after multiple independent `handheld-emu-update` session
+      restarts, not just immediately after being set
 
 ### Remaining
 
@@ -568,12 +612,6 @@ SSH session and `busctl` to diagnose instead of a `journalctl` grep.
 - [ ] Confirm Steam actually renders in `-gamepadui` mode and not just that
       the override resolves correctly (needs a GPU-capable run watched
       visually; not exercised beyond confirming the commandline is right)
-- [ ] Drive the Settings pages interactively (gamepad or keyboard) and
-      confirm the sidebar/content/embedded-OSK navigation actually feels
-      right — the nested dev environment this was built in has no working
-      key/click injection into the Mir/XWayland test window (see §4.5), so
-      this has only been verified by code review and by confirming the
-      shell starts and renders with no warnings, not by driving it
 - [ ] Exercise each Network action against a real AP and a real Ethernet
       link (scan, connect open, connect PSK, forget, DHCP, static IPv4) —
       the libnm calls compile against the real headers but have not been
@@ -582,9 +620,6 @@ SSH session and `busctl` to diagnose instead of a `journalctl` grep.
       the polkit prompt for `timedate1` and
       `NetworkManager.settings.modify.system` (needs `pkaction`/a real
       polkitd, not exercised)
-- [ ] Confirm Settings > Display's `display-select` actually changes the
-      live resolution/scale and that the choice survives a session restart
-      via the persisted `$XDG_STATE_HOME` file
 
 ---
 

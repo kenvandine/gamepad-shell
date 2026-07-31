@@ -18,6 +18,7 @@ typedef struct
 
   GtkWidget *option_list;
   GtkWidget *status_label;
+  GtkWidget *hint_label;
 
   GPtrArray *option_rows;   /* of GtkWidget*, unowned */
   char      *current_layout;
@@ -157,6 +158,7 @@ rebuild_options (HhSettingsDisplay *self, GStrv names)
     }
 
   gtk_widget_set_visible (self->status_label, self->option_rows->len == 0);
+  gtk_widget_set_visible (self->hint_label, self->option_rows->len > 0);
   update_current_marker (self);
 }
 
@@ -216,6 +218,18 @@ hh_settings_display_new (HhIpc *ipc)
   self->status_label = gtk_label_new ("Waiting for the compositor…");
   gtk_widget_add_css_class (self->status_label, "settings-status-label");
   gtk_box_append (GTK_BOX (self->box), self->status_label);
+
+  /* There is no live per-output resolution/scale API this shell can reach
+   * (see PLAN.md SS4.6/SS4.10) - a layout picked here only takes effect the
+   * next time the session starts. Said up front rather than left for
+   * someone to discover by picking "Performance" and wondering why nothing
+   * changed. */
+  self->hint_label = gtk_label_new (
+    "Applies the next time the session starts. To restart now, use "
+    "Power \xE2\x86\x92 Restart in the top bar.");
+  gtk_widget_add_css_class (self->hint_label, "settings-option-description");
+  gtk_widget_set_visible (self->hint_label, FALSE);
+  gtk_box_append (GTK_BOX (self->box), self->hint_label);
 
   self->option_list = gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);
   gtk_box_append (GTK_BOX (self->box), self->option_list);
