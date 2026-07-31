@@ -516,11 +516,25 @@ sudo mount -o loop,ro "$LIVEFS_ISO" /cdrom || die "failed to mount $LIVEFS_ISO a
 # whiteouts, and baking that into the repacked squashfs was enough to crash
 # the kernel's overlay code the next time the image's layers were merged) so
 # the offline on-device installer only ever sees file:///cdrom.
+#
+# --add-packages-to-pool always resigns the pool (dists/resolute/Release)
+# with a fresh one-time key, even if no debs were actually added, so
+# cdrom.sources' originally-embedded Signed-By key no longer matches the
+# real signature and apt-get update fails GPG verification. Point Signed-By
+# at the new key file (already written into trusted.gpg.d by resign_pool)
+# instead of the stale embedded block.
 DISABLE_NETWORK_APT_PYTHON="import pathlib
 apt_dir = pathlib.Path(ctxt.edit_squashfs(get_squash_names(ctxt)[0])) / 'etc' / 'apt' / 'sources.list.d'
 for f in list(apt_dir.iterdir()):
     if f.name != 'cdrom.sources' and f.suffix in ('.sources', '.list'):
         f.write_text('# network apt source disabled for offline install\n')
+(apt_dir / 'cdrom.sources').write_text('''Types: deb
+URIs: file:///cdrom
+Suites: resolute
+Components: restricted main
+Check-Date: no
+Signed-By: /etc/apt/trusted.gpg.d/custom-iso-key.gpg
+''')
 "
 
 LIVEFS_ARGS=(
