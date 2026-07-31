@@ -44,6 +44,7 @@ SETTINGS_DIR=""
 ISO_PATH=""
 CONTINUE_ON_CONFIRM_FAIL=0
 UPDATE_AUTOINSTALL=""
+DEVELOPER_DEBUG=0
 
 usage() {
     cat <<EOF
@@ -69,6 +70,11 @@ Options:
   --update-autoinstall  Replace autoinstall.yaml in an existing ISO.
                         Takes the next argument as the autoinstall.yaml path.
                         Also re-adds autoinstall kernel cmdline args.
+  --developer-debug     Install openssh-server and authorize this developer's
+                        GitHub SSH key, and add a GRUB "Ubuntu Debug" menu
+                        entry (5s timeout instead of hidden) that boots with
+                        an extra kernel param so the shell displays the
+                        device's IP address for remote access.
   -h, --help            Show this help.
 
 The ISO is built by modifying the Ubuntu Desktop installer with livefs-edit:
@@ -94,6 +100,7 @@ while [ $# -gt 0 ]; do
         --user)                     [ $# -ge 2 ] || die "--user requires a username"; GUEST_USER="$2"; shift 2 ;;
         --password)                 [ $# -ge 2 ] || die "--password requires a password"; GUEST_PASSWORD="$2"; shift 2 ;;
         --continue)                 CONTINUE_ON_CONFIRM_FAIL=1; shift ;;
+        --developer-debug)          DEVELOPER_DEBUG=1; shift ;;
         --output)                   [ $# -ge 2 ] || die "--output requires a path"; ISO_FILE="$2"; shift 2 ;;
         --update-autoinstall)
             if [ $# -ge 2 ] && [[ "${2:-}" != -* ]]; then
@@ -108,6 +115,14 @@ while [ $# -gt 0 ]; do
         *)                          die "unknown option: $1 (try --help)" ;;
     esac
 done
+
+# openssh-server is only pulled in (both into the cdrom pool and onto the
+# target) when --developer-debug is set; a shipped device shouldn't carry
+# sshd by default.
+DEVDEBUG_APT_PACKAGES=""
+if [ "$DEVELOPER_DEBUG" -eq 1 ]; then
+    DEVDEBUG_APT_PACKAGES="openssh-server"
+fi
 
 require_tool livefs-edit livefs-edit
 require_tool xorriso xorriso
@@ -359,22 +374,27 @@ SETUPEOF
 # Replace placeholder with actual username in the setup script
 sed -i "s|__GUEST_USER__|${GUEST_USER}|g" "$WORK/setup-target.sh"
 
-# --------------------------------------------------------- SSH debug access
-# Fetches the developer's SSH public key fresh at build time (from GitHub's
-# public keys endpoint) rather than committing it to this repo, and only
-# enables sshd if a key was actually retrieved. Password auth is disabled so
-# the guest account's well-known default password can't be used over the
-# network.
+# --------------------------------------------------------- developer debug
+# --developer-debug wires up remote access for debugging a shipped device:
+# SSH (key-only, no password) and a GRUB entry that boots with an extra
+# kernel param so the shell knows to show the device's IP address on
+# screen - otherwise there'd be no way to know what to ssh to.
 
-SSH_KEY_GITHUB_USER="kenvandine"
-SSH_AUTHORIZED_KEYS=""
-if command -v curl >/dev/null 2>&1; then
-    SSH_AUTHORIZED_KEYS="$(curl -fsSL "https://github.com/${SSH_KEY_GITHUB_USER}.keys" || true)"
-fi
+if [ "$DEVELOPER_DEBUG" -eq 1 ]; then
+    # Fetches the developer's SSH public key fresh at build time (from
+    # GitHub's public keys endpoint) rather than committing it to this repo,
+    # and only enables sshd if a key was actually retrieved. Password auth is
+    # disabled so the guest account's well-known default password can't be
+    # used over the network.
+    SSH_KEY_GITHUB_USER="kenvandine"
+    SSH_AUTHORIZED_KEYS=""
+    if command -v curl >/dev/null 2>&1; then
+        SSH_AUTHORIZED_KEYS="$(curl -fsSL "https://github.com/${SSH_KEY_GITHUB_USER}.keys" || true)"
+    fi
 
-if [ -n "$SSH_AUTHORIZED_KEYS" ]; then
-    log "embedding SSH key from github.com/${SSH_KEY_GITHUB_USER} for remote debugging"
-    cat >> "$WORK/setup-target.sh" <<EOF
+    if [ -n "$SSH_AUTHORIZED_KEYS" ]; then
+        log "embedding SSH key from github.com/${SSH_KEY_GITHUB_USER} for remote debugging"
+        cat >> "$WORK/setup-target.sh" <<EOF
 
 # Authorize the developer's SSH key for remote debugging (fetched at build
 # time from github.com/${SSH_KEY_GITHUB_USER}.keys, not stored in this repo).
@@ -391,8 +411,59 @@ PasswordAuthentication no
 SSHDEOF
 systemctl --root=/target enable ssh
 EOF
-else
-    log "warning: could not fetch SSH key from github.com/${SSH_KEY_GITHUB_USER}.keys; skipping remote debug access"
+    else
+        log "warning: could not fetch SSH key from github.com/${SSH_KEY_GITHUB_USER}.keys; skipping remote debug access"
+    fi
+
+    # Add a "Ubuntu Debug" GRUB entry that boots with an extra kernel param
+    # the shell checks for (see shell/hh-network-info.c) to decide whether to
+    # display the IP address. The grub.d script re-detects the newest
+    # kernel/initrd and root UUID at grub-mkconfig time rather than hardcoding
+    # paths, so it keeps working across future kernel updates. GRUB_TIMEOUT
+    # is raised from Ubuntu's default hidden/instant boot so there's actually
+    # time to pick the entry.
+    log "adding GRUB debug menu entry"
+    cat >> "$WORK/setup-target.sh" <<'EOF'
+
+# Show the GRUB menu for 5s instead of the default hidden/instant boot.
+sed -i \
+    -e 's/^GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=menu/' \
+    -e 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=5/' \
+    -e '/^GRUB_HIDDEN_TIMEOUT/d' \
+    /target/etc/default/grub
+
+cat > /target/etc/grub.d/41_ubuntu_debug <<'DEBUGGRUB'
+#!/bin/sh
+set -e
+. /usr/share/grub/grub-mkconfig_lib
+
+vmlinuz="$(ls -1 /boot/vmlinuz-* 2>/dev/null | sort -V | tail -n1)"
+initrd="$(ls -1 /boot/initrd.img-* 2>/dev/null | sort -V | tail -n1)"
+root_uuid="$(grub-probe --target=fs_uuid / 2>/dev/null || true)"
+
+if [ -n "$vmlinuz" ] && [ -n "$initrd" ] && [ -n "$root_uuid" ]; then
+    cat <<GRUBENTRY
+menuentry 'Ubuntu Debug' {
+	insmod gzio
+	insmod part_gpt
+	insmod ext2
+	search --no-floppy --fs-uuid --set=root ${root_uuid}
+	linux ${vmlinuz} root=UUID=${root_uuid} ro quiet splash ubuntu-handheld-debug
+	initrd ${initrd}
+}
+GRUBENTRY
+fi
+DEBUGGRUB
+chmod +x /target/etc/grub.d/41_ubuntu_debug
+
+mount --bind /dev /target/dev
+mount --bind /proc /target/proc
+mount --bind /sys /target/sys
+chroot /target update-grub
+umount /target/sys
+umount /target/proc
+umount /target/dev
+EOF
 fi
 
 # --------------------------------------------------------- GUEST PASSWORD HASH
@@ -445,7 +516,7 @@ autoinstall:
     - mount --bind /cdrom /target/cdrom
     - sh -c "echo 'deb [trusted=yes] file:///cdrom resolute main restricted' > /target/etc/apt/sources.list.d/cdrom-install.list"
     - chroot /target apt-get update -o Dir::Etc::sourcelist="sources.list.d/cdrom-install.list" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0"
-    - chroot /target sh -c "apt-get install -y --no-install-recommends /tmp/*.deb gnome-2048 openssh-server"
+    - chroot /target sh -c "apt-get install -y --no-install-recommends /tmp/*.deb gnome-2048 ${DEVDEBUG_APT_PACKAGES}"
     - rm -f /target/etc/apt/sources.list.d/cdrom-install.list
     - umount /target/cdrom
     # Run the target setup script. It runs unchrooted (its own commands
@@ -584,7 +655,7 @@ LIVEFS_ARGS=(
     "$LIVEFS_ISO"
     "$ISO_FILE"
     --add-apt-repository "ppa:ken-vandine/gaming"
-    --add-packages-to-pool mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64 gnome-2048 openssh-server
+    --add-packages-to-pool mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64 gnome-2048 $DEVDEBUG_APT_PACKAGES
     --python "$DISABLE_NETWORK_APT_PYTHON"
     --add-autoinstall-config "$WORK/autoinstall.yaml"
     --add-cmdline-arg "autoinstall"
