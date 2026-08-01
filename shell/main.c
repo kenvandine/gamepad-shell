@@ -2351,6 +2351,18 @@ build_osk_window (HhShell *shell)
   gtk_application_add_window (GTK_APPLICATION (shell->application), GTK_WINDOW (window));
 }
 
+/* Stops the startup auto-pair scan (see on_activate()) the moment any
+ * controller becomes available by any means, Bluetooth or not - it has
+ * already done its job, or been beaten to it. */
+static void
+on_gamepad_devices_changed_for_autopair (HhGamepad *gamepad, gpointer user_data)
+{
+  HhShell *shell = user_data;
+
+  if (hh_gamepad_get_n_devices (gamepad) > 0)
+    hh_bluetooth_manager_stop_autopair_scan (shell->bluetooth);
+}
+
 static void
 on_activate (GtkApplication *application, gpointer user_data)
 {
@@ -2384,6 +2396,17 @@ on_activate (GtkApplication *application, gpointer user_data)
   shell->launch_pids = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   shell->gamepad = hh_gamepad_new ();
   shell->ipc = hh_ipc_new ();
+
+  /* Out-of-the-box: nothing plugged in and nothing already paired means
+   * there is no way to drive this shell yet besides a keyboard, so go
+   * looking for a controller in pairing mode rather than waiting for the
+   * user to find Settings > Bluetooth on a device with no controller to
+   * navigate there with. Cancelled the moment any controller shows up,
+   * Bluetooth or otherwise (see on_gamepad_devices_changed_for_autopair). */
+  g_signal_connect (shell->gamepad, "devices-changed",
+                    G_CALLBACK (on_gamepad_devices_changed_for_autopair), shell);
+  if (hh_gamepad_get_n_devices (shell->gamepad) == 0)
+    hh_bluetooth_manager_start_autopair_scan (shell->bluetooth);
   shell->switcher_cards = g_ptr_array_new ();
   shell->hint_glyphs = g_ptr_array_new_with_free_func ((GDestroyNotify) hint_glyph_free);
 

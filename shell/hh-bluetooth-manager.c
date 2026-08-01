@@ -60,6 +60,11 @@ struct _HhBluetoothManager
   guint                agent_registration_id;
   char                *adapter_path;  /* owned; first adapter found, or NULL */
   gboolean             powered_once;  /* have we already turned the radio on this session? */
+
+  /* Out-of-the-box first-time pairing - see hh_bluetooth_manager_start_autopair_scan(). */
+  gboolean             autopairing;
+  gulong               autopair_changed_id;
+  guint                autopair_timeout_id;
 };
 
 G_DEFINE_FINAL_TYPE (HhBluetoothManager, hh_bluetooth_manager, G_TYPE_OBJECT)
@@ -313,6 +318,120 @@ hh_bluetooth_manager_forget (HhBluetoothManager *self, const char *device_path)
                      G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_call_finished, self);
 }
 
+/* ------------------------------------------------------------ autopair */
+
+#define AUTOPAIR_SCAN_TIMEOUT_SECONDS 30
+
+static gboolean
+device_is_unpaired_controller (GDBusProxy *device)
+{
+  g_autoptr (GVariant) paired = g_dbus_proxy_get_cached_property (device, "Paired");
+  g_autoptr (GVariant) icon = g_dbus_proxy_get_cached_property (device, "Icon");
+
+  if (paired != NULL && g_variant_get_boolean (paired))
+    return FALSE;
+
+  /* BlueZ derives Icon from the device's Bluetooth class of device: any
+   * Peripheral-major-class device whose minor class is Joystick or Gamepad
+   * gets "input-gaming" - the same signal a real Bluetooth settings panel
+   * uses to group controllers, so no need to decode class bits ourselves. */
+  return icon != NULL && g_strcmp0 (g_variant_get_string (icon, NULL), "input-gaming") == 0;
+}
+
+static void
+autopair_scan_stop (HhBluetoothManager *self)
+{
+  if (!self->autopairing)
+    return;
+
+  self->autopairing = FALSE;
+  g_clear_handle_id (&self->autopair_timeout_id, g_source_remove);
+
+  if (self->autopair_changed_id != 0)
+    {
+      g_signal_handler_disconnect (self, self->autopair_changed_id);
+      self->autopair_changed_id = 0;
+    }
+
+  hh_bluetooth_manager_stop_discovery (self);
+}
+
+static gboolean
+on_autopair_timeout (gpointer user_data)
+{
+  HhBluetoothManager *self = user_data;
+
+  self->autopair_timeout_id = 0;
+  g_debug ("auto-pair scan timed out with no first-time controller found");
+  autopair_scan_stop (self);
+
+  return G_SOURCE_REMOVE;
+}
+
+/* Runs on every hh_bluetooth_manager ::changed - i.e. every device
+ * add/remove/property change bluetoothd reports while a scan is active,
+ * which is exactly when a newly-visible controller would show up. */
+static void
+on_autopair_scan_changed (HhBluetoothManager *self, gpointer user_data)
+{
+  g_autolist (GDBusObject) all = NULL;
+
+  if (self->objects == NULL)
+    return;
+
+  all = g_dbus_object_manager_get_objects (self->objects);
+
+  for (GList *l = all; l != NULL; l = l->next)
+    {
+      GDBusObject *object = l->data;
+      g_autoptr (GDBusInterface) iface = g_dbus_object_get_interface (object, "org.bluez.Device1");
+
+      if (iface == NULL || !device_is_unpaired_controller (G_DBUS_PROXY (iface)))
+        continue;
+
+      g_debug ("auto-pair: pairing first-time controller at %s",
+               g_dbus_object_get_object_path (object));
+
+      /* Stop the scan before pairing, not after: hh_bluetooth_manager_pair()
+       * is itself async and its own completion touches self->autopairing
+       * for nothing, and leaving discovery running while a Pair() is in
+       * flight serves no purpose. */
+      hh_bluetooth_manager_pair (self, g_dbus_object_get_object_path (object));
+      autopair_scan_stop (self);
+      return;
+    }
+}
+
+void
+hh_bluetooth_manager_start_autopair_scan (HhBluetoothManager *self)
+{
+  g_return_if_fail (HH_IS_BLUETOOTH_MANAGER (self));
+
+  if (self->autopairing || !hh_bluetooth_manager_is_available (self) || self->adapter_path == NULL)
+    return;
+
+  self->autopairing = TRUE;
+  self->autopair_changed_id =
+    g_signal_connect (self, "changed", G_CALLBACK (on_autopair_scan_changed), NULL);
+  self->autopair_timeout_id =
+    g_timeout_add_seconds (AUTOPAIR_SCAN_TIMEOUT_SECONDS, on_autopair_timeout, self);
+
+  hh_bluetooth_manager_start_discovery (self);
+
+  /* Catches a controller that was already sitting in the object tree
+   * (e.g. still discoverable from a moment ago) before this scan's own
+   * ::changed events start arriving. */
+  on_autopair_scan_changed (self, NULL);
+}
+
+void
+hh_bluetooth_manager_stop_autopair_scan (HhBluetoothManager *self)
+{
+  g_return_if_fail (HH_IS_BLUETOOTH_MANAGER (self));
+
+  autopair_scan_stop (self);
+}
+
 /* ------------------------------------------------------------- agent */
 
 static void
@@ -481,6 +600,13 @@ static void
 hh_bluetooth_manager_dispose (GObject *object)
 {
   HhBluetoothManager *self = HH_BLUETOOTH_MANAGER (object);
+
+  g_clear_handle_id (&self->autopair_timeout_id, g_source_remove);
+  if (self->autopair_changed_id != 0)
+    {
+      g_signal_handler_disconnect (self, self->autopair_changed_id);
+      self->autopair_changed_id = 0;
+    }
 
   if (self->agent_registration_id != 0)
     {

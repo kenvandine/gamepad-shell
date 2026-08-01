@@ -66,4 +66,28 @@ void hh_bluetooth_manager_connect_device (HhBluetoothManager *self, const char *
 /* Unpairs and removes the device from the adapter entirely. */
 void hh_bluetooth_manager_forget (HhBluetoothManager *self, const char *device_path);
 
+/**
+ * hh_bluetooth_manager_start_autopair_scan:
+ *
+ * For the out-of-the-box case: a controller that has never been paired to
+ * this device before has no bond to reconnect with, so nothing short of a
+ * scan will ever find it. Starts discovery and pairs the first device seen
+ * that looks like a game controller (BlueZ's own "input-gaming" Icon,
+ * which it derives from the Bluetooth class of device - the same signal
+ * a real Bluetooth panel would use) and is not already paired. Stops
+ * itself once it pairs something, or after a bounded timeout if nothing
+ * shows up. A no-op if a scan is already running.
+ *
+ * Deliberately does not touch already-paired-but-disconnected devices -
+ * that is normal reconnection, not first-time setup, and forcing a
+ * Connect() on one here would have the same paging-collision problem a
+ * background reconnect sweep did (see git history).
+ */
+void hh_bluetooth_manager_start_autopair_scan (HhBluetoothManager *self);
+
+/* Cancels a scan started by hh_bluetooth_manager_start_autopair_scan(),
+ * e.g. because a controller showed up some other way (USB) in the
+ * meantime. Harmless to call when no scan is running. */
+void hh_bluetooth_manager_stop_autopair_scan (HhBluetoothManager *self);
+
 G_END_DECLS
