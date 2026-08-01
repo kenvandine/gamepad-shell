@@ -26,3 +26,16 @@ executable('hh-shot',
   ],
   install: false,
 )
+
+# Runtime dependency on ffmpeg (spawned as a subprocess, not linked) -
+# not checked here, hh-record itself gives a clear error if it is missing.
+executable('hh-record',
+  files('hh-record.c'),
+  screencopy_code,
+  screencopy_header,
+  dependencies: [
+    dependency('wayland-client'),
+    dependency('glib-2.0'),
+  ],
+  install: false,
+)
