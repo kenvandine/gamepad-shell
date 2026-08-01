@@ -41,6 +41,10 @@
 /* Give up on the "Starting…" state if the app never maps a window. */
 #define LAUNCH_TIMEOUT_MS 20000
 
+/* How long the stick-driven pointer sits still before it tucks itself away -
+ * see park_pointer_offscreen() and on_stick_motion(). */
+#define POINTER_IDLE_HIDE_MS 3000
+
 #define ICON_SIZE      88
 #define SWITCH_ICON_SIZE 72
 
@@ -90,6 +94,10 @@ typedef struct
    * only ever draws once real pointer motion arrives - i.e. exactly when
    * pointer_context_active() has already let a motion through. */
   double      pointer_x, pointer_y;
+
+  /* Set on every real stick motion, cleared (and the pointer parked - see
+   * park_pointer_offscreen()) once it has sat still for POINTER_IDLE_HIDE_MS. */
+  guint       pointer_idle_source;
 
   GtkWindow  *background_window;
   GtkWindow  *overlay_window;
@@ -1671,17 +1679,32 @@ get_output_size (HhShell *shell, int *width, int *height)
  * the compositor's own cursor (see the pointer_x/y field comment) has no
  * "hide" of its own once real motion has made it visible, so this is the
  * closest thing to making it unobtrusive when a native-gamepad game takes
- * over. Only meaningful once hh_vpointer has actually sent a motion. */
+ * over, or when the stick has just sat still for a while (see
+ * on_pointer_idle_timeout()). Only meaningful once hh_vpointer has actually
+ * sent a motion. */
 static void
 park_pointer_offscreen (HhShell *shell)
 {
   int width, height;
+
+  g_clear_handle_id (&shell->pointer_idle_source, g_source_remove);
 
   if (shell->vpointer == NULL)
     return;
 
   get_output_size (shell, &width, &height);
   hh_vpointer_send_motion_absolute (shell->vpointer, 0, 0, width, height);
+}
+
+static gboolean
+on_pointer_idle_timeout (gpointer user_data)
+{
+  HhShell *shell = user_data;
+
+  shell->pointer_idle_source = 0;
+  park_pointer_offscreen (shell);
+
+  return G_SOURCE_REMOVE;
 }
 
 static void
@@ -1697,6 +1720,11 @@ on_stick_motion (HhGamepad *gamepad, double dx, double dy, gpointer user_data)
 
   shell->pointer_x = CLAMP (shell->pointer_x + dx, 0, width);
   shell->pointer_y = CLAMP (shell->pointer_y + dy, 0, height);
+
+  /* Every real stick push counts as activity: push the idle deadline back
+   * out rather than letting a still-in-progress swipe get cut off mid-way. */
+  g_clear_handle_id (&shell->pointer_idle_source, g_source_remove);
+  shell->pointer_idle_source = g_timeout_add (POINTER_IDLE_HIDE_MS, on_pointer_idle_timeout, shell);
 
   hh_vpointer_send_motion_absolute (shell->vpointer, shell->pointer_x, shell->pointer_y,
                                     width, height);
@@ -2466,6 +2494,7 @@ shell_dispose (HhShell *shell)
 {
   g_clear_handle_id (&shell->guide_hold_source, g_source_remove);
   g_clear_handle_id (&shell->favorite_hold_source, g_source_remove);
+  g_clear_handle_id (&shell->pointer_idle_source, g_source_remove);
   g_clear_handle_id (&shell->launch_timeout, g_source_remove);
   g_clear_pointer (&shell->switcher_cards, g_ptr_array_unref);
   g_clear_pointer (&shell->hint_glyphs, g_ptr_array_unref);
