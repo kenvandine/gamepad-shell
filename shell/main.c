@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "hh-app-catalog.h"
+#include "hh-bluetooth-manager.h"
 #include "hh-gamepad.h"
 #include "hh-ipc.h"
 #include "hh-network-info.h"
@@ -54,13 +55,18 @@ typedef struct
 {
   AdwApplication    *application;
 
-  HhAppCatalog      *catalog;
-  HhGamepad         *gamepad;
-  HhToplevelManager *toplevels;
-  HhIpc             *ipc;
-  HhVkbd            *vkbd;
-  HhVpointer        *vpointer;
-  GSettings         *settings;
+  HhAppCatalog       *catalog;
+  HhGamepad          *gamepad;
+  HhToplevelManager  *toplevels;
+  HhIpc              *ipc;
+  HhVkbd             *vkbd;
+  HhVpointer         *vpointer;
+  GSettings          *settings;
+  HhBluetoothManager *bluetooth;  /* shared between the top-bar status area
+                                    * and Settings > Bluetooth - it registers
+                                    * a process-wide D-Bus pairing agent at a
+                                    * fixed path, so a second instance in the
+                                    * same process fails to export it. */
 
   /* Desktop-file ID -> PID (GINT_TO_POINTER) of apps this shell itself
    * launched, each started in its own session via setsid(). Lets a close
@@ -920,7 +926,7 @@ build_home_page (HhShell *shell)
   if (network_info != NULL)
     gtk_center_box_set_center_widget (GTK_CENTER_BOX (top_bar), network_info);
 
-  gtk_box_append (GTK_BOX (top_bar_end), hh_status_new ());
+  gtk_box_append (GTK_BOX (top_bar_end), hh_status_new (shell->bluetooth));
 
   shell->settings_button = gtk_button_new_from_icon_name ("emblem-system-symbolic");
   gtk_widget_add_css_class (shell->settings_button, "settings-button");
@@ -2281,7 +2287,7 @@ build_overlay_window (HhShell *shell)
   gtk_stack_add_named (GTK_STACK (stack), build_home_page (shell), "home");
   gtk_stack_add_named (GTK_STACK (stack), build_switcher_page (shell), "switcher");
 
-  shell->settings_page = HH_SETTINGS (hh_settings_new (shell->ipc));
+  shell->settings_page = HH_SETTINGS (hh_settings_new (shell->ipc, shell->bluetooth));
   g_signal_connect_swapped (shell->settings_page, "closed", G_CALLBACK (hide_overlay), shell);
   gtk_stack_add_named (GTK_STACK (stack), GTK_WIDGET (shell->settings_page), "settings");
 
@@ -2373,6 +2379,7 @@ on_activate (GtkApplication *application, gpointer user_data)
 
   shell->settings = try_get_settings ();
   shell->catalog = hh_app_catalog_new ();
+  shell->bluetooth = hh_bluetooth_manager_new ();
   shell->native_gamepad_ids = load_native_gamepad_list ();
   shell->launch_pids = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   shell->gamepad = hh_gamepad_new ();
@@ -2442,6 +2449,7 @@ shell_dispose (HhShell *shell)
   g_clear_pointer (&shell->native_gamepad_ids, g_hash_table_unref);
   g_clear_pointer (&shell->launch_pids, g_hash_table_unref);
   g_clear_object (&shell->catalog);
+  g_clear_object (&shell->bluetooth);
   g_clear_object (&shell->gamepad);
   g_clear_object (&shell->toplevels);
   g_clear_object (&shell->ipc);

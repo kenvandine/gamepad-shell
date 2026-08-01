@@ -602,3 +602,31 @@ entry.settings-entry:focus-within {
 button.settings-option-row.current .settings-option-description {
   color: @ubuntu_orange_bright;
 }
+
+/* Forgets a paired Bluetooth device regardless of whether it is currently
+ * connected - a separate control from the row's own tap-to-connect, since
+ * a device stuck Paired-but-never-reconnecting (e.g. a stale link key)
+ * needs forgetting precisely when it is *not* connected. */
+button.bt-forget-button {
+  padding: 8px;
+  border-radius: 999px;
+  border: 1px solid alpha(#FFFFFF, 0.15);
+  background-image: none;
+  background-color: alpha(#FFFFFF, 0.08);
+  color: @shell_fg_dim;
+  min-width: 38px;
+  min-height: 38px;
+  transition: background-color 140ms ease-out,
+              border-color 140ms ease-out,
+              box-shadow 140ms ease-out;
+}
+
+button.bt-forget-button:hover,
+button.bt-forget-button.selected,
+button.bt-forget-button:focus {
+  background-color: alpha(#C0392B, 0.45);
+  border-color: #C0392B;
+  box-shadow: 0 0 0 2px alpha(#C0392B, 0.4);
+  outline: none;
+  color: @shell_fg;
+}

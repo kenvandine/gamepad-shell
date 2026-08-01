@@ -6,6 +6,8 @@
  */
 #include "hh-status.h"
 
+#include "hh-bluetooth-manager.h"
+
 #include <gio/gio.h>
 
 /* org.freedesktop.UPower.Device.State */
@@ -20,14 +22,19 @@ struct _HhStatus
   GtkBox parent_instance;
 
   GtkWidget *network_icon;
+  GtkWidget *bluetooth_icon;
   GtkWidget *battery_icon;
   GtkWidget *battery_label;
   GtkWidget *battery_box;
   GtkWidget *clock_label;
 
-  GSettings   *interface_settings;
-  GDBusProxy  *upower;
-  GDBusProxy  *network_manager;
+  GSettings          *interface_settings;
+  GDBusProxy         *upower;
+  GDBusProxy         *network_manager;
+  HhBluetoothManager *bluetooth;  /* owned; a second, independent watcher -
+                                    * same reasoning as owning the NM/UPower
+                                    * proxies directly rather than sharing
+                                    * Settings > Bluetooth's instance. */
 
   guint clock_source;
 };
@@ -215,6 +222,46 @@ on_nm_properties_changed (GDBusProxy *proxy, GVariant *changed, GStrv invalidate
   update_network (HH_STATUS (user_data));
 }
 
+/* ----------------------------------------------------------- bluetooth */
+
+static void
+update_bluetooth (HhStatus *self)
+{
+  GDBusObjectManager *objects;
+  g_autolist (GDBusObject) all = NULL;
+  gboolean any_connected = FALSE;
+
+  objects = self->bluetooth != NULL ? hh_bluetooth_manager_get_objects (self->bluetooth) : NULL;
+  if (objects == NULL)
+    {
+      gtk_widget_set_visible (self->bluetooth_icon, FALSE);
+      return;
+    }
+
+  all = g_dbus_object_manager_get_objects (objects);
+
+  for (GList *l = all; l != NULL && !any_connected; l = l->next)
+    {
+      GDBusObject *object = l->data;
+      g_autoptr (GDBusInterface) iface = g_dbus_object_get_interface (object, "org.bluez.Device1");
+      g_autoptr (GVariant) connected = NULL;
+
+      if (iface == NULL)
+        continue;
+
+      connected = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (iface), "Connected");
+      any_connected = connected != NULL && g_variant_get_boolean (connected);
+    }
+
+  gtk_widget_set_visible (self->bluetooth_icon, any_connected);
+}
+
+static void
+on_bluetooth_changed (HhBluetoothManager *bt, gpointer user_data)
+{
+  update_bluetooth (HH_STATUS (user_data));
+}
+
 /* ----------------------------------------------------------- lifecycle */
 
 static void
@@ -290,6 +337,13 @@ hh_status_dispose (GObject *object)
   g_clear_object (&self->upower);
   g_clear_object (&self->network_manager);
 
+  /* Shared with Settings > Bluetooth (see hh_status_new()'s doc comment) -
+   * disconnect explicitly before dropping the ref, since it may outlive
+   * this widget. */
+  if (self->bluetooth != NULL)
+    g_signal_handlers_disconnect_by_data (self->bluetooth, self);
+  g_clear_object (&self->bluetooth);
+
   G_OBJECT_CLASS (hh_status_parent_class)->dispose (object);
 }
 
@@ -311,6 +365,14 @@ hh_status_init (HhStatus *self)
 
   self->network_icon = make_icon ("network-offline-symbolic");
   gtk_box_append (GTK_BOX (self), self->network_icon);
+
+  /* Hidden by default - shown only once a Bluetooth device is actually
+   * Connected (see update_bluetooth()), not just powered/paired, so it
+   * reads as "a controller is connected right now" rather than "Bluetooth
+   * is on". */
+  self->bluetooth_icon = make_icon ("bluetooth-active-symbolic");
+  gtk_widget_set_visible (self->bluetooth_icon, FALSE);
+  gtk_box_append (GTK_BOX (self), self->bluetooth_icon);
 
   self->battery_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
   gtk_widget_add_css_class (self->battery_box, "battery");
@@ -336,7 +398,13 @@ hh_status_init (HhStatus *self)
 }
 
 GtkWidget *
-hh_status_new (void)
+hh_status_new (HhBluetoothManager *bluetooth)
 {
-  return g_object_new (HH_TYPE_STATUS, NULL);
+  HhStatus *self = g_object_new (HH_TYPE_STATUS, NULL);
+
+  self->bluetooth = g_object_ref (bluetooth);
+  g_signal_connect (self->bluetooth, "changed", G_CALLBACK (on_bluetooth_changed), self);
+  update_bluetooth (self);
+
+  return GTK_WIDGET (self);
 }

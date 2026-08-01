@@ -46,17 +46,24 @@ on_device_row_clicked (GtkButton *button, gpointer user_data)
   HhSettingsBluetooth *self = user_data;
   const char *path = g_object_get_data (G_OBJECT (button), "hh-settings-bt-path");
   gboolean paired = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "hh-settings-bt-paired"));
-  gboolean connected = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "hh-settings-bt-connected"));
 
   if (path == NULL)
     return;
 
-  if (connected)
-    hh_bluetooth_manager_forget (self->bt, path);
-  else if (paired)
+  if (paired)
     hh_bluetooth_manager_connect_device (self->bt, path);
   else
     hh_bluetooth_manager_pair (self->bt, path);
+}
+
+static void
+on_forget_clicked (GtkButton *button, gpointer user_data)
+{
+  HhSettingsBluetooth *self = user_data;
+  const char *path = g_object_get_data (G_OBJECT (button), "hh-settings-bt-path");
+
+  if (path != NULL)
+    hh_bluetooth_manager_forget (self->bt, path);
 }
 
 static GtkWidget *
@@ -65,6 +72,7 @@ build_device_row (HhSettingsBluetooth *self, const char *path, GDBusProxy *devic
   gboolean paired = device_get_bool (device, "Paired");
   gboolean connected = device_get_bool (device, "Connected");
   g_autofree char *name = device_label (device);
+  GtkWidget *wrapper = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
   GtkWidget *button = gtk_button_new ();
   GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14);
   GtkWidget *label = gtk_label_new (name);
@@ -78,10 +86,11 @@ build_device_row (HhSettingsBluetooth *self, const char *path, GDBusProxy *devic
 
   gtk_button_set_child (GTK_BUTTON (button), row);
   gtk_widget_add_css_class (button, "settings-option-row");
+  gtk_widget_set_hexpand (button, TRUE);
   if (connected)
     {
       gtk_widget_add_css_class (button, "current");
-      gtk_widget_set_tooltip_text (button, "Forget this device");
+      gtk_widget_set_tooltip_text (button, "Already connected");
     }
   else if (paired)
     {
@@ -94,10 +103,29 @@ build_device_row (HhSettingsBluetooth *self, const char *path, GDBusProxy *devic
 
   g_object_set_data_full (G_OBJECT (button), "hh-settings-bt-path", g_strdup (path), g_free);
   g_object_set_data (G_OBJECT (button), "hh-settings-bt-paired", GINT_TO_POINTER (paired));
-  g_object_set_data (G_OBJECT (button), "hh-settings-bt-connected", GINT_TO_POINTER (connected));
   g_signal_connect (button, "clicked", G_CALLBACK (on_device_row_clicked), self);
 
-  return button;
+  gtk_box_append (GTK_BOX (wrapper), button);
+
+  /* Forgetting used to only be reachable by tapping an already-connected
+   * row, which meant a device stuck Paired but never able to reconnect
+   * (e.g. a stale link key after being re-paired to a different host) had
+   * no way to be cleared - tapping it just kept retrying the same broken
+   * connection. A dedicated control fixes that: available for any paired
+   * device, connected or not. */
+  if (paired)
+    {
+      GtkWidget *forget_button = gtk_button_new_from_icon_name ("user-trash-symbolic");
+
+      gtk_widget_add_css_class (forget_button, "bt-forget-button");
+      gtk_widget_set_valign (forget_button, GTK_ALIGN_CENTER);
+      gtk_widget_set_tooltip_text (forget_button, "Forget this device");
+      g_object_set_data_full (G_OBJECT (forget_button), "hh-settings-bt-path", g_strdup (path), g_free);
+      g_signal_connect (forget_button, "clicked", G_CALLBACK (on_forget_clicked), self);
+      gtk_box_append (GTK_BOX (wrapper), forget_button);
+    }
+
+  return wrapper;
 }
 
 /* Connected-and-paired first, then paired, then everything discovery
@@ -245,13 +273,13 @@ free_bluetooth (gpointer data)
 }
 
 GtkWidget *
-hh_settings_bluetooth_new (void)
+hh_settings_bluetooth_new (HhBluetoothManager *bluetooth)
 {
   HhSettingsBluetooth *self = g_new0 (HhSettingsBluetooth, 1);
   GtkWidget *scroller;
   GtkWidget *content;
 
-  self->bt = hh_bluetooth_manager_new ();
+  self->bt = g_object_ref (bluetooth);
 
   self->root = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   gtk_widget_add_css_class (self->root, "bluetooth-page");

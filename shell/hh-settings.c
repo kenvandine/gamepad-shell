@@ -218,18 +218,18 @@ hh_settings_init (HhSettings *self)
 
   gtk_stack_add_named (GTK_STACK (self->content), hh_settings_about_new (), "about");
   gtk_stack_add_named (GTK_STACK (self->content), hh_settings_network_new (), "network");
-  gtk_stack_add_named (GTK_STACK (self->content), hh_settings_bluetooth_new (), "bluetooth");
   gtk_stack_add_named (GTK_STACK (self->content), hh_settings_time_new (), "time");
 
   gtk_box_append (GTK_BOX (self), self->content);
 }
 
 GtkWidget *
-hh_settings_new (HhIpc *ipc)
+hh_settings_new (HhIpc *ipc, HhBluetoothManager *bluetooth)
 {
   HhSettings *self = g_object_new (HH_TYPE_SETTINGS, NULL);
 
   gtk_stack_add_named (GTK_STACK (self->content), hh_settings_display_new (ipc), "display");
+  gtk_stack_add_named (GTK_STACK (self->content), hh_settings_bluetooth_new (bluetooth), "bluetooth");
 
   return GTK_WIDGET (self);
 }

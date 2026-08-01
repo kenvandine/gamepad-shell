@@ -6,12 +6,17 @@
  */
 #pragma once
 
+#include "hh-bluetooth-manager.h"
+
 #include <gtk/gtk.h>
 
 G_BEGIN_DECLS
 
 /**
  * hh_settings_bluetooth_new:
+ * @bluetooth: shared manager instance, also used by the top-bar status
+ *   area (see hh-status.c) - it registers a process-wide D-Bus pairing
+ *   agent at a fixed path, so it must not be constructed twice.
  *
  * Pairing and management for Bluetooth devices - primarily game
  * controllers (Xbox One, PS5 DualSense, Steam Controller all pair over
@@ -22,6 +27,6 @@ G_BEGIN_DECLS
  *
  * Degrades to an "unavailable" state if `bluetoothd` is not running.
  */
-GtkWidget *hh_settings_bluetooth_new (void);
+GtkWidget *hh_settings_bluetooth_new (HhBluetoothManager *bluetooth);
 
 G_END_DECLS
