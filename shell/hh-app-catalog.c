@@ -114,6 +114,13 @@ struct _HhAppCatalog
   gboolean     show_all;
   HhSortOrder  sort_order;
 
+  /* Desktop-file IDs the user pinned from the "show all" view, on top of
+   * whatever the curated list already has - see hh_app_catalog_set_favorite().
+   * Persisted in the same file as launch usage, under a "Favorites" group,
+   * since both are per-user state that has nothing to do with the curated
+   * list itself. Owned strings, used as a set. */
+  GHashTable  *favorites;
+
   GFileMonitor *list_monitor;
   guint         reload_source;
 };
@@ -157,6 +164,7 @@ static void
 load_usage (HhAppCatalog *self)
 {
   g_autoptr (GError) error = NULL;
+  g_auto (GStrv) favorite_ids = NULL;
 
   self->usage = g_key_file_new ();
   self->usage_path = g_build_filename (g_get_user_data_dir (),
@@ -165,6 +173,12 @@ load_usage (HhAppCatalog *self)
   if (!g_key_file_load_from_file (self->usage, self->usage_path, G_KEY_FILE_NONE, &error) &&
       !g_error_matches (error, G_FILE_ERROR, G_FILE_ERROR_NOENT))
     g_debug ("could not read %s: %s", self->usage_path, error->message);
+
+  self->favorites = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  favorite_ids = g_key_file_get_string_list (self->usage, "Favorites", "ids", NULL, NULL);
+  if (favorite_ids != NULL)
+    for (gsize i = 0; favorite_ids[i] != NULL; i++)
+      g_hash_table_add (self->favorites, g_strdup (favorite_ids[i]));
 }
 
 static void
@@ -172,12 +186,22 @@ save_usage (HhAppCatalog *self)
 {
   g_autoptr (GError) error = NULL;
   g_autofree char *dir = g_path_get_dirname (self->usage_path);
+  g_autoptr (GPtrArray) favorite_ids = g_ptr_array_new ();
+  GHashTableIter iter;
+  gpointer key;
 
   if (g_mkdir_with_parents (dir, 0700) != 0)
     {
       g_warning ("cannot create %s: %s", dir, g_strerror (errno));
       return;
     }
+
+  g_hash_table_iter_init (&iter, self->favorites);
+  while (g_hash_table_iter_next (&iter, &key, NULL))
+    g_ptr_array_add (favorite_ids, key);
+
+  g_key_file_set_string_list (self->usage, "Favorites", "ids",
+                              (const char * const *) favorite_ids->pdata, favorite_ids->len);
 
   if (!g_key_file_save_to_file (self->usage, self->usage_path, &error))
     g_warning ("cannot write %s: %s", self->usage_path, error->message);
@@ -258,7 +282,10 @@ append_curated (HhAppCatalog *self)
   g_autoptr (GError) error = NULL;
   g_autofree char *contents = NULL;
   g_auto (GStrv) lines = NULL;
+  g_autoptr (GHashTable) seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   guint added = 0;
+  GHashTableIter iter;
+  gpointer key;
 
   if (self->list_path == NULL)
     return FALSE;
@@ -291,6 +318,33 @@ append_curated (HhAppCatalog *self)
           /* Expected: one curated list is shared across devices that do not
            * all have the same software installed. */
           g_debug ("curated entry not installed, skipping: %s", id);
+          continue;
+        }
+
+      app = hh_app_new (id, info);
+      apply_usage (self, app);
+      g_list_store_append (self->model, app);
+      g_hash_table_add (seen, g_steal_pointer (&id));
+      added++;
+    }
+
+  /* Apps pinned from the "show all" view (hh_app_catalog_set_favorite()) are
+   * additive on top of the curated file, not a replacement for it - add
+   * whatever the file did not already list. */
+  g_hash_table_iter_init (&iter, self->favorites);
+  while (g_hash_table_iter_next (&iter, &key, NULL))
+    {
+      const char *id = key;
+      g_autoptr (GDesktopAppInfo) info = NULL;
+      g_autoptr (HhApp) app = NULL;
+
+      if (g_hash_table_contains (seen, id))
+        continue;
+
+      info = g_desktop_app_info_new (id);
+      if (info == NULL)
+        {
+          /* The app was uninstalled since being pinned; nothing to show. */
           continue;
         }
 
@@ -382,6 +436,7 @@ hh_app_catalog_finalize (GObject *object)
   g_clear_pointer (&self->usage, g_key_file_unref);
   g_clear_pointer (&self->usage_path, g_free);
   g_clear_pointer (&self->list_path, g_free);
+  g_clear_pointer (&self->favorites, g_hash_table_unref);
 
   G_OBJECT_CLASS (hh_app_catalog_parent_class)->finalize (object);
 }
@@ -424,6 +479,38 @@ hh_app_catalog_get_list_path (HhAppCatalog *self)
 {
   g_return_val_if_fail (HH_IS_APP_CATALOG (self), NULL);
   return self->show_all ? NULL : self->list_path;
+}
+
+gboolean
+hh_app_catalog_is_favorite (HhAppCatalog *self, const char *id)
+{
+  g_return_val_if_fail (HH_IS_APP_CATALOG (self), FALSE);
+  g_return_val_if_fail (id != NULL, FALSE);
+
+  return g_hash_table_contains (self->favorites, id);
+}
+
+void
+hh_app_catalog_set_favorite (HhAppCatalog *self, const char *id, gboolean favorite)
+{
+  g_return_if_fail (HH_IS_APP_CATALOG (self));
+  g_return_if_fail (id != NULL);
+
+  if (!!favorite == g_hash_table_contains (self->favorites, id))
+    return;
+
+  if (favorite)
+    g_hash_table_add (self->favorites, g_strdup (id));
+  else
+    g_hash_table_remove (self->favorites, id);
+
+  save_usage (self);
+
+  /* Unfavoriting an app that is also in the curated file (a redundant but
+   * harmless favorite - see append_curated()) leaves it on screen either
+   * way, so this only visibly changes anything while browsing "show all",
+   * or for a curated view where the app was pinned rather than listed. */
+  hh_app_catalog_reload (self);
 }
 
 void

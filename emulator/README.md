@@ -116,7 +116,8 @@ anti-cheat-style setups prefer:
 | A | `Enter` | Launch or resume the highlighted app |
 | B | `Esc` | Back to the running app |
 | X | `Delete` | Quit the highlighted app |
-| Y | `F5` | Toggle curated list vs. all installed apps |
+| Y (tap) | `F5` | Toggle curated list vs. all installed apps |
+| Y (hold) | — | Pin/unpin the highlighted app to the curated list (while viewing all apps) |
 | LB / RB | `←` / `→` | Move through the switcher |
 | D-pad / left stick | arrows | Move around the library |
 | — | `Ctrl`+`Alt`+`Backspace` | End the session |

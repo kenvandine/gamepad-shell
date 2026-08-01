@@ -128,6 +128,9 @@ typedef struct
 
   guint       guide_hold_source;
   gboolean    guide_handled;
+
+  guint       favorite_hold_source;
+  gboolean    favorite_held;
 } HhShell;
 
 static void show_overlay (HhShell *shell, HhView view);
@@ -497,6 +500,7 @@ build_app_card (HhShell *shell, HhApp *app)
   GtkWidget *icon;
   GtkWidget *label;
   GtkWidget *badge;
+  GtkWidget *pin_badge;
   GIcon *gicon = hh_app_get_icon (app);
 
   icon = gicon != NULL ? gtk_image_new_from_gicon (gicon)
@@ -521,8 +525,18 @@ build_app_card (HhShell *shell, HhApp *app)
   gtk_widget_set_halign (badge, GTK_ALIGN_CENTER);
   gtk_widget_set_visible (badge, FALSE);
 
+  /* Pinned via the "show all" view - see toggle_focused_favorite(). Baked in
+   * at build time rather than kept live like the running badge, since a
+   * favorite only ever changes as a side effect of a full catalog reload,
+   * which already rebuilds every card from scratch. */
+  pin_badge = gtk_label_new ("Pinned");
+  gtk_widget_add_css_class (pin_badge, "pinned-badge");
+  gtk_widget_set_halign (pin_badge, GTK_ALIGN_CENTER);
+  gtk_widget_set_visible (pin_badge, hh_app_catalog_is_favorite (shell->catalog, hh_app_get_id (app)));
+
   gtk_box_append (GTK_BOX (box), icon_frame);
   gtk_box_append (GTK_BOX (box), label);
+  gtk_box_append (GTK_BOX (box), pin_badge);
   gtk_box_append (GTK_BOX (box), badge);
 
   gtk_button_set_child (GTK_BUTTON (button), box);
@@ -579,7 +593,7 @@ rebuild_app_grid (HhShell *shell)
     {
       gtk_label_set_text (GTK_LABEL (shell->source_label), "All applications");
       if (shell->y_hint_label != NULL)
-        gtk_label_set_text (GTK_LABEL (shell->y_hint_label), "Library");
+        gtk_label_set_text (GTK_LABEL (shell->y_hint_label), "Library · hold: pin");
     }
   else if (list_path != NULL)
     {
@@ -1790,6 +1804,75 @@ on_guide_held (gpointer user_data)
   return G_SOURCE_REMOVE;
 }
 
+/* Re-finds a card by app ID after a catalog reload rebuilds the grid from
+ * scratch, so toggling a favorite does not bounce focus back to the first
+ * app - falls back to the first app if the id is no longer in the model
+ * (e.g. unfavoriting the one app that was only there because it was
+ * favorited). */
+static void
+focus_app_by_id (HhShell *shell, const char *id)
+{
+  for (GtkWidget *child = gtk_widget_get_first_child (shell->app_grid);
+       child != NULL;
+       child = gtk_widget_get_next_sibling (child))
+    {
+      GtkWidget *button = gtk_flow_box_child_get_child (GTK_FLOW_BOX_CHILD (child));
+      HhApp *app = button != NULL ? g_object_get_data (G_OBJECT (button), "hh-app") : NULL;
+
+      if (app != NULL && g_strcmp0 (hh_app_get_id (app), id) == 0)
+        {
+          gtk_widget_grab_focus (button);
+          return;
+        }
+    }
+
+  focus_first_app (shell);
+}
+
+/* Y's secondary action: pinning an app spotted in the "show all" view into
+ * the curated library, without touching the curated file itself - see
+ * hh_app_catalog_set_favorite(). Only armed while browsing "show all",
+ * since that is the only place pinning (or un-pinning something already
+ * pinned) makes sense; the curated file's own entries are not editable
+ * this way. */
+static void
+toggle_focused_favorite (HhShell *shell)
+{
+  GtkWidget *focus;
+  HhApp *app;
+  g_autofree char *id = NULL;
+
+  if (!shell->overlay_visible || shell->view != HH_VIEW_HOME ||
+      !hh_app_catalog_get_show_all (shell->catalog))
+    return;
+
+  focus = gtk_window_get_focus (shell->overlay_window);
+  app = focus != NULL ? g_object_get_data (G_OBJECT (focus), "hh-app") : NULL;
+  if (app == NULL)
+    return;
+
+  /* hh_app_catalog_set_favorite() reloads the catalog, which rebuilds the
+   * grid and frees this HhApp (and the id string inside it) along with the
+   * old card - grab an independent copy first. */
+  id = g_strdup (hh_app_get_id (app));
+
+  hh_app_catalog_set_favorite (shell->catalog, id, !hh_app_catalog_is_favorite (shell->catalog, id));
+  focus_app_by_id (shell, id);
+}
+
+static gboolean
+on_favorite_held (gpointer user_data)
+{
+  HhShell *shell = user_data;
+
+  shell->favorite_hold_source = 0;
+  shell->favorite_held = TRUE;
+
+  toggle_focused_favorite (shell);
+
+  return G_SOURCE_REMOVE;
+}
+
 static void
 on_pad_button (HhGamepad *gamepad, int button_value, gboolean pressed, gpointer user_data)
 {
@@ -1842,6 +1925,30 @@ on_pad_button (HhGamepad *gamepad, int button_value, gboolean pressed, gpointer 
       return;
     }
 
+  /* Y is a tap/hold pair like Guide above it: tapped, it toggles "show all
+   * apps" (see toggle_all_apps()); held on a focused card while "show all"
+   * is active, it pins that app into the curated library instead (see
+   * toggle_focused_favorite()). Needs its own press/release handling here,
+   * ahead of the press-only switch below, the same reason Guide does. */
+  if (button == HH_PAD_Y)
+    {
+      if (pressed)
+        {
+          shell->favorite_held = FALSE;
+          g_clear_handle_id (&shell->favorite_hold_source, g_source_remove);
+          shell->favorite_hold_source = g_timeout_add (GUIDE_HOLD_MS, on_favorite_held, shell);
+        }
+      else
+        {
+          g_clear_handle_id (&shell->favorite_hold_source, g_source_remove);
+
+          if (!shell->favorite_held && shell->overlay_visible && shell->view == HH_VIEW_HOME)
+            toggle_all_apps (shell);
+        }
+
+      return;
+    }
+
   if (button == HH_PAD_UP || button == HH_PAD_DOWN ||
       button == HH_PAD_LEFT || button == HH_PAD_RIGHT ||
       button == HH_PAD_A)
@@ -1877,11 +1984,6 @@ on_pad_button (HhGamepad *gamepad, int button_value, gboolean pressed, gpointer 
         }
       break;
     case HH_PAD_X:      close_selection (shell); break;
-
-    case HH_PAD_Y:
-      if (shell->view == HH_VIEW_HOME)
-        toggle_all_apps (shell);
-      break;
 
     case HH_PAD_L1:
       if (shell->view == HH_VIEW_SWITCHER)
@@ -2333,6 +2435,7 @@ static void
 shell_dispose (HhShell *shell)
 {
   g_clear_handle_id (&shell->guide_hold_source, g_source_remove);
+  g_clear_handle_id (&shell->favorite_hold_source, g_source_remove);
   g_clear_handle_id (&shell->launch_timeout, g_source_remove);
   g_clear_pointer (&shell->switcher_cards, g_ptr_array_unref);
   g_clear_pointer (&shell->hint_glyphs, g_ptr_array_unref);

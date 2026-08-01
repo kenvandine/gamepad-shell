@@ -58,7 +58,8 @@ The system uses a clean two-process architecture separating compositor window ma
 | **A** | `Enter` / `Return` | Launch application or switch to running window |
 | **B** | `Escape` / `Backspace` | Dismiss overlay / Back to active app |
 | **X** | `Delete` | Close / Quit highlighted application |
-| **Y** | `F5` | Toggle between curated library and all installed applications |
+| **Y (tap)** | `F5` | Toggle between curated library and all installed applications |
+| **Y (hold ≥ 380ms)** | — | While browsing "all installed applications": pin/unpin the highlighted app to the curated library |
 | **LB / RB** | `←` / `→` (in switcher), `Up` / `Down` | Step through task switcher entries or grid rows |
 | **≡ (Start)** (while a game is running) | — | Show / hide the on-screen keyboard |
 | **≡ (Start) / ⧉ (Select)** (in the launcher) | — | Step the task switcher |

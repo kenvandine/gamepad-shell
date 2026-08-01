@@ -47,6 +47,16 @@ void          hh_app_catalog_set_sort_order (HhAppCatalog *self,
  * catalog fell back to enumerating every installed application. */
 const char   *hh_app_catalog_get_list_path (HhAppCatalog *self);
 
+/* Apps the user pinned from the "show all" view, layered on top of the
+ * curated list (which stays OEM/user-file-owned and is never rewritten).
+ * Persisted alongside launch usage; hh_app_catalog_set_favorite() reloads
+ * the model so the change is reflected immediately. */
+gboolean      hh_app_catalog_is_favorite   (HhAppCatalog *self,
+                                            const char   *id);
+void          hh_app_catalog_set_favorite  (HhAppCatalog *self,
+                                            const char   *id,
+                                            gboolean      favorite);
+
 /* Records a launch so HH_SORT_RECENT has something to work with, and
  * persists it to $XDG_DATA_HOME. */
 void          hh_app_catalog_note_launch   (HhAppCatalog *self,
