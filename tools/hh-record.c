@@ -317,6 +317,23 @@ find_wayland_display (void)
   return result;
 }
 
+/* Runs in the forked child, before exec - puts ffmpeg in its own process
+ * group so a Ctrl-C in a real interactive terminal, which sends SIGINT to
+ * the whole foreground process group, does not reach it directly (it
+ * would otherwise inherit this process's group). The only way ffmpeg
+ * should learn recording is over is a clean EOF on its stdin pipe, which
+ * is what happens once this process's own SIGINT handler (see
+ * on_stop_signal()) stops the capture loop and closes it - a SIGINT
+ * landing on ffmpeg itself at some uncoordinated moment produced a
+ * moov-atom-less, truncated MP4 in real (Ctrl-C in a terminal) use, a
+ * failure `kill -INT` on just this process's PID during development
+ * never exercised. */
+static void
+detach_from_terminal (gpointer user_data)
+{
+  setpgid (0, 0);
+}
+
 static GPid
 spawn_ffmpeg (const char *output_path, uint32_t width, uint32_t height,
              uint32_t fps, const char *pix_fmt, int *stdin_fd)
@@ -335,7 +352,8 @@ spawn_ffmpeg (const char *output_path, uint32_t width, uint32_t height,
   g_autoptr (GError) error = NULL;
   GPid pid = 0;
 
-  if (!g_spawn_async_with_pipes (NULL, (char **) argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL,
+  if (!g_spawn_async_with_pipes (NULL, (char **) argv, NULL, G_SPAWN_SEARCH_PATH,
+                                 detach_from_terminal, NULL,
                                  &pid, stdin_fd, NULL, NULL, &error))
     {
       g_printerr ("cannot start ffmpeg: %s\n", error->message);
