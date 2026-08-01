@@ -1,5 +1,7 @@
-# Development helpers. Not installed: these exist to make the shell easy to
-# inspect and debug, not to ship on a device.
+# hh-shot is a development helper, not installed: it exists to make the
+# shell easy to inspect and debug, not to ship on a device. hh-record is
+# shipped (as ubuntu-handheld-record) since capturing a demo to share is
+# something worth doing on a real device too, not just in development.
 
 screencopy_xml = files('wlr-screencopy-unstable-v1.xml')
 
@@ -27,9 +29,12 @@ executable('hh-shot',
   install: false,
 )
 
-# Runtime dependency on ffmpeg (spawned as a subprocess, not linked) -
-# not checked here, hh-record itself gives a clear error if it is missing.
-executable('hh-record',
+# Runtime dependency on ffmpeg (spawned as a subprocess, not linked) - not
+# checked here; ubuntu-handheld-shell.Recommends: ffmpeg in debian/control
+# covers install, and the binary itself gives a clear error if it is
+# missing anyway (e.g. installed from a .deb built without that Recommends
+# being satisfied).
+executable('ubuntu-handheld-record',
   files('hh-record.c'),
   screencopy_code,
   screencopy_header,
@@ -37,5 +42,5 @@ executable('hh-record',
     dependency('wayland-client'),
     dependency('glib-2.0'),
   ],
-  install: false,
+  install: true,
 )

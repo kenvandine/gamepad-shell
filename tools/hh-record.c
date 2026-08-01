@@ -14,10 +14,16 @@
  * enables it unconditionally; only the nested dev/test invocation needs
  * the flag spelled out).
  *
+ * Installed on the device as ubuntu-handheld-record (see tools/meson.build);
+ * the source stays hh-record.c to match this tree's hh-* convention for
+ * source files regardless of what the built binary ends up named, the same
+ * way every source file under shell/ builds into the single
+ * ubuntu-handheld-shell binary.
+ *
  * Typical use over ssh, where WAYLAND_DISPLAY is not already in the
  * environment the way it would be in a real graphical login:
  *
- *   ssh player@handheld './hh-record -d 20 demo.mp4'
+ *   ssh player@handheld 'ubuntu-handheld-record -d 20 demo.mp4'
  *   scp player@handheld:demo.mp4 .
  *
  * If WAYLAND_DISPLAY is unset, this looks for exactly one wayland-*

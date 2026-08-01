@@ -1,4 +1,5 @@
 usr/bin/ubuntu-handheld-compositor
+usr/bin/ubuntu-handheld-record
 usr/bin/ubuntu-handheld-shell
 usr/bin/ubuntu-handheld-session
 usr/share/wayland-sessions/
