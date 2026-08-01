@@ -59,7 +59,7 @@ struct _HhBluetoothManager
   GDBusNodeInfo       *agent_node_info;  /* owned; must outlive the registration below */
   guint                agent_registration_id;
   char                *adapter_path;  /* owned; first adapter found, or NULL */
-  guint                reconnect_source_id;  /* periodic paired-device reconnect sweep */
+  gboolean             powered_once;  /* have we already turned the radio on this session? */
 };
 
 G_DEFINE_FINAL_TYPE (HhBluetoothManager, hh_bluetooth_manager, G_TYPE_OBJECT)
@@ -313,73 +313,6 @@ hh_bluetooth_manager_forget (HhBluetoothManager *self, const char *device_path)
                      G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_call_finished, self);
 }
 
-/* ------------------------------------------------------ auto-reconnect */
-
-#define RECONNECT_SWEEP_INTERVAL_SECONDS 15
-
-static gboolean
-device_get_bool (GDBusProxy *device, const char *property)
-{
-  g_autoptr (GVariant) value = g_dbus_proxy_get_cached_property (device, property);
-
-  return value != NULL && g_variant_get_boolean (value);
-}
-
-static void
-on_reconnect_attempt_finished (GObject *source, GAsyncResult *result, gpointer user_data)
-{
-  g_autoptr (GError) error = NULL;
-  g_autoptr (GVariant) reply = NULL;
-
-  reply = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), result, &error);
-
-  /* Silent: a controller that is simply off or out of range fails this the
-   * same way a real connection attempt would, and that is the ordinary,
-   * expected state most of the time this sweep runs - surfacing it as a
-   * user-visible error would just be noise. */
-  if (reply == NULL)
-    g_debug ("background reconnect attempt failed: %s", error != NULL ? error->message : "unknown error");
-}
-
-/* A previously paired controller is supposed to reconnect on its own once
- * the adapter is powered (see hh_bluetooth_manager_new()) - it pages the
- * host directly when it wakes up, no discovery or host action required in
- * principle. In practice that does not always land, so this sweep runs on a
- * timer regardless of whether the Bluetooth settings page is even open, and
- * nudges Connect() on anything still marked Paired + Trusted but not
- * Connected. Cheap and safe to repeat: BlueZ just no-ops or reports
- * already-connected if a connection is already underway or established. */
-static gboolean
-on_reconnect_tick (gpointer user_data)
-{
-  HhBluetoothManager *self = user_data;
-  g_autolist (GDBusObject) all = NULL;
-
-  if (self->objects == NULL)
-    return G_SOURCE_CONTINUE;
-
-  all = g_dbus_object_manager_get_objects (self->objects);
-
-  for (GList *l = all; l != NULL; l = l->next)
-    {
-      GDBusObject *object = l->data;
-      g_autoptr (GDBusInterface) iface = g_dbus_object_get_interface (object, "org.bluez.Device1");
-      GDBusProxy *device;
-
-      if (iface == NULL)
-        continue;
-
-      device = G_DBUS_PROXY (iface);
-
-      if (device_get_bool (device, "Paired") && device_get_bool (device, "Trusted") &&
-          !device_get_bool (device, "Connected"))
-        g_dbus_proxy_call (device, "Connect", NULL, G_DBUS_CALL_FLAGS_NONE, -1,
-                           NULL, on_reconnect_attempt_finished, NULL);
-    }
-
-  return G_SOURCE_CONTINUE;
-}
-
 /* ------------------------------------------------------------- agent */
 
 static void
@@ -490,23 +423,31 @@ find_adapter_path (GDBusObjectManager *objects)
 /* Adapter discovery can race bluetoothd's own startup - the object manager
  * client below can finish its initial sync before hci0's Adapter1 object
  * has actually been exported yet, which would otherwise leave adapter_path
- * NULL forever and silently skip the auto-power/reconnect logic in
+ * NULL forever and silently skip the auto-power-on in
  * hh_bluetooth_manager_new() for the rest of the session. Re-running this
  * from on_objects_changed() on every object-tree change means a
- * late-appearing adapter (or a controller that was not yet visible when
- * the sweep first started) still gets picked up. */
+ * late-appearing adapter still gets picked up.
+ *
+ * This deliberately does not also poll Connect() on paired-but-disconnected
+ * devices the way an earlier version of this file did. Powering the radio
+ * on is enough: BlueZ/the kernel already accept a bonded device's own
+ * reconnect attempt (it pages this host directly once woken) without any
+ * host-side action. Repeatedly host-initiating Connect() ourselves on top
+ * of that turned out to actively break the common case on real hardware -
+ * both sides paging each other at once collided, so a controller that
+ * would have reconnected fine on a single tap of its power button instead
+ * failed over and over with an HCI page timeout ("Host is down"). */
 static void
 ensure_adapter_ready (HhBluetoothManager *self)
 {
   if (self->adapter_path == NULL)
     self->adapter_path = find_adapter_path (self->objects);
 
-  if (self->adapter_path == NULL || self->reconnect_source_id != 0)
+  if (self->adapter_path == NULL || self->powered_once)
     return;
 
+  self->powered_once = TRUE;
   hh_bluetooth_manager_set_powered (self, TRUE);
-  self->reconnect_source_id =
-    g_timeout_add_seconds (RECONNECT_SWEEP_INTERVAL_SECONDS, on_reconnect_tick, self);
 }
 
 static void
@@ -540,8 +481,6 @@ static void
 hh_bluetooth_manager_dispose (GObject *object)
 {
   HhBluetoothManager *self = HH_BLUETOOTH_MANAGER (object);
-
-  g_clear_handle_id (&self->reconnect_source_id, g_source_remove);
 
   if (self->agent_registration_id != 0)
     {
