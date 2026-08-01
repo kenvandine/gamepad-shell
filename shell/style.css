@@ -450,10 +450,7 @@ button.osk-key-wide {
 /* ------------------------------------------------------------- settings */
 
 .settings-page {
-  background-image: linear-gradient(to bottom,
-                                    alpha(#150610, 0.72) 0%,
-                                    alpha(#150610, 0.40) 40%,
-                                    alpha(#150610, 0.86) 100%);
+  background-image: linear-gradient(to bottom, #1B0817 0%, #150610 100%);
   color: @shell_fg;
 }
 

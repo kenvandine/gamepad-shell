@@ -1741,7 +1741,13 @@ navigate (HhShell *shell, GtkDirectionType direction)
       return;
     }
 
-  if (!gtk_widget_child_focus (shell->app_grid, direction))
+  /* GtkFlowBox's own focus() vfunc reports success (TRUE) even when it hits
+   * the top row and can't actually move any further - it just leaves focus
+   * where it was. So the escape-to-top-bar logic below has to compare focus
+   * before/after rather than trust the return value. */
+  gtk_widget_child_focus (shell->app_grid, direction);
+
+  if (gtk_window_get_focus (shell->overlay_window) == focus)
     {
       if (direction == GTK_DIR_UP)
         {
@@ -1945,6 +1951,26 @@ on_overlay_key (GtkEventControllerKey *controller, guint keyval, guint keycode,
       if (shell->view == HH_VIEW_SWITCHER)
         {
           step_switcher (shell, 1);
+          return GDK_EVENT_STOP;
+        }
+      break;
+
+    /* Lets the app grid escape upward into the top bar's settings/power
+     * controls, and back down again, the same way the gamepad D-pad
+     * already does via navigate(). Plain GtkBox layout has no built-in
+     * directional keynav, so without this Up/Down do nothing here. */
+    case GDK_KEY_Up:
+      if (shell->view == HH_VIEW_HOME)
+        {
+          navigate (shell, GTK_DIR_UP);
+          return GDK_EVENT_STOP;
+        }
+      break;
+
+    case GDK_KEY_Down:
+      if (shell->view == HH_VIEW_HOME)
+        {
+          navigate (shell, GTK_DIR_DOWN);
           return GDK_EVENT_STOP;
         }
       break;
