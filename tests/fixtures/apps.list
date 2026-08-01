@@ -1,0 +1,11 @@
+# Curated app list fixture: comments and blank lines are ignored, entries
+# may or may not spell out the .desktop suffix, and entries that are not
+# installed are skipped rather than erroring.
+
+normal-one.desktop
+
+# Bare id, no .desktop suffix - both spellings are accepted.
+normal-two
+
+# Not installed anywhere on the test fixture's XDG_DATA_DIRS: skipped.
+not-installed-app

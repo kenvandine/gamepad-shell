@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "hh-gamepad.h"
+#include "hh-gamepad-private.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -194,25 +195,28 @@ start_repeat (HhDevice *device, HhPadButton button)
   device->repeat_source = g_timeout_add (REPEAT_DELAY_MS, on_repeat_delay, device);
 }
 
+/* Vertical wins ties: grids are taller than they are wide to navigate. */
+HhPadButton
+hat_direction (int x, int y)
+{
+  if (y < 0)
+    return HH_PAD_UP;
+  if (y > 0)
+    return HH_PAD_DOWN;
+  if (x < 0)
+    return HH_PAD_LEFT;
+  if (x > 0)
+    return HH_PAD_RIGHT;
+  return HH_PAD_NONE;
+}
+
 /* The d-pad alone drives discrete UI/keyboard-style navigation now; the
  * stick is an analog pointer instead (see stick_ax/ay and the pointer pump
  * below), everywhere including the shell's own launcher and switcher. */
 static void
 update_direction (HhDevice *device)
 {
-  int x = device->hat_x;
-  int y = device->hat_y;
-  HhPadButton button = HH_PAD_NONE;
-
-  /* Vertical wins ties: grids are taller than they are wide to navigate. */
-  if (y < 0)
-    button = HH_PAD_UP;
-  else if (y > 0)
-    button = HH_PAD_DOWN;
-  else if (x < 0)
-    button = HH_PAD_LEFT;
-  else if (x > 0)
-    button = HH_PAD_RIGHT;
+  HhPadButton button = hat_direction (device->hat_x, device->hat_y);
 
   if (button == device->repeating)
     return;
@@ -233,7 +237,7 @@ update_direction (HhDevice *device)
 
 /* [-1, 1], zero within POINTER_DEADZONE, rescaled past it so the deadzone
  * edge reads as 0 rather than a sudden jump to some nonzero value. */
-static double
+double
 axis_analog (const struct input_absinfo *info, int value)
 {
   double centre = (info->maximum + info->minimum) / 2.0;
@@ -294,7 +298,7 @@ update_stick_analog (HhDevice *device)
     self->pointer_pump_source = g_timeout_add (POINTER_TICK_MS, on_pointer_pump, self);
 }
 
-static HhPadButton
+HhPadButton
 button_for_key (guint16 code)
 {
   switch (code)
@@ -461,6 +465,18 @@ unplugged:
 
 /* --------------------------------------------------------- device setup */
 
+gboolean
+bits_look_like_gamepad (const unsigned long *keys, const unsigned long *abs)
+{
+  /* BTN_SOUTH is what the kernel uses to mark a device as a gamepad, and it
+   * is what distinguishes one from a keyboard, tablet or touchpad. */
+  if (!test_bit (BTN_SOUTH, keys))
+    return FALSE;
+
+  /* Require some analogue or hat axis so we do not pick up, say, a remote. */
+  return test_bit (ABS_X, abs) || test_bit (ABS_HAT0X, abs);
+}
+
 static gboolean
 looks_like_a_gamepad (int fd)
 {
@@ -475,13 +491,7 @@ looks_like_a_gamepad (int fd)
   if (ioctl (fd, EVIOCGBIT (EV_ABS, sizeof (abs)), abs) < 0)
     return FALSE;
 
-  /* BTN_SOUTH is what the kernel uses to mark a device as a gamepad, and it
-   * is what distinguishes one from a keyboard, tablet or touchpad. */
-  if (!test_bit (BTN_SOUTH, keys))
-    return FALSE;
-
-  /* Require some analogue or hat axis so we do not pick up, say, a remote. */
-  return test_bit (ABS_X, abs) || test_bit (ABS_HAT0X, abs);
+  return bits_look_like_gamepad (keys, abs);
 }
 
 static gboolean

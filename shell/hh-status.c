@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "hh-status.h"
+#include "hh-status-private.h"
 
 #include "hh-bluetooth-manager.h"
 
@@ -98,29 +99,14 @@ start_clock (HhStatus *self)
 
 /* ------------------------------------------------------------- battery */
 
-static void
-update_battery (HhStatus *self)
+/* Pure decision logic, factored out of update_battery() so it can be unit
+ * tested without a live D-Bus connection or GTK widgets - see
+ * hh-status-private.h. Mirrors UPower's Device properties exactly. */
+BatteryDisplay
+compute_battery_display (GVariant *present, GVariant *type, GVariant *percentage, GVariant *state)
 {
-  g_autoptr (GVariant) percentage = NULL;
-  g_autoptr (GVariant) state = NULL;
-  g_autoptr (GVariant) present = NULL;
-  g_autoptr (GVariant) type = NULL;
-  g_autofree char *text = NULL;
-  const char *icon_name;
-  double level;
-  guint32 battery_state;
+  BatteryDisplay result = { FALSE, 0, 0, NULL, FALSE };
   gboolean is_battery_device = FALSE;
-
-  if (self->upower == NULL)
-    {
-      gtk_widget_set_visible (self->battery_box, FALSE);
-      return;
-    }
-
-  present = g_dbus_proxy_get_cached_property (self->upower, "IsPresent");
-  type = g_dbus_proxy_get_cached_property (self->upower, "Type");
-  percentage = g_dbus_proxy_get_cached_property (self->upower, "Percentage");
-  state = g_dbus_proxy_get_cached_property (self->upower, "State");
 
   if (present != NULL)
     is_battery_device = g_variant_get_boolean (present);
@@ -133,37 +119,67 @@ update_battery (HhStatus *self)
     {
       /* A desktop or a dev laptop on AC with no battery: show nothing rather
        * than a permanently wrong icon. */
+      return result;
+    }
+
+  result.visible = TRUE;
+  result.level = g_variant_get_double (percentage);
+  result.battery_state = state != NULL ? g_variant_get_uint32 (state) : 0;
+
+  if (result.battery_state == UPOWER_STATE_CHARGING ||
+      result.battery_state == UPOWER_STATE_FULLY_CHARGED)
+    result.icon_name = "battery-full-charging-symbolic";
+  else if (result.level >= 80)
+    result.icon_name = "battery-full-symbolic";
+  else if (result.level >= 55)
+    result.icon_name = "battery-good-symbolic";
+  else if (result.level >= 30)
+    result.icon_name = "battery-low-symbolic";
+  else if (result.level >= 10)
+    result.icon_name = "battery-caution-symbolic";
+  else
+    result.icon_name = "battery-empty-symbolic";
+
+  result.critical = result.level <= 15 && result.battery_state != UPOWER_STATE_CHARGING;
+
+  return result;
+}
+
+static void
+update_battery (HhStatus *self)
+{
+  g_autoptr (GVariant) percentage = NULL;
+  g_autoptr (GVariant) state = NULL;
+  g_autoptr (GVariant) present = NULL;
+  g_autoptr (GVariant) type = NULL;
+  g_autofree char *text = NULL;
+  BatteryDisplay display;
+
+  if (self->upower == NULL)
+    {
       gtk_widget_set_visible (self->battery_box, FALSE);
       return;
     }
 
-  level = g_variant_get_double (percentage);
-  battery_state = state != NULL ? g_variant_get_uint32 (state) : 0;
+  present = g_dbus_proxy_get_cached_property (self->upower, "IsPresent");
+  type = g_dbus_proxy_get_cached_property (self->upower, "Type");
+  percentage = g_dbus_proxy_get_cached_property (self->upower, "Percentage");
+  state = g_dbus_proxy_get_cached_property (self->upower, "State");
 
-  text = g_strdup_printf ("%.0f%%", level);
+  display = compute_battery_display (present, type, percentage, state);
+
+  gtk_widget_set_visible (self->battery_box, display.visible);
+  if (!display.visible)
+    return;
+
+  text = g_strdup_printf ("%.0f%%", display.level);
   gtk_label_set_text (GTK_LABEL (self->battery_label), text);
+  gtk_image_set_from_icon_name (GTK_IMAGE (self->battery_icon), display.icon_name);
 
-  if (battery_state == UPOWER_STATE_CHARGING || battery_state == UPOWER_STATE_FULLY_CHARGED)
-    icon_name = "battery-full-charging-symbolic";
-  else if (level >= 80)
-    icon_name = "battery-full-symbolic";
-  else if (level >= 55)
-    icon_name = "battery-good-symbolic";
-  else if (level >= 30)
-    icon_name = "battery-low-symbolic";
-  else if (level >= 10)
-    icon_name = "battery-caution-symbolic";
-  else
-    icon_name = "battery-empty-symbolic";
-
-  gtk_image_set_from_icon_name (GTK_IMAGE (self->battery_icon), icon_name);
-
-  if (level <= 15 && battery_state != UPOWER_STATE_CHARGING)
+  if (display.critical)
     gtk_widget_add_css_class (self->battery_box, "critical");
   else
     gtk_widget_remove_css_class (self->battery_box, "critical");
-
-  gtk_widget_set_visible (self->battery_box, TRUE);
 }
 
 static void
@@ -175,14 +191,43 @@ on_upower_properties_changed (GDBusProxy *proxy, GVariant *changed, GStrv invali
 
 /* ------------------------------------------------------------- network */
 
+/* Pure decision logic, factored out of update_network() so it can be unit
+ * tested without a live D-Bus connection or GTK widgets - see
+ * hh-status-private.h. Mirrors NetworkManager's root object properties. */
+NetworkDisplay
+compute_network_display (GVariant *state, GVariant *type)
+{
+  NetworkDisplay result = { "network-offline-symbolic" };
+  const char *connection_type = NULL;
+  guint32 nm_state = 0;
+
+  if (state != NULL)
+    nm_state = g_variant_get_uint32 (state);
+  if (type != NULL)
+    connection_type = g_variant_get_string (type, NULL);
+
+  if (nm_state >= NM_STATE_CONNECTED_GLOBAL && connection_type != NULL)
+    {
+      if (g_str_has_prefix (connection_type, "802-11-wireless"))
+        result.icon_name = "network-wireless-signal-excellent-symbolic";
+      else if (g_str_has_prefix (connection_type, "802-3-ethernet"))
+        result.icon_name = "network-wired-symbolic";
+      else if (g_str_has_prefix (connection_type, "gsm") ||
+               g_str_has_prefix (connection_type, "cdma"))
+        result.icon_name = "network-cellular-signal-excellent-symbolic";
+      else
+        result.icon_name = "network-transmit-receive-symbolic";
+    }
+
+  return result;
+}
+
 static void
 update_network (HhStatus *self)
 {
   g_autoptr (GVariant) type = NULL;
   g_autoptr (GVariant) state = NULL;
-  const char *icon_name = "network-offline-symbolic";
-  const char *connection_type = NULL;
-  guint32 nm_state = 0;
+  NetworkDisplay display;
 
   if (self->network_manager == NULL)
     {
@@ -191,27 +236,11 @@ update_network (HhStatus *self)
     }
 
   state = g_dbus_proxy_get_cached_property (self->network_manager, "State");
-  if (state != NULL)
-    nm_state = g_variant_get_uint32 (state);
-
   type = g_dbus_proxy_get_cached_property (self->network_manager, "PrimaryConnectionType");
-  if (type != NULL)
-    connection_type = g_variant_get_string (type, NULL);
 
-  if (nm_state >= NM_STATE_CONNECTED_GLOBAL && connection_type != NULL)
-    {
-      if (g_str_has_prefix (connection_type, "802-11-wireless"))
-        icon_name = "network-wireless-signal-excellent-symbolic";
-      else if (g_str_has_prefix (connection_type, "802-3-ethernet"))
-        icon_name = "network-wired-symbolic";
-      else if (g_str_has_prefix (connection_type, "gsm") ||
-               g_str_has_prefix (connection_type, "cdma"))
-        icon_name = "network-cellular-signal-excellent-symbolic";
-      else
-        icon_name = "network-transmit-receive-symbolic";
-    }
+  display = compute_network_display (state, type);
 
-  gtk_image_set_from_icon_name (GTK_IMAGE (self->network_icon), icon_name);
+  gtk_image_set_from_icon_name (GTK_IMAGE (self->network_icon), display.icon_name);
   gtk_widget_set_visible (self->network_icon, TRUE);
 }
 

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=WM Class App
+Exec=true
+Icon=applications-games
+StartupWMClass=Foo.Bar
+Terminal=false

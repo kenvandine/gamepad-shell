@@ -11,6 +11,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "hh-vkbd.h"
+#include "hh-vkbd-private.h"
 
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 
@@ -48,7 +49,7 @@ static const guint16 digit_keycode[10] = {
   KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9,
 };
 
-static gboolean
+gboolean
 char_to_keycode (gunichar ch, guint16 *keycode, gboolean *shift)
 {
   if (ch >= 'a' && ch <= 'z')

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Normal App One
+Exec=true
+Icon=applications-games
+Terminal=false

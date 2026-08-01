@@ -9,6 +9,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "hh-toplevels.h"
+#include "hh-toplevels-private.h"
 
 #include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
 
@@ -137,7 +138,7 @@ hh_toplevel_get_closed (HhToplevel *self)
 
 /* Toolkits set app_id from a few different places, so try the obvious
  * spellings before falling back to a StartupWMClass scan. */
-static GAppInfo *
+GAppInfo *
 resolve_app_info (const char *app_id)
 {
   g_autofree char *desktop_id = NULL;
@@ -203,17 +204,17 @@ struct _HhToplevelManager
 
 G_DEFINE_FINAL_TYPE (HhToplevelManager, hh_toplevel_manager, G_TYPE_OBJECT)
 
-static void
-move_to_front (HhToplevelManager *self, HhToplevel *toplevel)
+void
+move_to_front (GListStore *model, HhToplevel *toplevel)
 {
   guint position;
 
-  if (!g_list_store_find (self->model, toplevel, &position) || position == 0)
+  if (!g_list_store_find (model, toplevel, &position) || position == 0)
     return;
 
   g_object_ref (toplevel);
-  g_list_store_remove (self->model, position);
-  g_list_store_insert (self->model, 0, toplevel);
+  g_list_store_remove (model, position);
+  g_list_store_insert (model, 0, toplevel);
   g_object_unref (toplevel);
 }
 
@@ -316,7 +317,7 @@ handle_done (void *data, struct zwlr_foreign_toplevel_handle_v1 *handle)
       /* Keeping the model in most-recently-used order is what lets the
        * switcher default to "the app you were in before this one". */
       if (self->activated && self->manager != NULL)
-        move_to_front (self->manager, self);
+        move_to_front (self->manager->model, self);
     }
 }
 

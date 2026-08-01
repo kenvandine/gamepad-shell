@@ -13,45 +13,30 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "hh-osk.h"
-
-typedef enum
-{
-  KEY_CHAR,
-  KEY_SHIFT,
-  KEY_BACKSPACE,
-  KEY_ENTER,
-  KEY_SPACE,
-} KeyKind;
-
-typedef struct
-{
-  const char *label;
-  KeyKind     kind;
-  gunichar    ch;
-} KeySpec;
+#include "hh-osk-private.h"
 
 #define K(l, c) { l, KEY_CHAR, c }
 #define ROW_END { NULL, 0, 0 }
 
-static const KeySpec row_digits[] = {
+const KeySpec row_digits[] = {
   K ("1", '1'), K ("2", '2'), K ("3", '3'), K ("4", '4'), K ("5", '5'),
   K ("6", '6'), K ("7", '7'), K ("8", '8'), K ("9", '9'), K ("0", '0'),
   ROW_END,
 };
 
-static const KeySpec row_qwerty[] = {
+const KeySpec row_qwerty[] = {
   K ("Q", 'q'), K ("W", 'w'), K ("E", 'e'), K ("R", 'r'), K ("T", 't'),
   K ("Y", 'y'), K ("U", 'u'), K ("I", 'i'), K ("O", 'o'), K ("P", 'p'),
   ROW_END,
 };
 
-static const KeySpec row_home[] = {
+const KeySpec row_home[] = {
   K ("A", 'a'), K ("S", 's'), K ("D", 'd'), K ("F", 'f'), K ("G", 'g'),
   K ("H", 'h'), K ("J", 'j'), K ("K", 'k'), K ("L", 'l'),
   ROW_END,
 };
 
-static const KeySpec row_bottom[] = {
+const KeySpec row_bottom[] = {
   { "\xE2\x87\xA7", KEY_SHIFT, 0 },  /* ⇧ */
   K ("Z", 'z'), K ("X", 'x'), K ("C", 'c'), K ("V", 'v'), K ("B", 'b'),
   K ("N", 'n'), K ("M", 'm'),
@@ -59,7 +44,7 @@ static const KeySpec row_bottom[] = {
   ROW_END,
 };
 
-static const KeySpec row_space[] = {
+const KeySpec row_space[] = {
   K ("@", '@'), K ("-", '-'), K ("_", '_'), K (".", '.'),
   { "Space", KEY_SPACE, 0 },
   { "Enter", KEY_ENTER, 0 },

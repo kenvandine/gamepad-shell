@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Hidden App
+Exec=true
+Icon=applications-games
+NoDisplay=true

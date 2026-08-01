@@ -210,3 +210,23 @@ pub async fn run(conn: zbus::Connection) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ATTEMPT_DELAYS_SECS;
+
+    /// Pins the bounded-backoff cadence this module's own doc comment
+    /// describes: four attempts, strictly increasing, capped rather than
+    /// retried indefinitely - the exact shape of the regression this was
+    /// written to fix (see the module doc comment for the "Operation
+    /// already in progress" history).
+    #[test]
+    fn four_attempts_strictly_increasing() {
+        assert_eq!(ATTEMPT_DELAYS_SECS.len(), 4);
+        assert_eq!(ATTEMPT_DELAYS_SECS, [8, 20, 45, 90]);
+
+        for pair in ATTEMPT_DELAYS_SECS.windows(2) {
+            assert!(pair[0] < pair[1], "backoff delays must strictly increase");
+        }
+    }
+}

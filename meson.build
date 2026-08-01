@@ -43,6 +43,7 @@ subdir('compositor')
 subdir('shell')
 subdir('data')
 subdir('tools')
+subdir('tests')
 
 install_data(
   'emulator/handheld-emu',

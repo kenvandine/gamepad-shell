@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "hh-settings-display.h"
+#include "hh-settings-display-private.h"
 
 #include <errno.h>
 #include <gio/gio.h>
@@ -44,7 +45,7 @@ static const struct
   { "performance", "Performance", "1280\xC3\x97""800, 100% scale" },
 };
 
-static const char *
+const char *
 layout_label (const char *name)
 {
   for (guint i = 0; i < G_N_ELEMENTS (known_layouts); i++)
@@ -53,7 +54,7 @@ layout_label (const char *name)
   return name;
 }
 
-static const char *
+const char *
 layout_description (const char *name)
 {
   for (guint i = 0; i < G_N_ELEMENTS (known_layouts); i++)
@@ -62,7 +63,22 @@ layout_description (const char *name)
   return NULL;
 }
 
-static void
+/* NULL-terminated list of known_layouts[]'s "name" fields, for tests that
+ * check this table stays in sync with data/ubuntu-handheld-compositor.display
+ * without needing the anonymous struct type itself in a header. */
+const char *const *
+known_layout_names (void)
+{
+  static const char *names[G_N_ELEMENTS (known_layouts) + 1];
+
+  for (guint i = 0; i < G_N_ELEMENTS (known_layouts); i++)
+    names[i] = known_layouts[i].name;
+  names[G_N_ELEMENTS (known_layouts)] = NULL;
+
+  return names;
+}
+
+void
 persist_choice (const char *name)
 {
   g_autofree char *dir = g_build_filename (g_get_user_state_dir (), "ubuntu-handheld-shell", NULL);

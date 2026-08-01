@@ -5,6 +5,7 @@ executable('ubuntu-handheld-compositor',
     'main.cpp',
     'handheld_window_manager.cpp',
     'shell_ipc.cpp',
+    'shell_ipc_framing.cpp',
   ),
   dependencies: [miral_dep],
   cpp_args: [

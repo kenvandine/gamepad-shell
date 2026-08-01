@@ -21,11 +21,13 @@
 #include <miral/x11_support.h>
 
 #include <algorithm>
+#include <chrono>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -155,6 +157,14 @@ int main(int argc, char const* argv[])
             window_manager->handle_shell_command(command);
     });
 
+    // Test-only: sends one IPC command to the shell shortly after it
+    // connects, for scripted nested testing (see tests/visual/capture.py)
+    // where synthetic input via XTest proved unreliable in a sandboxed X11
+    // nesting environment - this sidesteps input injection entirely. Not
+    // documented outside the test suite, same as UBUNTU_HANDHELD_NO_SHELL
+    // and UBUNTU_HANDHELD_DEBUG_KEYS above.
+    std::thread test_command_thread;
+
     runner.add_start_callback([&]
     {
         auto const display = runner.wayland_display();
@@ -188,6 +198,20 @@ int main(int argc, char const* argv[])
 
         if (external_client.launch(std::vector<std::string>{shell_binary}) < 0)
             std::cerr << "handheld: failed to launch shell: " << shell_binary << '\n';
+
+        if (auto const test_command = getenv("UBUNTU_HANDHELD_TEST_COMMAND"))
+        {
+            std::string const command = test_command;
+            int delay_ms = 2000;
+            if (auto const delay_env = getenv("UBUNTU_HANDHELD_TEST_COMMAND_DELAY_MS"))
+                delay_ms = std::atoi(delay_env);
+
+            test_command_thread = std::thread([&ipc, command, delay_ms]
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+                ipc.send(command);
+            });
+        }
     });
 
     runner.add_stop_callback([&]
@@ -204,7 +228,7 @@ int main(int argc, char const* argv[])
             return window_manager != nullptr && window_manager->handle_global_event(event);
         }};
 
-    return runner.run_with({
+    auto const result = runner.run_with({
         set_policy,
         global_shortcuts,
         extensions,
@@ -216,4 +240,9 @@ int main(int argc, char const* argv[])
         display_config.layout_option(),
         miral::X11Support{}.default_to_enabled(),
     });
+
+    if (test_command_thread.joinable())
+        test_command_thread.join();
+
+    return result;
 }

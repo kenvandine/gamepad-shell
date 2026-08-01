@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "shell_ipc.h"
+#include "shell_ipc_framing.h"
 
 #include <mir/fd.h>
 
@@ -172,11 +173,9 @@ void uhs::ShellIpc::Self::read_from_shell()
         }
     }
 
-    for (std::string::size_type nl; (nl = inbox.find('\n')) != std::string::npos;)
+    for (auto const& command : extract_commands(inbox))
     {
-        auto const command = inbox.substr(0, nl);
-        inbox.erase(0, nl + 1);
-        if (!command.empty() && on_command)
+        if (on_command)
             on_command(command);
     }
 }
