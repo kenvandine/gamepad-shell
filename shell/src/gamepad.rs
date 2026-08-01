@@ -1,0 +1,691 @@
+// Ubuntu Handheld Shell - game controller input
+//
+// Direct port of shell/hh-gamepad.c. Runs its own background thread (see
+// `spawn()`) rather than integrating into a GLib main loop directly - the
+// GTK4 application wires the returned `Receiver<GamepadEvent>` into its own
+// event handling (e.g. via `glib::MainContext` channel adapters).
+//
+// Copyright (C) 2026 Canonical Ltd.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::collections::HashMap;
+use std::os::fd::{AsFd, BorrowedFd};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+use evdev::{AbsInfo, AbsoluteAxisCode, Device, EventSummary, KeyCode};
+use inotify::{Inotify, WatchMask};
+use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
+
+const DEVICE_DIR: &str = "/dev/input";
+
+/// USB/Bluetooth vendor ID Sony ships on every DualShock/DualSense pad,
+/// reported identically over both transports. Anything else (Microsoft,
+/// unrecognised third parties, ...) is treated as Xbox-style.
+const VENDOR_SONY: u16 = 0x054c;
+
+/// Directional auto-repeat, tuned to feel like a console UI rather than a
+/// text cursor: deliberate first step, brisk once you are holding it.
+const REPEAT_DELAY: Duration = Duration::from_millis(380);
+const REPEAT_PERIOD: Duration = Duration::from_millis(110);
+
+/// Fraction of the left stick's half-range that counts as centre for the
+/// analog pointer reading (see `axis_analog()`).
+const POINTER_DEADZONE: f64 = 0.20;
+
+/// Pointer pump: how often "stick is pushed this far" becomes a cursor
+/// move, and how fast full deflection moves it.
+const POINTER_TICK: Duration = Duration::from_millis(16);
+const POINTER_MAX_PX_PER_TICK: f64 = 18.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PadButton {
+    Up,
+    Down,
+    Left,
+    Right,
+    A,
+    B,
+    X,
+    Y,
+    L1,
+    R1,
+    Start,
+    Select,
+    Guide,
+    StickClick,
+}
+
+impl PadButton {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PadButton::Up => "up",
+            PadButton::Down => "down",
+            PadButton::Left => "left",
+            PadButton::Right => "right",
+            PadButton::A => "a",
+            PadButton::B => "b",
+            PadButton::X => "x",
+            PadButton::Y => "y",
+            PadButton::L1 => "l1",
+            PadButton::R1 => "r1",
+            PadButton::Start => "start",
+            PadButton::Select => "select",
+            PadButton::Guide => "guide",
+            PadButton::StickClick => "stick-click",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PadKind {
+    Xbox,
+    PlayStation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GamepadEvent {
+    Button { button: PadButton, pressed: bool },
+    /// Pointer displacement this tick, in pixels - see `POINTER_TICK`.
+    StickMotion { dx: f64, dy: f64 },
+    DevicesChanged,
+    KindChanged,
+}
+
+pub enum GamepadCommand {
+    SetGrabbed(bool),
+}
+
+#[derive(Clone)]
+pub struct GamepadHandle {
+    commands: Sender<GamepadCommand>,
+}
+
+impl GamepadHandle {
+    pub fn set_grabbed(&self, grabbed: bool) {
+        let _ = self.commands.send(GamepadCommand::SetGrabbed(grabbed));
+    }
+}
+
+/// Starts the gamepad thread and returns a handle to control it plus the
+/// event receiver. The thread runs until the receiver/handle are dropped
+/// and the next internal wakeup notices the channels are gone.
+pub fn spawn() -> (GamepadHandle, Receiver<GamepadEvent>) {
+    let (event_tx, event_rx) = channel();
+    let (command_tx, command_rx) = channel();
+
+    std::thread::Builder::new()
+        .name("hh-gamepad".into())
+        .spawn(move || run(event_tx, command_rx))
+        .expect("failed to spawn gamepad thread");
+
+    (GamepadHandle { commands: command_tx }, event_rx)
+}
+
+// --------------------------------------------------------------- pure logic
+
+/// `[-1, 1]`, zero within `POINTER_DEADZONE`, rescaled past it so the
+/// deadzone edge reads as 0 rather than a sudden jump to some nonzero
+/// value.
+pub fn axis_analog(info: &AbsInfo, value: i32) -> f64 {
+    let centre = (info.maximum() as f64 + info.minimum() as f64) / 2.0;
+    let half = (info.maximum() as f64 - info.minimum() as f64) / 2.0;
+
+    if half <= 0.0 {
+        return 0.0;
+    }
+
+    let normalised = (value as f64 - centre) / half;
+
+    if normalised.abs() < POINTER_DEADZONE {
+        return 0.0;
+    }
+
+    ((normalised - POINTER_DEADZONE.copysign(normalised)) / (1.0 - POINTER_DEADZONE)).clamp(-1.0, 1.0)
+}
+
+/// evdev's HID and xpad drivers already normalise face buttons to these
+/// codes, so no per-controller mapping table is needed.
+pub fn button_for_key(code: KeyCode) -> Option<PadButton> {
+    match code {
+        KeyCode::BTN_SOUTH => Some(PadButton::A),
+        KeyCode::BTN_EAST => Some(PadButton::B),
+        KeyCode::BTN_WEST => Some(PadButton::X),
+        KeyCode::BTN_NORTH => Some(PadButton::Y),
+        KeyCode::BTN_TL => Some(PadButton::L1),
+        KeyCode::BTN_TR => Some(PadButton::R1),
+        KeyCode::BTN_START => Some(PadButton::Start),
+        KeyCode::BTN_SELECT => Some(PadButton::Select),
+        KeyCode::BTN_MODE => Some(PadButton::Guide),
+        KeyCode::BTN_THUMBL => Some(PadButton::StickClick),
+        // Some pads report the d-pad as buttons rather than a hat.
+        KeyCode::BTN_DPAD_UP => Some(PadButton::Up),
+        KeyCode::BTN_DPAD_DOWN => Some(PadButton::Down),
+        KeyCode::BTN_DPAD_LEFT => Some(PadButton::Left),
+        KeyCode::BTN_DPAD_RIGHT => Some(PadButton::Right),
+        _ => None,
+    }
+}
+
+/// Vertical wins ties: grids are taller than they are wide to navigate.
+pub fn hat_direction(x: i32, y: i32) -> Option<PadButton> {
+    if y < 0 {
+        Some(PadButton::Up)
+    } else if y > 0 {
+        Some(PadButton::Down)
+    } else if x < 0 {
+        Some(PadButton::Left)
+    } else if x > 0 {
+        Some(PadButton::Right)
+    } else {
+        None
+    }
+}
+
+/// BTN_SOUTH is what the kernel uses to mark a device as a gamepad, and it
+/// is what distinguishes one from a keyboard, tablet or touchpad. Requires
+/// some analogue or hat axis too, so this does not pick up, say, a remote.
+pub fn looks_like_gamepad(has_btn_south: bool, has_abs_x: bool, has_abs_hat0x: bool) -> bool {
+    has_btn_south && (has_abs_x || has_abs_hat0x)
+}
+
+pub fn pad_kind_for_vendor(vendor: u16) -> PadKind {
+    if vendor == VENDOR_SONY {
+        PadKind::PlayStation
+    } else {
+        PadKind::Xbox
+    }
+}
+
+// ------------------------------------------------------------ device state
+
+struct DeviceState {
+    path: PathBuf,
+    device: Device,
+    abs_x: Option<AbsInfo>,
+    abs_y: Option<AbsInfo>,
+    kind: PadKind,
+
+    hat_x: i32,
+    hat_y: i32,
+    stick_ax: f64,
+    stick_ay: f64,
+
+    repeating: Option<PadButton>,
+    /// When the next repeat event for `repeating` is due.
+    repeat_deadline: Option<Instant>,
+}
+
+impl DeviceState {
+    fn stop_repeat(&mut self) {
+        self.repeating = None;
+        self.repeat_deadline = None;
+    }
+
+    fn start_repeat(&mut self, button: PadButton) {
+        self.repeating = Some(button);
+        self.repeat_deadline = Some(Instant::now() + REPEAT_DELAY);
+    }
+}
+
+fn try_open_device(path: &Path) -> Option<DeviceState> {
+    let device = Device::open(path).ok()?;
+
+    let has_btn_south = device
+        .supported_keys()
+        .is_some_and(|keys| keys.contains(KeyCode::BTN_SOUTH));
+    let has_abs_x = device
+        .supported_absolute_axes()
+        .is_some_and(|axes| axes.contains(AbsoluteAxisCode::ABS_X));
+    let has_abs_hat0x = device
+        .supported_absolute_axes()
+        .is_some_and(|axes| axes.contains(AbsoluteAxisCode::ABS_HAT0X));
+
+    if !looks_like_gamepad(has_btn_south, has_abs_x, has_abs_hat0x) {
+        return None;
+    }
+
+    let all_abs: Vec<(AbsoluteAxisCode, AbsInfo)> = device.get_absinfo().map(Iterator::collect).unwrap_or_default();
+    let abs_x = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_X).map(|(_, info)| *info);
+    let abs_y = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_Y).map(|(_, info)| *info);
+
+    let kind = pad_kind_for_vendor(device.input_id().vendor());
+
+    tracing::info!(name = device.name().unwrap_or("unknown"), path = %path.display(), "controller connected");
+
+    Some(DeviceState {
+        path: path.to_path_buf(),
+        device,
+        abs_x,
+        abs_y,
+        kind,
+        hat_x: 0,
+        hat_y: 0,
+        stick_ax: 0.0,
+        stick_ay: 0.0,
+        repeating: None,
+        repeat_deadline: None,
+    })
+}
+
+struct Runtime {
+    devices: HashMap<PathBuf, DeviceState>,
+    /// Order devices were opened in, newest last - drives "newest wins" primary selection.
+    order: Vec<PathBuf>,
+    primary: Option<PathBuf>,
+    grabbed: bool,
+}
+
+impl Runtime {
+    fn new() -> Self {
+        Self { devices: HashMap::new(), order: Vec::new(), primary: None, grabbed: false }
+    }
+
+    fn current_kind(&self) -> PadKind {
+        self.primary
+            .as_ref()
+            .and_then(|p| self.devices.get(p))
+            .map(|d| d.kind)
+            .unwrap_or(PadKind::Xbox)
+    }
+
+    /// Newest-connected wins immediately; whichever device is actually
+    /// used next then wins back over it if more than one stays connected.
+    fn set_primary(&mut self, path: Option<PathBuf>, events: &Sender<GamepadEvent>) {
+        let old_kind = self.current_kind();
+        self.primary = path;
+        if self.current_kind() != old_kind {
+            let _ = events.send(GamepadEvent::KindChanged);
+        }
+    }
+
+    fn scan(&mut self, events: &Sender<GamepadEvent>) {
+        let Ok(read_dir) = std::fs::read_dir(DEVICE_DIR) else {
+            return;
+        };
+
+        let mut any_new = false;
+
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.starts_with("event") || self.devices.contains_key(&path) {
+                continue;
+            }
+
+            let Some(mut state) = try_open_device(&path) else {
+                continue;
+            };
+
+            if self.grabbed {
+                let _ = state.device.grab();
+            }
+
+            self.order.push(path.clone());
+            self.devices.insert(path.clone(), state);
+            self.set_primary(Some(path), events);
+            any_new = true;
+        }
+
+        if any_new {
+            let _ = events.send(GamepadEvent::DevicesChanged);
+        }
+    }
+
+    fn remove(&mut self, path: &Path, events: &Sender<GamepadEvent>) {
+        if self.devices.remove(path).is_none() {
+            return;
+        }
+        self.order.retain(|p| p != path);
+
+        if self.primary.as_deref() == Some(path) {
+            let next = self.order.last().cloned();
+            self.set_primary(next, events);
+        }
+
+        let _ = events.send(GamepadEvent::DevicesChanged);
+    }
+
+    fn set_grabbed(&mut self, grabbed: bool, events: &Sender<GamepadEvent>) {
+        if self.grabbed == grabbed {
+            return;
+        }
+        self.grabbed = grabbed;
+
+        for state in self.devices.values_mut() {
+            let result = if grabbed { state.device.grab() } else { state.device.ungrab() };
+            if let Err(error) = result {
+                tracing::debug!(path = %state.path.display(), %error, "cannot change grab state");
+            }
+
+            // A grab change loses any held direction; forget it so the
+            // launcher does not scroll forever after the overlay opens.
+            if let Some(button) = state.repeating {
+                let _ = events.send(GamepadEvent::Button { button, pressed: false });
+            }
+            state.stop_repeat();
+            state.hat_x = 0;
+            state.hat_y = 0;
+            state.stick_ax = 0.0;
+            state.stick_ay = 0.0;
+        }
+    }
+
+    fn pointer_pump(&self) -> Option<(f64, f64)> {
+        let (mut dx, mut dy) = (0.0, 0.0);
+        let mut any_active = false;
+
+        for state in self.devices.values() {
+            dx += state.stick_ax;
+            dy += state.stick_ay;
+            if state.stick_ax != 0.0 || state.stick_ay != 0.0 {
+                any_active = true;
+            }
+        }
+
+        if !any_active {
+            return None;
+        }
+
+        Some((dx * POINTER_MAX_PX_PER_TICK, dy * POINTER_MAX_PX_PER_TICK))
+    }
+}
+
+fn update_direction(path: &Path, state: &mut DeviceState, events: &Sender<GamepadEvent>) {
+    let button = hat_direction(state.hat_x, state.hat_y);
+
+    if button == state.repeating {
+        return;
+    }
+
+    if let Some(previous) = state.repeating {
+        let _ = events.send(GamepadEvent::Button { button: previous, pressed: false });
+    }
+    state.stop_repeat();
+
+    if let Some(button) = button {
+        let _ = events.send(GamepadEvent::Button { button, pressed: true });
+        state.start_repeat(button);
+    }
+
+    let _ = path; // kept for symmetry/debugging; not otherwise needed here
+}
+
+fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<GamepadEvent>) {
+    let fetched = {
+        let Some(state) = runtime.devices.get_mut(path) else { return };
+        match state.device.fetch_events() {
+            Ok(iter) => Ok(iter.map(EventSummary::from).collect::<Vec<_>>()),
+            Err(error) => Err(error),
+        }
+    };
+
+    let summaries = match fetched {
+        Ok(summaries) => summaries,
+        Err(_) => {
+            // Unplugged.
+            runtime.remove(path, events);
+            return;
+        }
+    };
+
+    if runtime.primary.as_deref() != Some(path) && !summaries.is_empty() {
+        runtime.set_primary(Some(path.to_path_buf()), events);
+    }
+
+    let Some(state) = runtime.devices.get_mut(path) else { return };
+
+    for summary in summaries {
+        match summary {
+            EventSummary::Key(_, code, value) => {
+                // value 2 is the kernel's own key repeat; this module does its own.
+                if value == 2 {
+                    continue;
+                }
+                let Some(button) = button_for_key(code) else { continue };
+
+                match button {
+                    PadButton::Up | PadButton::Down => {
+                        state.hat_y = if value != 0 { if button == PadButton::Up { -1 } else { 1 } } else { 0 };
+                        update_direction(path, state, events);
+                    }
+                    PadButton::Left | PadButton::Right => {
+                        state.hat_x = if value != 0 { if button == PadButton::Left { -1 } else { 1 } } else { 0 };
+                        update_direction(path, state, events);
+                    }
+                    _ => {
+                        let _ = events.send(GamepadEvent::Button { button, pressed: value != 0 });
+                    }
+                }
+            }
+            EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_X, value) => {
+                if let Some(info) = state.abs_x {
+                    state.stick_ax = axis_analog(&info, value);
+                }
+            }
+            EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_Y, value) => {
+                if let Some(info) = state.abs_y {
+                    state.stick_ay = axis_analog(&info, value);
+                }
+            }
+            EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_HAT0X, value) => {
+                state.hat_x = value.signum();
+                update_direction(path, state, events);
+            }
+            EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_HAT0Y, value) => {
+                state.hat_y = value.signum();
+                update_direction(path, state, events);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>) {
+    let mut runtime = Runtime::new();
+    runtime.scan(&events);
+
+    if runtime.devices.is_empty() {
+        tracing::info!("no game controllers found; keyboard navigation is still available");
+    }
+
+    let mut inotify = match Inotify::init() {
+        Ok(inotify) => Some(inotify),
+        Err(error) => {
+            tracing::warn!(%error, "controller hotplug unavailable");
+            None
+        }
+    };
+    if let Some(inotify) = &mut inotify {
+        if let Err(error) = inotify.watches().add(DEVICE_DIR, WatchMask::CREATE) {
+            tracing::warn!(%error, "cannot watch {DEVICE_DIR} for controller hotplug");
+        }
+    }
+
+    let mut last_pump_tick = Instant::now();
+
+    loop {
+        while let Ok(command) = commands.try_recv() {
+            match command {
+                GamepadCommand::SetGrabbed(grabbed) => runtime.set_grabbed(grabbed, &events),
+            }
+        }
+
+        let mut fds: Vec<PollFd> = Vec::with_capacity(runtime.devices.len() + 1);
+        let inotify_fd: Option<BorrowedFd> = inotify.as_ref().map(|i| i.as_fd());
+        if let Some(fd) = inotify_fd {
+            fds.push(PollFd::new(fd, PollFlags::POLLIN));
+        }
+        let device_paths: Vec<PathBuf> = runtime.order.clone();
+        for path in &device_paths {
+            if let Some(state) = runtime.devices.get(path) {
+                fds.push(PollFd::new(state.device.as_fd(), PollFlags::POLLIN));
+            }
+        }
+
+        let timeout = PollTimeout::try_from(POINTER_TICK.as_millis() as u16).unwrap_or(PollTimeout::MAX);
+        if poll(&mut fds, timeout).is_err() {
+            continue;
+        }
+
+        // Extract readiness into owned bools before mutating anything:
+        // `fds` borrows from both `inotify` and `runtime.devices` via their
+        // BorrowedFds, so it has to be gone before either can be touched.
+        let offset = if inotify_fd.is_some() { 1 } else { 0 };
+        let inotify_ready = inotify_fd.is_some() && fds[0].any().unwrap_or(false);
+        let device_ready: Vec<bool> =
+            (0..device_paths.len()).map(|i| fds[offset + i].any().unwrap_or(false)).collect();
+        drop(fds);
+
+        if inotify_ready {
+            if let Some(inotify) = &mut inotify {
+                let mut buffer = [0u8; 4096];
+                if inotify.read_events(&mut buffer).is_ok() {
+                    runtime.scan(&events);
+                }
+            }
+        }
+
+        for (path, ready) in device_paths.iter().zip(device_ready) {
+            if ready {
+                handle_device_readable(path, &mut runtime, &events);
+            }
+        }
+
+        let now = Instant::now();
+        for path in &device_paths {
+            let Some(state) = runtime.devices.get_mut(path) else { continue };
+            let Some(button) = state.repeating else { continue };
+            let Some(deadline) = state.repeat_deadline else { continue };
+
+            if now >= deadline {
+                let _ = events.send(GamepadEvent::Button { button, pressed: true });
+                // start_repeat() already used REPEAT_DELAY for the first
+                // deadline; every re-fire from here on is REPEAT_PERIOD.
+                state.repeat_deadline = Some(deadline + REPEAT_PERIOD);
+            }
+        }
+
+        if now.duration_since(last_pump_tick) >= POINTER_TICK {
+            last_pump_tick = now;
+            if let Some((dx, dy)) = runtime.pointer_pump() {
+                if events.send(GamepadEvent::StickMotion { dx, dy }).is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use evdev::AbsInfo;
+
+    fn absinfo(minimum: i32, maximum: i32) -> AbsInfo {
+        AbsInfo::new(0, minimum, maximum, 0, 0, 0)
+    }
+
+    #[test]
+    fn axis_analog_centre_is_zero() {
+        assert_eq!(axis_analog(&absinfo(-100, 100), 0), 0.0);
+    }
+
+    #[test]
+    fn axis_analog_within_deadzone_is_zero() {
+        assert_eq!(axis_analog(&absinfo(-100, 100), 10), 0.0);
+        assert_eq!(axis_analog(&absinfo(-100, 100), -10), 0.0);
+    }
+
+    #[test]
+    fn axis_analog_deadzone_edge_reads_as_zero() {
+        assert_eq!(axis_analog(&absinfo(-100, 100), 20), 0.0);
+    }
+
+    #[test]
+    fn axis_analog_rescales_past_deadzone() {
+        assert!((axis_analog(&absinfo(-100, 100), 60) - 0.5).abs() < 1e-9);
+        assert!((axis_analog(&absinfo(-100, 100), -60) - -0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn axis_analog_full_deflection_clamps_to_one() {
+        assert_eq!(axis_analog(&absinfo(-100, 100), 100), 1.0);
+        assert_eq!(axis_analog(&absinfo(-100, 100), -100), -1.0);
+        assert_eq!(axis_analog(&absinfo(-100, 100), 1000), 1.0);
+    }
+
+    #[test]
+    fn axis_analog_degenerate_range_is_zero() {
+        assert_eq!(axis_analog(&absinfo(0, 0), 0), 0.0);
+    }
+
+    #[test]
+    fn button_for_key_known_codes() {
+        assert_eq!(button_for_key(KeyCode::BTN_SOUTH), Some(PadButton::A));
+        assert_eq!(button_for_key(KeyCode::BTN_EAST), Some(PadButton::B));
+        assert_eq!(button_for_key(KeyCode::BTN_WEST), Some(PadButton::X));
+        assert_eq!(button_for_key(KeyCode::BTN_NORTH), Some(PadButton::Y));
+        assert_eq!(button_for_key(KeyCode::BTN_TL), Some(PadButton::L1));
+        assert_eq!(button_for_key(KeyCode::BTN_TR), Some(PadButton::R1));
+        assert_eq!(button_for_key(KeyCode::BTN_START), Some(PadButton::Start));
+        assert_eq!(button_for_key(KeyCode::BTN_SELECT), Some(PadButton::Select));
+        assert_eq!(button_for_key(KeyCode::BTN_MODE), Some(PadButton::Guide));
+        assert_eq!(button_for_key(KeyCode::BTN_THUMBL), Some(PadButton::StickClick));
+        assert_eq!(button_for_key(KeyCode::BTN_DPAD_UP), Some(PadButton::Up));
+        assert_eq!(button_for_key(KeyCode::BTN_DPAD_DOWN), Some(PadButton::Down));
+        assert_eq!(button_for_key(KeyCode::BTN_DPAD_LEFT), Some(PadButton::Left));
+        assert_eq!(button_for_key(KeyCode::BTN_DPAD_RIGHT), Some(PadButton::Right));
+    }
+
+    #[test]
+    fn button_for_key_unknown_code_is_none() {
+        assert_eq!(button_for_key(KeyCode::BTN_TOOL_PEN), None);
+    }
+
+    #[test]
+    fn hat_direction_single_axis() {
+        assert_eq!(hat_direction(0, -1), Some(PadButton::Up));
+        assert_eq!(hat_direction(0, 1), Some(PadButton::Down));
+        assert_eq!(hat_direction(-1, 0), Some(PadButton::Left));
+        assert_eq!(hat_direction(1, 0), Some(PadButton::Right));
+        assert_eq!(hat_direction(0, 0), None);
+    }
+
+    #[test]
+    fn hat_direction_vertical_wins_ties() {
+        assert_eq!(hat_direction(1, -1), Some(PadButton::Up));
+        assert_eq!(hat_direction(-1, -1), Some(PadButton::Up));
+        assert_eq!(hat_direction(1, 1), Some(PadButton::Down));
+        assert_eq!(hat_direction(-1, 1), Some(PadButton::Down));
+    }
+
+    #[test]
+    fn looks_like_gamepad_requires_btn_south() {
+        assert!(!looks_like_gamepad(false, true, true));
+    }
+
+    #[test]
+    fn looks_like_gamepad_requires_an_axis() {
+        assert!(!looks_like_gamepad(true, false, false));
+    }
+
+    #[test]
+    fn looks_like_gamepad_accepts_stick_axis() {
+        assert!(looks_like_gamepad(true, true, false));
+    }
+
+    #[test]
+    fn looks_like_gamepad_accepts_hat_only() {
+        assert!(looks_like_gamepad(true, false, true));
+    }
+
+    #[test]
+    fn pad_kind_detects_sony_vendor() {
+        assert_eq!(pad_kind_for_vendor(VENDOR_SONY), PadKind::PlayStation);
+        assert_eq!(pad_kind_for_vendor(0x045e /* Microsoft */), PadKind::Xbox);
+    }
+}

@@ -1,0 +1,9 @@
+[package]
+name = "ubuntu-handheld-compositor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ubuntu-handheld-compositor"
+path = "src/main.rs"

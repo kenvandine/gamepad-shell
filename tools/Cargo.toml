@@ -1,0 +1,16 @@
+[package]
+name = "ubuntu-handheld-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hh-shot"
+path = "src/bin/hh-shot.rs"
+
+[dependencies]
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+tempfile = "3"
+memmap2 = "0.9"
+image = { version = "0.25", default-features = false, features = ["png"] }

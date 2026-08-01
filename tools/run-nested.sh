@@ -24,7 +24,9 @@ log "building"
 ninja -C "$BUILD_DIR" >/dev/null
 
 COMPOSITOR="$BUILD_DIR/compositor/ubuntu-handheld-compositor"
-SHELL_BIN="$BUILD_DIR/shell/ubuntu-handheld-shell"
+# Overridable so a Rust shell build (cargo, not this meson tree) can be
+# nested for comparison during the migration - see RUST-MIGRATION.md.
+SHELL_BIN="${UBUNTU_HANDHELD_SHELL_BINARY:-$BUILD_DIR/shell/ubuntu-handheld-shell}"
 
 [ -x "$COMPOSITOR" ] || die "missing $COMPOSITOR"
 [ -x "$SHELL_BIN" ] || die "missing $SHELL_BIN"

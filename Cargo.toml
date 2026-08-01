@@ -1,0 +1,23 @@
+# Ubuntu Handheld Shell - Rust rewrite workspace
+#
+# Lives alongside the existing Meson/C build (compositor/*.cpp, shell/*.c,
+# tools/*.c) without conflicting: Cargo only looks at Cargo.toml-declared
+# crate roots (compositor/src/, shell/src/, tools/src/), and meson.build
+# only builds the C/C++ files it names explicitly. See RUST-MIGRATION.md.
+#
+# Copyright (C) 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[workspace]
+resolver = "2"
+members = ["compositor", "shell", "tools"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[profile.release]
+lto = "thin"
+strip = true
+opt-level = 2
