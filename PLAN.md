@@ -104,7 +104,7 @@ session.
 | Message | Meaning |
 | --- | --- |
 | `close-active` | Ask the focused app to quit |
-| `quit` | End the session (Settings > Display's "Apply Settings", to restart into a newly-picked layout, is the first thing that actually sends this) |
+| `quit` | End the session |
 | `ping` | Liveness check (replies `pong`) |
 | `display-list` | Settings > Display asking what layouts exist and which is active |
 | `display-select <name>` | Settings > Display picking a layout for the *next* session start (see §4.10 — `select_layout()` does not reconfigure the running server); ignored if `<name>` isn't one `display-list` reported |
@@ -665,6 +665,63 @@ snap-*preseeded* (state.json computed once by `snap-preseed` and
 "unfrozen" on first real boot, seed.yaml never reprocessed), so only a
 real running snapd on the target's own first boot can remove them
 properly.
+
+### 4.13 Only the layout literally named `default` works on real hardware
+
+Added a scale-only picker (`scale-125`/`scale-175`/`scale-200`, native
+resolution, byte-identical to the existing `default`/`compact` entries
+apart from the name and the `scale:` value) plus an "Apply Settings"
+button that restarted the session to pick it up. Reported immediately:
+"the shell isn't starting" after picking `scale-200`. It was starting -
+`ps` showed both the compositor and shell running - but the compositor's
+own log read `mirserver: * Output 1: eDP connected, unused`. The real
+output was left disabled; the shell had nothing to draw on.
+
+Three hypotheses tried and ruled out in order, each with a real test, not
+just re-asserted: (1) the layout's `Virtual-1` output key is a QEMU-only
+name (see §4.6/the `.display` file's own header) that doesn't match the
+real "eDP-1" connector - ruled out because `default` uses the exact same
+`Virtual-1` key and works fine; (2) a resource race from restarting too
+quickly (plausible given §4.11/§4.12's GPU-init fragility) - ruled out by
+waiting 45s before retrying, still broken; (3) a session-only restart
+doesn't cleanly hand off DRM state the way a full boot does - ruled out
+with a genuine `systemctl reboot`, `scale-200` was still `unused`
+afterward. Also confirmed `compact` (pre-existing, shipped long before
+this session, presumably never actually selected-and-rebooted-into on
+real hardware before) fails exactly the same way. Only `default` -
+literally that string - works. Nothing in this repo's own
+`compositor/main.cpp` special-cases it; the differential treatment is
+somewhere inside MirAL itself. Not root-caused further (no `deb-src`
+locally, same limitation as §4.10).
+
+Separately, and worse: the "Apply Settings" restart (a `quit`
+control-socket message, relying on GDM autologin to bring up a fresh
+session rather than a full reboot, specifically to be lighter/faster than
+Settings > Power > Restart) left the device stuck at GDM's interactive
+greeter - `AutomaticLoginEnable` only fires at `gdm.service`'s own fresh
+start, not when the autologin session dies mid-uptime. A greeter needs a
+keyboard to authenticate, which this device has none of by design.
+
+Both found and the device recovered via `ssh player@192.168.1.236`
+(temporary passwordless sudo already in place from an earlier session -
+see the Bluetooth debugging entries): `echo default >
+~/.local/state/ubuntu-handheld-shell/display-layout` then `sudo
+systemctl restart gdm.service`.
+
+Fixed by reverting the scale-125/175/200 layouts and the picker entries
+for them entirely (confirmed non-functional, not worth shipping broken),
+and switching "Apply Settings" to a real reboot (logind `Reboot`, same
+call `Settings > Power > Restart` already makes, proven reliable every
+time it was used this session) instead of the lighter session-only
+`quit`. Slower, but it actually leaves the user with a working device
+either way - and per this section, changing the *layout* still would not
+have worked reliably even with autologin fixed, so the lighter restart
+was never going to be sufficient on its own regardless.
+
+The underlying "only `default` works" bug is still open. `compact` and
+`performance` remain in the picker (pre-existing, not touched this
+session) despite this - a bigger call than fixing what this session
+broke, left for deliberate follow-up rather than unilaterally removed.
 
 ---
 

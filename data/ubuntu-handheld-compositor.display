@@ -28,9 +28,20 @@
 # it only ever switches between named layouts already defined here (via a
 # "display-select <name>" control-socket message, see PLAN.md SS2.2), it does
 # not compose arbitrary mode/scale combinations of its own. Add a layout here
-# to make it selectable there. The scale-* entries below exist purely to
-# give that page a scale selector at native resolution - same mode as
-# default/compact, just filling in the steps between (and around) them.
+# to make it selectable there.
+#
+# CAUTION, confirmed on real hardware (see [[display-layout-decision]] in
+# project memory / PLAN.md's real-hardware section): only a layout literally
+# named "default" has been observed actually enabling the real panel output.
+# Every other name tried - compact, performance, and three scale-only
+# variants added and then reverted in the same session - left the real
+# connector disabled ("eDP connected, unused" in the compositor's own log),
+# reproducibly, including across a genuine full reboot. The cause is inside
+# MirAL itself, not this file's content (a byte-identical block under any
+# other name still fails) or anything in compositor/main.cpp. Do not add
+# another differently-named layout here and assume it will work on real
+# hardware without testing it there first - the emulator's virtio-gpu output
+# does not reproduce this.
 #
 # Copyright (C) 2026 Canonical Ltd.
 # SPDX-License-Identifier: GPL-3.0-or-later
@@ -70,38 +81,4 @@ layouts:
         position: [0, 0]
         orientation: normal
         scale: 1
-        group: 0
-
-  scale-125:
-    cards:
-    - card-id: 0
-      Virtual-1:
-        state: enabled
-        mode: 1920x1200@59.9
-        position: [0, 0]
-        orientation: normal
-        scale: 1.25
-        group: 0
-
-  scale-175:
-    cards:
-    - card-id: 0
-      Virtual-1:
-        state: enabled
-        mode: 1920x1200@59.9
-        position: [0, 0]
-        orientation: normal
-        scale: 1.75
-        group: 0
-
-  # Matches the Legion Go S's stock Windows scaling (see the note above).
-  scale-200:
-    cards:
-    - card-id: 0
-      Virtual-1:
-        state: enabled
-        mode: 1920x1200@59.9
-        position: [0, 0]
-        orientation: normal
-        scale: 2
         group: 0

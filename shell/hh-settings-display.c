@@ -7,6 +7,7 @@
 #include "hh-settings-display.h"
 
 #include <errno.h>
+#include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <string.h>
 
@@ -38,11 +39,8 @@ static const struct
   const char *label;
   const char *description;
 } known_layouts[] = {
-  { "compact",     "100% Scale",  "Native resolution, 100% scale" },
-  { "scale-125",   "125% Scale",  "Native resolution, 125% scale" },
-  { "default",     "150% Scale",  "Native resolution, 150% scale (recommended)" },
-  { "scale-175",   "175% Scale",  "Native resolution, 175% scale" },
-  { "scale-200",   "200% Scale",  "Native resolution, 200% scale (Legion Go S default)" },
+  { "default",     "Recommended", "Native resolution, 150% scale" },
+  { "compact",     "Compact",     "Native resolution, 100% scale" },
   { "performance", "Performance", "1280\xC3\x97""800, 100% scale" },
 };
 
@@ -132,22 +130,35 @@ on_option_clicked (GtkButton *button, gpointer user_data)
   update_apply_button (self);
 }
 
-/* Restarting the whole session is the only way any of this actually takes
- * effect (see the file-level comment on hh_settings_display_new() and
- * PLAN.md SS4.10 - select_layout() does not reconfigure a running Mir
- * server) - so "Apply" here means telling the compositor to quit. GDM's
- * autologin then starts a fresh session, which reads the layout just
- * persisted by on_option_clicked() (see data/ubuntu-handheld-session.in)
- * the same way any normal restart would. No confirmation dialog: the
- * button already only appears after a deliberate pick, and every running
- * app is about to go away exactly like it would from Settings > Power
- * anyway. */
+/* Restarting is the only way any of this actually takes effect (see the
+ * file-level comment on hh_settings_display_new() and PLAN.md SS4.10 -
+ * select_layout() does not reconfigure a running Mir server), and it has
+ * to be a full reboot specifically, not just telling the compositor to
+ * quit and letting GDM's autologin bring up a fresh session - confirmed
+ * live on real hardware that autologin does not retrigger on its own when
+ * the session dies mid-uptime (only at gdm.service's own fresh start), so
+ * that path stranded the device at a password prompt with no keyboard to
+ * answer it. A real reboot is what Settings > Power > Restart already
+ * does, already proven reliable, just without making the user go find it.
+ * No confirmation dialog: the button already only appears after a
+ * deliberate pick, and every running app is about to go away exactly like
+ * it would from Settings > Power anyway. */
 static void
 on_apply_clicked (GtkButton *button, gpointer user_data)
 {
-  HhSettingsDisplay *self = user_data;
+  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, NULL);
 
-  hh_ipc_send (self->ipc, "quit");
+  if (bus != NULL)
+    {
+      g_dbus_connection_call (bus, "org.freedesktop.login1", "/org/freedesktop/login1",
+                              "org.freedesktop.login1.Manager", "Reboot",
+                              g_variant_new ("(b)", TRUE), NULL, G_DBUS_CALL_FLAGS_NONE,
+                              -1, NULL, NULL, NULL);
+    }
+  else
+    {
+      g_spawn_command_line_async ("systemctl reboot", NULL);
+    }
 }
 
 static void
@@ -271,14 +282,14 @@ hh_settings_display_new (HhIpc *ipc)
   gtk_box_append (GTK_BOX (self->box), self->status_label);
 
   /* There is no live per-output resolution/scale API this shell can reach
-   * (see PLAN.md SS4.6/SS4.10) - a layout picked here only takes effect once
-   * the session restarts. Said up front rather than left for someone to
-   * discover by picking "175% Scale" and wondering why nothing changed -
-   * the Apply Settings button below (see on_apply_clicked()) is the fast
-   * path for that restart, without a full Power -> Restart reboot. */
+   * (see PLAN.md SS4.6/SS4.10) - a layout picked here only takes effect
+   * after a reboot. Said up front rather than left for someone to discover
+   * by picking "Compact" and wondering why nothing changed - the Apply
+   * Settings button below (see on_apply_clicked()) does that reboot for
+   * you, so there is no need to separately go find Settings > Power. */
   self->hint_label = gtk_label_new (
-    "Changes apply once the session restarts. \xE2\x80\x9C" "Apply Settings" "\xE2\x80\x9D"
-    " below restarts just the shell for you.");
+    "Changes apply after a restart. \xE2\x80\x9C" "Apply Settings" "\xE2\x80\x9D"
+    " below reboots for you.");
   gtk_widget_add_css_class (self->hint_label, "settings-option-description");
   gtk_widget_set_visible (self->hint_label, FALSE);
   gtk_box_append (GTK_BOX (self->box), self->hint_label);
@@ -291,7 +302,7 @@ hh_settings_display_new (HhIpc *ipc)
   self->apply_button = gtk_button_new_with_label ("Apply Settings");
   gtk_widget_add_css_class (self->apply_button, "settings-apply-button");
   gtk_widget_set_tooltip_text (self->apply_button,
-                               "Restarts the shell now so the new display setting takes effect");
+                               "Reboots now so the new display setting takes effect");
   gtk_widget_set_visible (self->apply_button, FALSE);
   g_signal_connect (self->apply_button, "clicked", G_CALLBACK (on_apply_clicked), self);
   gtk_box_append (GTK_BOX (self->box), self->apply_button);
