@@ -26,6 +26,13 @@
  *   ssh player@handheld 'ubuntu-handheld-record -d 20 demo.mp4'
  *   scp player@handheld:demo.mp4 .
  *
+ * Works equally with a plain `ssh host 'command'` (no pty, no real
+ * controlling terminal on the far end - Ctrl-C locally just kills the ssh
+ * client) or `ssh -t`/a real login shell (Ctrl-C becomes a real SIGINT):
+ * either way, this process notices the caller going away - see
+ * caller_gone() - closes ffmpeg's stdin, and waits for it to finish
+ * writing a properly finalized file before exiting.
+ *
  * If WAYLAND_DISPLAY is unset, this looks for exactly one wayland-*
  * socket under XDG_RUNTIME_DIR (falling back to /run/user/<uid>) and
  * uses it, printing what it picked - see find_wayland_display(). With
@@ -224,26 +231,49 @@ static const struct zwlr_screencopy_frame_v1_listener frame_listener = {
   .buffer_done = frame_buffer_done,
 };
 
+/* `ssh host 'ubuntu-handheld-record ...'` (no -t) gives the remote process
+ * no controlling terminal at all, so a local Ctrl-C never becomes a SIGINT
+ * on this end the way it would in a real login shell - it just kills the
+ * ssh client and returns the local prompt, while this process (and the
+ * ffmpeg it spawned) keeps running forever, orphaned, on the device. What
+ * *does* reliably happen when the client goes away is that this process's
+ * stdin, the ssh channel, hits POLLHUP - true whether or not there was ever
+ * a pty involved - so that is treated as an equivalent request to stop.
+ * Confirmed live: killing the local ssh client used to leave both this
+ * process and ffmpeg running on the target, still writing to the same file
+ * scp had already grabbed a truncated copy of. */
+static gboolean
+caller_gone (short revents)
+{
+  return (revents & (POLLHUP | POLLERR)) != 0;
+}
+
 /* Blocks until the current frame is ready/failed, or stop_requested - the
  * prepare_read/poll/read_events dance is the standard way to give a
- * wayland-client dispatch loop a timeout, here so Ctrl-C is noticed
- * within 200ms instead of only between compositor events. */
+ * wayland-client dispatch loop a timeout, here so Ctrl-C (or the caller
+ * simply going away - see caller_gone()) is noticed within 200ms instead
+ * of only between compositor events. */
 static gboolean
 dispatch_until_frame_done (struct wl_display *display, Recorder *rec)
 {
   while (!rec->ready && !rec->failed && !stop_requested)
     {
-      struct pollfd pfd = { .events = POLLIN };
+      struct pollfd pfds[2] = {
+        { .fd = wl_display_get_fd (display), .events = POLLIN },
+        { .fd = STDIN_FILENO, .events = 0 },  /* only POLLHUP/POLLERR are of interest */
+      };
 
       while (wl_display_prepare_read (display) != 0)
         wl_display_dispatch_pending (display);
       wl_display_flush (display);
 
-      pfd.fd = wl_display_get_fd (display);
-      if (poll (&pfd, 1, 200) > 0)
+      if (poll (pfds, 2, 200) > 0 && (pfds[0].revents & POLLIN))
         wl_display_read_events (display);
       else
         wl_display_cancel_read (display);
+
+      if (caller_gone (pfds[1].revents))
+        stop_requested = 1;
 
       wl_display_dispatch_pending (display);
     }
