@@ -487,10 +487,43 @@ find_adapter_path (GDBusObjectManager *objects)
   return NULL;
 }
 
+/* Adapter discovery can race bluetoothd's own startup - the object manager
+ * client below can finish its initial sync before hci0's Adapter1 object
+ * has actually been exported yet, which would otherwise leave adapter_path
+ * NULL forever and silently skip the auto-power/reconnect logic in
+ * hh_bluetooth_manager_new() for the rest of the session. Re-running this
+ * from on_objects_changed() on every object-tree change means a
+ * late-appearing adapter (or a controller that was not yet visible when
+ * the sweep first started) still gets picked up. */
 static void
-on_objects_changed (GDBusObjectManager *manager, gpointer user_data)
+ensure_adapter_ready (HhBluetoothManager *self)
 {
-  emit_changed (HH_BLUETOOTH_MANAGER (user_data));
+  if (self->adapter_path == NULL)
+    self->adapter_path = find_adapter_path (self->objects);
+
+  if (self->adapter_path == NULL || self->reconnect_source_id != 0)
+    return;
+
+  hh_bluetooth_manager_set_powered (self, TRUE);
+  self->reconnect_source_id =
+    g_timeout_add_seconds (RECONNECT_SWEEP_INTERVAL_SECONDS, on_reconnect_tick, self);
+}
+
+static void
+on_objects_changed (GDBusObjectManager *manager, GDBusObject *object, gpointer user_data)
+{
+  HhBluetoothManager *self = user_data;
+
+  /* This callback backs both "object-added" and "object-removed", which
+   * differ only in this second parameter - the real reason it needs to be
+   * declared here at all is that omitting it (as this used to) shifts every
+   * later parameter, so `user_data` inside the function body was actually
+   * receiving the GDBusObject* instead of self. That sent a wrongly-typed
+   * pointer into emit_changed()'s g_signal_emit(), which is exactly what
+   * was behind the "signal id 'N' is invalid for instance" spam seen in the
+   * journal on real hardware. */
+  ensure_adapter_ready (self);
+  emit_changed (self);
 }
 
 static void
@@ -567,8 +600,6 @@ hh_bluetooth_manager_new (void)
       return self;
     }
 
-  self->adapter_path = find_adapter_path (self->objects);
-
   g_signal_connect (self->objects, "object-added", G_CALLBACK (on_objects_changed), self);
   g_signal_connect (self->objects, "object-removed", G_CALLBACK (on_objects_changed), self);
   g_signal_connect (self->objects, "interface-proxy-properties-changed",
@@ -580,13 +611,10 @@ hh_bluetooth_manager_new (void)
    * something turns it back on - nothing did, so a device paired in an
    * earlier session had no radio to reconnect to at all. This shell has no
    * other use for Bluetooth being off (there is no battery-saving toggle
-   * exposed anywhere but Settings), so just turn it on unconditionally. */
-  if (self->adapter_path != NULL)
-    {
-      hh_bluetooth_manager_set_powered (self, TRUE);
-      self->reconnect_source_id =
-        g_timeout_add_seconds (RECONNECT_SWEEP_INTERVAL_SECONDS, on_reconnect_tick, self);
-    }
+   * exposed anywhere but Settings), so just turn it on unconditionally.
+   * Also re-run from on_objects_changed(), in case hci0 is not exported
+   * yet at this point (see ensure_adapter_ready()'s own comment). */
+  ensure_adapter_ready (self);
 
   return self;
 }
