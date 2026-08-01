@@ -44,6 +44,13 @@ CONFIG_DIR="$BUILD_DIR/test-config"
 mkdir -p "$CONFIG_DIR/ubuntu-handheld-shell"
 cp -f "$SOURCE_DIR/data/apps.list" "$CONFIG_DIR/ubuntu-handheld-shell/apps.list"
 cp -f "$SOURCE_DIR/data/keyboard-passthrough.list" "$CONFIG_DIR/ubuntu-handheld-shell/keyboard-passthrough.list"
+
+# Same reasoning: without this, miral::DisplayConfiguration falls through
+# to whatever got installed at /etc/xdg by a previous .deb (stale, and easy
+# to mistake for the in-tree file actually being tested - this bit once
+# already, see git history).
+cp -f "$SOURCE_DIR/data/ubuntu-handheld-compositor.display" "$CONFIG_DIR/ubuntu-handheld-compositor.display"
+
 export XDG_CONFIG_DIRS="$CONFIG_DIR:${XDG_CONFIG_DIRS:-/etc/xdg}"
 
 export UBUNTU_HANDHELD_SHELL_BINARY="$SHELL_BIN"

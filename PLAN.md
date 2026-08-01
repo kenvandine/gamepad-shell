@@ -104,7 +104,7 @@ session.
 | Message | Meaning |
 | --- | --- |
 | `close-active` | Ask the focused app to quit |
-| `quit` | End the session |
+| `quit` | End the session (Settings > Display's "Apply Settings", to restart into a newly-picked layout, is the first thing that actually sends this) |
 | `ping` | Liveness check (replies `pong`) |
 | `display-list` | Settings > Display asking what layouts exist and which is active |
 | `display-select <name>` | Settings > Display picking a layout for the *next* session start (see §4.10 — `select_layout()` does not reconfigure the running server); ignored if `<name>` isn't one `display-list` reported |

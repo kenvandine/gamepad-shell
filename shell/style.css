@@ -630,3 +630,28 @@ button.bt-forget-button:focus {
   outline: none;
   color: @shell_fg;
 }
+
+/* Solid by default, not just on hover/focus like a plain settings row -
+ * this only ever appears once there is a real pending change to apply
+ * (see update_apply_button() in hh-settings-display.c), so it should read
+ * as the obvious next action rather than blend in with the picker above it. */
+button.settings-apply-button {
+  padding: 14px 20px;
+  border-radius: 14px;
+  border: 2px solid @ubuntu_orange_bright;
+  background-image: none;
+  background-color: @ubuntu_orange;
+  color: @shell_fg;
+  font-size: 15px;
+  font-weight: 700;
+  transition: background-color 140ms ease-out,
+              box-shadow 140ms ease-out;
+}
+
+button.settings-apply-button:hover,
+button.settings-apply-button.selected,
+button.settings-apply-button:focus {
+  background-color: @ubuntu_orange_bright;
+  box-shadow: 0 0 0 3px alpha(@ubuntu_orange, 0.4);
+  outline: none;
+}

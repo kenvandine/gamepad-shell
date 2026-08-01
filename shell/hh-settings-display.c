@@ -19,9 +19,12 @@ typedef struct
   GtkWidget *option_list;
   GtkWidget *status_label;
   GtkWidget *hint_label;
+  GtkWidget *apply_button;
 
   GPtrArray *option_rows;   /* of GtkWidget*, unowned */
-  char      *current_layout;
+  char      *current_layout;    /* what the compositor is actually running, from display-current */
+  char      *selected_layout;   /* what the user has picked in this page visit, may differ - see
+                                  * update_apply_button() */
 } HhSettingsDisplay;
 
 /* Layout names are the technical keys from the compositor's own config
@@ -35,8 +38,11 @@ static const struct
   const char *label;
   const char *description;
 } known_layouts[] = {
-  { "default",     "Recommended", "Native resolution, 150% scale" },
-  { "compact",     "Compact",     "Native resolution, 100% scale" },
+  { "compact",     "100% Scale",  "Native resolution, 100% scale" },
+  { "scale-125",   "125% Scale",  "Native resolution, 125% scale" },
+  { "default",     "150% Scale",  "Native resolution, 150% scale (recommended)" },
+  { "scale-175",   "175% Scale",  "Native resolution, 175% scale" },
+  { "scale-200",   "200% Scale",  "Native resolution, 200% scale (Legion Go S default)" },
   { "performance", "Performance", "1280\xC3\x97""800, 100% scale" },
 };
 
@@ -75,20 +81,39 @@ persist_choice (const char *name)
     g_warning ("cannot persist display layout to %s: %s", path, error->message);
 }
 
+/* Marks the row for self->selected_layout - the user's choice, once they
+ * have clicked something - falling back to current_layout (what the
+ * compositor actually reports running) before that. Deliberately not just
+ * current_layout once a click has happened: a picker that snapped back to
+ * showing the *running* layout after every click would never look like it
+ * registered the click at all. */
 static void
-update_current_marker (HhSettingsDisplay *self)
+update_selection_marker (HhSettingsDisplay *self)
 {
+  const char *target = self->selected_layout != NULL ? self->selected_layout : self->current_layout;
+
   for (guint i = 0; i < self->option_rows->len; i++)
     {
       GtkWidget *row = g_ptr_array_index (self->option_rows, i);
       const char *name = g_object_get_data (G_OBJECT (row), "hh-settings-display-name");
-      gboolean is_current = g_strcmp0 (name, self->current_layout) == 0;
+      gboolean is_selected = g_strcmp0 (name, target) == 0;
 
-      if (is_current)
+      if (is_selected)
         gtk_widget_add_css_class (row, "current");
       else
         gtk_widget_remove_css_class (row, "current");
     }
+}
+
+/* Shown only once the selection actually differs from what is running -
+ * selecting the layout already active has nothing to apply. */
+static void
+update_apply_button (HhSettingsDisplay *self)
+{
+  gboolean changed = self->selected_layout != NULL &&
+                     g_strcmp0 (self->selected_layout, self->current_layout) != 0;
+
+  gtk_widget_set_visible (self->apply_button, changed);
 }
 
 static void
@@ -100,6 +125,29 @@ on_option_clicked (GtkButton *button, gpointer user_data)
 
   hh_ipc_send (self->ipc, command);
   persist_choice (name);
+
+  g_free (self->selected_layout);
+  self->selected_layout = g_strdup (name);
+  update_selection_marker (self);
+  update_apply_button (self);
+}
+
+/* Restarting the whole session is the only way any of this actually takes
+ * effect (see the file-level comment on hh_settings_display_new() and
+ * PLAN.md SS4.10 - select_layout() does not reconfigure a running Mir
+ * server) - so "Apply" here means telling the compositor to quit. GDM's
+ * autologin then starts a fresh session, which reads the layout just
+ * persisted by on_option_clicked() (see data/ubuntu-handheld-session.in)
+ * the same way any normal restart would. No confirmation dialog: the
+ * button already only appears after a deliberate pick, and every running
+ * app is about to go away exactly like it would from Settings > Power
+ * anyway. */
+static void
+on_apply_clicked (GtkButton *button, gpointer user_data)
+{
+  HhSettingsDisplay *self = user_data;
+
+  hh_ipc_send (self->ipc, "quit");
 }
 
 static void
@@ -159,7 +207,8 @@ rebuild_options (HhSettingsDisplay *self, GStrv names)
 
   gtk_widget_set_visible (self->status_label, self->option_rows->len == 0);
   gtk_widget_set_visible (self->hint_label, self->option_rows->len > 0);
-  update_current_marker (self);
+  update_selection_marker (self);
+  update_apply_button (self);
 }
 
 static void
@@ -177,7 +226,8 @@ on_ipc_command (HhIpc *ipc, const char *command, gpointer user_data)
     {
       g_free (self->current_layout);
       self->current_layout = g_strdup (command + strlen ("display-current "));
-      update_current_marker (self);
+      update_selection_marker (self);
+      update_apply_button (self);
     }
 }
 
@@ -201,6 +251,7 @@ free_display (gpointer data)
   g_signal_handlers_disconnect_by_data (self->ipc, self);
   g_ptr_array_unref (self->option_rows);
   g_free (self->current_layout);
+  g_free (self->selected_layout);
   g_free (self);
 }
 
@@ -220,19 +271,30 @@ hh_settings_display_new (HhIpc *ipc)
   gtk_box_append (GTK_BOX (self->box), self->status_label);
 
   /* There is no live per-output resolution/scale API this shell can reach
-   * (see PLAN.md SS4.6/SS4.10) - a layout picked here only takes effect the
-   * next time the session starts. Said up front rather than left for
-   * someone to discover by picking "Performance" and wondering why nothing
-   * changed. */
+   * (see PLAN.md SS4.6/SS4.10) - a layout picked here only takes effect once
+   * the session restarts. Said up front rather than left for someone to
+   * discover by picking "175% Scale" and wondering why nothing changed -
+   * the Apply Settings button below (see on_apply_clicked()) is the fast
+   * path for that restart, without a full Power -> Restart reboot. */
   self->hint_label = gtk_label_new (
-    "Applies the next time the session starts. To restart now, use "
-    "Power \xE2\x86\x92 Restart in the top bar.");
+    "Changes apply once the session restarts. \xE2\x80\x9C" "Apply Settings" "\xE2\x80\x9D"
+    " below restarts just the shell for you.");
   gtk_widget_add_css_class (self->hint_label, "settings-option-description");
   gtk_widget_set_visible (self->hint_label, FALSE);
   gtk_box_append (GTK_BOX (self->box), self->hint_label);
 
   self->option_list = gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);
   gtk_box_append (GTK_BOX (self->box), self->option_list);
+
+  /* Hidden until the selection actually differs from what is running - see
+   * update_apply_button(). */
+  self->apply_button = gtk_button_new_with_label ("Apply Settings");
+  gtk_widget_add_css_class (self->apply_button, "settings-apply-button");
+  gtk_widget_set_tooltip_text (self->apply_button,
+                               "Restarts the shell now so the new display setting takes effect");
+  gtk_widget_set_visible (self->apply_button, FALSE);
+  g_signal_connect (self->apply_button, "clicked", G_CALLBACK (on_apply_clicked), self);
+  gtk_box_append (GTK_BOX (self->box), self->apply_button);
 
   g_signal_connect (ipc, "command", G_CALLBACK (on_ipc_command), self);
   g_signal_connect (self->box, "map", G_CALLBACK (on_page_mapped), self);
