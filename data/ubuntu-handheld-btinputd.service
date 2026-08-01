@@ -1,0 +1,26 @@
+[Unit]
+Description=Ubuntu Handheld Bluetooth controller reconnect daemon
+After=dbus.service bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/ubuntu-handheld-btinputd
+Restart=always
+RestartSec=2
+# DynamicUser=yes was tried first but breaks the system D-Bus connection
+# on real hardware (dbus-daemon closes the socket immediately - "failed to
+# read from socket" - before even logging a policy rejection), confirmed
+# by isolating it from every other hardening directive below, all of
+# which work fine with a static user. A dedicated system user/group
+# (created via debian/ubuntu-handheld-btinputd.sysusers) instead.
+User=ubuntu-handheld-btinputd
+Group=ubuntu-handheld-btinputd
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

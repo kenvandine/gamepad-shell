@@ -2,7 +2,8 @@ Source: ubuntu-handheld-shell
 Section: x11
 Priority: optional
 Maintainer: Ken VanDine <ken.vandine@canonical.com>
-Build-Depends: debhelper-compat (= 13),
+Build-Depends: cargo,
+               debhelper-compat (= 13),
                libadwaita-1-dev (>= 1.4),
                libglib2.0-dev (>= 2.76),
                libgtk-4-dev (>= 4.10),
@@ -13,6 +14,7 @@ Build-Depends: debhelper-compat (= 13),
                libxkbcommon-dev,
                meson (>= 1.0),
                pkgconf,
+               rustc,
                wayland-protocols
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
@@ -24,6 +26,7 @@ Package: ubuntu-handheld-shell
 Architecture: any
 Depends: fonts-ubuntu,
          mir-graphics-drivers-desktop,
+         ubuntu-handheld-btinputd (= ${binary:Version}),
          ubuntu-wallpapers,
          xdg-desktop-portal-wlr,
          yaru-theme-gtk,
@@ -51,6 +54,22 @@ Description: controller-driven gaming shell for handheld devices
  The shell installs a session that appears in GDM, so a shipping device can
  be configured to log in to it automatically while a developer can still
  select it by hand on a desktop or laptop.
+
+Package: ubuntu-handheld-btinputd
+Architecture: any
+Depends: bluez,
+         dbus,
+         ${misc:Depends},
+         ${shlibs:Depends}
+Description: Bluetooth controller reconnect daemon for ubuntu-handheld-shell
+ A small standalone systemd service that keeps a paired Bluetooth game
+ controller reconnecting reliably, independent of whether the GTK shell is
+ running: it powers the adapter on and makes it connectable (BlueZ leaves
+ "connectable" off after a plain power-on, which otherwise silently drops
+ every reconnect attempt from an already-bonded controller), owns the
+ system's Bluetooth pairing agent, and falls back to a bounded,
+ backed-off host-initiated Connect() for devices that do not reconnect
+ passively.
 
 Package: ubuntu-handheld-emulator
 Architecture: all

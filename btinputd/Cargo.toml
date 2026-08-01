@@ -1,0 +1,23 @@
+[package]
+name = "ubuntu-handheld-btinputd"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[[bin]]
+name = "ubuntu-handheld-btinputd"
+path = "src/main.rs"
+
+[dependencies]
+thiserror = "2.0.19"
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "time", "signal"] }
+tokio-stream = "0.1.19"
+tracing = "0.1.44"
+tracing-journald = "0.3.2"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+zbus = { version = "5", features = ["tokio"] }
+
+[profile.release]
+lto = "thin"
+strip = true
+opt-level = 2

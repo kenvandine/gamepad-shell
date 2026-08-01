@@ -1,0 +1,103 @@
+// Ubuntu Handheld Shell - Bluetooth controller reconnect daemon
+//
+// Copyright (C) 2026 Canonical Ltd.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Keeps the radio powered on and, critically, *connectable* - see the
+//! module doc in `main.rs` for the root cause this exists to fix: after a
+//! plain `Powered = true`, BlueZ's mgmt `connectable` setting stays off,
+//! so the kernel never even acknowledges an already-bonded controller's
+//! own incoming page. Confirmed on real hardware: a paired controller
+//! that never reconnected on wake after a reboot, no matter how long it
+//! kept trying, with zero HCI events logged host-side the whole time.
+//!
+//! `Powered` is bootstrapped once per adapter appearance, same one-shot
+//! semantics as the shell's old `ensure_adapter_ready()` - so a user
+//! manually turning Bluetooth off from Settings still sticks for the rest
+//! of that boot. `Connectable` is enforced reactively instead: whenever
+//! `Powered` is observed true, for any reason (this bootstrap, a manual
+//! Settings toggle, or `bluetoothd` resetting it on its own), make sure
+//! `Connectable` is also true. That one rule covers boot, manual toggles,
+//! and a bare `bluetoothd` restart without special-casing each.
+
+use tokio_stream::StreamExt;
+
+use crate::bluez::{self, Adapter1Proxy};
+
+async fn ensure_connectable(adapter: &Adapter1Proxy<'_>) {
+    match adapter.connectable().await {
+        Ok(true) => {}
+        Ok(false) => match adapter.set_connectable(true).await {
+            Ok(()) => tracing::info!("adapter set connectable"),
+            Err(error) => tracing::warn!(%error, "failed to set Adapter1.Connectable"),
+        },
+        Err(error) => tracing::warn!(%error, "failed to read Adapter1.Connectable"),
+    }
+}
+
+/// Runs until `org.bluez` drops off the bus (`bluetoothd` restarting), so
+/// the caller knows to wait and call this again.
+async fn watch_generation(conn: &zbus::Connection) -> zbus::Result<()> {
+    let manager = bluez::object_manager(conn).await?;
+    let mut powered_once = false;
+
+    loop {
+        let Some(path) = bluez::find_adapter(&manager).await? else {
+            // No adapter yet (e.g. USB dongle not plugged in) - wait for
+            // one to show up rather than spinning.
+            let mut added = manager.receive_interfaces_added().await?;
+            while let Some(signal) = added.next().await {
+                let args = signal.args()?;
+                if args.interfaces_and_properties.contains_key("org.bluez.Adapter1") {
+                    break;
+                }
+            }
+            continue;
+        };
+
+        let adapter = Adapter1Proxy::builder(conn)
+            .path(path.clone())?
+            .build()
+            .await?;
+
+        if !powered_once {
+            powered_once = true;
+            match adapter.set_powered(true).await {
+                Ok(()) => tracing::info!(adapter = %path, "adapter powered on"),
+                Err(error) => tracing::warn!(%error, "failed to power on adapter"),
+            }
+        }
+
+        // Covers the case where Powered is already true by the time we get
+        // here (e.g. this daemon restarted mid-session, or the bootstrap
+        // above raced bluetoothd already having it on).
+        if adapter.powered().await.unwrap_or(false) {
+            ensure_connectable(&adapter).await;
+        }
+
+        let mut changes = adapter.receive_powered_changed().await;
+        while let Some(change) = changes.next().await {
+            if let Ok(true) = change.get().await {
+                ensure_connectable(&adapter).await;
+            }
+        }
+
+        // The property stream above only ends if the adapter object itself
+        // goes away (e.g. a USB dongle unplugged) - loop back to wait for
+        // it (or a replacement) to reappear.
+        tracing::warn!(adapter = %path, "adapter disappeared, waiting for it to come back");
+    }
+}
+
+pub async fn run(conn: zbus::Connection) {
+    loop {
+        if let Err(error) = bluez::wait_for_bluez(&conn).await {
+            tracing::warn!(%error, "lost track of org.bluez, retrying");
+            continue;
+        }
+
+        if let Err(error) = watch_generation(&conn).await {
+            tracing::warn!(%error, "adapter watch failed, will re-arm once org.bluez is back");
+        }
+    }
+}

@@ -6,49 +6,13 @@
  */
 #include "hh-bluetooth-manager.h"
 
-#define AGENT_PATH "/com/ubuntu/HandheldShell/BluetoothAgent"
-
-/* Accepts everything - see the header for why "NoInputNoOutput" is the
- * right capability here. RequestPinCode/RequestPasskey are implemented
- * defensively (a fallback value, never expected to actually be hit by any
- * of the controllers this page targets) so a device that insists on the
- * legacy PIN flow fails pairing cleanly instead of leaving bluetoothd
- * waiting on a method this agent never implemented. */
-#define AGENT_XML \
-  "<node>" \
-  "  <interface name='org.bluez.Agent1'>" \
-  "    <method name='Release'/>" \
-  "    <method name='RequestPinCode'>" \
-  "      <arg name='device' type='o' direction='in'/>" \
-  "      <arg name='pincode' type='s' direction='out'/>" \
-  "    </method>" \
-  "    <method name='DisplayPinCode'>" \
-  "      <arg name='device' type='o' direction='in'/>" \
-  "      <arg name='pincode' type='s' direction='in'/>" \
-  "    </method>" \
-  "    <method name='RequestPasskey'>" \
-  "      <arg name='device' type='o' direction='in'/>" \
-  "      <arg name='passkey' type='u' direction='out'/>" \
-  "    </method>" \
-  "    <method name='DisplayPasskey'>" \
-  "      <arg name='device' type='o' direction='in'/>" \
-  "      <arg name='passkey' type='u' direction='in'/>" \
-  "      <arg name='entered' type='q' direction='in'/>" \
-  "    </method>" \
-  "    <method name='RequestConfirmation'>" \
-  "      <arg name='device' type='o' direction='in'/>" \
-  "      <arg name='passkey' type='u' direction='in'/>" \
-  "    </method>" \
-  "    <method name='RequestAuthorization'>" \
-  "      <arg name='device' type='o' direction='in'/>" \
-  "    </method>" \
-  "    <method name='AuthorizeService'>" \
-  "      <arg name='device' type='o' direction='in'/>" \
-  "      <arg name='uuid' type='s' direction='in'/>" \
-  "    </method>" \
-  "    <method name='Cancel'/>" \
-  "  </interface>" \
-  "</node>"
+/* Radio power/connectable bootstrap and the pairing agent both now live in
+ * the standalone ubuntu-handheld-btinputd daemon, which owns them for the
+ * whole system regardless of whether this shell process is even running -
+ * see btinputd/ and RUST-MIGRATION.md's note on this. This manager is left
+ * as a thin client: it lists devices and issues Pair/Connect/Forget calls,
+ * but assumes some other process (btinputd in production) has already made
+ * the adapter powered, connectable, and has a default agent registered. */
 
 struct _HhBluetoothManager
 {
@@ -56,10 +20,7 @@ struct _HhBluetoothManager
 
   GDBusConnection     *connection;  /* owned; system bus */
   GDBusObjectManager  *objects;     /* owned; the org.bluez object tree */
-  GDBusNodeInfo       *agent_node_info;  /* owned; must outlive the registration below */
-  guint                agent_registration_id;
   char                *adapter_path;  /* owned; first adapter found, or NULL */
-  gboolean             powered_once;  /* have we already turned the radio on this session? */
 
   /* Out-of-the-box first-time pairing - see hh_bluetooth_manager_start_autopair_scan(). */
   gboolean             autopairing;
@@ -432,94 +393,6 @@ hh_bluetooth_manager_stop_autopair_scan (HhBluetoothManager *self)
   autopair_scan_stop (self);
 }
 
-/* ------------------------------------------------------------- agent */
-
-static void
-on_agent_method_call (GDBusConnection *connection, const char *sender, const char *object_path,
-                      const char *interface_name, const char *method_name, GVariant *parameters,
-                      GDBusMethodInvocation *invocation, gpointer user_data)
-{
-  if (g_strcmp0 (method_name, "RequestPinCode") == 0)
-    g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", "0000"));
-  else if (g_strcmp0 (method_name, "RequestPasskey") == 0)
-    g_dbus_method_invocation_return_value (invocation, g_variant_new ("(u)", 0));
-  else
-    /* Release, DisplayPinCode, DisplayPasskey, RequestConfirmation,
-     * RequestAuthorization, AuthorizeService, Cancel: all void-returning,
-     * and an empty reply is exactly how a BlueZ agent says "proceed". */
-    g_dbus_method_invocation_return_value (invocation, NULL);
-}
-
-static const GDBusInterfaceVTable agent_vtable = {
-  .method_call = on_agent_method_call,
-};
-
-static void
-on_request_default_agent_finished (GObject *source, GAsyncResult *result, gpointer user_data)
-{
-  g_autoptr (GError) error = NULL;
-  g_autoptr (GVariant) reply = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), result, &error);
-
-  if (reply == NULL)
-    g_debug ("RequestDefaultAgent failed: %s", error != NULL ? error->message : "unknown error");
-}
-
-static void
-on_register_agent_finished (GObject *source, GAsyncResult *result, gpointer user_data)
-{
-  g_autoptr (GError) error = NULL;
-  g_autoptr (GVariant) reply = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), result, &error);
-
-  if (reply == NULL)
-    {
-      g_debug ("RegisterAgent failed: %s", error != NULL ? error->message : "unknown error");
-      return;
-    }
-
-  g_dbus_proxy_call (G_DBUS_PROXY (source), "RequestDefaultAgent",
-                     g_variant_new ("(o)", AGENT_PATH), G_DBUS_CALL_FLAGS_NONE, -1,
-                     NULL, on_request_default_agent_finished, NULL);
-}
-
-static void
-register_agent (HhBluetoothManager *self)
-{
-  g_autoptr (GError) error = NULL;
-  g_autoptr (GDBusProxy) agent_manager = NULL;
-  GDBusInterfaceInfo *iface_info;
-
-  self->agent_node_info = g_dbus_node_info_new_for_xml (AGENT_XML, &error);
-  if (self->agent_node_info == NULL)
-    {
-      g_warning ("cannot parse Agent1 introspection data: %s", error->message);
-      return;
-    }
-
-  iface_info = g_dbus_node_info_lookup_interface (self->agent_node_info, "org.bluez.Agent1");
-  self->agent_registration_id = g_dbus_connection_register_object (
-    self->connection, AGENT_PATH, iface_info, &agent_vtable, self, NULL, &error);
-
-  if (self->agent_registration_id == 0)
-    {
-      g_warning ("cannot export bluetooth agent: %s", error->message);
-      return;
-    }
-
-  agent_manager = g_dbus_proxy_new_sync (
-    self->connection, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START_AT_CONSTRUCTION, NULL,
-    "org.bluez", "/org/bluez", "org.bluez.AgentManager1", NULL, &error);
-
-  if (agent_manager == NULL)
-    {
-      g_debug ("no org.bluez.AgentManager1: %s", error->message);
-      return;
-    }
-
-  g_dbus_proxy_call (agent_manager, "RegisterAgent",
-                     g_variant_new ("(os)", AGENT_PATH, "NoInputNoOutput"),
-                     G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_register_agent_finished, NULL);
-}
-
 /* --------------------------------------------------------------- object tree */
 
 static char *
@@ -542,31 +415,18 @@ find_adapter_path (GDBusObjectManager *objects)
 /* Adapter discovery can race bluetoothd's own startup - the object manager
  * client below can finish its initial sync before hci0's Adapter1 object
  * has actually been exported yet, which would otherwise leave adapter_path
- * NULL forever and silently skip the auto-power-on in
- * hh_bluetooth_manager_new() for the rest of the session. Re-running this
- * from on_objects_changed() on every object-tree change means a
- * late-appearing adapter still gets picked up.
+ * NULL forever for the rest of the session. Re-running this from
+ * on_objects_changed() on every object-tree change means a late-appearing
+ * adapter still gets picked up.
  *
- * This deliberately does not also poll Connect() on paired-but-disconnected
- * devices the way an earlier version of this file did. Powering the radio
- * on is enough: BlueZ/the kernel already accept a bonded device's own
- * reconnect attempt (it pages this host directly once woken) without any
- * host-side action. Repeatedly host-initiating Connect() ourselves on top
- * of that turned out to actively break the common case on real hardware -
- * both sides paging each other at once collided, so a controller that
- * would have reconnected fine on a single tap of its power button instead
- * failed over and over with an HCI page timeout ("Host is down"). */
+ * This does not power the radio on or make it connectable - that bootstrap,
+ * along with the pairing agent, is ubuntu-handheld-btinputd's job now (see
+ * btinputd/), so it happens regardless of whether this shell is running. */
 static void
-ensure_adapter_ready (HhBluetoothManager *self)
+update_adapter_path (HhBluetoothManager *self)
 {
   if (self->adapter_path == NULL)
     self->adapter_path = find_adapter_path (self->objects);
-
-  if (self->adapter_path == NULL || self->powered_once)
-    return;
-
-  self->powered_once = TRUE;
-  hh_bluetooth_manager_set_powered (self, TRUE);
 }
 
 static void
@@ -582,7 +442,7 @@ on_objects_changed (GDBusObjectManager *manager, GDBusObject *object, gpointer u
    * pointer into emit_changed()'s g_signal_emit(), which is exactly what
    * was behind the "signal id 'N' is invalid for instance" spam seen in the
    * journal on real hardware. */
-  ensure_adapter_ready (self);
+  update_adapter_path (self);
   emit_changed (self);
 }
 
@@ -608,13 +468,6 @@ hh_bluetooth_manager_dispose (GObject *object)
       self->autopair_changed_id = 0;
     }
 
-  if (self->agent_registration_id != 0)
-    {
-      g_dbus_connection_unregister_object (self->connection, self->agent_registration_id);
-      self->agent_registration_id = 0;
-    }
-
-  g_clear_pointer (&self->agent_node_info, g_dbus_node_info_unref);
   g_clear_pointer (&self->adapter_path, g_free);
   g_clear_object (&self->objects);
   g_clear_object (&self->connection);
@@ -670,16 +523,9 @@ hh_bluetooth_manager_new (void)
   g_signal_connect (self->objects, "interface-proxy-properties-changed",
                     G_CALLBACK (on_interface_proxy_properties_changed), self);
 
-  register_agent (self);
-
-  /* BlueZ resets Powered to off on every bluetoothd restart/reboot unless
-   * something turns it back on - nothing did, so a device paired in an
-   * earlier session had no radio to reconnect to at all. This shell has no
-   * other use for Bluetooth being off (there is no battery-saving toggle
-   * exposed anywhere but Settings), so just turn it on unconditionally.
-   * Also re-run from on_objects_changed(), in case hci0 is not exported
-   * yet at this point (see ensure_adapter_ready()'s own comment). */
-  ensure_adapter_ready (self);
+  /* In case hci0 is already exported by this point; also re-run from
+   * on_objects_changed() for the case where it is not yet. */
+  update_adapter_path (self);
 
   return self;
 }

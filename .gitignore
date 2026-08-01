@@ -7,6 +7,9 @@ debian/tmp/
 debian/ubuntu-handheld-shell/
 debian/ubuntu-handheld-shell-dbgsym/
 debian/ubuntu-handheld-emulator/
+debian/ubuntu-handheld-btinputd/
+debian/ubuntu-handheld-btinputd-dbgsym/
+target/
 debian/debhelper-build-stamp
 debian/files
 debian/*.log

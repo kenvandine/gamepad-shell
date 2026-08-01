@@ -22,13 +22,12 @@ G_DECLARE_FINAL_TYPE (HhBluetoothManager, hh_bluetooth_manager, HH, BLUETOOTH_MA
  * used for the simpler system-bus proxies in hh-status.c and
  * hh-settings-time.c.
  *
- * Also registers this shell as the system's Bluetooth pairing agent with
- * "NoInputNoOutput" capability: every pairing request is accepted without
- * prompting, since there is no PIN-entry UI here and none of the
- * controllers this page is meant for (Xbox One, PS5 DualSense, Steam
- * Controller) need one - all three pair via Just Works / Secure Simple
- * Pairing. A device that genuinely requires a displayed PIN (some older
- * headsets, keyboards) will not be pairable from this page.
+ * A thin client only: powering the radio on, making it connectable, and
+ * registering the system's Bluetooth pairing agent (`NoInputNoOutput`,
+ * every request auto-accepted - see btinputd/) are all owned by the
+ * standalone ubuntu-handheld-btinputd daemon now, so they happen
+ * independently of whether this shell process is even running. This
+ * manager assumes that daemon is already doing its job.
  *
  * Degrades to hh_bluetooth_manager_is_available() == %FALSE if
  * `bluetoothd` is not reachable on the system bus, same as the other

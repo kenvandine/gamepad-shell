@@ -8,3 +8,19 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 
 override_dh_auto_configure:
 	dh_auto_configure -- --prefix=/usr --sysconfdir=/etc
+
+override_dh_auto_build:
+	dh_auto_build --buildsystem=meson
+	cargo build --release --manifest-path btinputd/Cargo.toml
+
+override_dh_auto_install:
+	dh_auto_install --buildsystem=meson
+	install -D -m0755 btinputd/target/release/ubuntu-handheld-btinputd \
+		debian/tmp/usr/libexec/ubuntu-handheld-btinputd
+
+# Not part of this debhelper's default sequence (unlike dh_installsystemd),
+# so it needs an explicit call - anywhere before dh_installdeb collects
+# maintainer script fragments works.
+override_dh_installdeb:
+	dh_installsysusers
+	dh_installdeb
