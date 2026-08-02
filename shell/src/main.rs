@@ -12,8 +12,12 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod settings_about_ui;
 mod settings_bluetooth_ui;
+mod settings_display_ui;
 mod settings_network_ui;
+mod settings_time_ui;
+mod settings_ui;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -46,10 +50,6 @@ const GUIDE_HOLD: Duration = Duration::from_millis(380);
 enum View {
     Home,
     Switcher,
-    /// Only reachable via the top bar's gear button for now, and only
-    /// shows the Network page directly - hh-settings.c's sidebar/gamepad
-    /// router (About/Network/Bluetooth/Time + hh_settings_handle_button())
-    /// is task 28.
     Settings,
 }
 
@@ -63,6 +63,7 @@ struct ShellState {
     stack: gtk::Stack,
     app_grid: gtk::FlowBox,
     settings_button: gtk::Button,
+    settings: Rc<settings_ui::SettingsPageState>,
     power_button: gtk::Button,
     switcher_strip: gtk::Box,
     switcher_scroller: gtk::Widget,
@@ -182,12 +183,16 @@ fn main() -> glib::ExitCode {
 
         let catalog = AppCatalog::new();
 
-        build_background_window(app);
-        let overlay = build_overlay_window(app, &catalog);
-        let osk_window = build_osk_window(app);
-
+        // Spawned before the windows exist (unlike the toplevel/vkbd
+        // clients below) because build_overlay_window() needs a clone of
+        // `ipc` up front: the Settings sidebar's Display page sends
+        // "display-select"/"display-list" over it - see settings_ui.rs.
         let (ipc, ipc_events) = ipc::spawn();
         let (gamepad, gamepad_events) = gamepad::spawn();
+
+        build_background_window(app);
+        let overlay = build_overlay_window(app, &catalog, ipc.clone());
+        let osk_window = build_osk_window(app);
 
         // Must come after the windows exist: binding either protocol needs
         // a display, and the toplevel manager immediately reports any
@@ -202,6 +207,7 @@ fn main() -> glib::ExitCode {
             stack: overlay.stack,
             app_grid: overlay.app_grid,
             settings_button: overlay.settings_button,
+            settings: overlay.settings,
             power_button: overlay.power_button,
             switcher_strip: overlay.switcher_strip,
             switcher_scroller: overlay.switcher_scroller,
@@ -310,6 +316,9 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
             }
         }
         "osk-toggle" => toggle_osk(state),
+        cmd if cmd.starts_with("display-layouts ") || cmd.starts_with("display-current ") => {
+            settings_ui::handle_ipc_command(&state.settings, cmd);
+        }
         _ => tracing::debug!(command, "ignoring unknown compositor command"),
     }
 }
@@ -343,11 +352,9 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
         return;
     }
 
-    // The Settings page has no gamepad router of its own yet
-    // (hh_settings_handle_button() - task 28); B backing out is all that
-    // works from a controller until then.
+    // Direct port of the HH_VIEW_SETTINGS block in on_pad_button().
     if state.overlay_visible.get() && state.view.get() == View::Settings {
-        if pressed && button == PadButton::B {
+        if pressed && settings_ui::handle_button(&state.settings, &state.overlay_window, button) == settings_ui::SettingsAction::RequestClose {
             hide_overlay(state);
         }
         return;
@@ -607,8 +614,7 @@ fn handle_osk_button(state: &Rc<ShellState>, button: PadButton) {
     }
 }
 
-/// Direct port of show_overlay(). Settings (HH_VIEW_SETTINGS) is not built
-/// yet (task 28) - only Home and Switcher are reachable so far.
+/// Direct port of show_overlay().
 fn show_overlay(state: &Rc<ShellState>, view: View) {
     let was_visible = state.overlay_visible.get();
 
@@ -640,6 +646,16 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
         let in_grid = focus.as_ref().is_some_and(|w| w.is_ancestor(&state.app_grid));
         if !in_grid {
             focus_first_app(state);
+        }
+    } else if view == View::Settings {
+        // Coming back into Settings should land you where you left off,
+        // not reset to the first category - only default when focus is
+        // not already somewhere inside it (e.g. the very first entry, or
+        // after focus moved elsewhere entirely).
+        let focus = gtk::prelude::GtkWindowExt::focus(&state.overlay_window);
+        let in_settings = focus.as_ref().is_some_and(|w| w.is_ancestor(&settings_ui::widget(&state.settings)));
+        if !in_settings {
+            settings_ui::focus_default(&state.settings);
         }
     }
 }
@@ -1161,6 +1177,7 @@ struct OverlayWindow {
     stack: gtk::Stack,
     app_grid: gtk::FlowBox,
     settings_button: gtk::Button,
+    settings: Rc<settings_ui::SettingsPageState>,
     power_button: gtk::Button,
     app_buttons: Vec<(gtk::Button, String)>,
     switcher_strip: gtk::Box,
@@ -1168,7 +1185,7 @@ struct OverlayWindow {
     switcher_empty: gtk::Widget,
 }
 
-fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog) -> OverlayWindow {
+fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHandle) -> OverlayWindow {
     let window = gtk::Window::new();
     window.init_layer_shell();
     window.set_namespace(Some("ubuntu-handheld-overlay"));
@@ -1181,18 +1198,12 @@ fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog) -> Overlay
 
     let (home_page, app_grid, settings_button, power_button, app_buttons) = build_home_page(catalog);
     let (switcher_page, switcher_strip, switcher_scroller, switcher_empty) = build_switcher_page();
-    let settings_page = settings_network_ui::build_network_settings_page();
-    let bluetooth_page = settings_bluetooth_ui::build_bluetooth_settings_page();
+    let settings = settings_ui::build_settings_page(ipc);
 
     let stack = gtk::Stack::new();
     stack.add_named(&home_page, Some("home"));
     stack.add_named(&switcher_page, Some("switcher"));
-    stack.add_named(&settings_page, Some("settings"));
-    // Not independently reachable yet - hh-settings.c's sidebar (task 28)
-    // is what will give it its own destination; for now it only exists so
-    // the page itself is exercised (see main.rs's git history for how it
-    // was verified) rather than being dead code.
-    stack.add_named(&bluetooth_page, Some("bluetooth"));
+    stack.add_named(&settings_ui::widget(&settings), Some("settings"));
     window.set_child(Some(&stack));
 
     app.add_window(&window);
@@ -1202,6 +1213,7 @@ fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog) -> Overlay
         stack,
         app_grid,
         settings_button,
+        settings,
         power_button,
         app_buttons,
         switcher_strip,

@@ -7,12 +7,12 @@
 // Owns its own on-screen keyboard, embedded inline and hidden until a
 // text field (Wi-Fi password, static IP fields) is activated - same as
 // the C version, this page never shows or targets it itself; that is the
-// shared gamepad router's job (hh-settings.c, not yet ported - task 28),
-// which is expected to find it and call `set_osk_entry()`/`show_osk()`
-// on whatever currently has focus. Unlike main.rs's own OSK (which types
-// into another application's surface through VkbdClient), this one only
-// ever types into a local GtkEditable, so it has no vkbd of its own -
-// matches `hh_osk_new(NULL)` in the C version.
+// shared gamepad router's job (hh-settings.c's Rust port, settings_ui.rs),
+// which drives it through the `NetworkOskHandle` this module returns
+// alongside the page widget. Unlike main.rs's own OSK (which types into
+// another application's surface through VkbdClient), this one only ever
+// types into a local GtkEditable, so it has no vkbd of its own - matches
+// `hh_osk_new(NULL)` in the C version.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -52,13 +52,54 @@ struct NetworkPageState {
     eth_dns_entry: gtk::Entry,
 
     osk_widget: gtk::Widget,
-    /// Read once the shared gamepad router (hh-settings.c, task 28) grows
-    /// a show_osk()-equivalent that focuses it, matching hh_osk_reset().
-    #[allow(dead_code)]
     osk_first_key: gtk::Widget,
     osk_shift_button: gtk::Button,
     osk_shift_active: Cell<bool>,
     osk_local_entry: RefCell<Option<gtk::Editable>>,
+}
+
+/// Handle for the shared settings gamepad router (hh-settings.c's Rust
+/// port, settings_ui.rs) to drive this page's embedded OSK without needing
+/// access to `NetworkPageState`'s private fields - matches how the C
+/// version's router looks up a page's `HhOsk*` via `hh-settings-osk`
+/// object data, just done through Rust's type system instead.
+#[derive(Clone)]
+pub struct NetworkOskHandle(Rc<NetworkPageState>);
+
+impl NetworkOskHandle {
+    pub fn widget(&self) -> gtk::Widget {
+        self.0.osk_widget.clone()
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.0.osk_widget.is_visible()
+    }
+
+    /// Direct port of hh_osk_reset().
+    pub fn reset(&self) {
+        set_osk_shift(&self.0, false);
+        self.0.osk_first_key.grab_focus();
+    }
+
+    pub fn hide(&self) {
+        hide_osk(&self.0);
+    }
+
+    pub fn backspace(&self) {
+        osk_backspace(&self.0);
+    }
+
+    pub fn toggle_shift(&self) {
+        set_osk_shift(&self.0, !self.0.osk_shift_active.get());
+    }
+
+    /// Direct port of the HH_PAD_A branch in hh_settings_handle_button():
+    /// targets this OSK at `entry`, resets it, and shows it.
+    pub fn show_for_editable(&self, entry: gtk::Editable) {
+        set_osk_entry(&self.0, Some(entry));
+        self.reset();
+        self.0.osk_widget.set_visible(true);
+    }
 }
 
 // --------------------------------------------------------------- osk
@@ -408,7 +449,7 @@ fn build_ethernet_section(state_slot: &RefCell<Option<Rc<NetworkPageState>>>) ->
     }
 }
 
-pub fn build_network_settings_page() -> gtk::Widget {
+pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.add_css_class("network-page");
 
@@ -496,5 +537,6 @@ pub fn build_network_settings_page() -> gtk::Widget {
 
     refresh(&state);
 
-    root.into()
+    let osk_handle = NetworkOskHandle(state);
+    (root.into(), osk_handle)
 }

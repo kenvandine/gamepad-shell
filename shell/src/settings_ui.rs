@@ -1,0 +1,298 @@
+// Ubuntu Handheld Shell - integrated Settings page (GTK widget)
+//
+// Direct port of shell/hh-settings.c: a sidebar of categories plus a
+// content pane, laid out and navigated the same way as the rest of the
+// shell - focus is GTK focus, moved with `child_focus()` so the horizontal
+// sidebar/content split gives left/right for free, and the sidebar
+// buttons are picked up by main.rs's existing focus-highlight mechanism
+// (the "settings-row" CSS class).
+//
+// Wires together the five settings pages built by the sibling
+// settings_*_ui modules and routes gamepad input to whichever one is
+// showing - including forwarding to that page's own embedded OSK, via the
+// small `NetworkOskHandle`/`TimeOskHandle` types those two pages return
+// (see their module doc comments for why a page-owned OSK cannot just be
+// looked up generically the way the C version's `hh-settings-osk` object
+// data does).
+//
+// Copyright (C) 2026 Canonical Ltd.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::rc::Rc;
+
+use gtk4 as gtk;
+use gtk::prelude::*;
+
+use hh_shell::gamepad::PadButton;
+use hh_shell::ipc::IpcHandle;
+
+use crate::settings_display_ui::DisplayPageState;
+use crate::settings_network_ui::NetworkOskHandle;
+use crate::settings_time_ui::TimeOskHandle;
+use crate::{settings_about_ui, settings_bluetooth_ui, settings_display_ui, settings_network_ui, settings_time_ui};
+
+struct Category {
+    name: &'static str,
+    label: &'static str,
+    icon: &'static str,
+}
+
+const CATEGORIES: &[Category] = &[
+    Category { name: "about", label: "About", icon: "dialog-information-symbolic" },
+    Category { name: "network", label: "Network", icon: "network-wireless-symbolic" },
+    Category { name: "bluetooth", label: "Bluetooth", icon: "bluetooth-active-symbolic" },
+    Category { name: "display", label: "Display", icon: "video-display-symbolic" },
+    Category { name: "time", label: "Time", icon: "preferences-system-time-symbolic" },
+];
+
+/// A page's embedded OSK, if it has one - see the module doc comment.
+/// `None` covers About/Bluetooth/Display, which have no text fields.
+#[derive(Clone)]
+enum PageOsk {
+    None,
+    Network(NetworkOskHandle),
+    Time(TimeOskHandle),
+}
+
+impl PageOsk {
+    fn widget(&self) -> Option<gtk::Widget> {
+        match self {
+            PageOsk::None => None,
+            PageOsk::Network(handle) => Some(handle.widget()),
+            PageOsk::Time(handle) => Some(handle.widget()),
+        }
+    }
+
+    fn is_visible(&self) -> bool {
+        match self {
+            PageOsk::None => false,
+            PageOsk::Network(handle) => handle.is_visible(),
+            PageOsk::Time(handle) => handle.is_visible(),
+        }
+    }
+
+    fn hide(&self) {
+        match self {
+            PageOsk::None => {}
+            PageOsk::Network(handle) => handle.hide(),
+            PageOsk::Time(handle) => handle.hide(),
+        }
+    }
+
+    fn backspace(&self) {
+        match self {
+            PageOsk::None => {}
+            PageOsk::Network(handle) => handle.backspace(),
+            PageOsk::Time(handle) => handle.backspace(),
+        }
+    }
+
+    fn toggle_shift(&self) {
+        match self {
+            PageOsk::None => {}
+            PageOsk::Network(handle) => handle.toggle_shift(),
+            PageOsk::Time(handle) => handle.toggle_shift(),
+        }
+    }
+
+    fn show_for_editable(&self, entry: gtk::Editable) {
+        match self {
+            PageOsk::None => {}
+            PageOsk::Network(handle) => handle.show_for_editable(entry),
+            PageOsk::Time(handle) => handle.show_for_editable(entry),
+        }
+    }
+}
+
+pub struct SettingsPageState {
+    root: gtk::Widget,
+    content: gtk::Stack,
+    category_buttons: Vec<gtk::Button>,
+    /// Same order as `CATEGORIES`.
+    page_osks: Vec<PageOsk>,
+    display: Rc<DisplayPageState>,
+}
+
+/// What the caller (main.rs) should do after routing a button through
+/// this page - mirrors hh_settings_handle_button() emitting its "closed"
+/// signal, which main.c connects straight to hide_overlay().
+#[derive(PartialEq, Eq)]
+pub enum SettingsAction {
+    Handled,
+    RequestClose,
+}
+
+pub fn widget(state: &Rc<SettingsPageState>) -> gtk::Widget {
+    state.root.clone()
+}
+
+/// Explicit fan-out to the Display page's IPC handling - see
+/// settings_display_ui.rs's module doc comment for why this cannot just be
+/// an independent signal subscription the way the C version's is.
+pub fn handle_ipc_command(state: &Rc<SettingsPageState>, command: &str) {
+    settings_display_ui::handle_ipc_command(&state.display, command);
+}
+
+fn select_category(state: &Rc<SettingsPageState>, index: usize) {
+    state.content.set_visible_child_name(CATEGORIES[index].name);
+}
+
+fn current_category_index(state: &Rc<SettingsPageState>) -> usize {
+    let visible = state.content.visible_child_name();
+    CATEGORIES.iter().position(|category| Some(category.name) == visible.as_deref()).unwrap_or(0)
+}
+
+/// Direct port of hh_settings_focus_default().
+pub fn focus_default(state: &Rc<SettingsPageState>) {
+    select_category(state, 0);
+    state.category_buttons[0].grab_focus();
+}
+
+/// Direct port of hh_settings_handle_button().
+pub fn handle_button(state: &Rc<SettingsPageState>, root_window: &gtk::Window, button: PadButton) -> SettingsAction {
+    let osk = state.page_osks[current_category_index(state)].clone();
+
+    if osk.is_visible() {
+        match button {
+            PadButton::Up => {
+                if let Some(widget) = osk.widget() {
+                    widget.child_focus(gtk::DirectionType::Up);
+                }
+            }
+            PadButton::Down => {
+                if let Some(widget) = osk.widget() {
+                    widget.child_focus(gtk::DirectionType::Down);
+                }
+            }
+            PadButton::Left => {
+                if let Some(widget) = osk.widget() {
+                    widget.child_focus(gtk::DirectionType::Left);
+                }
+            }
+            PadButton::Right => {
+                if let Some(widget) = osk.widget() {
+                    widget.child_focus(gtk::DirectionType::Right);
+                }
+            }
+            PadButton::A => {
+                if let Some(focus) = gtk::prelude::GtkWindowExt::focus(root_window) {
+                    focus.activate();
+                }
+            }
+            PadButton::B => osk.hide(),
+            PadButton::X => osk.backspace(),
+            PadButton::Y => osk.toggle_shift(),
+            _ => {}
+        }
+        return SettingsAction::Handled;
+    }
+
+    let focus = gtk::prelude::GtkWindowExt::focus(root_window);
+
+    match button {
+        PadButton::Up => {
+            state.root.child_focus(gtk::DirectionType::Up);
+        }
+        PadButton::Down => {
+            state.root.child_focus(gtk::DirectionType::Down);
+        }
+        PadButton::Left => {
+            state.root.child_focus(gtk::DirectionType::Left);
+        }
+        PadButton::Right => {
+            state.root.child_focus(gtk::DirectionType::Right);
+        }
+        PadButton::A => {
+            if let Some(focus) = focus {
+                if let Ok(editable) = focus.clone().downcast::<gtk::Editable>() {
+                    osk.show_for_editable(editable);
+                } else if focus.is::<gtk::Button>() {
+                    focus.activate();
+                }
+            }
+        }
+        PadButton::B => {
+            let in_content = focus.as_ref().is_some_and(|focus| focus.is_ancestor(&state.content));
+            if in_content {
+                let index = current_category_index(state);
+                state.category_buttons[index].grab_focus();
+            } else {
+                return SettingsAction::RequestClose;
+            }
+        }
+        _ => {}
+    }
+
+    SettingsAction::Handled
+}
+
+fn build_sidebar(category_buttons: &mut Vec<gtk::Button>) -> gtk::Widget {
+    let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    sidebar.add_css_class("settings-sidebar");
+
+    for category in CATEGORIES {
+        let button = gtk::Button::new();
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+        let icon = gtk::Image::from_icon_name(category.icon);
+        let label = gtk::Label::new(Some(category.label));
+
+        icon.set_pixel_size(20);
+        label.set_halign(gtk::Align::Start);
+        row.append(&icon);
+        row.append(&label);
+
+        button.set_child(Some(&row));
+        button.add_css_class("settings-row");
+        button.set_halign(gtk::Align::Fill);
+
+        sidebar.append(&button);
+        category_buttons.push(button);
+    }
+
+    sidebar.into()
+}
+
+pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
+    let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    root.add_css_class("settings-page");
+
+    let mut category_buttons = Vec::new();
+    let sidebar = build_sidebar(&mut category_buttons);
+    root.append(&sidebar);
+
+    let content = gtk::Stack::new();
+    content.add_css_class("settings-content");
+    content.set_hexpand(true);
+    content.set_transition_type(gtk::StackTransitionType::Crossfade);
+    root.append(&content);
+
+    let about_page = settings_about_ui::build_about_settings_page();
+    content.add_named(&about_page, Some("about"));
+
+    let (network_page, network_osk) = settings_network_ui::build_network_settings_page();
+    content.add_named(&network_page, Some("network"));
+
+    let bluetooth_page = settings_bluetooth_ui::build_bluetooth_settings_page();
+    content.add_named(&bluetooth_page, Some("bluetooth"));
+
+    let (display_page, display_state) = settings_display_ui::build_display_settings_page(ipc);
+    content.add_named(&display_page, Some("display"));
+
+    let (time_page, time_osk) = settings_time_ui::build_time_settings_page();
+    content.add_named(&time_page, Some("time"));
+
+    let page_osks = vec![
+        PageOsk::None, // about
+        PageOsk::Network(network_osk),
+        PageOsk::None, // bluetooth
+        PageOsk::None, // display
+        PageOsk::Time(time_osk),
+    ];
+
+    for (index, button) in category_buttons.iter().enumerate() {
+        let content = content.clone();
+        button.connect_clicked(move |_| content.set_visible_child_name(CATEGORIES[index].name));
+    }
+
+    Rc::new(SettingsPageState { root: root.into(), content, category_buttons, page_osks, display: display_state })
+}

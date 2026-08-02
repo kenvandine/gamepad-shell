@@ -1,0 +1,182 @@
+// Ubuntu Handheld Shell - date/time and timezone control
+//
+// Direct port of the D-Bus half of shell/hh-settings-time.c: a thin client
+// for `org.freedesktop.timedate1`, the same style as network_manager.rs and
+// bluetooth_manager.rs (plain gio, no client library exists for this
+// service). Property-change notifications and async call results are both
+// forwarded through an `mpsc::SyncSender` rather than connected directly to
+// a closure, for the same reason as those two modules: GDBusProxy's signal
+// connections require `Send + Sync` closures that this codebase's
+// `Rc`-based UI state cannot satisfy.
+//
+// Copyright (C) 2026 Canonical Ltd.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+
+use gio::prelude::*;
+
+const TIMEDATE_BUS_NAME: &str = "org.freedesktop.timedate1";
+const TIMEDATE_PATH: &str = "/org/freedesktop/timedate1";
+const TIMEDATE_IFACE: &str = "org.freedesktop.timedate1";
+
+#[derive(Debug)]
+pub enum TimedateEvent {
+    /// A cached property changed (Timezone/NTP/NTPSynchronized) - the
+    /// handler is expected to just re-read current state, same as every
+    /// other live client in this codebase.
+    Changed,
+    /// A requested operation (SetTimezone/SetNTP/SetTime/ListTimezones)
+    /// failed; carries a human-readable message for the page to show.
+    Error(String),
+    /// `list_timezones()`'s result.
+    TimezonesReady(Vec<String>),
+}
+
+/// Live handle to `systemd-timedated`. `is_available()` is `false` (rather
+/// than this whole type being `Option`-wrapped) when it is not reachable on
+/// the system bus, matching every other live client in this codebase's
+/// "the page shows this rather than treats it as an error" framing.
+pub struct TimedateManagerClient {
+    proxy: Option<gio::DBusProxy>,
+    events_tx: SyncSender<TimedateEvent>,
+}
+
+impl TimedateManagerClient {
+    /// Connecting to the system bus and constructing the proxy are both
+    /// done synchronously, matching the other live clients' precedent for a
+    /// local system service.
+    pub fn new() -> (Self, Receiver<TimedateEvent>) {
+        let (events_tx, events_rx) = sync_channel(64);
+
+        let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
+            .inspect_err(|error| tracing::debug!(%error, "cannot reach the system bus"))
+            .ok();
+
+        // Unlike UPower/NetworkManager (always-running services where
+        // DO_NOT_AUTO_START never mattered), systemd-timedated is
+        // D-Bus-activated on demand and stops itself after a short idle
+        // timeout. Plain DO_NOT_AUTO_START blocks *any* call through the
+        // proxy from activating it - not just at construction - so every
+        // call here would fail as soon as it had been idle.
+        // *_AT_CONSTRUCTION only skips activation while building this
+        // proxy; every call still activates it fresh as needed. See the
+        // dbus-proxy-auto-start-flag memory.
+        let proxy = connection.and_then(|connection| {
+            gio::DBusProxy::new_sync(
+                &connection,
+                gio::DBusProxyFlags::DO_NOT_AUTO_START_AT_CONSTRUCTION,
+                None,
+                Some(TIMEDATE_BUS_NAME),
+                TIMEDATE_PATH,
+                TIMEDATE_IFACE,
+                gio::Cancellable::NONE,
+            )
+            .inspect_err(|error| tracing::debug!(%error, "no org.freedesktop.timedate1 (timedated not available?)"))
+            .ok()
+        });
+
+        if let Some(proxy) = &proxy {
+            let tx = events_tx.clone();
+            proxy.connect_g_properties_changed(move |_, _, _| {
+                let _ = tx.try_send(TimedateEvent::Changed);
+            });
+        }
+
+        (Self { proxy, events_tx }, events_rx)
+    }
+
+    pub fn is_available(&self) -> bool {
+        self.proxy.is_some()
+    }
+
+    /// Direct port of current_timezone().
+    pub fn timezone(&self) -> Option<String> {
+        self.proxy.as_ref()?.cached_property("Timezone").and_then(|v| v.get::<String>())
+    }
+
+    /// Direct port of ntp_enabled().
+    pub fn ntp_enabled(&self) -> bool {
+        self.proxy.as_ref().and_then(|proxy| proxy.cached_property("NTP")).and_then(|v| v.get::<bool>()).unwrap_or(false)
+    }
+
+    /// Direct port of ntp_synchronized().
+    pub fn ntp_synchronized(&self) -> bool {
+        self.proxy
+            .as_ref()
+            .and_then(|proxy| proxy.cached_property("NTPSynchronized"))
+            .and_then(|v| v.get::<bool>())
+            .unwrap_or(false)
+    }
+
+    fn call(&self, method: &str, parameters: Option<&glib::Variant>) {
+        let Some(proxy) = &self.proxy else { return };
+        let tx = self.events_tx.clone();
+        proxy.call(method, parameters, gio::DBusCallFlags::NONE, -1, gio::Cancellable::NONE, move |result| {
+            if let Err(error) = result {
+                let _ = tx.try_send(TimedateEvent::Error(error.to_string()));
+            }
+        });
+    }
+
+    /// Direct port of the SetTimezone call in on_tz_row_clicked(). `true`
+    /// (interactive polkit auth) matches the C version's hardcoded `TRUE`.
+    pub fn set_timezone(&self, name: &str) {
+        self.call("SetTimezone", Some(&(name, true).to_variant()));
+    }
+
+    /// Direct port of the SetNTP call in on_ntp_clicked().
+    pub fn set_ntp(&self, enabled: bool) {
+        self.call("SetNTP", Some(&(enabled, true).to_variant()));
+    }
+
+    /// `usec` is Unix microseconds - direct port of the
+    /// `g_date_time_to_unix (local) * G_USEC_PER_SEC` call in
+    /// on_manual_set_clicked(). `relative` is always `false` (absolute
+    /// time), matching the C version.
+    pub fn set_time(&self, usec: i64) {
+        self.call("SetTime", Some(&(usec, false, true).to_variant()));
+    }
+
+    /// Async: ~400 entries, fetched lazily - see hh-settings-time.c's
+    /// request_timezones() doc comment for why this is not fetched up
+    /// front. Result arrives as `TimedateEvent::TimezonesReady`/
+    /// `TimedateEvent::Error` through the same channel as everything else,
+    /// since `DBusProxy::call`'s completion closure has the same
+    /// `Send + Sync`-incompatibility as property-change signals.
+    pub fn list_timezones(&self) {
+        let Some(proxy) = &self.proxy else { return };
+        let tx = self.events_tx.clone();
+        proxy.call("ListTimezones", None, gio::DBusCallFlags::NONE, -1, gio::Cancellable::NONE, move |result| {
+            match result {
+                Ok(reply) => {
+                    let zones = reply.child_value(0).get::<Vec<String>>().unwrap_or_default();
+                    let _ = tx.try_send(TimedateEvent::TimezonesReady(zones));
+                }
+                Err(error) => {
+                    let _ = tx.try_send(TimedateEvent::Error(error.to_string()));
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Not part of the normal suite (needs a real system bus, and
+    /// timedated to be reachable - it is D-Bus-activatable so this also
+    /// exercises that activation path): a quick live sanity check, run
+    /// manually with `cargo test --lib timedate_manager::tests::
+    /// live_smoke_test -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_smoke_test() {
+        let (client, _rx) = TimedateManagerClient::new();
+        println!("available: {}", client.is_available());
+        println!("timezone: {:?}", client.timezone());
+        println!("ntp_enabled: {}", client.ntp_enabled());
+        println!("ntp_synchronized: {}", client.ntp_synchronized());
+    }
+}

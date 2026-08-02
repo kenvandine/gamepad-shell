@@ -15,6 +15,8 @@ pub mod network_manager;
 pub mod osk;
 pub mod settings_display;
 pub mod status;
+pub mod system_info;
+pub mod timedate_manager;
 pub mod toplevels;
 pub mod vkbd;
 
