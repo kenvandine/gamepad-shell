@@ -23,36 +23,22 @@ if not visual_deps_available
       have_display, xlib_available, pil_available,
     )
   )
+elif not cargo.found()
+  message('cargo not found; visual regression tests are skipped')
 else
-  hh_visual_harness = executable('hh-visual-harness',
-    files(
-      'hh-visual-harness.c',
-      '../../shell/hh-settings-about.c',
-      '../../shell/hh-settings-network.c',
-      '../../shell/hh-network-manager.c',
-      '../../shell/hh-settings-display.c',
-      '../../shell/hh-ipc.c',
-      '../../shell/hh-settings-bluetooth.c',
-      '../../shell/hh-bluetooth-manager.c',
-      '../../shell/hh-settings-time.c',
-      '../../shell/hh-osk.c',
-      '../../shell/hh-vkbd.c',
-    ),
-    virtual_keyboard_code,
-    virtual_keyboard_header,
-    shell_resources,
-    include_directories: include_directories('../../shell'),
-    dependencies: [gtk_dep, adw_dep, gio_unix_dep, xkbcommon_dep, wayland_client_dep, libnm_dep],
-    c_args: [
-      '-DG_LOG_DOMAIN="handheld-shell-visual"',
-      '-DHH_VERSION="' + meson.project_version() + '"',
-      '-DHH_PKGDATADIR="' + prefix / pkgdatadir + '"',
-      '-DHH_SYSCONFDIR="' + prefix / sysconfdir + '"',
-    ],
+  # See shell/src/bin/visual_harness.rs's doc comment - Rust port of the
+  # former hh-visual-harness.c, built via Cargo like the dbus tier's probes
+  # rather than compiled here directly against the (now largely deleted)
+  # C settings/manager sources.
+  hh_visual_harness = custom_target('cargo-hh-visual-harness',
+    output: 'hh-visual-harness',
+    command: [cargo_build_bin, shell_cargo_manifest, cargo_target_dir, 'hh-visual-harness', '@OUTPUT@'],
+    build_always_stale: true,
   )
 
   test('visual-regression', python3,
     args: [files('run-visual-tests.py'), hh_visual_harness.full_path()],
+    depends: hh_visual_harness,
     suite: 'visual',
     timeout: 300,
   )

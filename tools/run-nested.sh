@@ -20,13 +20,19 @@ die() { printf '\033[1;31m error:\033[0m %s\n' "$*" >&2; exit 1; }
 
 [ -d "$BUILD_DIR" ] || die "no build directory. Run: meson setup build && ninja -C build"
 
-log "building"
+log "building (ninja)"
 ninja -C "$BUILD_DIR" >/dev/null
 
+log "building (cargo)"
+CARGO_TARGET_DIR="$BUILD_DIR/cargo-target"
+cargo build --quiet \
+    --manifest-path "$SOURCE_DIR/shell/Cargo.toml" \
+    --target-dir "$CARGO_TARGET_DIR" \
+    --bin ubuntu-handheld-shell
+
 COMPOSITOR="$BUILD_DIR/compositor/ubuntu-handheld-compositor"
-# Overridable so a Rust shell build (cargo, not this meson tree) can be
-# nested for comparison during the migration - see RUST-MIGRATION.md.
-SHELL_BIN="${UBUNTU_HANDHELD_SHELL_BINARY:-$BUILD_DIR/shell/ubuntu-handheld-shell}"
+# Overridable to point at a different shell build entirely.
+SHELL_BIN="${UBUNTU_HANDHELD_SHELL_BINARY:-$CARGO_TARGET_DIR/debug/ubuntu-handheld-shell}"
 
 [ -x "$COMPOSITOR" ] || die "missing $COMPOSITOR"
 [ -x "$SHELL_BIN" ] || die "missing $SHELL_BIN"

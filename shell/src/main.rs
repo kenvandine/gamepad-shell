@@ -1431,9 +1431,23 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
     hide_overlay(state);
 }
 
+/// Compile-time default; see app_catalog.rs's identical constant. Where
+/// data/meson.build installs style.css.
+const PKGDATADIR: &str = "/usr/share/ubuntu-handheld-shell";
+
+/// Installed path first, falling back to the source tree so `cargo run`/
+/// run-nested.sh keep working without an install step.
+fn style_css_path() -> std::path::PathBuf {
+    let installed = std::path::PathBuf::from(PKGDATADIR).join("style.css");
+    if installed.exists() {
+        return installed;
+    }
+    std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/style.css"))
+}
+
 fn load_style() {
     let provider = gtk::CssProvider::new();
-    provider.load_from_path(concat!(env!("CARGO_MANIFEST_DIR"), "/style.css"));
+    provider.load_from_path(style_css_path());
 
     gtk::style_context_add_provider_for_display(
         &gtk::gdk::Display::default().expect("no default display"),

@@ -12,11 +12,14 @@ override_dh_auto_configure:
 override_dh_auto_build:
 	dh_auto_build --buildsystem=meson
 	cargo build --release --manifest-path btinputd/Cargo.toml
+	cargo build --release --manifest-path shell/Cargo.toml --bin ubuntu-handheld-shell
 
 override_dh_auto_install:
 	dh_auto_install --buildsystem=meson
 	install -D -m0755 btinputd/target/release/ubuntu-handheld-btinputd \
 		debian/tmp/usr/libexec/ubuntu-handheld-btinputd
+	install -D -m0755 shell/target/release/ubuntu-handheld-shell \
+		debian/tmp/usr/bin/ubuntu-handheld-shell
 
 # Not part of this debhelper's default sequence (unlike dh_installsystemd),
 # so it needs an explicit call - anywhere before dh_installdeb collects

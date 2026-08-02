@@ -39,8 +39,10 @@ conf.set('BINDIR', prefix / bindir)
 conf.set('PKGDATADIR', prefix / pkgdatadir)
 conf.set('SYSCONFDIR', prefix / sysconfdir)
 
+# shell/ is a pure Cargo crate (shell/Cargo.toml) built and installed by
+# debian/rules directly, the same way btinputd/ is - see that file's
+# comment. Nothing under this meson project builds or installs it.
 subdir('compositor')
-subdir('shell')
 subdir('data')
 subdir('tools')
 subdir('tests')

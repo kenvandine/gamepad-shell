@@ -17,5 +17,5 @@ test('shell-ipc-framing',
 
 # hh-ipc.c's Rust port (shell/src/ipc.rs) has the same five tests,
 # byte-identical wire format, mirrored 1:1 - see `cargo test --lib ipc::`
-# in shell/. hh-ipc.c itself stays for now: tests/visual's harness still
-# links it directly (see tests/visual/meson.build).
+# in shell/. hh-ipc.c itself is gone; tests/visual's harness is Rust too
+# now (see tests/visual/meson.build).

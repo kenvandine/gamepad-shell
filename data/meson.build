@@ -19,6 +19,10 @@ install_data('apps.list', install_dir: pkgdatadir)
 install_data('keyboard-passthrough.list', install_dir: pkgdatadir)
 install_data('native-gamepad.list', install_dir: pkgdatadir)
 
+# Loaded at runtime by shell/src/main.rs's load_style() - see that
+# function's comment for the installed-vs-source-tree fallback.
+install_data('../shell/style.css', install_dir: pkgdatadir)
+
 install_data(
   'ubuntu-handheld-install-snaps.sh',
   install_dir: pkgdatadir,

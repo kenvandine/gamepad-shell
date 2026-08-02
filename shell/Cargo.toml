@@ -23,6 +23,13 @@ path = "src/bin/bluetooth_manager_probe.rs"
 name = "hh-settings-time-probe"
 path = "src/bin/settings_time_probe.rs"
 
+# Single-widget harness for tests/visual's screenshot-based regression
+# suite - see src/bin/visual_harness.rs's doc comment. Not installed/
+# packaged; built only when the test suite needs it.
+[[bin]]
+name = "hh-visual-harness"
+path = "src/bin/visual_harness.rs"
+
 [lib]
 name = "hh_shell"
 path = "src/lib.rs"

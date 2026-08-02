@@ -3,6 +3,8 @@
 # shipped (as ubuntu-handheld-record) since capturing a demo to share is
 # something worth doing on a real device too, not just in development.
 
+wayland_scanner = find_program('wayland-scanner')
+
 screencopy_xml = files('wlr-screencopy-unstable-v1.xml')
 
 screencopy_code = custom_target('screencopy-code',
