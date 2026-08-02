@@ -380,6 +380,16 @@ fn main() -> glib::ExitCode {
             button.connect_clicked(move |_| press_osk_key(&state, kind, ch));
         }
 
+        // Keyboard equivalents for every gamepad action - see
+        // on_overlay_key()'s doc comment.
+        {
+            let overlay_window = state.overlay_window.clone();
+            let keys = gtk::EventControllerKey::new();
+            let state = state.clone();
+            keys.connect_key_pressed(move |_controller, keyval, _keycode, _modifiers| on_overlay_key(&state, keyval));
+            overlay_window.add_controller(keys);
+        }
+
         wire_focus_highlight(&state);
         wire_channels(&state, ipc_events, gamepad_events);
 
@@ -1021,6 +1031,58 @@ fn hide_overlay(state: &Rc<ShellState>) {
     }
 
     sync_gamepad_grab(state);
+}
+
+/// Direct port of on_overlay_key(): keyboard equivalents for every gamepad
+/// action, so the shell can be developed and tested on a laptop without a
+/// controller plugged in. Returns whether the key was handled.
+fn on_overlay_key(state: &Rc<ShellState>, keyval: gtk::gdk::Key) -> glib::Propagation {
+    use gtk::gdk::Key;
+
+    match keyval {
+        Key::Escape | Key::BackSpace => {
+            if state.power_popover.is_visible() {
+                state.power_popover.popdown();
+                state.power_button.grab_focus();
+            } else {
+                hide_overlay(state);
+            }
+            glib::Propagation::Stop
+        }
+        Key::F5 => {
+            toggle_all_apps(state);
+            glib::Propagation::Stop
+        }
+        Key::Delete => {
+            close_selection(state);
+            glib::Propagation::Stop
+        }
+        Key::Left if state.view.get() == View::Switcher => {
+            step_switcher(state, -1);
+            glib::Propagation::Stop
+        }
+        Key::Right if state.view.get() == View::Switcher => {
+            step_switcher(state, 1);
+            glib::Propagation::Stop
+        }
+        // Lets the app grid escape upward into the top bar's settings/power
+        // controls, and back down again, the same way the gamepad D-pad
+        // already does via navigate() - plain GtkBox layout has no built-in
+        // directional keynav, so without this Up/Down do nothing here.
+        Key::Up if state.view.get() == View::Home => {
+            navigate(state, gtk::DirectionType::Up);
+            glib::Propagation::Stop
+        }
+        Key::Down if state.view.get() == View::Home => {
+            navigate(state, gtk::DirectionType::Down);
+            glib::Propagation::Stop
+        }
+        Key::Return | Key::KP_Enter if state.view.get() == View::Switcher => {
+            activate_switcher_selection(state);
+            glib::Propagation::Stop
+        }
+        _ => glib::Propagation::Proceed,
+    }
 }
 
 fn toggle_home(state: &Rc<ShellState>) {
