@@ -54,11 +54,19 @@ pub struct PerfPageState {
     refresh_source: RefCell<Option<glib::SourceId>>,
 }
 
+/// The fields of a "perf-report" line this UI cares about - shared by the
+/// Settings page's own summary text and hud.rs's compact FPS readout, so
+/// there is exactly one parser for the wire format between them.
+pub struct ReportFields {
+    pub count: u64,
+    pub mean_ms: f64,
+    pub p99_ms: f64,
+}
+
 /// Direct parse of "count=N mean_ms=N min_ms=N max_ms=N p99_ms=N
 /// p999_ms=N" - the tail of a "perf-report" line after the leading
-/// "perf-report " has already been stripped. Returns None on anything
-/// unparseable rather than partially updating the label with stale data.
-fn parse_report_summary(rest: &str) -> Option<String> {
+/// "perf-report " has already been stripped.
+pub fn parse_report_fields(rest: &str) -> Option<ReportFields> {
     let mut count = None;
     let mut mean_ms = None;
     let mut p99_ms = None;
@@ -73,21 +81,30 @@ fn parse_report_summary(rest: &str) -> Option<String> {
         }
     }
 
-    let (count, mean_ms, p99_ms) = (count?, mean_ms?, p99_ms?);
-    if count == 0 || mean_ms <= 0.0 {
+    Some(ReportFields { count: count?, mean_ms: mean_ms?, p99_ms: p99_ms? })
+}
+
+/// Settings-page-specific wording built on parse_report_fields() above.
+/// Returns None on anything unparseable rather than partially updating the
+/// label with stale data.
+fn parse_report_summary(rest: &str) -> Option<String> {
+    let fields = parse_report_fields(rest)?;
+    if fields.count == 0 || fields.mean_ms <= 0.0 {
         return Some("No frames captured yet.".to_string());
     }
 
     Some(format!(
-        "{count} frames \u{b7} {:.1} fps average \u{b7} 1% low {:.1} fps",
-        1000.0 / mean_ms,
-        1000.0 / p99_ms.max(0.001),
+        "{} frames \u{b7} {:.1} fps average \u{b7} 1% low {:.1} fps",
+        fields.count,
+        1000.0 / fields.mean_ms,
+        1000.0 / fields.p99_ms.max(0.001),
     ))
 }
 
 /// Parses "<bucket_width_ms> <count>,<count>,..." - the tail of a
-/// "perf-histogram" line after "perf-histogram " has been stripped.
-fn parse_histogram(rest: &str) -> Option<Histogram> {
+/// "perf-histogram" line after "perf-histogram " has been stripped. Public
+/// so hud.rs's own compact histogram can share the same parser.
+pub fn parse_histogram(rest: &str) -> Option<Histogram> {
     let (width_str, counts_str) = rest.split_once(' ')?;
     let bucket_width_ms = width_str.parse().ok()?;
     let counts = counts_str.split(',').map(str::parse).collect::<Result<Vec<u32>, _>>().ok()?;
@@ -133,7 +150,13 @@ fn request_refresh(state: &Rc<PerfPageState>) {
 /// case: a steady frame rate) should read as one or two tall bars next to
 /// a flat baseline, not be squashed by a scale sized for a stutter that
 /// may never come up in the current window.
-fn draw_histogram(_area: &gtk::DrawingArea, ctx: &gtk::cairo::Context, width: i32, height: i32, histogram: &Histogram) {
+///
+/// `gap` is the pixel spacing between bars - callers with less width to
+/// work with than this page's own 600px panel (see hud.rs's compact
+/// version) should pass something smaller than the default 50-bucket
+/// layout implicitly assumes, or the gaps alone can eat most of the
+/// available width.
+pub fn draw_histogram(ctx: &gtk::cairo::Context, width: i32, height: i32, histogram: &Histogram, gap: f64) {
     let width = width as f64;
     let height = height as f64;
 
@@ -150,7 +173,6 @@ fn draw_histogram(_area: &gtk::DrawingArea, ctx: &gtk::cairo::Context, width: i3
         return;
     }
 
-    let gap = 1.5;
     let bar_width = (width - gap * (bucket_count as f64 - 1.0)) / bucket_count as f64;
 
     for (i, &count) in histogram.counts.iter().enumerate() {
@@ -214,9 +236,9 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
 
     {
         let draw_state = state.clone();
-        state.histogram_area.set_draw_func(move |area, ctx, width, height| {
+        state.histogram_area.set_draw_func(move |_area, ctx, width, height| {
             if let Some(histogram) = draw_state.histogram.borrow().as_ref() {
-                draw_histogram(area, ctx, width, height, histogram);
+                draw_histogram(ctx, width, height, histogram, 1.5);
             }
         });
     }

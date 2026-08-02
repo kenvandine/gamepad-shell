@@ -16,6 +16,7 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod hud;
 mod network_info_ui;
 mod settings_ui;
 mod status_ui;
@@ -181,6 +182,17 @@ struct ShellState {
     /// Debounce timer for `list_monitor`'s "changed" signal - see
     /// `watch_curated_list()`.
     list_reload_source: RefCell<Option<glib::SourceId>>,
+    /// The corner performance HUD - see hud.rs. Toggled by the Guide+Y
+    /// chord in handle_guide_button()/handle_gamepad_event().
+    hud: Rc<hud::Hud>,
+    /// Tracks whether Guide is currently held, so Y (or a future chord
+    /// button) can tell "this press is part of a Guide chord" apart from
+    /// its own normal tap/hold meaning - see handle_guide_button().
+    guide_down: Cell<bool>,
+    /// Set when a chord fires while Guide is down, so Guide's own release
+    /// handler skips its normal tap/hold action instead of *also* toggling
+    /// Home or opening the switcher immediately after.
+    guide_chord_consumed: Cell<bool>,
 }
 
 /// gtk4-layer-shell hooks Wayland calls by symbol interposition, which only
@@ -262,6 +274,7 @@ fn main() -> glib::ExitCode {
         build_background_window(app);
         let overlay = build_overlay_window(app, &catalog, ipc.clone());
         let osk_window = build_osk_window(app);
+        let hud = hud::build(app, ipc.clone());
 
         // Must come after the windows exist: binding either protocol needs
         // a display, and the toplevel manager immediately reports any
@@ -331,6 +344,9 @@ fn main() -> glib::ExitCode {
             native_gamepad_ids,
             list_monitor: RefCell::new(None),
             list_reload_source: RefCell::new(None),
+            hud,
+            guide_down: Cell::new(false),
+            guide_chord_consumed: Cell::new(false),
         });
 
         watch_curated_list(&state);
@@ -458,13 +474,16 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
             }
         }
         "osk-toggle" => toggle_osk(state),
-        cmd if cmd.starts_with("display-layouts ")
-            || cmd.starts_with("display-current ")
-            || cmd.starts_with("perf-report ")
-            || cmd.starts_with("perf-histogram ")
-            || cmd.starts_with("perf-capture-state ") =>
-        {
+        cmd if cmd.starts_with("display-layouts ") || cmd.starts_with("display-current ") => {
             settings_ui::handle_ipc_command(&state.settings, cmd);
+        }
+        // Fans out to both: the Settings > Performance page (if open) and
+        // the corner HUD (if raised) each keep their own copy of the
+        // latest report/histogram, independently of which one, if either,
+        // is currently visible - see hud.rs's module doc comment.
+        cmd if cmd.starts_with("perf-report ") || cmd.starts_with("perf-histogram ") || cmd.starts_with("perf-capture-state ") => {
+            settings_ui::handle_ipc_command(&state.settings, cmd);
+            hud::handle_ipc_command(&state.hud, cmd);
         }
         _ => tracing::debug!(command, "ignoring unknown compositor command"),
     }
@@ -525,6 +544,20 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     // handling here, ahead of the press-only switch below, the same
     // reason Guide does.
     if button == PadButton::Y {
+        // Guide+Y: raise/dismiss the performance HUD. Checked first, ahead
+        // of Y's own tap/hold meaning below, and cancels Guide's pending
+        // hold-timer so the switcher does not *also* open once Guide is
+        // eventually released - see handle_guide_button()'s
+        // guide_chord_consumed check for the other half of that.
+        if pressed && state.guide_down.get() {
+            state.guide_chord_consumed.set(true);
+            if let Some(source) = state.guide_hold_source.borrow_mut().take() {
+                source.remove();
+            }
+            hud::toggle(&state.hud);
+            return;
+        }
+
         if pressed {
             state.favorite_held.set(false);
             if let Some(source) = state.favorite_hold_source.borrow_mut().take() {
@@ -600,8 +633,11 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
 /// - "the app you were just in"), and releasing after a hold commits
 /// whatever is currently selected there.
 fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
+    state.guide_down.set(pressed);
+
     if pressed {
         state.guide_handled.set(false);
+        state.guide_chord_consumed.set(false);
         if let Some(source) = state.guide_hold_source.borrow_mut().take() {
             source.remove();
         }
@@ -619,6 +655,14 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
 
     if let Some(source) = state.guide_hold_source.borrow_mut().take() {
         source.remove();
+    }
+
+    // A chord (currently just Guide+Y, for the performance HUD) already
+    // did its own thing while Guide was down - releasing Guide afterward
+    // must not *also* toggle Home or open the switcher.
+    if state.guide_chord_consumed.get() {
+        state.guide_chord_consumed.set(false);
+        return;
     }
 
     if state.guide_handled.get() {
