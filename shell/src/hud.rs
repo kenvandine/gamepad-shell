@@ -24,15 +24,40 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gio::prelude::*;
 use gtk4 as gtk;
 use gtk::prelude::*;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
 
 use hh_shell::ipc::IpcHandle;
-use hh_shell::settings_perf_ui::{self, Histogram};
+use hh_shell::settings_perf_ui::{self, Corner, Histogram};
 
 const HUD_POLL: Duration = Duration::from_millis(500);
+const HUD_MARGIN: i32 = 24;
+
+/// Applies a Corner (see settings_perf_ui.rs, which owns that type - both
+/// this window and the Settings page's corner picker need it, and lib
+/// modules cannot reach back into a bin-private one) via gtk4-layer-shell
+/// anchors/margins. Layer-shell surfaces support re-anchoring after being
+/// mapped, so this is also what build()'s "changed::hud-corner" handler
+/// calls to move the HUD live.
+fn apply_corner(window: &gtk::Window, corner: Corner) {
+    let (top, right, bottom, left) = match corner {
+        Corner::TopLeft => (true, false, false, true),
+        Corner::TopRight => (true, true, false, false),
+        Corner::BottomLeft => (false, false, true, true),
+        Corner::BottomRight => (false, true, true, false),
+    };
+    window.set_anchor(Edge::Top, top);
+    window.set_anchor(Edge::Right, right);
+    window.set_anchor(Edge::Bottom, bottom);
+    window.set_anchor(Edge::Left, left);
+    window.set_margin(Edge::Top, HUD_MARGIN);
+    window.set_margin(Edge::Right, HUD_MARGIN);
+    window.set_margin(Edge::Bottom, HUD_MARGIN);
+    window.set_margin(Edge::Left, HUD_MARGIN);
+}
 
 pub struct Hud {
     window: gtk::Window,
@@ -41,6 +66,12 @@ pub struct Hud {
     histogram_area: gtk::DrawingArea,
     histogram: RefCell<Option<Histogram>>,
     poll_source: RefCell<Option<glib::SourceId>>,
+    /// `None` when com.ubuntu.HandheldShell's schema is not installed -
+    /// see build()'s doc comment. Kept alive for the process lifetime so
+    /// its "changed::hud-corner" subscription (wired in build()) keeps
+    /// firing.
+    #[allow(dead_code)]
+    settings: Option<gio::Settings>,
 }
 
 fn request_refresh(hud: &Rc<Hud>) {
@@ -102,11 +133,19 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
     // (see build_osk_window()) but doubly important here, since this can
     // be raised *during* active play rather than only from the launcher.
     window.set_keyboard_mode(KeyboardMode::None);
-    window.set_anchor(Edge::Top, true);
-    window.set_anchor(Edge::Right, true);
-    window.set_margin(Edge::Top, 24);
-    window.set_margin(Edge::Right, 24);
     window.add_css_class("perf-hud");
+
+    // Schema lookup guarded the same way status_ui.rs guards
+    // org.gnome.desktop.interface and main.rs guards its own wallpaper
+    // lookups - gio::Settings::new() aborts the process outright if the
+    // schema is not installed, which building the HUD unconditionally at
+    // startup cannot risk. None means "always top-left, no live updates",
+    // not a crash.
+    let settings = gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup("com.ubuntu.HandheldShell", true))
+        .map(|_| gio::Settings::new("com.ubuntu.HandheldShell"));
+    let corner = settings.as_ref().map(|s| Corner::from_nick(&s.string("hud-corner"))).unwrap_or(Corner::TopLeft);
+    apply_corner(&window, corner);
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
     root.add_css_class("perf-hud-panel");
@@ -132,6 +171,7 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
         histogram_area,
         histogram: RefCell::new(None),
         poll_source: RefCell::new(None),
+        settings,
     });
 
     {
@@ -143,6 +183,18 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
                 // this HUD's compact width.
                 settings_perf_ui::draw_histogram(ctx, width, height, histogram, 0.5);
             }
+        });
+    }
+
+    // Live re-anchor when Settings > Performance (or `dconf write`, or
+    // anything else) changes hud-corner - the standard GSettings pattern:
+    // every gio::Settings instance for the same schema/path sees every
+    // change, including ones made by a different instance in this same
+    // process.
+    if let Some(settings) = &hud.settings {
+        let corner_window = hud.window.clone();
+        settings.connect_changed(Some("hud-corner"), move |settings, _key| {
+            apply_corner(&corner_window, Corner::from_nick(&settings.string("hud-corner")));
         });
     }
 

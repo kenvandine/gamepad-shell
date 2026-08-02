@@ -39,5 +39,20 @@
       </description>
     </key>
 
+    <key name="hud-corner" type="s">
+      <choices>
+        <choice value="top-left"/>
+        <choice value="top-right"/>
+        <choice value="bottom-left"/>
+        <choice value="bottom-right"/>
+      </choices>
+      <default>'top-left'</default>
+      <summary>Corner the performance HUD is anchored to</summary>
+      <description>
+        Which corner of the screen the performance HUD (Guide + Y) appears
+        in. Changeable live from Settings > Performance.
+      </description>
+    </key>
+
   </schema>
 </schemalist>

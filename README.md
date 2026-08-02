@@ -205,15 +205,18 @@ just cheap).
   (frame count, average fps, 1% low fps), and a bar-chart histogram of the
   current ring buffer (1ms buckets, rightmost bar is the ≥49ms overflow),
   redrawn every second while the page is open.
-* **The corner HUD** - a small always-available overlay (top-right,
-  layer-shell, never takes keyboard focus) showing live FPS and a compact
-  version of the same histogram, meant to be glanced at *during* play
-  rather than opened from a menu. Raise or dismiss it with **Guide + Y**
-  on the controller - chosen because real handheld platforms already
-  treat Guide as system-reserved and never route it to games, so this
-  chord cannot collide with anything a game itself binds. Polled faster
-  than the Settings page (twice a second) while actually visible, and not
-  at all while hidden.
+* **The corner HUD** - a small always-available overlay (layer-shell,
+  never takes keyboard focus) showing live FPS and a compact version of
+  the same histogram, meant to be glanced at *during* play rather than
+  opened from a menu. Raise or dismiss it with **Guide + Y** on the
+  controller - chosen because real handheld platforms already treat
+  Guide as system-reserved and never route it to games, so this chord
+  cannot collide with anything a game itself binds. Polled faster than
+  the Settings page (twice a second) while actually visible, and not at
+  all while hidden. Anchored to the top-left corner by default; pick any
+  of the 4 corners from Settings > Performance > HUD Position, persisted
+  as the `hud-corner` GSetting and re-anchored live without needing to
+  toggle the HUD.
 
 Both read the same two IPC commands the compositor answers on demand -
 `perf-report` (the summary line) and `perf-histogram` (bucket counts) -

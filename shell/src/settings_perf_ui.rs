@@ -20,6 +20,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
+use gio::prelude::*;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
@@ -42,16 +43,73 @@ pub struct Histogram {
     pub counts: Vec<u32>,
 }
 
+/// Which corner of the screen the HUD is anchored to - persisted as the
+/// `hud-corner` GSetting (see data/com.ubuntu.HandheldShell.gschema.xml).
+/// Lives here, not in hud.rs, because both this page's corner picker and
+/// hud.rs's own window need it, and hud.rs is bin-private - a lib module
+/// cannot reach back into it, the same reason Histogram lives here too.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Corner {
+    pub const ALL: [Corner; 4] = [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight];
+
+    /// Matches the gschema's <choice> values. Anything unrecognized (a
+    /// corrupted dconf value, an older/newer schema) falls back to
+    /// top-left, the documented default, rather than failing to build the
+    /// HUD at all.
+    pub fn from_nick(nick: &str) -> Corner {
+        match nick {
+            "top-right" => Corner::TopRight,
+            "bottom-left" => Corner::BottomLeft,
+            "bottom-right" => Corner::BottomRight,
+            _ => Corner::TopLeft,
+        }
+    }
+
+    pub fn nick(self) -> &'static str {
+        match self {
+            Corner::TopLeft => "top-left",
+            Corner::TopRight => "top-right",
+            Corner::BottomLeft => "bottom-left",
+            Corner::BottomRight => "bottom-right",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Corner::TopLeft => "Top Left",
+            Corner::TopRight => "Top Right",
+            Corner::BottomLeft => "Bottom Left",
+            Corner::BottomRight => "Bottom Right",
+        }
+    }
+}
+
 pub struct PerfPageState {
     ipc: IpcHandle,
 
     capture_button: gtk::Button,
     summary_label: gtk::Label,
     histogram_area: gtk::DrawingArea,
+    /// One button per Corner::ALL, same order.
+    corner_buttons: Vec<gtk::Button>,
 
     capture_enabled: Cell<bool>,
     histogram: RefCell<Option<Histogram>>,
     refresh_source: RefCell<Option<glib::SourceId>>,
+    /// `None` when com.ubuntu.HandheldShell's schema is not installed - the
+    /// corner picker still renders (top-left highlighted, matching
+    /// Corner::from_nick()'s fallback) but clicking a button is a no-op,
+    /// since there is nowhere to persist the choice. Kept alive for the
+    /// process lifetime so its "changed::hud-corner" subscription keeps
+    /// firing.
+    settings: Option<gio::Settings>,
 }
 
 /// The fields of a "perf-report" line this UI cares about - shared by the
@@ -140,6 +198,24 @@ fn refresh_capture_button(state: &Rc<PerfPageState>) {
     }
 }
 
+fn current_corner(state: &Rc<PerfPageState>) -> Corner {
+    state
+        .settings
+        .as_ref()
+        .map(|s| Corner::from_nick(&s.string("hud-corner")))
+        .unwrap_or(Corner::TopLeft)
+}
+
+fn refresh_corner_buttons(state: &Rc<PerfPageState>, selected: Corner) {
+    for (corner, button) in Corner::ALL.into_iter().zip(state.corner_buttons.iter()) {
+        if corner == selected {
+            button.add_css_class("current");
+        } else {
+            button.remove_css_class("current");
+        }
+    }
+}
+
 fn request_refresh(state: &Rc<PerfPageState>) {
     state.ipc.send("perf-report");
     state.ipc.send("perf-histogram");
@@ -224,15 +300,68 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     histogram_area.add_css_class("performance-histogram");
     root.append(&histogram_area);
 
+    let corner_title = gtk::Label::new(Some("HUD Position"));
+    corner_title.add_css_class("settings-section-title");
+    corner_title.set_halign(gtk::Align::Start);
+    root.append(&corner_title);
+
+    let corner_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let mut corner_buttons = Vec::new();
+    for corner in Corner::ALL {
+        // Mirrors settings_display_ui.rs's build_option_row(): the
+        // checkmark image is always present but transparent
+        // (button.settings-option-row image in style.css) and only the
+        // "current" class reveals it - a plain label + "current" alone has
+        // no visible effect, since the CSS has no border/background rule
+        // for that class on this widget type.
+        let button = gtk::Button::new();
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let label = gtk::Label::new(Some(corner.label()));
+        label.set_hexpand(true);
+        label.set_halign(gtk::Align::Start);
+        row.append(&label);
+        row.append(&gtk::Image::from_icon_name("object-select-symbolic"));
+        button.set_child(Some(&row));
+        button.add_css_class("settings-option-row");
+        button.set_hexpand(true);
+        corner_row.append(&button);
+        corner_buttons.push(button);
+    }
+    root.append(&corner_row);
+
+    let settings = gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup("com.ubuntu.HandheldShell", true))
+        .map(|_| gio::Settings::new("com.ubuntu.HandheldShell"));
+
     let state = Rc::new(PerfPageState {
         ipc,
         capture_button,
         summary_label,
         histogram_area,
+        corner_buttons,
         capture_enabled: Cell::new(true),
         histogram: RefCell::new(None),
         refresh_source: RefCell::new(None),
+        settings,
     });
+
+    refresh_corner_buttons(&state, current_corner(&state));
+
+    for (corner, button) in Corner::ALL.into_iter().zip(state.corner_buttons.iter()) {
+        let state = state.clone();
+        button.connect_clicked(move |_| {
+            if let Some(settings) = &state.settings {
+                let _ = settings.set_string("hud-corner", corner.nick());
+            }
+        });
+    }
+
+    if let Some(settings) = &state.settings {
+        let corner_state = state.clone();
+        settings.connect_changed(Some("hud-corner"), move |_settings, _key| {
+            refresh_corner_buttons(&corner_state, current_corner(&corner_state));
+        });
+    }
 
     {
         let draw_state = state.clone();
