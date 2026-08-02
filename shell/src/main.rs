@@ -22,11 +22,12 @@ mod settings_ui;
 mod status_ui;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
 use gio::prelude::*;
+use gio_unix::prelude::*;
 use gtk4 as gtk;
 use gtk::prelude::*;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
@@ -98,7 +99,7 @@ struct ShellState {
     /// App-card button -> catalog id, for close_selection()'s "X quits the
     /// highlighted Home app" lookup (find_focused_app_id()) - the Rust
     /// equivalent of the C version's `g_object_get_data (button, "hh-app")`.
-    app_buttons: RefCell<Vec<(gtk::Button, String)>>,
+    app_buttons: RefCell<Vec<(gtk::Button, String, gtk::Label)>>,
     /// Every hint glyph label built so far (Home/Switcher/OSK), paired
     /// with the logical button it names - re-labeled in place by
     /// `refresh_hint_glyphs()` whenever the controller kind changes.
@@ -123,6 +124,13 @@ struct ShellState {
     /// per-app identity) but still correct for the hide/show-overlay guard.
     toplevels: RefCell<Option<ToplevelClient>>,
     apps_running: Cell<bool>,
+    /// App id -> PID of the process this shell itself launched it as,
+    /// pruned as toplevels close - see launch_app()/prune_launch_pids()/
+    /// force_close_toplevel(). Only apps launched this way can be
+    /// force-killed; anything already running when the shell started
+    /// (there shouldn't be any, but) is simply asked nicely and left
+    /// alone if it ignores that.
+    launch_pids: RefCell<HashMap<String, nix::unistd::Pid>>,
     /// Outbound sends (display-select, etc.) land with the settings pages
     /// that need them (tasks 26-28); kept here now so those additions do
     /// not need to touch ShellState's shape.
@@ -296,6 +304,7 @@ fn main() -> glib::ExitCode {
             favorite_held: Cell::new(false),
             toplevels: RefCell::new(toplevel_client),
             apps_running: Cell::new(false),
+            launch_pids: RefCell::new(HashMap::new()),
             ipc,
             gamepad,
             selected: RefCell::new(None),
@@ -322,7 +331,7 @@ fn main() -> glib::ExitCode {
         // initial refresh_hint_glyphs() call in main.c's constructor.
         refresh_hint_glyphs(&state);
 
-        for (button, id) in overlay.app_buttons {
+        for (button, id, _) in overlay.app_buttons {
             let state = state.clone();
             button.connect_clicked(move |_| launch_app(&state, &id));
         }
@@ -400,6 +409,8 @@ fn wire_channels(
         if changed {
             let running = state.toplevels.borrow().as_ref().is_some_and(|client| client.items().next().is_some());
             state.apps_running.set(running);
+            prune_launch_pids(&state);
+            update_running_badges(&state);
         }
 
         glib::ControlFlow::Continue
@@ -1086,33 +1097,99 @@ fn find_focused_app_id(state: &Rc<ShellState>, focus: &gtk::Widget) -> Option<St
         .app_buttons
         .borrow()
         .iter()
-        .find(|(button, _)| button.upcast_ref::<gtk::Widget>() == focus)
-        .map(|(_, id)| id.clone())
+        .find(|(button, _, _)| button.upcast_ref::<gtk::Widget>() == focus)
+        .map(|(_, id, _)| id.clone())
 }
 
 fn close_selection(state: &Rc<ShellState>) {
-    let borrowed = state.toplevels.borrow();
-    let Some(client) = borrowed.as_ref() else { return };
+    let id = {
+        let borrowed = state.toplevels.borrow();
+        let Some(client) = borrowed.as_ref() else { return };
 
-    let id = if state.view.get() == View::Switcher {
-        client.items().nth(state.switcher_index.get()).map(|toplevel| toplevel.id)
-    } else {
-        gtk::prelude::GtkWindowExt::focus(&state.overlay_window)
-            .and_then(|focus| find_focused_app_id(state, &focus))
-            .and_then(|app_id| {
-                client
-                    .items()
-                    .find(|toplevel| {
-                        toplevels::resolve_app_info(toplevel.app_id.as_deref())
-                            .is_some_and(|info| info.id().as_deref() == Some(app_id.as_str()))
-                    })
-                    .map(|toplevel| toplevel.id)
-            })
+        if state.view.get() == View::Switcher {
+            client.items().nth(state.switcher_index.get()).map(|toplevel| toplevel.id)
+        } else {
+            gtk::prelude::GtkWindowExt::focus(&state.overlay_window)
+                .and_then(|focus| find_focused_app_id(state, &focus))
+                .and_then(|app_id| {
+                    client
+                        .items()
+                        .find(|toplevel| {
+                            toplevels::resolve_app_info(toplevel.app_id.as_deref())
+                                .is_some_and(|info| info.id().as_deref() == Some(app_id.as_str()))
+                        })
+                        .map(|toplevel| toplevel.id)
+                })
+        }
     };
 
     if let Some(id) = id {
-        client.close(id);
+        force_close_toplevel(state, id);
     }
+}
+
+/// `zwlr_foreign_toplevel_handle_v1_close()` only asks nicely; a game that
+/// never hooks up a close handler (the common case) would otherwise sit
+/// there forever. Backed up with `killpg()` if the toplevel is still
+/// around after a few seconds. Only apps this shell itself launched (see
+/// `launch_app()`, which gives each its own session) can be force-killed
+/// this way. Direct port of force_close_toplevel().
+const FORCE_CLOSE_GRACE: Duration = Duration::from_millis(3000);
+
+fn force_close_toplevel(state: &Rc<ShellState>, toplevel_id: u64) {
+    if let Some(client) = state.toplevels.borrow().as_ref() {
+        client.close(toplevel_id);
+    }
+
+    let held_state = state.clone();
+    glib::source::timeout_add_local_once(FORCE_CLOSE_GRACE, move || {
+        on_force_close_timeout(&held_state, toplevel_id);
+    });
+}
+
+/// Direct port of on_force_close_timeout().
+fn on_force_close_timeout(state: &Rc<ShellState>, toplevel_id: u64) {
+    let toplevel = state.toplevels.borrow().as_ref().and_then(|client| client.items().find(|t| t.id == toplevel_id).cloned());
+    let Some(toplevel) = toplevel else { return };
+    if toplevel.closed {
+        return;
+    }
+
+    let Some(id) = toplevels::resolve_app_info(toplevel.app_id.as_deref()).and_then(|info| info.id().map(|s| s.to_string())) else {
+        return;
+    };
+
+    let Some(pid) = state.launch_pids.borrow_mut().remove(&id) else { return };
+
+    // pid <= 1 should be impossible (the pid callback only fires with a
+    // real child pid) but killpg(0, ...) would take out our own session,
+    // so refuse to gamble on that.
+    if pid.as_raw() > 1 {
+        tracing::info!(id, pid = pid.as_raw(), "app ignored the close request; killing");
+        let _ = nix::sys::signal::killpg(pid, nix::sys::signal::Signal::SIGKILL);
+    }
+}
+
+/// Drops launch_pids entries for apps that are no longer running, whether
+/// they quit on their own, were closed politely, or were force-killed.
+/// Without this a PID could eventually be recycled by the kernel and a
+/// later force-close would kill an unrelated process. Direct port of
+/// prune_launch_pids().
+fn prune_launch_pids(state: &Rc<ShellState>) {
+    let running_ids: HashSet<String> = state
+        .toplevels
+        .borrow()
+        .as_ref()
+        .map(|client| {
+            client
+                .items()
+                .filter_map(|toplevel| toplevels::resolve_app_info(toplevel.app_id.as_deref()))
+                .filter_map(|info| info.id().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    state.launch_pids.borrow_mut().retain(|id, _| running_ids.contains(id));
 }
 
 /// Re-labels every tracked hint glyph in place - direct port of
@@ -1155,7 +1232,7 @@ fn rebuild_app_grid(state: &Rc<ShellState>) {
         state.app_grid.set_max_children_per_line(columns as u32);
 
         for app in apps {
-            let (card, id) = build_app_card(&catalog, app);
+            let (card, id, running_badge) = build_app_card(&catalog, app);
             state.app_grid.append(&card);
             // GtkFlowBox wraps each child in a focusable GtkFlowBoxChild,
             // which would otherwise take an extra keynav step of its own
@@ -1163,11 +1240,11 @@ fn rebuild_app_grid(state: &Rc<ShellState>) {
             if let Some(parent) = card.parent() {
                 parent.set_focusable(false);
             }
-            app_buttons.push((card, id));
+            app_buttons.push((card, id, running_badge));
         }
     }
 
-    for (button, id) in &app_buttons {
+    for (button, id, _) in &app_buttons {
         let state = state.clone();
         let id = id.clone();
         button.connect_clicked(move |_| launch_app(&state, &id));
@@ -1189,6 +1266,24 @@ fn rebuild_app_grid(state: &Rc<ShellState>) {
         state.source_label.set_text("All applications");
         state.y_hint_label.set_text("All apps");
     }
+    drop(catalog);
+
+    update_running_badges(state);
+}
+
+/// Direct port of update_running_badges(): marks cards whose application
+/// already has a window, so pressing A on them reads as "resume" rather
+/// than "launch".
+fn update_running_badges(state: &Rc<ShellState>) {
+    for (button, id, running_badge) in state.app_buttons.borrow().iter() {
+        let running = find_running_toplevel(state, id).is_some();
+        running_badge.set_visible(running);
+        if running {
+            button.add_css_class("running");
+        } else {
+            button.remove_css_class("running");
+        }
+    }
 }
 
 /// Direct port of toggle_all_apps().
@@ -1206,7 +1301,7 @@ fn toggle_all_apps(state: &Rc<ShellState>) {
 /// model (e.g. unfavoriting the one app that was only there because it
 /// was favorited). Direct port of focus_app_by_id().
 fn focus_app_by_id(state: &Rc<ShellState>, id: &str) {
-    let found = state.app_buttons.borrow().iter().find(|(_, button_id)| button_id == id).map(|(button, _)| button.clone());
+    let found = state.app_buttons.borrow().iter().find(|(_, button_id, _)| button_id == id).map(|(button, _, _)| button.clone());
 
     match found {
         Some(button) => {
@@ -1291,9 +1386,40 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
     let Some(info) = info else { return };
 
     let context = gtk::prelude::WidgetExt::display(&state.overlay_window).app_launch_context();
-    if let Err(error) = info.launch(&[], Some(&context)) {
+
+    // New session (and process group) per launch: a force-kill later can
+    // take out the whole tree with killpg() instead of just the
+    // immediate child - direct port of new_session_child_setup().
+    let user_setup: Box<dyn FnOnce()> = Box::new(|| {
+        let _ = nix::unistd::setsid();
+    });
+
+    let mut launched_pid: Option<glib::Pid> = None;
+    let mut pid_callback = |_: &gio_unix::DesktopAppInfo, pid: glib::Pid| {
+        launched_pid = Some(pid);
+    };
+
+    let result = info.launch_uris_as_manager_with_fds(
+        &[],
+        Some(&context),
+        glib::SpawnFlags::SEARCH_PATH,
+        Some(user_setup),
+        Some(&mut pid_callback),
+        None::<std::fs::File>,
+        None::<std::fs::File>,
+        None::<std::fs::File>,
+    );
+
+    if let Err(error) = result {
         tracing::warn!(%error, id, "cannot launch app");
         return;
+    }
+
+    // Only apps launched this way (which is every app on the grid - see
+    // build_app_card()) get a tracked PID, which is what lets
+    // force_close_toplevel() escalate to killpg() later.
+    if let Some(pid) = launched_pid {
+        state.launch_pids.borrow_mut().insert(id.to_string(), nix::unistd::Pid::from_raw(pid.0));
     }
 
     state.catalog.borrow_mut().note_launch(id);
@@ -1468,7 +1594,7 @@ fn build_hint_bar(kind: PadKind, specs: &[(PadButton, &str)]) -> HintBar {
 
 // ---------------------------------------------------------------- app grid
 
-fn build_app_card(catalog: &AppCatalog, app: &App) -> (gtk::Button, String) {
+fn build_app_card(catalog: &AppCatalog, app: &App) -> (gtk::Button, String, gtk::Label) {
     let button = gtk::Button::new();
     let card_box = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let icon_frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -1511,10 +1637,10 @@ fn build_app_card(catalog: &AppCatalog, app: &App) -> (gtk::Button, String) {
     button.add_css_class("app-card");
     button.set_tooltip_text(Some(&app.name()));
 
-    (button, app.id().to_string())
+    (button, app.id().to_string(), running_badge)
 }
 
-fn build_app_grid(catalog: &AppCatalog) -> (gtk::Widget, gtk::FlowBox, Vec<(gtk::Button, String)>) {
+fn build_app_grid(catalog: &AppCatalog) -> (gtk::Widget, gtk::FlowBox, Vec<(gtk::Button, String, gtk::Label)>) {
     let apps = catalog.apps();
     let columns = (apps.len() as i32).clamp(1, 6);
 
@@ -1531,12 +1657,12 @@ fn build_app_grid(catalog: &AppCatalog) -> (gtk::Widget, gtk::FlowBox, Vec<(gtk:
 
     let mut buttons = Vec::with_capacity(apps.len());
     for app in apps {
-        let (card, id) = build_app_card(catalog, app);
+        let (card, id, running_badge) = build_app_card(catalog, app);
         grid.append(&card);
         if let Some(parent) = card.parent() {
             parent.set_focusable(false);
         }
-        buttons.push((card, id));
+        buttons.push((card, id, running_badge));
     }
 
     let scroller = gtk::ScrolledWindow::new();
@@ -1677,7 +1803,7 @@ struct HomePage {
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     reboot_button: gtk::Button,
-    app_buttons: Vec<(gtk::Button, String)>,
+    app_buttons: Vec<(gtk::Button, String, gtk::Label)>,
     hint_glyphs: Vec<(gtk::Label, PadButton)>,
 }
 
@@ -1760,7 +1886,7 @@ struct OverlayWindow {
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     reboot_button: gtk::Button,
-    app_buttons: Vec<(gtk::Button, String)>,
+    app_buttons: Vec<(gtk::Button, String, gtk::Label)>,
     switcher_strip: gtk::Box,
     switcher_scroller: gtk::Widget,
     switcher_empty: gtk::Widget,
