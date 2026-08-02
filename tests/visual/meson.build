@@ -38,7 +38,7 @@ else
 
   test('visual-regression', python3,
     args: [files('run-visual-tests.py'), hh_visual_harness.full_path()],
-    depends: hh_visual_harness,
+    depends: [hh_visual_harness, hh_shot],
     suite: 'visual',
     timeout: 300,
   )

@@ -14,8 +14,7 @@ Build-Depends: cargo,
                libxkbcommon-dev,
                meson (>= 1.0),
                pkgconf,
-               rustc,
-               wayland-protocols
+               rustc
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
 Homepage: https://github.com/kenvandine/ubuntu-handheld-shell

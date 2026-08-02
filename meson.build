@@ -42,6 +42,25 @@ conf.set('SYSCONFDIR', prefix / sysconfdir)
 # shell/ is a pure Cargo crate (shell/Cargo.toml) built and installed by
 # debian/rules directly, the same way btinputd/ is - see that file's
 # comment. Nothing under this meson project builds or installs it.
+#
+# tools/hh-shot and tools/ubuntu-handheld-record are Cargo binaries too
+# (tools/Cargo.toml) - hh-shot is dev/test-only and still built through
+# meson (see tools/meson.build) so `meson test`'s visual suite can depend
+# on a freshly built copy; ubuntu-handheld-record is installed, so
+# debian/rules builds and installs it directly, the same as the shell
+# binary.
+#
+# Shared by tools/meson.build and tests/dbus,visual/meson.build: builds
+# one Cargo binary and copies it to @OUTPUT@, so Rust test probes/
+# harnesses/dev-tools can be meson custom_targets without meson owning
+# their actual compilation. See tests/build-cargo-bin.sh. Cargo's own
+# incremental build cache makes re-running this on every `ninja`/
+# `meson test` cheap when nothing actually changed.
+cargo = find_program('cargo', required: false)
+cargo_build_bin = find_program('tests/build-cargo-bin.sh')
+cargo_target_dir = meson.project_build_root() / 'cargo-target'
+tools_cargo_manifest = meson.project_source_root() / 'tools' / 'Cargo.toml'
+
 subdir('compositor')
 subdir('data')
 subdir('tools')
