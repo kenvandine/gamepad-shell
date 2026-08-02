@@ -64,6 +64,7 @@ VIEWS = {
     "settings-display": ("harness", "display", False),
     "settings-bluetooth": ("harness", "bluetooth", False),
     "settings-time": ("harness", "time", False),
+    "settings-performance": ("harness", "performance", False),
     "osk": ("harness", "osk", False),
 }
 

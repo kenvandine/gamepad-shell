@@ -28,8 +28,11 @@ use hh_shell::ipc::IpcHandle;
 
 use hh_shell::settings_display_ui::DisplayPageState;
 use hh_shell::settings_network_ui::NetworkOskHandle;
+use hh_shell::settings_perf_ui::PerfPageState;
 use hh_shell::settings_time_ui::TimeOskHandle;
-use hh_shell::{settings_about_ui, settings_bluetooth_ui, settings_display_ui, settings_network_ui, settings_time_ui};
+use hh_shell::{
+    settings_about_ui, settings_bluetooth_ui, settings_display_ui, settings_network_ui, settings_perf_ui, settings_time_ui,
+};
 
 struct Category {
     name: &'static str,
@@ -43,6 +46,7 @@ const CATEGORIES: &[Category] = &[
     Category { name: "bluetooth", label: "Bluetooth", icon: "bluetooth-active-symbolic" },
     Category { name: "display", label: "Display", icon: "video-display-symbolic" },
     Category { name: "time", label: "Time", icon: "preferences-system-time-symbolic" },
+    Category { name: "performance", label: "Performance", icon: "speedometer-symbolic" },
 ];
 
 /// A page's embedded OSK, if it has one - see the module doc comment.
@@ -111,6 +115,7 @@ pub struct SettingsPageState {
     /// Same order as `CATEGORIES`.
     page_osks: Vec<PageOsk>,
     display: Rc<DisplayPageState>,
+    perf: Rc<PerfPageState>,
 }
 
 /// What the caller (main.rs) should do after routing a button through
@@ -126,11 +131,12 @@ pub fn widget(state: &Rc<SettingsPageState>) -> gtk::Widget {
     state.root.clone()
 }
 
-/// Explicit fan-out to the Display page's IPC handling - see
-/// settings_display_ui.rs's module doc comment for why this cannot just be
-/// an independent signal subscription the way the C version's is.
+/// Explicit fan-out to the Display and Performance pages' IPC handling -
+/// see settings_display_ui.rs's module doc comment for why this cannot
+/// just be an independent signal subscription the way the C version's is.
 pub fn handle_ipc_command(state: &Rc<SettingsPageState>, command: &str) {
     settings_display_ui::handle_ipc_command(&state.display, command);
+    settings_perf_ui::handle_ipc_command(&state.perf, command);
 }
 
 fn select_category(state: &Rc<SettingsPageState>, index: usize) {
@@ -275,11 +281,14 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     let bluetooth_page = settings_bluetooth_ui::build_bluetooth_settings_page();
     content.add_named(&bluetooth_page, Some("bluetooth"));
 
-    let (display_page, display_state) = settings_display_ui::build_display_settings_page(ipc);
+    let (display_page, display_state) = settings_display_ui::build_display_settings_page(ipc.clone());
     content.add_named(&display_page, Some("display"));
 
     let (time_page, time_osk) = settings_time_ui::build_time_settings_page();
     content.add_named(&time_page, Some("time"));
+
+    let (perf_page, perf_state) = settings_perf_ui::build_performance_settings_page(ipc);
+    content.add_named(&perf_page, Some("performance"));
 
     let page_osks = vec![
         PageOsk::None, // about
@@ -287,6 +296,7 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         PageOsk::None, // bluetooth
         PageOsk::None, // display
         PageOsk::Time(time_osk),
+        PageOsk::None, // performance
     ];
 
     for (index, button) in category_buttons.iter().enumerate() {
@@ -294,5 +304,5 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         button.connect_clicked(move |_| content.set_visible_child_name(CATEGORIES[index].name));
     }
 
-    Rc::new(SettingsPageState { root: root.into(), content, category_buttons, page_osks, display: display_state })
+    Rc::new(SettingsPageState { root: root.into(), content, category_buttons, page_osks, display: display_state, perf: perf_state })
 }

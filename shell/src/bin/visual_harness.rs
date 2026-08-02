@@ -14,7 +14,7 @@
 // $UBUNTU_HANDHELD_SHELL_BINARY only) - a plain xdg_toplevel is exactly
 // what is wanted here anyway.
 //
-// Usage: hh-visual-harness --page=about|network|display|bluetooth|time|osk
+// Usage: hh-visual-harness --page=about|network|display|bluetooth|time|performance|osk
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -26,7 +26,10 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 use libadwaita as adw;
 
-use hh_shell::{ipc, osk, settings_about_ui, settings_bluetooth_ui, settings_display_ui, settings_network_ui, settings_time_ui, CHANNEL_POLL};
+use hh_shell::{
+    ipc, osk, settings_about_ui, settings_bluetooth_ui, settings_display_ui, settings_network_ui, settings_perf_ui, settings_time_ui,
+    CHANNEL_POLL,
+};
 
 fn load_style() {
     let provider = gtk::CssProvider::new();
@@ -74,6 +77,18 @@ fn main() {
         }
         "bluetooth" => settings_bluetooth_ui::build_bluetooth_settings_page(),
         "time" => settings_time_ui::build_time_settings_page().0,
+        "performance" => {
+            let (ipc, events) = ipc::spawn();
+            ipc_wait = Some(ipc.clone());
+            let (widget, state) = settings_perf_ui::build_performance_settings_page(ipc);
+            glib::source::timeout_add_local(CHANNEL_POLL, move || {
+                while let Ok(command) = events.try_recv() {
+                    settings_perf_ui::handle_ipc_command(&state, &command);
+                }
+                glib::ControlFlow::Continue
+            });
+            widget
+        }
         "osk" => osk::build_osk_grid().0,
         other => {
             eprintln!("unknown page '{other}'");

@@ -17,19 +17,20 @@ The system uses a clean two-process architecture separating compositor window ma
         │             │  • layer-shell + foreign-toplevel,       │
         │             │    granted only to the shell binary      │
         │             │  • control socket (owner)                │
+        │             │  • always-on frame-time capture          │
         │             └───────────┬──────────────────────────────┘
         │                         │ Wayland          ▲ unix socket
         │                         ▼                  │ (newline protocol)
         │             ┌──────────────────────────────┴───────────┐
-        └────────────►│  ubuntu-handheld-shell  (C/GTK4/libadwaita)│
+        └────────────►│  ubuntu-handheld-shell  (Rust/GTK4)      │
                       │                                          │
                       │  background layer  → wallpaper           │
                       │  overlay layer     → launcher + switcher │
                       └──────────────────────────────────────────┘
 ```
 
-* **Compositor (`ubuntu-handheld-compositor`)**: Written in C++ using MirAL. Manages Wayland clients, enforces a fullscreen window management policy, captures global shortcuts via event filters, and exports a Unix control socket. Privileged protocols (`zwlr_layer_shell_v1` and `zwlr_foreign_toplevel_manager_v1`) are restricted strictly to the verified shell binary.
-* **Shell (`ubuntu-handheld-shell`)**: Written in C using GTK4, libadwaita, and gtk4-layer-shell. Operates as an unprivileged client with two layers:
+* **Compositor (`ubuntu-handheld-compositor`)**: Written in C++ using MirAL. Manages Wayland clients, enforces a fullscreen window management policy, captures global shortcuts via event filters, exports a Unix control socket, and continuously records its own frame cadence (see [Performance Visibility](#performance-visibility)). Privileged protocols (`zwlr_layer_shell_v1` and `zwlr_foreign_toplevel_manager_v1`) are restricted strictly to the verified shell binary.
+* **Shell (`ubuntu-handheld-shell`)**: A pure Cargo crate (`shell/`) using GTK4, libadwaita, and gtk4-layer-shell via gtk4-rs. Originally written in C; fully rewritten in Rust, with parity verified via the visual regression suite before each C module was deleted. Operates as an unprivileged client with two layers:
   * **Background Layer**: Renders Ubuntu wallpaper and scrim. Always mapped to prevent black flashes between app switches.
   * **Overlay Layer**: Renders the game launcher grid, application task switcher, and status bar (clock, battery, network). Auto-hides when a game or app is running to pass keyboard focus back to the client.
 
@@ -38,14 +39,15 @@ The system uses a clean two-process architecture separating compositor window ma
 ## Key Features
 
 * **Gamepad-First Navigation**: Direct `/dev/input/event*` evdev access with Linux kernel input normalization (`BTN_SOUTH`, etc.), hotplug monitoring, analogue stick deadzones, and exclusive input grabbing (`EVIOCGRAB`) when the shell overlay is active.
-* **Curated App Launcher**: Supports a prioritized `apps.list` configuration (XDG user config → `/etc/xdg` OEM config → default system catalog). Live-reloaded via `GFileMonitor`.
+* **Curated App Launcher**: Supports a prioritized `apps.list` configuration (XDG user config → `/etc/xdg` OEM config → default system catalog). Live-reloaded via a `GFileMonitor` on the curated list (`shell/src/app_catalog.rs`).
 * **Task Switcher**: Controller-friendly task switching powered by `zwlr_foreign_toplevel_manager_v1` with Most Recently Used (MRU) order.
-* **Integrated Settings**: A full-screen page, opened from the gear icon in the top bar, built directly into the shell instead of launching an external app - About (device/OS/hardware info), Network (Wi-Fi and Ethernet, via NetworkManager/libnm), Bluetooth (pairing and managing devices, primarily game controllers, via BlueZ), Display (a curated set of resolution/refresh/scale layouts), and Time (timezone, network time, manual override). The shell no longer launches `gnome-control-center`; the emulator/ISO images deliberately still ship it *installed* (just unused) rather than removing it, because removing it cascades to removing GDM itself - see PLAN.md §4.8.
-* **Bluetooth Controller Pairing**: Xbox One, PS5 (DualSense) and Steam Controller are all supported out of the box - the kernel's `xpad`/`hid-playstation`/`hid-steam` drivers already normalise them to the same generic gamepad interface `shell/hh-gamepad.c` reads regardless of whether they're connected over USB or Bluetooth. Settings > Bluetooth handles pairing (auto-accepted, no PIN entry UI - all three pair via Just Works).
-* **On-Screen Keyboard**: A gamepad-navigable keyboard panel (`shell/hh-osk.c`) summoned over a running app with Start, for logging into things like a Steam account without a physical keyboard. Types into whatever has keyboard focus via `zwp_virtual_keyboard_manager_v1` (`shell/hh-vkbd.c`), restricted to the shell the same way layer-shell and foreign-toplevel are.
+* **Integrated Settings**: A full-screen page, opened from the gear icon in the top bar, built directly into the shell instead of launching an external app - About (device/OS/hardware info), Network (Wi-Fi and Ethernet, via NetworkManager/libnm), Bluetooth (pairing and managing devices, primarily game controllers, via BlueZ), Display (a curated set of resolution/refresh/scale layouts), Time (timezone, network time, manual override), and Performance (see below). The shell no longer launches `gnome-control-center`; the emulator/ISO images deliberately still ship it *installed* (just unused) rather than removing it, because removing it cascades to removing GDM itself - see PLAN.md §4.8.
+* **Bluetooth Controller Pairing**: Xbox One, PS5 (DualSense) and Steam Controller are all supported out of the box - the kernel's `xpad`/`hid-playstation`/`hid-steam` drivers already normalise them to the same generic gamepad interface `shell/src/gamepad.rs` reads regardless of whether they're connected over USB or Bluetooth. Settings > Bluetooth handles pairing (auto-accepted, no PIN entry UI - all three pair via Just Works). Reconnect (keeping a paired controller reconnecting reliably even when the shell isn't running) is handled by a standalone daemon, `ubuntu-handheld-btinputd` (`btinputd/`).
+* **On-Screen Keyboard**: A gamepad-navigable keyboard panel (`shell/src/osk.rs`) summoned over a running app with Start, for logging into things like a Steam account without a physical keyboard. Types into whatever has keyboard focus via `zwp_virtual_keyboard_manager_v1` (`shell/src/vkbd.rs`), restricted to the shell the same way layer-shell and foreign-toplevel are.
 * **Ubuntu Yaru Styling**: Authentic Ubuntu 26.04 "Resolute Raccoon" look-and-feel with Yaru dark theme integration, status bar (UPower, NetworkManager, clock), and custom animated tile focus feedback.
 * **Session & GDM Integration**: Includes a Wayland session entry (`ubuntu-handheld.desktop`) and GDM autologin configuration helpers for handheld appliances.
-* **Testing & Emulator Suite**: Nested runner (`tools/run-nested.sh`) for rapid desktop iteration, plus QEMU emulator tools tailored for a 1920x1200 Legion-Go-S-class panel (with a `performance` display layout that drops to 1280x800, selected via `MIR_SERVER_DISPLAY_LAYOUT`) and raw input passthrough.
+* **Performance Visibility**: The compositor continuously records its own frame cadence at near-zero cost, toggleable and viewable as a live histogram from Settings > Performance, or as an in-game corner HUD raised with Guide + Y - see [Performance Visibility](#performance-visibility) below.
+* **Testing & Emulator Suite**: Nested runner (`tools/run-nested.sh`) for rapid desktop iteration, a four-tier test suite (`tests/`, `meson test -C build`), plus QEMU emulator tools tailored for a 1920x1200 Legion-Go-S-class panel (with a `performance` display layout that drops to 1280x800, selected via `MIR_SERVER_DISPLAY_LAYOUT`) and raw input passthrough.
 
 ---
 
@@ -55,6 +57,7 @@ The system uses a clean two-process architecture separating compositor window ma
 | --- | --- | --- |
 | **Guide (tap)** | `Super` / `F12` | Toggle Launcher / Home |
 | **Guide (hold ≥ 380ms)** | `Alt` + `Tab` / `F9` (step) + `F10` (commit) | Open Task Switcher (release to activate selected app) |
+| **Guide + Y** (held together) | — | Raise / dismiss the [performance HUD](#performance-visibility) |
 | **A** | `Enter` / `Return` | Launch application or switch to running window |
 | **B** | `Escape` / `Backspace` | Dismiss overlay / Back to active app |
 | **X** | `Delete` | Close / Quit highlighted application |
@@ -83,12 +86,13 @@ sudo apt install \
   meson \
   ninja-build \
   pkg-config \
+  cargo \
+  rustc \
   libmiral-dev \
   libgtk-4-dev \
   libadwaita-1-dev \
   libgtk4-layer-shell-dev \
   libwayland-dev \
-  wayland-protocols \
   libudev-dev \
   libupower-glib-dev \
   libnm-dev \
@@ -97,18 +101,32 @@ sudo apt install \
   yaru-theme-icon
 ```
 
-### Compiling with Meson
+### Compiling
+
+The compositor is a Meson/C++ project; the shell, `hh-record`/`hh-shot`, and
+the Bluetooth reconnect daemon (`btinputd/`) are separate Cargo crates in
+the same workspace (`Cargo.toml` at the repo root). A full build needs both:
 
 ```bash
-# Setup build directory
+# Compositor, session files, test scaffolding
 meson setup build
-
-# Compile
 ninja -C build
 
-# Install to system (optional)
+# Shell + tools (installed as ubuntu-handheld-shell / ubuntu-handheld-record)
+cargo build --release --manifest-path shell/Cargo.toml --bin ubuntu-handheld-shell
+cargo build --release --manifest-path tools/Cargo.toml --bin ubuntu-handheld-record
+
+# Bluetooth reconnect daemon - deliberately outside the Cargo workspace
+# (see Cargo.toml's comment), so it needs its own manifest path too
+cargo build --release --manifest-path btinputd/Cargo.toml
+
+# Install to system (optional) - installs the meson-built pieces only;
+# see debian/rules for how the .deb wires the cargo binaries in too
 sudo ninja -C build install
 ```
+
+`dpkg-buildpackage` (below) is the reliable way to get a fully installed,
+correctly wired result - it runs exactly this sequence via `debian/rules`.
 
 ### Building Debian Package
 
@@ -153,6 +171,94 @@ live from Settings > Display in the shell itself, which persists the choice
 across restarts, or set `MIR_SERVER_DISPLAY_LAYOUT=performance` (or any
 other layout name from that file) in the guest's
 `/etc/ubuntu-handheld-shell/session.conf` for a site-wide default.
+
+---
+
+## Performance Visibility
+
+The compositor continuously records its own frame cadence - one timestamp
+per composited frame, wrapped around the real GL renderer via
+`miral::CustomRenderer` (`compositor/frame_timing.{h,cpp}`,
+`compositor/timing_renderer.{h,cpp}`). This is deliberately compositor-side
+rather than a client-side hook like [MangoHud](https://github.com/flightlessmango/MangoHud):
+it sees every frame regardless of how the running application is packaged
+(including strictly-confined snap games, e.g. the Steam snap, which a
+client-side `LD_PRELOAD` overlay cannot reach), and it is the only source
+that can measure the compositor's own overhead rather than just a game's
+own render time.
+
+**Always on by default, but toggleable.** Capture is a fixed-capacity ring
+buffer (60 seconds of samples at 60fps, ~3600 entries), pre-allocated once
+at startup - no per-frame allocation, no per-frame IPC traffic. Measured
+cost of `record_frame()` in isolation: ~57ns/call uncontended, ~71ns/call
+even with a reader thread calling `snapshot()` concurrently every 16ms
+(far more often than any real consumer would poll) - against a 144fps
+frame budget of ~6.9ms, that is roughly 0.001% of one frame. If you would
+still rather it not run at all, **Settings > Performance** has a capture
+on/off toggle (sends `perf-capture on`/`off`; checked first thing in
+`record_frame()`, before the mutex, so disabling really is zero-cost, not
+just cheap).
+
+**Two ways to look at it:**
+
+* **Settings > Performance** - a capture toggle, a one-line summary
+  (frame count, average fps, 1% low fps), and a bar-chart histogram of the
+  current ring buffer (1ms buckets, rightmost bar is the ≥49ms overflow),
+  redrawn every second while the page is open.
+* **The corner HUD** - a small always-available overlay (top-right,
+  layer-shell, never takes keyboard focus) showing live FPS and a compact
+  version of the same histogram, meant to be glanced at *during* play
+  rather than opened from a menu. Raise or dismiss it with **Guide + Y**
+  on the controller - chosen because real handheld platforms already
+  treat Guide as system-reserved and never route it to games, so this
+  chord cannot collide with anything a game itself binds. Polled faster
+  than the Settings page (twice a second) while actually visible, and not
+  at all while hidden.
+
+Both read the same two IPC commands the compositor answers on demand -
+`perf-report` (the summary line) and `perf-histogram` (bucket counts) -
+which are also usable by hand against the control socket
+(`$UBUNTU_HANDHELD_SOCKET`, or
+`$XDG_RUNTIME_DIR/ubuntu-handheld-shell-$WAYLAND_DISPLAY.sock`):
+
+```bash
+python3 - <<'EOF'
+import socket, os
+
+path = os.environ.get("UBUNTU_HANDHELD_SOCKET") or \
+    f"{os.environ['XDG_RUNTIME_DIR']}/ubuntu-handheld-shell-{os.environ['WAYLAND_DISPLAY']}.sock"
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(path)
+s.sendall(b"perf-report\n")
+print(s.recv(4096).decode())
+EOF
+```
+
+which prints a line like:
+
+```
+perf-report count=3540 mean_ms=16.53 min_ms=13.90 max_ms=41.02 p99_ms=22.10 p999_ms=38.55
+```
+
+`p99_ms`/`p999_ms` are the frame-time values at the 99th/99.9th percentile
+of the current buffer - what the community calls "1% low"/"0.1% low" -
+generally a more useful measure of stutter than the mean.
+
+Connecting a second client to the control socket while the shell is
+already connected will disconnect the shell (only one client is serviced
+at a time - see `compositor/shell_ipc.cpp`); this does not stop rendering
+or the shell's window from working, just its own global-shortcut/IPC
+channel until it reconnects.
+
+**Not built yet:**
+
+* GPU/CPU utilization, temperature, and power draw - a separate data
+  source from frame timing (shell-side sysfs/hwmon polling, not
+  compositor-side; never blocked by anything above, just not written).
+* A `hh-bench` tool and a real head-to-head comparison against `gamescope`
+  (what SteamOS runs) and plain GNOME/KDE Wayland sessions, to answer "is
+  this competitive" with actual numbers rather than assert it.
 
 ---
 

@@ -4,12 +4,15 @@
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+#include "frame_timing.h"
 #include "handheld_window_manager.h"
 #include "shell_ipc.h"
+#include "timing_renderer.h"
 
 #include <miral/application.h>
 #include <miral/configuration_option.h>
 #include <miral/cursor_theme.h>
+#include <miral/custom_renderer.h>
 #include <miral/display_configuration.h>
 #include <miral/display_configuration_option.h>
 #include <miral/external_client.h>
@@ -20,12 +23,17 @@
 #include <miral/wayland_extensions.h>
 #include <miral/x11_support.h>
 
+#include <mir/graphics/platform.h>
+#include <mir/renderer/gl/gl_surface.h>
+#include <mir/renderers/gl/renderer.h>
+
 #include <algorithm>
 #include <chrono>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -60,6 +68,47 @@ auto is_our_shell(miral::Application const& app, std::string const& shell_binary
 
     return !shell_binary.empty() && executable_of(pid) == shell_binary;
 }
+
+/// Formats a frame-timing snapshot as the single space-separated
+/// key=value line the "perf-report" IPC command sends back - see that
+/// command's doc comment in main() for the reasoning.
+auto format_stats(uhs::FrameTimingStats const& stats) -> std::string
+{
+    std::ostringstream out;
+    out.precision(2);
+    out << std::fixed;
+    out << "perf-report count=" << stats.count
+        << " mean_ms=" << stats.mean_ms
+        << " min_ms=" << stats.min_ms
+        << " max_ms=" << stats.max_ms
+        << " p99_ms=" << stats.p99_ms
+        << " p999_ms=" << stats.p999_ms;
+    return out.str();
+}
+
+/// Formats a histogram snapshot as "perf-histogram <bucket_width_ms>
+/// <count>,<count>,..." - comma-joined so a single split on whitespace
+/// still separates the header fields from the (variable-length) bucket
+/// list cleanly.
+auto format_histogram(uhs::FrameTimingHistogram const& histogram) -> std::string
+{
+    std::ostringstream out;
+    out.precision(2);
+    out << std::fixed;
+    out << "perf-histogram " << histogram.bucket_width_ms << " ";
+    for (std::size_t i = 0; i < histogram.counts.size(); i++)
+    {
+        if (i != 0)
+            out << ",";
+        out << histogram.counts[i];
+    }
+    return out.str();
+}
+
+auto format_capture_state(bool enabled) -> std::string
+{
+    return std::string{"perf-capture-state "} + (enabled ? "on" : "off");
+}
 }
 
 int main(int argc, char const* argv[])
@@ -69,6 +118,27 @@ int main(int argc, char const* argv[])
     miral::ExternalClientLauncher external_client;
     uhs::ShellIpc ipc{runner};
     miral::DisplayConfiguration display_config{runner};
+
+    // Always capturing, regardless of whether anything is asking for the
+    // data right now - see frame_timing.h's doc comment for the
+    // thread-safety/overhead reasoning, and TimingRenderer for where
+    // record_frame() actually gets called from.
+    uhs::FrameTimingRecorder frame_timing;
+
+    miral::CustomRenderer const custom_renderer{
+        [&frame_timing](
+            std::unique_ptr<mir::graphics::gl::OutputSurface> output_surface,
+            std::shared_ptr<mir::graphics::GLRenderingProvider> gl_provider) -> std::unique_ptr<mir::renderer::Renderer>
+        {
+            // The same concrete renderer Mir uses by default when no
+            // miral::CustomRenderer is installed at all - constructed
+            // directly rather than via mir::renderer::gl::RendererFactory,
+            // whose create_renderer_for() is declared in the installed
+            // headers but not actually exported from libmirplatform on
+            // this build (a link error, checked).
+            auto inner = std::make_unique<mir::renderer::gl::Renderer>(std::move(gl_provider), std::move(output_surface));
+            return std::make_unique<uhs::TimingRenderer>(std::move(inner), frame_timing);
+        }};
 
     // miral::DisplayConfiguration has no getter for the active layout, only
     // select_layout()/list_layouts(), so this mirrors what
@@ -153,6 +223,38 @@ int main(int argc, char const* argv[])
             }
             return;
         }
+        // Capture runs continuously (see frame_timing above) whether or not
+        // anyone has ever asked for a report - these commands just read
+        // back whatever the ring buffer already has, computed on-demand
+        // rather than pushed every frame, so there is no per-frame IPC
+        // cost either. Polled periodically by the Settings > Performance
+        // page and the corner HUD while either is visible; also usable
+        // ad hoc, e.g. `nc -U $UBUNTU_HANDHELD_SOCKET`.
+        if (command == "perf-report")
+        {
+            ipc.send(format_stats(uhs::compute_stats(frame_timing.snapshot())));
+            return;
+        }
+        if (command == "perf-histogram")
+        {
+            ipc.send(format_histogram(uhs::compute_histogram(frame_timing.snapshot(), 1.0, 50)));
+            return;
+        }
+        if (command == "perf-capture-status")
+        {
+            ipc.send(format_capture_state(frame_timing.is_enabled()));
+            return;
+        }
+        if (std::string const prefix = "perf-capture "; command.rfind(prefix, 0) == 0)
+        {
+            auto const arg = command.substr(prefix.size());
+            if (arg == "on" || arg == "off")
+            {
+                frame_timing.set_enabled(arg == "on");
+                ipc.send(format_capture_state(frame_timing.is_enabled()));
+            }
+            return;
+        }
         if (window_manager)
             window_manager->handle_shell_command(command);
     });
@@ -233,6 +335,7 @@ int main(int argc, char const* argv[])
         global_shortcuts,
         extensions,
         external_client,
+        custom_renderer,
         miral::CursorTheme{"Yaru"},
         miral::Keymap{},
         miral::display_configuration_options,

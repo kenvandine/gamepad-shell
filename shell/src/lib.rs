@@ -42,6 +42,7 @@ pub mod settings_bluetooth_ui;
 pub mod settings_display;
 pub mod settings_display_ui;
 pub mod settings_network_ui;
+pub mod settings_perf_ui;
 pub mod settings_time_ui;
 pub mod status;
 pub mod status_client;
