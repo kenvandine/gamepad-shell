@@ -8,6 +8,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 pub mod app_catalog;
+pub mod bluetooth_manager;
 pub mod gamepad;
 pub mod ipc;
 pub mod network_manager;

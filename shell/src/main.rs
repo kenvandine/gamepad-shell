@@ -12,6 +12,7 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod settings_bluetooth_ui;
 mod settings_network_ui;
 
 use std::cell::{Cell, RefCell};
@@ -1181,11 +1182,17 @@ fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog) -> Overlay
     let (home_page, app_grid, settings_button, power_button, app_buttons) = build_home_page(catalog);
     let (switcher_page, switcher_strip, switcher_scroller, switcher_empty) = build_switcher_page();
     let settings_page = settings_network_ui::build_network_settings_page();
+    let bluetooth_page = settings_bluetooth_ui::build_bluetooth_settings_page();
 
     let stack = gtk::Stack::new();
     stack.add_named(&home_page, Some("home"));
     stack.add_named(&switcher_page, Some("switcher"));
     stack.add_named(&settings_page, Some("settings"));
+    // Not independently reachable yet - hh-settings.c's sidebar (task 28)
+    // is what will give it its own destination; for now it only exists so
+    // the page itself is exercised (see main.rs's git history for how it
+    // was verified) rather than being dead code.
+    stack.add_named(&bluetooth_page, Some("bluetooth"));
     window.set_child(Some(&stack));
 
     app.add_window(&window);
