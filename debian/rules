@@ -18,7 +18,7 @@ override_dh_auto_install:
 	dh_auto_install --buildsystem=meson
 	install -D -m0755 btinputd/target/release/ubuntu-handheld-btinputd \
 		debian/tmp/usr/libexec/ubuntu-handheld-btinputd
-	install -D -m0755 shell/target/release/ubuntu-handheld-shell \
+	install -D -m0755 target/release/ubuntu-handheld-shell \
 		debian/tmp/usr/bin/ubuntu-handheld-shell
 
 # Not part of this debhelper's default sequence (unlike dh_installsystemd),
