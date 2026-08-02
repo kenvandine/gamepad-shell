@@ -18,9 +18,8 @@ use std::path::{Path, PathBuf};
 use gio::prelude::*;
 use gio_unix::DesktopAppInfo;
 
-/// Compile-time default; overridden by the real install prefix once this
-/// crate is wired into the build (see RUST-MIGRATION.md). Never present in
-/// a test environment, so the pkgdatadir fallback naturally resolves to
+/// Compile-time default; see main.rs's identical constant. Never present
+/// in a test environment, so the pkgdatadir fallback naturally resolves to
 /// nothing there, matching the C version's HH_PKGDATADIR.
 const PKGDATADIR: &str = "/usr/share/ubuntu-handheld-shell";
 
@@ -184,6 +183,15 @@ impl AppCatalog {
         }
     }
 
+    /// Same underlying path as `list_path()`, but always present
+    /// regardless of `show_all` - `find_curated_list()` only ever runs
+    /// once, in `new()`, so this is stable for the catalog's lifetime.
+    /// For main.rs's file-watch setup, which needs a fixed path to watch
+    /// even while the "all apps" view is showing.
+    pub fn watch_path(&self) -> Option<&Path> {
+        self.list_path.as_deref()
+    }
+
     pub fn is_favorite(&self, id: &str) -> bool {
         self.favorites.contains(id)
     }
@@ -321,7 +329,12 @@ impl AppCatalog {
         added > 0
     }
 
-    fn reload(&mut self) {
+    /// Re-reads the curated list (or re-enumerates every installed app, in
+    /// "show all" mode) from scratch. Every setter above already calls this
+    /// itself after changing what it affects; the one external caller is
+    /// main.rs's file-watch reload, which needs to pick up an on-disk edit
+    /// to `list_path` without any of those settings having changed.
+    pub fn reload(&mut self) {
         self.apps.clear();
 
         if self.show_all {

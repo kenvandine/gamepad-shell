@@ -22,6 +22,7 @@ mod status_ui;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -172,6 +173,14 @@ struct ShellState {
     /// and should not receive keyboard/pointer emulation - see
     /// `hh_shell::native_gamepad`.
     native_gamepad_ids: HashSet<String>,
+    /// Kept alive for the process lifetime once `watch_curated_list()`
+    /// arms it - dropping a `GFileMonitor` stops its "changed" signal.
+    /// `None` if there is no curated list to watch, or the watch itself
+    /// could not be set up.
+    list_monitor: RefCell<Option<gio::FileMonitor>>,
+    /// Debounce timer for `list_monitor`'s "changed" signal - see
+    /// `watch_curated_list()`.
+    list_reload_source: RefCell<Option<glib::SourceId>>,
 }
 
 /// gtk4-layer-shell hooks Wayland calls by symbol interposition, which only
@@ -320,7 +329,11 @@ fn main() -> glib::ExitCode {
             pointer_y: Cell::new(height as f64 / 2.0),
             pointer_idle_source: RefCell::new(None),
             native_gamepad_ids,
+            list_monitor: RefCell::new(None),
+            list_reload_source: RefCell::new(None),
         });
+
+        watch_curated_list(&state);
 
         // Applies the real controller kind (build_hint_bar() defaulted to
         // Xbox glyphs before any device was known) and arms the live
@@ -1203,6 +1216,47 @@ fn refresh_hint_glyphs(state: &Rc<ShellState>) {
 
     let shoulder_glyph = if kind == PadKind::PlayStation { "L1/R1" } else { "LB/RB" };
     state.shoulder_hint_label.set_text(shoulder_glyph);
+}
+
+/// Direct port of watch_curated_list(): so an OEM/user editing apps.list
+/// by hand (or a config-management tool dropping in a new one) shows up
+/// without restarting the shell. A no-op, not an error, if there is
+/// nothing to watch (show-all-everything fallback) or the watch itself
+/// cannot be set up (e.g. an unsupported filesystem).
+fn watch_curated_list(state: &Rc<ShellState>) {
+    let Some(path) = state.catalog.borrow().watch_path().map(Path::to_owned) else { return };
+    let file = gio::File::for_path(&path);
+
+    let monitor = match file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+        Ok(monitor) => monitor,
+        Err(error) => {
+            tracing::debug!(path = %path.display(), %error, "not watching curated app list");
+            return;
+        }
+    };
+
+    // Editors rewrite files as several events (truncate, write, rename) -
+    // coalesce them into one reload, same as the C version's reload_idle()/
+    // on_list_changed() pair.
+    {
+        let state = state.clone();
+        monitor.connect_changed(move |_monitor, _file, _other_file, _event| {
+            if state.list_reload_source.borrow().is_some() {
+                return;
+            }
+
+            let reload_state = state.clone();
+            let source_id = glib::source::timeout_add_local(Duration::from_millis(250), move || {
+                *reload_state.list_reload_source.borrow_mut() = None;
+                reload_state.catalog.borrow_mut().reload();
+                rebuild_app_grid(&reload_state);
+                glib::ControlFlow::Break
+            });
+            *state.list_reload_source.borrow_mut() = Some(source_id);
+        });
+    }
+
+    *state.list_monitor.borrow_mut() = Some(monitor);
 }
 
 /// Direct port of rebuild_app_grid(): tears down and rebuilds every app
