@@ -1,0 +1,262 @@
+// Ubuntu Handheld Shell - Settings: Performance page (GTK widget)
+//
+// Shows the compositor's own always-on frame-time capture (see
+// compositor/frame_timing.h): a capture on/off toggle and a live
+// histogram of the current ring buffer, redrawn periodically while this
+// page is visible.
+//
+// Like settings_display_ui.rs, this page's data comes from the compositor
+// over the shared control-socket IPC connection, not a D-Bus client of
+// its own - main.rs owns the one ipc::spawn() receiver and forwards
+// perf-*-prefixed commands here (and to the corner HUD, built the same
+// way) explicitly; see settings_display_ui.rs's module doc comment for
+// the full reasoning on why that fan-out is needed instead of an
+// independent subscription.
+//
+// Copyright (C) 2026 Canonical Ltd.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gtk4 as gtk;
+use gtk::prelude::*;
+
+use hh_shell::ipc::IpcHandle;
+
+/// How often the page re-requests a fresh histogram/report while visible -
+/// independent of CHANNEL_POLL (which just drains whatever already
+/// arrived); this is what actually triggers the compositor to compute and
+/// send a new snapshot. A full second is plenty for something a human is
+/// glancing at, not a real-time game HUD (see hud.rs for that one, which
+/// polls faster).
+const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Parsed straight out of a "perf-histogram <bucket_width_ms>
+/// <count>,<count>,..." IPC line - see compositor/main.cpp's
+/// format_histogram().
+#[derive(Clone)]
+pub struct Histogram {
+    pub bucket_width_ms: f64,
+    pub counts: Vec<u32>,
+}
+
+pub struct PerfPageState {
+    ipc: IpcHandle,
+
+    capture_button: gtk::Button,
+    summary_label: gtk::Label,
+    histogram_area: gtk::DrawingArea,
+
+    capture_enabled: Cell<bool>,
+    histogram: RefCell<Option<Histogram>>,
+    refresh_source: RefCell<Option<glib::SourceId>>,
+}
+
+/// Direct parse of "count=N mean_ms=N min_ms=N max_ms=N p99_ms=N
+/// p999_ms=N" - the tail of a "perf-report" line after the leading
+/// "perf-report " has already been stripped. Returns None on anything
+/// unparseable rather than partially updating the label with stale data.
+fn parse_report_summary(rest: &str) -> Option<String> {
+    let mut count = None;
+    let mut mean_ms = None;
+    let mut p99_ms = None;
+
+    for field in rest.split_whitespace() {
+        let (key, value) = field.split_once('=')?;
+        match key {
+            "count" => count = value.parse::<u64>().ok(),
+            "mean_ms" => mean_ms = value.parse::<f64>().ok(),
+            "p99_ms" => p99_ms = value.parse::<f64>().ok(),
+            _ => {}
+        }
+    }
+
+    let (count, mean_ms, p99_ms) = (count?, mean_ms?, p99_ms?);
+    if count == 0 || mean_ms <= 0.0 {
+        return Some("No frames captured yet.".to_string());
+    }
+
+    Some(format!(
+        "{count} frames \u{b7} {:.1} fps average \u{b7} 1% low {:.1} fps",
+        1000.0 / mean_ms,
+        1000.0 / p99_ms.max(0.001),
+    ))
+}
+
+/// Parses "<bucket_width_ms> <count>,<count>,..." - the tail of a
+/// "perf-histogram" line after "perf-histogram " has been stripped.
+fn parse_histogram(rest: &str) -> Option<Histogram> {
+    let (width_str, counts_str) = rest.split_once(' ')?;
+    let bucket_width_ms = width_str.parse().ok()?;
+    let counts = counts_str.split(',').map(str::parse).collect::<Result<Vec<u32>, _>>().ok()?;
+    Some(Histogram { bucket_width_ms, counts })
+}
+
+/// Direct fan-out target for main.rs's IPC dispatch, mirroring
+/// settings_display_ui::handle_ipc_command() - see this module's doc
+/// comment for why.
+pub fn handle_ipc_command(state: &Rc<PerfPageState>, command: &str) {
+    if let Some(rest) = command.strip_prefix("perf-report ") {
+        if let Some(summary) = parse_report_summary(rest) {
+            state.summary_label.set_text(&summary);
+        }
+    } else if let Some(rest) = command.strip_prefix("perf-histogram ") {
+        if let Some(histogram) = parse_histogram(rest) {
+            *state.histogram.borrow_mut() = Some(histogram);
+            state.histogram_area.queue_draw();
+        }
+    } else if let Some(rest) = command.strip_prefix("perf-capture-state ") {
+        state.capture_enabled.set(rest.trim() == "on");
+        refresh_capture_button(state);
+    }
+}
+
+fn refresh_capture_button(state: &Rc<PerfPageState>) {
+    let enabled = state.capture_enabled.get();
+    state.capture_button.set_label(if enabled { "Capture: On" } else { "Capture: Off" });
+    if enabled {
+        state.capture_button.add_css_class("current");
+    } else {
+        state.capture_button.remove_css_class("current");
+    }
+}
+
+fn request_refresh(state: &Rc<PerfPageState>) {
+    state.ipc.send("perf-report");
+    state.ipc.send("perf-histogram");
+}
+
+/// Bars scaled to the tallest bucket currently in view, not a fixed
+/// height - a histogram concentrated in one or two buckets (the common
+/// case: a steady frame rate) should read as one or two tall bars next to
+/// a flat baseline, not be squashed by a scale sized for a stutter that
+/// may never come up in the current window.
+fn draw_histogram(_area: &gtk::DrawingArea, ctx: &gtk::cairo::Context, width: i32, height: i32, histogram: &Histogram) {
+    let width = width as f64;
+    let height = height as f64;
+
+    ctx.set_source_rgba(0.0, 0.0, 0.0, 0.0);
+    let _ = ctx.paint();
+
+    let Some(&max_count) = histogram.counts.iter().max() else { return };
+    if max_count == 0 {
+        return;
+    }
+
+    let bucket_count = histogram.counts.len();
+    if bucket_count == 0 {
+        return;
+    }
+
+    let gap = 1.5;
+    let bar_width = (width - gap * (bucket_count as f64 - 1.0)) / bucket_count as f64;
+
+    for (i, &count) in histogram.counts.iter().enumerate() {
+        if count == 0 {
+            continue;
+        }
+        let bar_height = (count as f64 / max_count as f64) * height;
+        let x = i as f64 * (bar_width + gap);
+        let y = height - bar_height;
+
+        // The last bucket is the overflow catch-all (see
+        // compute_histogram()'s doc comment) - a different, warmer color
+        // marks it as "everything past the edge", not just another bucket.
+        if i + 1 == bucket_count {
+            ctx.set_source_rgba(0.85, 0.45, 0.25, 0.95);
+        } else {
+            ctx.set_source_rgba(0.35, 0.62, 0.60, 0.95);
+        }
+        ctx.rectangle(x, y, bar_width.max(1.0), bar_height.max(1.0));
+        let _ = ctx.fill();
+    }
+}
+
+pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfPageState>) {
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 14);
+    root.add_css_class("performance-page");
+
+    let capture_button = gtk::Button::with_label("Capture: On");
+    capture_button.add_css_class("settings-option-row");
+    capture_button.add_css_class("current");
+    root.append(&capture_button);
+
+    let summary_label = gtk::Label::new(Some("Waiting for the compositor\u{2026}"));
+    summary_label.add_css_class("settings-status-label");
+    summary_label.set_halign(gtk::Align::Start);
+    root.append(&summary_label);
+
+    let axis_label = gtk::Label::new(Some(
+        "Frame-time distribution over the last ~60 seconds, 1ms buckets (rightmost bar: 49ms or slower)",
+    ));
+    axis_label.add_css_class("settings-option-description");
+    axis_label.set_halign(gtk::Align::Start);
+    root.append(&axis_label);
+
+    let histogram_area = gtk::DrawingArea::new();
+    histogram_area.set_content_width(600);
+    histogram_area.set_content_height(220);
+    histogram_area.set_hexpand(true);
+    histogram_area.add_css_class("performance-histogram");
+    root.append(&histogram_area);
+
+    let state = Rc::new(PerfPageState {
+        ipc,
+        capture_button,
+        summary_label,
+        histogram_area,
+        capture_enabled: Cell::new(true),
+        histogram: RefCell::new(None),
+        refresh_source: RefCell::new(None),
+    });
+
+    {
+        let draw_state = state.clone();
+        state.histogram_area.set_draw_func(move |area, ctx, width, height| {
+            if let Some(histogram) = draw_state.histogram.borrow().as_ref() {
+                draw_histogram(area, ctx, width, height, histogram);
+            }
+        });
+    }
+
+    {
+        let capture_button = state.capture_button.clone();
+        let state = state.clone();
+        capture_button.connect_clicked(move |_| {
+            let next = !state.capture_enabled.get();
+            state.ipc.send(if next { "perf-capture on" } else { "perf-capture off" });
+        });
+    }
+
+    // Re-query on every map (opening the page, or coming back to it),
+    // matching the Display/Network/Bluetooth pages' own re-query-on-map,
+    // and start a repeating refresh while it stays visible - stopped on
+    // unmap so this page does not keep asking the compositor for data
+    // nobody is looking at.
+    {
+        let state = state.clone();
+        root.connect_map(move |_| {
+            state.ipc.send("perf-capture-status");
+            request_refresh(&state);
+
+            let timer_state = state.clone();
+            let source = glib::source::timeout_add_local(REFRESH_INTERVAL, move || {
+                request_refresh(&timer_state);
+                glib::ControlFlow::Continue
+            });
+            *state.refresh_source.borrow_mut() = Some(source);
+        });
+    }
+    {
+        let state = state.clone();
+        root.connect_unmap(move |_| {
+            if let Some(source) = state.refresh_source.borrow_mut().take() {
+                source.remove();
+            }
+        });
+    }
+
+    (root.into(), state)
+}

@@ -458,7 +458,12 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
             }
         }
         "osk-toggle" => toggle_osk(state),
-        cmd if cmd.starts_with("display-layouts ") || cmd.starts_with("display-current ") => {
+        cmd if cmd.starts_with("display-layouts ")
+            || cmd.starts_with("display-current ")
+            || cmd.starts_with("perf-report ")
+            || cmd.starts_with("perf-histogram ")
+            || cmd.starts_with("perf-capture-state ") =>
+        {
             settings_ui::handle_ipc_command(&state.settings, cmd);
         }
         _ => tracing::debug!(command, "ignoring unknown compositor command"),
