@@ -25,6 +25,7 @@ use libadwaita as adw;
 use hh_shell::app_catalog::{App, AppCatalog};
 use hh_shell::gamepad::{self, GamepadEvent, GamepadHandle, PadButton, PadKind};
 use hh_shell::ipc::{self, IpcHandle};
+use hh_shell::toplevels::{self, ToplevelClient};
 
 const ICON_SIZE: i32 = 88;
 const FALLBACK_WALLPAPER: &str = "/usr/share/backgrounds/ubuntu-wallpaper-d.png";
@@ -44,10 +45,13 @@ struct ShellState {
     power_button: gtk::Button,
     catalog: RefCell<AppCatalog>,
     overlay_visible: Cell<bool>,
-    /// Driven by the compositor's own "apps-present"/"apps-empty" IPC
-    /// commands (see compositor/handheld_window_manager.cpp), not by a
-    /// local toplevel count - the Wayland toplevel client isn't wired up
-    /// yet (see hh_shell::toplevels).
+    /// `Some` unless the compositor did not offer
+    /// zwlr_foreign_toplevel_manager_v1 - see `ToplevelClient::new()`. When
+    /// absent, `apps_running` falls back to the compositor's own
+    /// "apps-present"/"apps-empty" IPC commands (see
+    /// compositor/handheld_window_manager.cpp), which is coarser (no
+    /// per-app identity) but still correct for the hide/show-overlay guard.
+    toplevels: RefCell<Option<ToplevelClient>>,
     apps_running: Cell<bool>,
     /// Outbound sends (display-select, etc.) land with the settings pages
     /// that need them (tasks 26-28); kept here now so those additions do
@@ -58,7 +62,67 @@ struct ShellState {
     selected: RefCell<Option<gtk::Widget>>,
 }
 
+/// gtk4-layer-shell hooks Wayland calls by symbol interposition, which only
+/// works if it is resolved ahead of the real libwayland-client in the
+/// process's global symbol scope. Since shell/src/toplevels.rs links
+/// wayland-client directly (to bind zwlr_foreign_toplevel_manager_v1 on
+/// GDK's own connection - see its module doc comment), that ordering is no
+/// longer guaranteed by plain linking alone, and every layer-shell window
+/// silently fails to anchor ("GtkWindow is not a layer surface"). The
+/// upstream-documented fix (see libgtk4-layer-shell.so's own "Failed to
+/// initialize layer surface" string) is `LD_PRELOAD`; since that has to be
+/// set before the dynamic linker resolves the binary's own dependencies,
+/// the only place to do it from inside the binary itself is to check for
+/// it and, if missing, re-exec with it set.
+fn ensure_layer_shell_preloaded() {
+    const REEXEC_MARKER: &str = "UBUNTU_HANDHELD_SHELL_LD_PRELOAD_SET";
+    if std::env::var_os(REEXEC_MARKER).is_some() {
+        return; // already re-exec'd once - never loop.
+    }
+
+    let Some(library_path) = find_layer_shell_library() else {
+        tracing::warn!("cannot locate libgtk4-layer-shell.so via ldconfig; layer-shell windows may fail to anchor");
+        return;
+    };
+
+    let mut preload = std::env::var("LD_PRELOAD").unwrap_or_default();
+    if preload.split(':').any(|entry| entry == library_path) {
+        return; // somehow already set correctly - nothing to do.
+    }
+    if !preload.is_empty() {
+        preload.push(':');
+    }
+    preload.push_str(&library_path);
+
+    let Ok(exe) = std::env::current_exe() else { return };
+
+    use std::os::unix::process::CommandExt;
+    let error = std::process::Command::new(exe)
+        .args(std::env::args_os().skip(1))
+        .env("LD_PRELOAD", preload)
+        .env(REEXEC_MARKER, "1")
+        .exec(); // replaces this process; only returns on failure to exec
+
+    tracing::error!(%error, "failed to re-exec with LD_PRELOAD set for gtk4-layer-shell");
+}
+
+/// `ldconfig -p` output is stable across distros: one "name (arch) =>
+/// path" line per cached library, name-sorted, so this needs no
+/// architecture-specific multiarch tuple (x86_64-linux-gnu,
+/// aarch64-linux-gnu, ...) hardcoded.
+fn find_layer_shell_library() -> Option<String> {
+    let output = std::process::Command::new("ldconfig").arg("-p").output().ok()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    stdout.lines().find_map(|line| {
+        let (name, path) = line.trim().split_once(" => ")?;
+        name.trim().starts_with("libgtk4-layer-shell.so").then(|| path.trim().to_string())
+    })
+}
+
 fn main() -> glib::ExitCode {
+    ensure_layer_shell_preloaded();
+
     let app = adw::Application::builder().application_id("com.ubuntu.HandheldShell").build();
 
     app.connect_activate(|app| {
@@ -74,6 +138,13 @@ fn main() -> glib::ExitCode {
         let (ipc, ipc_events) = ipc::spawn();
         let (gamepad, gamepad_events) = gamepad::spawn();
 
+        // Must come after the windows exist: binding the protocol needs a
+        // display, and the manager immediately reports any toplevels
+        // already open - same ordering as hh_toplevel_manager_new()'s
+        // call site.
+        let display = gtk::prelude::WidgetExt::display(&overlay_window);
+        let toplevel_client = ToplevelClient::new(&display);
+
         let state = Rc::new(ShellState {
             overlay_window,
             app_grid,
@@ -81,6 +152,7 @@ fn main() -> glib::ExitCode {
             power_button,
             catalog: RefCell::new(catalog),
             overlay_visible: Cell::new(false),
+            toplevels: RefCell::new(toplevel_client),
             apps_running: Cell::new(false),
             ipc,
             gamepad,
@@ -122,6 +194,17 @@ fn wire_channels(
         while let Ok(event) = gamepad_events.try_recv() {
             handle_gamepad_event(&state, event);
         }
+
+        // Not a background-thread channel like the two above - GDK's own
+        // main loop is already reading the socket, this just drains
+        // whatever it demultiplexed for our queue. See ToplevelClient's
+        // doc comment.
+        let changed = state.toplevels.borrow_mut().as_mut().is_some_and(ToplevelClient::dispatch);
+        if changed {
+            let running = state.toplevels.borrow().as_ref().is_some_and(|client| client.items().next().is_some());
+            state.apps_running.set(running);
+        }
+
         glib::ControlFlow::Continue
     });
 }
@@ -309,12 +392,37 @@ fn wire_focus_highlight(state: &Rc<ShellState>) {
     });
 }
 
+/// Looks for a toplevel whose resolved app-id identity matches `id`, the
+/// same matching find_running_toplevel() does through
+/// hh_toplevel_get_app_info()/g_app_info_get_id().
+fn find_running_toplevel(state: &Rc<ShellState>, id: &str) -> Option<u64> {
+    let borrowed = state.toplevels.borrow();
+    let client = borrowed.as_ref()?;
+
+    let found = client.items().find(|toplevel| {
+        toplevels::resolve_app_info(toplevel.app_id.as_deref())
+            .is_some_and(|info| info.id().as_deref() == Some(id))
+    });
+
+    found.map(|toplevel| toplevel.id)
+}
+
 /// Subset of launch_app(): uses plain `AppInfo::launch()` rather than
 /// `g_desktop_app_info_launch_uris_as_manager()`, so it does not yet track
 /// the launched PID or show the "Starting..." banner - both depend on
-/// knowing when the launched app's window actually maps, which needs the
-/// toplevel client (task 23).
+/// knowing when the launched app's window actually maps, which the
+/// protocol does not tell us (only that *some* toplevel appeared).
 fn launch_app(state: &Rc<ShellState>, id: &str) {
+    // Selecting something already open should switch to it, not start a
+    // second copy: on a handheld there is no visible window list to notice.
+    if let Some(toplevel_id) = find_running_toplevel(state, id) {
+        if let Some(client) = state.toplevels.borrow().as_ref() {
+            client.activate(toplevel_id);
+        }
+        hide_overlay(state);
+        return;
+    }
+
     let info = { state.catalog.borrow().apps().iter().find(|app| app.id() == id).map(|app| app.info().clone()) };
     let Some(info) = info else { return };
 
