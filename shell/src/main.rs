@@ -70,6 +70,17 @@ struct ShellState {
     overlay_window: gtk::Window,
     stack: gtk::Stack,
     app_grid: gtk::FlowBox,
+    /// Always built, visibility toggled by `rebuild_app_grid()` - matches
+    /// the C version's `empty_state`/`grid_scroller` pair.
+    empty_state: gtk::Widget,
+    grid_scroller: gtk::Widget,
+    /// "Library" vs "All applications" - see `rebuild_app_grid()`.
+    source_label: gtk::Label,
+    /// The Y hint's *text*, which flips between "All apps" and
+    /// "Library · hold: pin" depending on `AppCatalog::show_all()` - not
+    /// to be confused with its *glyph*, which is in `hint_glyphs` like
+    /// every other hint and changes only with controller kind.
+    y_hint_label: gtk::Label,
     settings_button: gtk::Button,
     settings: Rc<settings_ui::SettingsPageState>,
     power_button: gtk::Button,
@@ -85,9 +96,22 @@ struct ShellState {
     /// highlighted Home app" lookup (find_focused_app_id()) - the Rust
     /// equivalent of the C version's `g_object_get_data (button, "hh-app")`.
     app_buttons: RefCell<Vec<(gtk::Button, String)>>,
+    /// Every hint glyph label built so far (Home/Switcher/OSK), paired
+    /// with the logical button it names - re-labeled in place by
+    /// `refresh_hint_glyphs()` whenever the controller kind changes.
+    hint_glyphs: RefCell<Vec<(gtk::Label, PadButton)>>,
+    /// The switcher's one hint naming both shoulder buttons together -
+    /// tracked separately from `hint_glyphs` since its glyph text
+    /// ("L1/R1"/"LB/RB") is a pair, not a single `button_glyph()` result.
+    shoulder_hint_label: gtk::Label,
     view: Cell<View>,
     catalog: RefCell<AppCatalog>,
     overlay_visible: Cell<bool>,
+    /// Y-button tap-vs-hold state - see handle_gamepad_event()'s Y
+    /// handling, a direct port of on_pad_button()'s favorite_hold_source/
+    /// favorite_held pair.
+    favorite_hold_source: RefCell<Option<glib::SourceId>>,
+    favorite_held: Cell<bool>,
     /// `Some` unless the compositor did not offer
     /// zwlr_foreign_toplevel_manager_v1 - see `ToplevelClient::new()`. When
     /// absent, `apps_running` falls back to the compositor's own
@@ -238,10 +262,17 @@ fn main() -> glib::ExitCode {
 
         let native_gamepad_ids = native_gamepad::load_native_gamepad_ids();
 
+        let mut hint_glyphs = overlay.hint_glyphs;
+        hint_glyphs.extend(osk_window.hint_glyphs);
+
         let state = Rc::new(ShellState {
             overlay_window: overlay.window,
             stack: overlay.stack,
             app_grid: overlay.app_grid,
+            empty_state: overlay.empty_state,
+            grid_scroller: overlay.grid_scroller,
+            source_label: overlay.source_label,
+            y_hint_label: overlay.y_hint_label,
             settings_button: overlay.settings_button,
             settings: overlay.settings,
             power_button: overlay.power_button,
@@ -251,9 +282,13 @@ fn main() -> glib::ExitCode {
             switcher_cards: RefCell::new(Vec::new()),
             switcher_index: Cell::new(0),
             app_buttons: RefCell::new(overlay.app_buttons.clone()),
+            hint_glyphs: RefCell::new(hint_glyphs),
+            shoulder_hint_label: overlay.shoulder_hint_label,
             view: Cell::new(View::Home),
             catalog: RefCell::new(catalog),
             overlay_visible: Cell::new(false),
+            favorite_hold_source: RefCell::new(None),
+            favorite_held: Cell::new(false),
             toplevels: RefCell::new(toplevel_client),
             apps_running: Cell::new(false),
             ipc,
@@ -275,6 +310,12 @@ fn main() -> glib::ExitCode {
             pointer_idle_source: RefCell::new(None),
             native_gamepad_ids,
         });
+
+        // Applies the real controller kind (build_hint_bar() defaulted to
+        // Xbox glyphs before any device was known) and arms the live
+        // refresh for future hotplugs/kind changes - direct port of the
+        // initial refresh_hint_glyphs() call in main.c's constructor.
+        refresh_hint_glyphs(&state);
 
         for (button, id) in overlay.app_buttons {
             let state = state.clone();
@@ -378,7 +419,11 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
             on_stick_motion(state, dx, dy);
             return;
         }
-        GamepadEvent::DevicesChanged | GamepadEvent::KindChanged => return,
+        GamepadEvent::KindChanged => {
+            refresh_hint_glyphs(state);
+            return;
+        }
+        GamepadEvent::DevicesChanged => return,
     };
 
     if button == PadButton::Guide {
@@ -405,6 +450,36 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     if state.overlay_visible.get() && state.view.get() == View::Settings {
         if pressed && settings_ui::handle_button(&state.settings, &state.overlay_window, button) == settings_ui::SettingsAction::RequestClose {
             hide_overlay(state);
+        }
+        return;
+    }
+
+    // Y is a tap/hold pair like Guide above it: tapped, it toggles "show
+    // all apps" (see toggle_all_apps()); held on a focused card while
+    // "show all" is active, it pins that app into the curated library
+    // instead (see toggle_focused_favorite()). Needs its own press/release
+    // handling here, ahead of the press-only switch below, the same
+    // reason Guide does.
+    if button == PadButton::Y {
+        if pressed {
+            state.favorite_held.set(false);
+            if let Some(source) = state.favorite_hold_source.borrow_mut().take() {
+                source.remove();
+            }
+            let held_state = state.clone();
+            let source = glib::source::timeout_add_local_once(GUIDE_HOLD, move || {
+                held_state.favorite_hold_source.borrow_mut().take();
+                held_state.favorite_held.set(true);
+                toggle_focused_favorite(&held_state);
+            });
+            *state.favorite_hold_source.borrow_mut() = Some(source);
+        } else {
+            if let Some(source) = state.favorite_hold_source.borrow_mut().take() {
+                source.remove();
+            }
+            if !state.favorite_held.get() && state.overlay_visible.get() && state.view.get() == View::Home {
+                toggle_all_apps(state);
+            }
         }
         return;
     }
@@ -987,6 +1062,128 @@ fn close_selection(state: &Rc<ShellState>) {
     }
 }
 
+/// Re-labels every tracked hint glyph in place - direct port of
+/// refresh_hint_glyphs(). Called once at startup (build_hint_bar()
+/// defaults to Xbox glyphs before any device is known) and again whenever
+/// `GamepadEvent::KindChanged` fires (controller plugged, unplugged, or a
+/// different one picked up).
+fn refresh_hint_glyphs(state: &Rc<ShellState>) {
+    let kind = state.gamepad.kind();
+
+    for (label, button) in state.hint_glyphs.borrow().iter() {
+        label.set_text(button_glyph(kind, *button));
+    }
+
+    let shoulder_glyph = if kind == PadKind::PlayStation { "L1/R1" } else { "LB/RB" };
+    state.shoulder_hint_label.set_text(shoulder_glyph);
+}
+
+/// Direct port of rebuild_app_grid(): tears down and rebuilds every app
+/// card from the current catalog state, since there is no incremental-diff
+/// state to maintain (toggling "show all" or a favorite always changes
+/// which apps - and how many - are on screen).
+fn rebuild_app_grid(state: &Rc<ShellState>) {
+    while let Some(child) = state.app_grid.first_child() {
+        state.app_grid.remove(&child);
+    }
+
+    let mut app_buttons = Vec::new();
+    {
+        let catalog = state.catalog.borrow();
+        let apps = catalog.apps();
+
+        // GtkFlowBox sizes itself for up to max-children-per-line columns
+        // regardless of how many children it actually holds, so a
+        // library short of a full row got left-packed into half the row
+        // instead of centred - capping both to the real count fixes that
+        // while still wrapping normally past 6 apps.
+        let columns = (apps.len() as i32).clamp(1, 6);
+        state.app_grid.set_min_children_per_line(columns.min(3) as u32);
+        state.app_grid.set_max_children_per_line(columns as u32);
+
+        for app in apps {
+            let (card, id) = build_app_card(&catalog, app);
+            state.app_grid.append(&card);
+            // GtkFlowBox wraps each child in a focusable GtkFlowBoxChild,
+            // which would otherwise take an extra keynav step of its own
+            // - see build_app_grid()'s identical comment.
+            if let Some(parent) = card.parent() {
+                parent.set_focusable(false);
+            }
+            app_buttons.push((card, id));
+        }
+    }
+
+    for (button, id) in &app_buttons {
+        let state = state.clone();
+        let id = id.clone();
+        button.connect_clicked(move |_| launch_app(&state, &id));
+    }
+
+    let empty = app_buttons.is_empty();
+    state.empty_state.set_visible(empty);
+    state.grid_scroller.set_visible(!empty);
+    *state.app_buttons.borrow_mut() = app_buttons;
+
+    let catalog = state.catalog.borrow();
+    if catalog.show_all() {
+        state.source_label.set_text("All applications");
+        state.y_hint_label.set_text("Library \u{b7} hold: pin");
+    } else if catalog.list_path().is_some() {
+        state.source_label.set_text("Library");
+        state.y_hint_label.set_text("All apps");
+    } else {
+        state.source_label.set_text("All applications");
+        state.y_hint_label.set_text("All apps");
+    }
+}
+
+/// Direct port of toggle_all_apps().
+fn toggle_all_apps(state: &Rc<ShellState>) {
+    let show_all = !state.catalog.borrow().show_all();
+    state.catalog.borrow_mut().set_show_all(show_all);
+
+    rebuild_app_grid(state);
+    focus_first_app(state);
+}
+
+/// Re-finds a card by app ID after a catalog reload rebuilds the grid
+/// from scratch, so toggling a favorite does not bounce focus back to the
+/// first app - falls back to the first app if the id is no longer in the
+/// model (e.g. unfavoriting the one app that was only there because it
+/// was favorited). Direct port of focus_app_by_id().
+fn focus_app_by_id(state: &Rc<ShellState>, id: &str) {
+    let found = state.app_buttons.borrow().iter().find(|(_, button_id)| button_id == id).map(|(button, _)| button.clone());
+
+    match found {
+        Some(button) => {
+            button.grab_focus();
+        }
+        None => focus_first_app(state),
+    }
+}
+
+/// Y's secondary action: pinning an app spotted in the "show all" view
+/// into the curated library, without touching the curated file itself.
+/// Only armed while browsing "show all", since that is the only place
+/// pinning (or un-pinning something already pinned) makes sense - the
+/// curated file's own entries are not editable this way. Direct port of
+/// toggle_focused_favorite().
+fn toggle_focused_favorite(state: &Rc<ShellState>) {
+    if !state.overlay_visible.get() || state.view.get() != View::Home || !state.catalog.borrow().show_all() {
+        return;
+    }
+
+    let Some(focus) = gtk::prelude::GtkWindowExt::focus(&state.overlay_window) else { return };
+    let Some(id) = find_focused_app_id(state, &focus) else { return };
+
+    let currently_favorite = state.catalog.borrow().is_favorite(&id);
+    state.catalog.borrow_mut().set_favorite(&id, !currently_favorite);
+
+    rebuild_app_grid(state);
+    focus_app_by_id(state, &id);
+}
+
 /// Direct port of on_focus_widget_changed(): keeps a "selected" CSS class
 /// on whatever has keyboard focus, for the visible focus ring.
 fn wire_focus_highlight(state: &Rc<ShellState>) {
@@ -1170,7 +1367,13 @@ fn button_glyph(kind: PadKind, button: PadButton) -> &'static str {
     }
 }
 
-fn build_hint(kind: PadKind, button: PadButton, text: &str) -> gtk::Widget {
+/// `text` is the hint's *text* label, whose content changes later for
+/// reasons unrelated to controller kind - e.g. the home page's Y hint,
+/// whose text flips between "All apps" and "Library · hold: pin". Every
+/// caller gets both labels back rather than an optional out-param (no
+/// Rust equivalent of `capture_label`'s NULL) and just ignores whichever
+/// one it does not need.
+fn build_hint(kind: PadKind, button: PadButton, text: &str) -> (gtk::Widget, gtk::Label, gtk::Label) {
     let hint_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let key = gtk::Label::new(Some(button_glyph(kind, button)));
     let label = gtk::Label::new(Some(text));
@@ -1180,19 +1383,34 @@ fn build_hint(kind: PadKind, button: PadButton, text: &str) -> gtk::Widget {
     hint_box.append(&key);
     hint_box.append(&label);
 
-    hint_box.into()
+    (hint_box.into(), key, label)
 }
 
-fn build_hint_bar(kind: PadKind, specs: &[(PadButton, &str)]) -> gtk::Widget {
+struct HintBar {
+    widget: gtk::Widget,
+    /// Every glyph label built for this bar, for `refresh_hint_glyphs()`.
+    glyphs: Vec<(gtk::Label, PadButton)>,
+    /// Every text label built for this bar, keyed by which button it
+    /// belongs to - for the rare hint (just Y, so far) whose text also
+    /// changes later.
+    text_labels: Vec<(PadButton, gtk::Label)>,
+}
+
+fn build_hint_bar(kind: PadKind, specs: &[(PadButton, &str)]) -> HintBar {
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 28);
     bar.add_css_class("hint-bar");
     bar.set_halign(gtk::Align::Center);
 
+    let mut glyphs = Vec::new();
+    let mut text_labels = Vec::new();
     for &(button, text) in specs {
-        bar.append(&build_hint(kind, button, text));
+        let (hint, key, label) = build_hint(kind, button, text);
+        bar.append(&hint);
+        glyphs.push((key, button));
+        text_labels.push((button, label));
     }
 
-    bar.into()
+    HintBar { widget: bar.into(), glyphs, text_labels }
 }
 
 // ---------------------------------------------------------------- app grid
@@ -1279,7 +1497,7 @@ fn build_app_grid(catalog: &AppCatalog) -> (gtk::Widget, gtk::FlowBox, Vec<(gtk:
 
 // ------------------------------------------------------------------ top bar
 
-fn build_top_bar(catalog: &AppCatalog) -> (gtk::Widget, gtk::Button, gtk::Button) {
+fn build_top_bar(catalog: &AppCatalog) -> (gtk::Widget, gtk::Label, gtk::Button, gtk::Button) {
     let top_bar = gtk::CenterBox::new();
     top_bar.add_css_class("top-bar");
 
@@ -1329,57 +1547,96 @@ fn build_top_bar(catalog: &AppCatalog) -> (gtk::Widget, gtk::Button, gtk::Button
 
     top_bar.set_end_widget(Some(&end_box));
 
-    (top_bar.into(), settings_button, power_button)
+    (top_bar.into(), source_label, settings_button, power_button)
 }
 
 // -------------------------------------------------------------- home page
 
-type HomePage = (gtk::Widget, gtk::FlowBox, gtk::Button, gtk::Button, Vec<(gtk::Button, String)>);
+struct HomePage {
+    widget: gtk::Widget,
+    grid: gtk::FlowBox,
+    empty_state: gtk::Widget,
+    grid_scroller: gtk::Widget,
+    source_label: gtk::Label,
+    y_hint_label: gtk::Label,
+    settings_button: gtk::Button,
+    power_button: gtk::Button,
+    app_buttons: Vec<(gtk::Button, String)>,
+    hint_glyphs: Vec<(gtk::Label, PadButton)>,
+}
+
+fn build_empty_state() -> gtk::Widget {
+    let empty_state = adw::StatusPage::new();
+    empty_state.set_icon_name(Some("application-x-executable-symbolic"));
+    empty_state.set_title("No applications");
+    empty_state.set_description(Some(
+        "Add desktop file IDs to ~/.config/ubuntu-handheld-shell/apps.list, \
+         or press Y to show everything that is installed.",
+    ));
+    empty_state.set_vexpand(true);
+    empty_state.into()
+}
 
 fn build_home_page(catalog: &AppCatalog) -> HomePage {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     page.add_css_class("home-page");
 
-    let (top_bar, settings_button, power_button) = build_top_bar(catalog);
+    let (top_bar, source_label, settings_button, power_button) = build_top_bar(catalog);
     page.append(&top_bar);
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.set_vexpand(true);
 
-    let (grid_widget, grid, buttons) = build_app_grid(catalog);
+    let (grid_scroller, grid, app_buttons) = build_app_grid(catalog);
+    let empty_state = build_empty_state();
 
-    if catalog.apps().is_empty() {
-        let empty_state = adw::StatusPage::new();
-        empty_state.set_icon_name(Some("application-x-executable-symbolic"));
-        empty_state.set_title("No applications");
-        empty_state.set_description(Some(
-            "Add desktop file IDs to ~/.config/ubuntu-handheld-shell/apps.list, \
-             or press Y to show everything that is installed.",
-        ));
-        empty_state.set_vexpand(true);
-        content.append(&empty_state);
-    } else {
-        content.append(&grid_widget);
-    }
+    // Both always built, so a later rebuild (toggling "show all", etc.)
+    // can just flip visibility rather than needing to know whether either
+    // widget currently exists - matches rebuild_app_grid()'s C version.
+    content.append(&empty_state);
+    content.append(&grid_scroller);
+    empty_state.set_visible(catalog.apps().is_empty());
+    grid_scroller.set_visible(!catalog.apps().is_empty());
 
     page.append(&content);
 
-    let kind = PadKind::Xbox; // no live per-device kind switching yet - see gamepad.rs
+    let kind = PadKind::Xbox; // relabeled once the real kind is known - see refresh_hint_glyphs()
     let hints = [
         (PadButton::A, "Play"),
         (PadButton::Y, "All apps"),
         (PadButton::X, "Close"),
         (PadButton::Guide, "Switch"),
     ];
-    page.append(&build_hint_bar(kind, &hints));
+    let hint_bar = build_hint_bar(kind, &hints);
+    page.append(&hint_bar.widget);
+    let y_hint_label = hint_bar
+        .text_labels
+        .into_iter()
+        .find_map(|(button, label)| (button == PadButton::Y).then_some(label))
+        .expect("home hints always include Y");
 
-    (page.into(), grid, settings_button, power_button, buttons)
+    HomePage {
+        widget: page.into(),
+        grid,
+        empty_state,
+        grid_scroller,
+        source_label,
+        y_hint_label,
+        settings_button,
+        power_button,
+        app_buttons,
+        hint_glyphs: hint_bar.glyphs,
+    }
 }
 
 struct OverlayWindow {
     window: gtk::Window,
     stack: gtk::Stack,
     app_grid: gtk::FlowBox,
+    empty_state: gtk::Widget,
+    grid_scroller: gtk::Widget,
+    source_label: gtk::Label,
+    y_hint_label: gtk::Label,
     settings_button: gtk::Button,
     settings: Rc<settings_ui::SettingsPageState>,
     power_button: gtk::Button,
@@ -1387,6 +1644,8 @@ struct OverlayWindow {
     switcher_strip: gtk::Box,
     switcher_scroller: gtk::Widget,
     switcher_empty: gtk::Widget,
+    hint_glyphs: Vec<(gtk::Label, PadButton)>,
+    shoulder_hint_label: gtk::Label,
 }
 
 fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHandle) -> OverlayWindow {
@@ -1400,29 +1659,38 @@ fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHa
     }
     window.add_css_class("shell-overlay");
 
-    let (home_page, app_grid, settings_button, power_button, app_buttons) = build_home_page(catalog);
-    let (switcher_page, switcher_strip, switcher_scroller, switcher_empty) = build_switcher_page();
+    let home = build_home_page(catalog);
+    let switcher = build_switcher_page();
     let settings = settings_ui::build_settings_page(ipc);
 
     let stack = gtk::Stack::new();
-    stack.add_named(&home_page, Some("home"));
-    stack.add_named(&switcher_page, Some("switcher"));
+    stack.add_named(&home.widget, Some("home"));
+    stack.add_named(&switcher.widget, Some("switcher"));
     stack.add_named(&settings_ui::widget(&settings), Some("settings"));
     window.set_child(Some(&stack));
 
     app.add_window(&window);
 
+    let mut hint_glyphs = home.hint_glyphs;
+    hint_glyphs.extend(switcher.hint_glyphs);
+
     OverlayWindow {
         window,
         stack,
-        app_grid,
-        settings_button,
+        app_grid: home.grid,
+        empty_state: home.empty_state,
+        grid_scroller: home.grid_scroller,
+        source_label: home.source_label,
+        y_hint_label: home.y_hint_label,
+        settings_button: home.settings_button,
         settings,
-        power_button,
-        app_buttons,
-        switcher_strip,
-        switcher_scroller,
-        switcher_empty,
+        power_button: home.power_button,
+        app_buttons: home.app_buttons,
+        switcher_strip: switcher.strip,
+        switcher_scroller: switcher.scroller,
+        switcher_empty: switcher.empty,
+        hint_glyphs,
+        shoulder_hint_label: switcher.shoulder_hint_label,
     }
 }
 
@@ -1430,7 +1698,7 @@ fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHa
 
 /// The switcher's one hint that names both shoulder buttons together,
 /// since "Move" applies to either direction - matches build_shoulder_hint().
-fn build_shoulder_hint(kind: PadKind, text: &str) -> gtk::Widget {
+fn build_shoulder_hint(kind: PadKind, text: &str) -> (gtk::Widget, gtk::Label) {
     let hint_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let glyph = if kind == PadKind::PlayStation { "L1/R1" } else { "LB/RB" };
     let key = gtk::Label::new(Some(glyph));
@@ -1441,10 +1709,19 @@ fn build_shoulder_hint(kind: PadKind, text: &str) -> gtk::Widget {
     hint_box.append(&key);
     hint_box.append(&label);
 
-    hint_box.into()
+    (hint_box.into(), key)
 }
 
-fn build_switcher_page() -> (gtk::Widget, gtk::Box, gtk::Widget, gtk::Widget) {
+struct SwitcherPage {
+    widget: gtk::Widget,
+    strip: gtk::Box,
+    scroller: gtk::Widget,
+    empty: gtk::Widget,
+    hint_glyphs: Vec<(gtk::Label, PadButton)>,
+    shoulder_hint_label: gtk::Label,
+}
+
+fn build_switcher_page() -> SwitcherPage {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     page.add_css_class("switcher-page");
 
@@ -1473,13 +1750,21 @@ fn build_switcher_page() -> (gtk::Widget, gtk::Box, gtk::Widget, gtk::Widget) {
     page.append(&switcher_scroller);
     page.append(&switcher_empty);
 
-    let kind = PadKind::Xbox; // no live per-device kind switching yet - see gamepad.rs
+    let kind = PadKind::Xbox; // relabeled once the real kind is known - see refresh_hint_glyphs()
     let hints = [(PadButton::A, "Switch to"), (PadButton::B, "Cancel"), (PadButton::X, "Quit app")];
     let hint_bar = build_hint_bar(kind, &hints);
-    hint_bar.downcast_ref::<gtk::Box>().expect("hint bar is a Box").append(&build_shoulder_hint(kind, "Move"));
-    page.append(&hint_bar);
+    let (shoulder_widget, shoulder_hint_label) = build_shoulder_hint(kind, "Move");
+    hint_bar.widget.downcast_ref::<gtk::Box>().expect("hint bar is a Box").append(&shoulder_widget);
+    page.append(&hint_bar.widget);
 
-    (page.into(), switcher_strip, switcher_scroller.into(), switcher_empty.into())
+    SwitcherPage {
+        widget: page.into(),
+        strip: switcher_strip,
+        scroller: switcher_scroller.into(),
+        empty: switcher_empty.into(),
+        hint_glyphs: hint_bar.glyphs,
+        shoulder_hint_label,
+    }
 }
 
 fn build_switcher_card(toplevel: &toplevels::Toplevel) -> (gtk::Widget, gtk::Button, gtk::Button) {
@@ -1635,6 +1920,7 @@ struct OskWindow {
     first_key: gtk::Widget,
     shift_button: gtk::Button,
     key_buttons: Vec<(gtk::Button, osk::KeyKind, char)>,
+    hint_glyphs: Vec<(gtk::Label, PadButton)>,
 }
 
 /// Direct port of build_osk_window(). Like the C version, this window
@@ -1657,12 +1943,13 @@ fn build_osk_window(app: &adw::Application) -> OskWindow {
     let box_ = gtk::Box::new(gtk::Orientation::Vertical, 0);
     box_.append(&root);
 
-    let kind = PadKind::Xbox; // no live per-device kind switching yet - see gamepad.rs
+    let kind = PadKind::Xbox; // relabeled once the real kind is known - see refresh_hint_glyphs()
     let hints = [(PadButton::A, "Type"), (PadButton::B, "Close"), (PadButton::X, "Backspace"), (PadButton::Y, "Shift")];
-    box_.append(&build_hint_bar(kind, &hints));
+    let hint_bar = build_hint_bar(kind, &hints);
+    box_.append(&hint_bar.widget);
 
     window.set_child(Some(&box_));
     app.add_window(&window);
 
-    OskWindow { window, root, first_key, shift_button, key_buttons }
+    OskWindow { window, root, first_key, shift_button, key_buttons, hint_glyphs: hint_bar.glyphs }
 }

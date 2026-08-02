@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use evdev::{AbsInfo, AbsoluteAxisCode, Device, EventSummary, KeyCode};
@@ -100,11 +101,21 @@ pub enum GamepadCommand {
 #[derive(Clone)]
 pub struct GamepadHandle {
     commands: Sender<GamepadCommand>,
+    /// Updated by the background thread every time the primary
+    /// controller's kind changes; read from the main thread whenever a
+    /// hint glyph needs relabeling - see `GamepadEvent::KindChanged` and
+    /// main.rs's `refresh_hint_glyphs()`.
+    kind: Arc<Mutex<PadKind>>,
 }
 
 impl GamepadHandle {
     pub fn set_grabbed(&self, grabbed: bool) {
         let _ = self.commands.send(GamepadCommand::SetGrabbed(grabbed));
+    }
+
+    /// Direct port of hh_gamepad_get_kind().
+    pub fn kind(&self) -> PadKind {
+        *self.kind.lock().expect("gamepad kind lock poisoned")
     }
 }
 
@@ -114,13 +125,15 @@ impl GamepadHandle {
 pub fn spawn() -> (GamepadHandle, Receiver<GamepadEvent>) {
     let (event_tx, event_rx) = channel();
     let (command_tx, command_rx) = channel();
+    let kind = Arc::new(Mutex::new(PadKind::Xbox));
 
+    let thread_kind = kind.clone();
     std::thread::Builder::new()
         .name("hh-gamepad".into())
-        .spawn(move || run(event_tx, command_rx))
+        .spawn(move || run(event_tx, command_rx, thread_kind))
         .expect("failed to spawn gamepad thread");
 
-    (GamepadHandle { commands: command_tx }, event_rx)
+    (GamepadHandle { commands: command_tx, kind }, event_rx)
 }
 
 // --------------------------------------------------------------- pure logic
@@ -275,11 +288,13 @@ struct Runtime {
     order: Vec<PathBuf>,
     primary: Option<PathBuf>,
     grabbed: bool,
+    /// Mirrors `current_kind()` for the main thread - see `GamepadHandle::kind()`.
+    shared_kind: Arc<Mutex<PadKind>>,
 }
 
 impl Runtime {
-    fn new() -> Self {
-        Self { devices: HashMap::new(), order: Vec::new(), primary: None, grabbed: false }
+    fn new(shared_kind: Arc<Mutex<PadKind>>) -> Self {
+        Self { devices: HashMap::new(), order: Vec::new(), primary: None, grabbed: false, shared_kind }
     }
 
     fn current_kind(&self) -> PadKind {
@@ -295,7 +310,9 @@ impl Runtime {
     fn set_primary(&mut self, path: Option<PathBuf>, events: &Sender<GamepadEvent>) {
         let old_kind = self.current_kind();
         self.primary = path;
-        if self.current_kind() != old_kind {
+        let new_kind = self.current_kind();
+        if new_kind != old_kind {
+            *self.shared_kind.lock().expect("gamepad kind lock poisoned") = new_kind;
             let _ = events.send(GamepadEvent::KindChanged);
         }
     }
@@ -484,8 +501,8 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
     }
 }
 
-fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>) {
-    let mut runtime = Runtime::new();
+fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_kind: Arc<Mutex<PadKind>>) {
+    let mut runtime = Runtime::new(shared_kind);
     runtime.scan(&events);
 
     if runtime.devices.is_empty() {
