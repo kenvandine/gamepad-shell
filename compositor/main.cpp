@@ -85,6 +85,30 @@ auto format_stats(uhs::FrameTimingStats const& stats) -> std::string
         << " p999_ms=" << stats.p999_ms;
     return out.str();
 }
+
+/// Formats a histogram snapshot as "perf-histogram <bucket_width_ms>
+/// <count>,<count>,..." - comma-joined so a single split on whitespace
+/// still separates the header fields from the (variable-length) bucket
+/// list cleanly.
+auto format_histogram(uhs::FrameTimingHistogram const& histogram) -> std::string
+{
+    std::ostringstream out;
+    out.precision(2);
+    out << std::fixed;
+    out << "perf-histogram " << histogram.bucket_width_ms << " ";
+    for (std::size_t i = 0; i < histogram.counts.size(); i++)
+    {
+        if (i != 0)
+            out << ",";
+        out << histogram.counts[i];
+    }
+    return out.str();
+}
+
+auto format_capture_state(bool enabled) -> std::string
+{
+    return std::string{"perf-capture-state "} + (enabled ? "on" : "off");
+}
 }
 
 int main(int argc, char const* argv[])
@@ -200,15 +224,35 @@ int main(int argc, char const* argv[])
             return;
         }
         // Capture runs continuously (see frame_timing above) whether or not
-        // anyone has ever sent this - the command just reads back a
-        // snapshot of whatever the ring buffer already has, computed
-        // on-demand rather than pushed every frame, so there is no
-        // per-frame IPC cost either. Ad hoc for now (query manually with
-        // e.g. `nc -U $UBUNTU_HANDHELD_SOCKET`); a real shell-side HUD
-        // subscribing periodically is the planned next step.
+        // anyone has ever asked for a report - these commands just read
+        // back whatever the ring buffer already has, computed on-demand
+        // rather than pushed every frame, so there is no per-frame IPC
+        // cost either. Polled periodically by the Settings > Performance
+        // page and the corner HUD while either is visible; also usable
+        // ad hoc, e.g. `nc -U $UBUNTU_HANDHELD_SOCKET`.
         if (command == "perf-report")
         {
             ipc.send(format_stats(uhs::compute_stats(frame_timing.snapshot())));
+            return;
+        }
+        if (command == "perf-histogram")
+        {
+            ipc.send(format_histogram(uhs::compute_histogram(frame_timing.snapshot(), 1.0, 50)));
+            return;
+        }
+        if (command == "perf-capture-status")
+        {
+            ipc.send(format_capture_state(frame_timing.is_enabled()));
+            return;
+        }
+        if (std::string const prefix = "perf-capture "; command.rfind(prefix, 0) == 0)
+        {
+            auto const arg = command.substr(prefix.size());
+            if (arg == "on" || arg == "off")
+            {
+                frame_timing.set_enabled(arg == "on");
+                ipc.send(format_capture_state(frame_timing.is_enabled()));
+            }
             return;
         }
         if (window_manager)

@@ -15,6 +15,13 @@ uhs::FrameTimingRecorder::FrameTimingRecorder(std::size_t capacity) :
 
 void uhs::FrameTimingRecorder::record_frame()
 {
+    // Relaxed: this flag only ever gates whether we bother touching the
+    // buffer at all, so no other memory needs to be ordered around it -
+    // set_enabled() takes the mutex itself for the state it actually needs
+    // to synchronise (have_last_frame_time).
+    if (!enabled.load(std::memory_order_relaxed))
+        return;
+
     auto const now = std::chrono::steady_clock::now();
 
     std::lock_guard<std::mutex> const lock{mutex};
@@ -30,6 +37,25 @@ void uhs::FrameTimingRecorder::record_frame()
 
     last_frame_time = now;
     have_last_frame_time = true;
+}
+
+void uhs::FrameTimingRecorder::set_enabled(bool new_enabled)
+{
+    bool const was_enabled = enabled.exchange(new_enabled);
+
+    if (new_enabled && !was_enabled)
+    {
+        // Re-enabling: the next frame's interval must not span the gap
+        // while capture was off, or it would show up as one enormous,
+        // meaningless outlier sample.
+        std::lock_guard<std::mutex> const lock{mutex};
+        have_last_frame_time = false;
+    }
+}
+
+auto uhs::FrameTimingRecorder::is_enabled() const -> bool
+{
+    return enabled.load(std::memory_order_relaxed);
 }
 
 auto uhs::FrameTimingRecorder::snapshot() const -> std::vector<double>
@@ -82,4 +108,25 @@ auto uhs::compute_stats(std::vector<double> samples_ms) -> FrameTimingStats
     stats.p999_ms = percentile(0.999);
 
     return stats;
+}
+
+auto uhs::compute_histogram(std::vector<double> const& samples_ms, double bucket_width_ms, std::size_t bucket_count)
+    -> FrameTimingHistogram
+{
+    FrameTimingHistogram histogram;
+    histogram.bucket_width_ms = bucket_width_ms;
+    histogram.counts.assign(bucket_count, 0);
+
+    if (bucket_count == 0 || bucket_width_ms <= 0)
+        return histogram;
+
+    for (auto const value_ms : samples_ms)
+    {
+        auto index = static_cast<std::size_t>(value_ms / bucket_width_ms);
+        if (index >= bucket_count)
+            index = bucket_count - 1; // overflow: everything at/past the last bucket's edge
+        histogram.counts[index]++;
+    }
+
+    return histogram;
 }
