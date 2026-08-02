@@ -56,40 +56,10 @@ shell_resources = gnome.compile_resources('hh-resources',
   c_name: 'hh_resources',
 )
 
-executable('ubuntu-handheld-shell',
-  files(
-    'main.c',
-    'hh-app-catalog.c',
-    'hh-gamepad.c',
-    'hh-toplevels.c',
-    'hh-ipc.c',
-    'hh-network-info.c',
-    'hh-status.c',
-    'hh-vkbd.c',
-    'hh-vpointer.c',
-    'hh-osk.c',
-    'hh-settings.c',
-    'hh-settings-about.c',
-    'hh-settings-display.c',
-    'hh-settings-network.c',
-    'hh-network-manager.c',
-    'hh-settings-time.c',
-    'hh-settings-bluetooth.c',
-    'hh-bluetooth-manager.c',
-  ),
-  foreign_toplevel_code,
-  foreign_toplevel_header,
-  virtual_keyboard_code,
-  virtual_keyboard_header,
-  virtual_pointer_code,
-  virtual_pointer_header,
-  shell_resources,
-  dependencies: [gtk_dep, adw_dep, layer_shell_dep, wayland_client_dep, gio_unix_dep, xkbcommon_dep, libnm_dep],
-  c_args: [
-    '-DHH_VERSION="' + meson.project_version() + '"',
-    '-DHH_PKGDATADIR="' + prefix / pkgdatadir + '"',
-    '-DHH_SYSCONFDIR="' + prefix / sysconfdir + '"',
-    '-DG_LOG_DOMAIN="handheld-shell"',
-  ],
-  install: true,
-)
+# The C `ubuntu-handheld-shell` executable() that used to live here is
+# retired - shell/src/main.rs (built via `cargo build`, see the workspace
+# Cargo.toml) is what ships now. The custom_targets and dependency
+# variables above stay: the remaining C modules not yet fully superseded
+# (hh-status.c, hh-osk.c, hh-vkbd.c, hh-ipc.c, hh-settings-*.c,
+# hh-*-manager.c) are still compiled directly into tests/dbus and
+# tests/visual's probe/harness binaries.

@@ -15,15 +15,7 @@ test('shell-ipc-framing',
   suite: 'protocol',
 )
 
-test('hh-ipc',
-  executable('test-hh-ipc',
-    files(
-      'test-hh-ipc.c',
-      '../../shell/hh-ipc.c',
-    ),
-    include_directories: include_directories('../../shell'),
-    dependencies: [gio_unix_dep],
-    c_args: ['-DG_LOG_DOMAIN="handheld-shell-test"'],
-  ),
-  suite: 'protocol',
-)
+# hh-ipc.c's Rust port (shell/src/ipc.rs) has the same five tests,
+# byte-identical wire format, mirrored 1:1 - see `cargo test --lib ipc::`
+# in shell/. hh-ipc.c itself stays for now: tests/visual's harness still
+# links it directly (see tests/visual/meson.build).
