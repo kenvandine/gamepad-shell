@@ -1,23 +1,22 @@
-// Ubuntu Handheld Shell - entry point (rust, work in progress)
+// Ubuntu Handheld Shell - entry point
 //
 // Renders the Home view (wallpaper, top bar, app grid, hint bar) under the
 // real, unmodified C++ compositor, reusing the exact same style.css, and
 // wires it up to the compositor's control socket (hh_shell::ipc) and a
-// gamepad (hh_shell::gamepad) for real navigation/launching. Ported from
-// shell/main.c's show_overlay/hide_overlay/navigate/on_pad_button/
-// on_ipc_command state machine - see RUST-MIGRATION.md for what is not
-// covered yet (switcher, OSK, settings) and tests/visual/ for the baseline
-// screenshots this is being measured against.
+// gamepad (hh_shell::gamepad) for real navigation/launching. Direct port
+// of shell/main.c's show_overlay/hide_overlay/navigate/on_pad_button/
+// on_ipc_command state machine. See tests/visual/ for the baseline
+// screenshots this is measured against.
+//
+// The settings_*_ui pages themselves live in the hh_shell library crate,
+// not here - see lib.rs's doc comment for why. settings_ui.rs (their
+// sidebar container), status_ui.rs, and network_info_ui.rs stay
+// bin-private: nothing outside this binary needs to build them standalone.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod network_info_ui;
-mod settings_about_ui;
-mod settings_bluetooth_ui;
-mod settings_display_ui;
-mod settings_network_ui;
-mod settings_time_ui;
 mod settings_ui;
 mod status_ui;
 
@@ -42,13 +41,11 @@ use hh_shell::power;
 use hh_shell::toplevels::{self, ToplevelClient};
 use hh_shell::vkbd::VkbdClient;
 use hh_shell::vpointer::VpointerClient;
+use hh_shell::CHANNEL_POLL;
 
 const ICON_SIZE: i32 = 88;
 const SWITCH_ICON_SIZE: i32 = 72;
 const FALLBACK_WALLPAPER: &str = "/usr/share/backgrounds/ubuntu-wallpaper-d.png";
-/// How often the GTK main loop drains the ipc/gamepad background-thread
-/// channels. Matches gamepad.rs's own internal poll tick.
-const CHANNEL_POLL: Duration = Duration::from_millis(16);
 /// How long Guide must be held before it summons the switcher instead of
 /// just toggling Home - see handle_gamepad_event()'s Guide handling.
 const GUIDE_HOLD: Duration = Duration::from_millis(380);
@@ -2128,48 +2125,6 @@ fn rebuild_switcher(state: &Rc<ShellState>) {
 
 // ----------------------------------------------------------------- osk ui
 
-pub(crate) fn build_osk_row(keys: &[osk::KeySpec]) -> (gtk::Widget, Vec<(gtk::Button, osk::KeyKind, char)>) {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    row.set_halign(gtk::Align::Center);
-
-    let mut buttons = Vec::with_capacity(keys.len());
-    for spec in keys {
-        let button = gtk::Button::with_label(spec.label);
-        button.add_css_class("osk-key");
-        if matches!(spec.kind, osk::KeyKind::Space | osk::KeyKind::Enter) {
-            button.add_css_class("osk-key-wide");
-        }
-
-        row.append(&button);
-        buttons.push((button, spec.kind, spec.ch));
-    }
-
-    (row.into(), buttons)
-}
-
-/// Direct port of hh_osk_init()'s row layout.
-pub(crate) fn build_osk_grid() -> (gtk::Widget, gtk::Widget, gtk::Button, Vec<(gtk::Button, osk::KeyKind, char)>) {
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    root.add_css_class("osk");
-
-    let mut all_buttons = Vec::new();
-    for row_keys in osk::ALL_ROWS {
-        let (row, buttons) = build_osk_row(row_keys);
-        root.append(&row);
-        all_buttons.extend(buttons);
-    }
-
-    let first_key = all_buttons.first().expect("osk has keys").0.clone().upcast::<gtk::Widget>();
-    let shift_button = all_buttons
-        .iter()
-        .find(|(_, kind, _)| *kind == osk::KeyKind::Shift)
-        .expect("osk has a shift key")
-        .0
-        .clone();
-
-    (root.into(), first_key, shift_button, all_buttons)
-}
-
 struct OskWindow {
     window: gtk::Window,
     root: gtk::Widget,
@@ -2194,7 +2149,7 @@ fn build_osk_window(app: &adw::Application) -> OskWindow {
     window.set_anchor(Edge::Right, true);
     window.add_css_class("osk-window");
 
-    let (root, first_key, shift_button, key_buttons) = build_osk_grid();
+    let (root, first_key, shift_button, key_buttons) = osk::build_osk_grid();
 
     let box_ = gtk::Box::new(gtk::Orientation::Vertical, 0);
     box_.append(&root);

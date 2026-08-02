@@ -89,6 +89,55 @@ pub const ROW_SPACE: &[KeySpec] = &[
 
 pub const ALL_ROWS: &[&[KeySpec]] = &[ROW_DIGITS, ROW_QWERTY, ROW_HOME, ROW_BOTTOM, ROW_SPACE];
 
+// ----------------------------------------------------------------- widget
+//
+// The GTK4 key grid, shared by main.rs's own OSK window and every
+// settings page that embeds a local one (settings_network_ui.rs,
+// settings_time_ui.rs) - moved here (rather than staying bin-private in
+// main.rs) so a separate binary, like tests/visual's harness, can also
+// build it without duplicating the layout.
+
+use gtk4 as gtk;
+use gtk::prelude::*;
+
+pub fn build_osk_row(keys: &[KeySpec]) -> (gtk::Widget, Vec<(gtk::Button, KeyKind, char)>) {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.set_halign(gtk::Align::Center);
+
+    let mut buttons = Vec::with_capacity(keys.len());
+    for spec in keys {
+        let button = gtk::Button::with_label(spec.label);
+        button.add_css_class("osk-key");
+        if matches!(spec.kind, KeyKind::Space | KeyKind::Enter) {
+            button.add_css_class("osk-key-wide");
+        }
+
+        row.append(&button);
+        buttons.push((button, spec.kind, spec.ch));
+    }
+
+    (row.into(), buttons)
+}
+
+/// Direct port of hh_osk_init()'s row layout.
+pub fn build_osk_grid() -> (gtk::Widget, gtk::Widget, gtk::Button, Vec<(gtk::Button, KeyKind, char)>) {
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    root.add_css_class("osk");
+
+    let mut all_buttons = Vec::new();
+    for row_keys in ALL_ROWS {
+        let (row, buttons) = build_osk_row(row_keys);
+        root.append(&row);
+        all_buttons.extend(buttons);
+    }
+
+    let first_key = all_buttons.first().expect("osk has keys").0.clone().upcast::<gtk::Widget>();
+    let shift_button =
+        all_buttons.iter().find(|(_, kind, _)| *kind == KeyKind::Shift).expect("osk has a shift key").0.clone();
+
+    (root.into(), first_key, shift_button, all_buttons)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

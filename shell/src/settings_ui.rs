@@ -26,10 +26,10 @@ use gtk::prelude::*;
 use hh_shell::gamepad::PadButton;
 use hh_shell::ipc::IpcHandle;
 
-use crate::settings_display_ui::DisplayPageState;
-use crate::settings_network_ui::NetworkOskHandle;
-use crate::settings_time_ui::TimeOskHandle;
-use crate::{settings_about_ui, settings_bluetooth_ui, settings_display_ui, settings_network_ui, settings_time_ui};
+use hh_shell::settings_display_ui::DisplayPageState;
+use hh_shell::settings_network_ui::NetworkOskHandle;
+use hh_shell::settings_time_ui::TimeOskHandle;
+use hh_shell::{settings_about_ui, settings_bluetooth_ui, settings_display_ui, settings_network_ui, settings_time_ui};
 
 struct Category {
     name: &'static str,

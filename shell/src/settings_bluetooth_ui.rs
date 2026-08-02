@@ -12,8 +12,7 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 
 use hh_shell::bluetooth_manager::BluetoothManagerClient;
-
-use crate::CHANNEL_POLL;
+use hh_shell::CHANNEL_POLL;
 
 struct BluetoothPageState {
     bt: BluetoothManagerClient,

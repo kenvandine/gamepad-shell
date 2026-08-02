@@ -18,10 +18,9 @@ use std::rc::Rc;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
-use hh_shell::osk;
+use hh_shell::osk::{self, build_osk_grid};
 use hh_shell::timedate_manager::{self, TimedateEvent, TimedateManagerClient};
-
-use crate::{build_osk_grid, CHANNEL_POLL};
+use hh_shell::CHANNEL_POLL;
 
 struct TimePageState {
     timedate: TimedateManagerClient,
