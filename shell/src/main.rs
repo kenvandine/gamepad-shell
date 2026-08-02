@@ -28,10 +28,20 @@ use hh_shell::ipc::{self, IpcHandle};
 use hh_shell::toplevels::{self, ToplevelClient};
 
 const ICON_SIZE: i32 = 88;
+const SWITCH_ICON_SIZE: i32 = 72;
 const FALLBACK_WALLPAPER: &str = "/usr/share/backgrounds/ubuntu-wallpaper-d.png";
 /// How often the GTK main loop drains the ipc/gamepad background-thread
 /// channels. Matches gamepad.rs's own internal poll tick.
 const CHANNEL_POLL: Duration = Duration::from_millis(16);
+/// How long Guide must be held before it summons the switcher instead of
+/// just toggling Home - see handle_gamepad_event()'s Guide handling.
+const GUIDE_HOLD: Duration = Duration::from_millis(380);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Home,
+    Switcher,
+}
 
 /// Everything the interactive callbacks (gamepad events, IPC commands,
 /// button clicks, focus changes) need to share. One instance per process,
@@ -40,9 +50,23 @@ const CHANNEL_POLL: Duration = Duration::from_millis(16);
 /// role `HhShell *shell` plays in the C version.
 struct ShellState {
     overlay_window: gtk::Window,
+    stack: gtk::Stack,
     app_grid: gtk::FlowBox,
     settings_button: gtk::Button,
     power_button: gtk::Button,
+    switcher_strip: gtk::Box,
+    switcher_scroller: gtk::Widget,
+    switcher_empty: gtk::Widget,
+    /// The inner (clickable) button of each switcher card, in the same
+    /// order as `ToplevelClient::items()` at the last `rebuild_switcher()`
+    /// - matches `switcher_cards` in the C version.
+    switcher_cards: RefCell<Vec<gtk::Button>>,
+    switcher_index: Cell<usize>,
+    /// App-card button -> catalog id, for close_selection()'s "X quits the
+    /// highlighted Home app" lookup (find_focused_app_id()) - the Rust
+    /// equivalent of the C version's `g_object_get_data (button, "hh-app")`.
+    app_buttons: RefCell<Vec<(gtk::Button, String)>>,
+    view: Cell<View>,
     catalog: RefCell<AppCatalog>,
     overlay_visible: Cell<bool>,
     /// `Some` unless the compositor did not offer
@@ -60,6 +84,11 @@ struct ShellState {
     ipc: IpcHandle,
     gamepad: GamepadHandle,
     selected: RefCell<Option<gtk::Widget>>,
+    /// Guide tap-vs-hold state - see handle_gamepad_event()'s Guide
+    /// handling, a direct port of on_pad_button()'s guide_hold_source/
+    /// guide_handled pair.
+    guide_hold_source: RefCell<Option<glib::SourceId>>,
+    guide_handled: Cell<bool>,
 }
 
 /// gtk4-layer-shell hooks Wayland calls by symbol interposition, which only
@@ -132,8 +161,7 @@ fn main() -> glib::ExitCode {
         let catalog = AppCatalog::new();
 
         build_background_window(app);
-        let (overlay_window, app_grid, settings_button, power_button, buttons) =
-            build_overlay_window(app, &catalog);
+        let overlay = build_overlay_window(app, &catalog);
 
         let (ipc, ipc_events) = ipc::spawn();
         let (gamepad, gamepad_events) = gamepad::spawn();
@@ -142,14 +170,22 @@ fn main() -> glib::ExitCode {
         // display, and the manager immediately reports any toplevels
         // already open - same ordering as hh_toplevel_manager_new()'s
         // call site.
-        let display = gtk::prelude::WidgetExt::display(&overlay_window);
+        let display = gtk::prelude::WidgetExt::display(&overlay.window);
         let toplevel_client = ToplevelClient::new(&display);
 
         let state = Rc::new(ShellState {
-            overlay_window,
-            app_grid,
-            settings_button,
-            power_button,
+            overlay_window: overlay.window,
+            stack: overlay.stack,
+            app_grid: overlay.app_grid,
+            settings_button: overlay.settings_button,
+            power_button: overlay.power_button,
+            switcher_strip: overlay.switcher_strip,
+            switcher_scroller: overlay.switcher_scroller,
+            switcher_empty: overlay.switcher_empty,
+            switcher_cards: RefCell::new(Vec::new()),
+            switcher_index: Cell::new(0),
+            app_buttons: RefCell::new(overlay.app_buttons.clone()),
+            view: Cell::new(View::Home),
             catalog: RefCell::new(catalog),
             overlay_visible: Cell::new(false),
             toplevels: RefCell::new(toplevel_client),
@@ -157,9 +193,11 @@ fn main() -> glib::ExitCode {
             ipc,
             gamepad,
             selected: RefCell::new(None),
+            guide_hold_source: RefCell::new(None),
+            guide_handled: Cell::new(false),
         });
 
-        for (button, id) in buttons {
+        for (button, id) in overlay.app_buttons {
             let state = state.clone();
             button.connect_clicked(move |_| launch_app(&state, &id));
         }
@@ -168,7 +206,7 @@ fn main() -> glib::ExitCode {
         wire_channels(&state, ipc_events, gamepad_events);
 
         // Same order as C's on_activate(): build everything, then show.
-        show_overlay_home(&state);
+        show_overlay(&state, View::Home);
     });
 
     app.run()
@@ -209,16 +247,19 @@ fn wire_channels(
     });
 }
 
-/// Direct port of on_ipc_command()'s dispatch. switcher-*/osk-toggle are
-/// accepted (so the compositor's debug-key forwarding does not warn about
-/// an "unknown command") but are no-ops until the switcher/OSK land.
+/// Direct port of on_ipc_command()'s dispatch. osk-toggle is accepted (so
+/// the compositor's debug-key forwarding does not warn about an "unknown
+/// command") but is a no-op until the OSK module lands (task 25).
 fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
     tracing::debug!(command, "compositor says");
 
     match command {
         "home-toggle" => toggle_home(state),
-        "home-show" => show_overlay_home(state),
+        "home-show" => show_overlay(state, View::Home),
         "overlay-hide" => hide_overlay(state),
+        "switcher-next" => step_switcher(state, 1),
+        "switcher-prev" => step_switcher(state, -1),
+        "switcher-commit" => activate_switcher_selection(state),
         "apps-present" => state.apps_running.set(true),
         "apps-empty" => state.apps_running.set(false),
         "quit-request" => {
@@ -226,25 +267,21 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
                 app.quit();
             }
         }
-        "switcher-next" | "switcher-prev" | "switcher-commit" | "osk-toggle" => {
-            tracing::debug!(command, "not implemented yet");
-        }
+        "osk-toggle" => tracing::debug!(command, "not implemented yet"),
         _ => tracing::debug!(command, "ignoring unknown compositor command"),
     }
 }
 
-/// Subset of on_pad_button(): D-pad/A/B navigate and activate the Home
-/// grid, Guide tap toggles the launcher. Y/Start/Select (show-all,
-/// favorite-hold, switcher) and X (close) are deferred to when the
-/// toplevel/switcher/OSK modules land (tasks 23-25) - there is nothing for
-/// them to act on yet.
+/// Subset of on_pad_button(): D-pad/A/B/L1/R1 navigate the Home grid and
+/// switcher, Guide tap-vs-hold toggles Home / summons the switcher, X
+/// closes the selection. Y/Start/Select (show-all, favorite-hold) and the
+/// OSK are deferred to when those modules land (tasks 25+) - there is
+/// nothing for them to act on yet.
 fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     let GamepadEvent::Button { button, pressed } = event else { return };
 
     if button == PadButton::Guide {
-        if !pressed {
-            toggle_home(state);
-        }
+        handle_guide_button(state, pressed);
         return;
     }
 
@@ -259,9 +296,55 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
         PadButton::Right => navigate(state, gtk::DirectionType::Right),
         PadButton::A => activate_focused(state),
         PadButton::B => hide_overlay(state),
-        PadButton::L1 => navigate(state, gtk::DirectionType::Up),
-        PadButton::R1 => navigate(state, gtk::DirectionType::Down),
+        PadButton::X => close_selection(state),
+        PadButton::L1 => {
+            if state.view.get() == View::Switcher {
+                step_switcher(state, -1);
+            } else {
+                navigate(state, gtk::DirectionType::Up);
+            }
+        }
+        PadButton::R1 => {
+            if state.view.get() == View::Switcher {
+                step_switcher(state, 1);
+            } else {
+                navigate(state, gtk::DirectionType::Down);
+            }
+        }
         _ => {}
+    }
+}
+
+/// Direct port of the Guide-button block in on_pad_button(): a tap toggles
+/// Home, a hold past `GUIDE_HOLD` summons the switcher (landing on index 1
+/// - "the app you were just in"), and releasing after a hold commits
+/// whatever is currently selected there.
+fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
+    if pressed {
+        state.guide_handled.set(false);
+        if let Some(source) = state.guide_hold_source.borrow_mut().take() {
+            source.remove();
+        }
+
+        let held_state = state.clone();
+        let source = glib::source::timeout_add_local_once(GUIDE_HOLD, move || {
+            held_state.guide_hold_source.borrow_mut().take();
+            held_state.guide_handled.set(true);
+            step_switcher(&held_state, 1);
+        });
+        *state.guide_hold_source.borrow_mut() = Some(source);
+
+        return;
+    }
+
+    if let Some(source) = state.guide_hold_source.borrow_mut().take() {
+        source.remove();
+    }
+
+    if state.guide_handled.get() {
+        activate_switcher_selection(state);
+    } else {
+        toggle_home(state);
     }
 }
 
@@ -276,6 +359,15 @@ fn same_widget(a: Option<&gtk::Widget>, b: Option<&gtk::Widget>) -> bool {
 /// Direct port of navigate(), minus the switcher/power-popover branches
 /// (neither exists yet).
 fn navigate(state: &Rc<ShellState>, direction: gtk::DirectionType) {
+    if state.view.get() == View::Switcher {
+        if direction == gtk::DirectionType::Left {
+            step_switcher(state, -1);
+        } else if direction == gtk::DirectionType::Right {
+            step_switcher(state, 1);
+        }
+        return;
+    }
+
     let focus = gtk::prelude::GtkWindowExt::focus(&state.overlay_window);
 
     if same_widget(focus.as_ref(), Some(state.settings_button.upcast_ref())) {
@@ -310,6 +402,11 @@ fn navigate(state: &Rc<ShellState>, direction: gtk::DirectionType) {
 }
 
 fn activate_focused(state: &Rc<ShellState>) {
+    if state.view.get() == View::Switcher {
+        activate_switcher_selection(state);
+        return;
+    }
+
     match gtk::prelude::GtkWindowExt::focus(&state.overlay_window) {
         Some(widget) => {
             widget.activate();
@@ -328,10 +425,22 @@ fn sync_gamepad_grab(state: &Rc<ShellState>) {
     state.gamepad.set_grabbed(state.overlay_visible.get());
 }
 
-/// Direct port of show_overlay() for HH_VIEW_HOME - the only view built so
-/// far.
-fn show_overlay_home(state: &Rc<ShellState>) {
+/// Direct port of show_overlay(). Settings (HH_VIEW_SETTINGS) is not built
+/// yet (task 28) - only Home and Switcher are reachable so far.
+fn show_overlay(state: &Rc<ShellState>, view: View) {
     let was_visible = state.overlay_visible.get();
+
+    state.view.set(view);
+
+    match view {
+        View::Switcher => {
+            rebuild_switcher(state);
+            state.stack.set_visible_child_name("switcher");
+        }
+        View::Home => {
+            state.stack.set_visible_child_name("home");
+        }
+    }
 
     if !was_visible {
         state.overlay_window.set_keyboard_mode(KeyboardMode::Exclusive);
@@ -341,10 +450,12 @@ fn show_overlay_home(state: &Rc<ShellState>) {
         sync_gamepad_grab(state);
     }
 
-    let focus = gtk::prelude::GtkWindowExt::focus(&state.overlay_window);
-    let in_grid = focus.as_ref().is_some_and(|w| w.is_ancestor(&state.app_grid));
-    if !in_grid {
-        focus_first_app(state);
+    if view == View::Home {
+        let focus = gtk::prelude::GtkWindowExt::focus(&state.overlay_window);
+        let in_grid = focus.as_ref().is_some_and(|w| w.is_ancestor(&state.app_grid));
+        if !in_grid {
+            focus_first_app(state);
+        }
     }
 }
 
@@ -352,7 +463,7 @@ fn show_overlay_home(state: &Rc<ShellState>) {
 /// steps (neither exists yet).
 fn hide_overlay(state: &Rc<ShellState>) {
     if !state.apps_running.get() {
-        show_overlay_home(state);
+        show_overlay(state, View::Home);
         return;
     }
     if !state.overlay_visible.get() {
@@ -362,14 +473,120 @@ fn hide_overlay(state: &Rc<ShellState>) {
     state.overlay_window.set_keyboard_mode(KeyboardMode::None);
     state.overlay_window.set_visible(false);
     state.overlay_visible.set(false);
+    state.view.set(View::Home);
     sync_gamepad_grab(state);
 }
 
 fn toggle_home(state: &Rc<ShellState>) {
-    if state.overlay_visible.get() {
+    if state.overlay_visible.get() && state.view.get() == View::Home {
         hide_overlay(state);
     } else {
-        show_overlay_home(state);
+        show_overlay(state, View::Home);
+    }
+}
+
+/// Direct port of step_switcher(): `delta` is `1`/`-1` for next/previous.
+/// If the switcher is not showing yet, opens it landing on index 1 (or 0
+/// if only one app is running) - "the app you were just in" - matching
+/// Alt-Tab/guide-hold on a desktop.
+fn step_switcher(state: &Rc<ShellState>, delta: i32) {
+    if state.view.get() != View::Switcher {
+        show_overlay(state, View::Switcher);
+
+        let count = state.switcher_cards.borrow().len();
+        if count > 1 {
+            select_switcher_index(state, if delta >= 0 { 1 } else { count - 1 });
+        } else if count == 1 {
+            select_switcher_index(state, 0);
+        }
+        return;
+    }
+
+    let count = state.switcher_cards.borrow().len();
+    if count == 0 {
+        return;
+    }
+
+    let index = state.switcher_index.get() as i32;
+    let next = (index + count as i32 + delta).rem_euclid(count as i32) as usize;
+    select_switcher_index(state, next);
+}
+
+/// Direct port of select_switcher_index(): highlights `index` and focuses
+/// its card (focusing is what scrolls it into view).
+fn select_switcher_index(state: &Rc<ShellState>, index: usize) {
+    let cards = state.switcher_cards.borrow();
+    if cards.is_empty() {
+        return;
+    }
+
+    let index = index % cards.len();
+    state.switcher_index.set(index);
+
+    for (i, card) in cards.iter().enumerate() {
+        if i == index {
+            card.add_css_class("selected");
+        } else {
+            card.remove_css_class("selected");
+        }
+    }
+
+    cards[index].grab_focus();
+}
+
+/// Direct port of activate_switcher_selection().
+fn activate_switcher_selection(state: &Rc<ShellState>) {
+    let toplevel_id = {
+        let borrowed = state.toplevels.borrow();
+        let client = borrowed.as_ref();
+        let index = state.switcher_index.get();
+        client.filter(|_| !state.switcher_cards.borrow().is_empty()).and_then(|client| client.items().nth(index)).map(|toplevel| toplevel.id)
+    };
+
+    if let Some(id) = toplevel_id {
+        if let Some(client) = state.toplevels.borrow().as_ref() {
+            client.activate(id);
+        }
+    }
+
+    hide_overlay(state);
+}
+
+/// Politely asks the toplevel to close. Unlike force_close_toplevel() in
+/// the C version, there is no grace-period force-kill fallback yet - that
+/// needs PID tracking from a manager-style launch (see launch_app()'s doc
+/// comment), which is not wired up.
+fn find_focused_app_id(state: &Rc<ShellState>, focus: &gtk::Widget) -> Option<String> {
+    state
+        .app_buttons
+        .borrow()
+        .iter()
+        .find(|(button, _)| button.upcast_ref::<gtk::Widget>() == focus)
+        .map(|(_, id)| id.clone())
+}
+
+fn close_selection(state: &Rc<ShellState>) {
+    let borrowed = state.toplevels.borrow();
+    let Some(client) = borrowed.as_ref() else { return };
+
+    let id = if state.view.get() == View::Switcher {
+        client.items().nth(state.switcher_index.get()).map(|toplevel| toplevel.id)
+    } else {
+        gtk::prelude::GtkWindowExt::focus(&state.overlay_window)
+            .and_then(|focus| find_focused_app_id(state, &focus))
+            .and_then(|app_id| {
+                client
+                    .items()
+                    .find(|toplevel| {
+                        toplevels::resolve_app_info(toplevel.app_id.as_deref())
+                            .is_some_and(|info| info.id().as_deref() == Some(app_id.as_str()))
+                    })
+                    .map(|toplevel| toplevel.id)
+            })
+    };
+
+    if let Some(id) = id {
+        client.close(id);
     }
 }
 
@@ -754,10 +971,19 @@ fn build_home_page(catalog: &AppCatalog) -> HomePage {
     (page.into(), grid, settings_button, power_button, buttons)
 }
 
-fn build_overlay_window(
-    app: &adw::Application,
-    catalog: &AppCatalog,
-) -> (gtk::Window, gtk::FlowBox, gtk::Button, gtk::Button, Vec<(gtk::Button, String)>) {
+struct OverlayWindow {
+    window: gtk::Window,
+    stack: gtk::Stack,
+    app_grid: gtk::FlowBox,
+    settings_button: gtk::Button,
+    power_button: gtk::Button,
+    app_buttons: Vec<(gtk::Button, String)>,
+    switcher_strip: gtk::Box,
+    switcher_scroller: gtk::Widget,
+    switcher_empty: gtk::Widget,
+}
+
+fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog) -> OverlayWindow {
     let window = gtk::Window::new();
     window.init_layer_shell();
     window.set_namespace(Some("ubuntu-handheld-overlay"));
@@ -768,10 +994,184 @@ fn build_overlay_window(
     }
     window.add_css_class("shell-overlay");
 
-    let (page, grid, settings_button, power_button, buttons) = build_home_page(catalog);
-    window.set_child(Some(&page));
+    let (home_page, app_grid, settings_button, power_button, app_buttons) = build_home_page(catalog);
+    let (switcher_page, switcher_strip, switcher_scroller, switcher_empty) = build_switcher_page();
+
+    let stack = gtk::Stack::new();
+    stack.add_named(&home_page, Some("home"));
+    stack.add_named(&switcher_page, Some("switcher"));
+    window.set_child(Some(&stack));
 
     app.add_window(&window);
 
-    (window, grid, settings_button, power_button, buttons)
+    OverlayWindow {
+        window,
+        stack,
+        app_grid,
+        settings_button,
+        power_button,
+        app_buttons,
+        switcher_strip,
+        switcher_scroller,
+        switcher_empty,
+    }
+}
+
+// ----------------------------------------------------------- switcher page
+
+/// The switcher's one hint that names both shoulder buttons together,
+/// since "Move" applies to either direction - matches build_shoulder_hint().
+fn build_shoulder_hint(kind: PadKind, text: &str) -> gtk::Widget {
+    let hint_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let glyph = if kind == PadKind::PlayStation { "L1/R1" } else { "LB/RB" };
+    let key = gtk::Label::new(Some(glyph));
+    let label = gtk::Label::new(Some(text));
+
+    key.add_css_class("hint-glyph");
+    label.add_css_class("hint-label");
+    hint_box.append(&key);
+    hint_box.append(&label);
+
+    hint_box.into()
+}
+
+fn build_switcher_page() -> (gtk::Widget, gtk::Box, gtk::Widget, gtk::Widget) {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    page.add_css_class("switcher-page");
+
+    let heading = gtk::Label::new(Some("Switch app"));
+    heading.add_css_class("switcher-heading");
+    heading.set_halign(gtk::Align::Center);
+    page.append(&heading);
+
+    let switcher_strip = gtk::Box::new(gtk::Orientation::Horizontal, 22);
+    switcher_strip.set_halign(gtk::Align::Center);
+    switcher_strip.set_valign(gtk::Align::Center);
+    switcher_strip.add_css_class("switcher-strip");
+
+    let switcher_scroller = gtk::ScrolledWindow::new();
+    switcher_scroller.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
+    switcher_scroller.set_child(Some(&switcher_strip));
+    switcher_scroller.set_vexpand(true);
+
+    let switcher_empty = adw::StatusPage::new();
+    switcher_empty.set_icon_name(Some("view-grid-symbolic"));
+    switcher_empty.set_title("Nothing is running");
+    switcher_empty.set_description(Some("Press B to go back to your library."));
+    switcher_empty.set_vexpand(true);
+    switcher_empty.set_visible(false);
+
+    page.append(&switcher_scroller);
+    page.append(&switcher_empty);
+
+    let kind = PadKind::Xbox; // no live per-device kind switching yet - see gamepad.rs
+    let hints = [(PadButton::A, "Switch to"), (PadButton::B, "Cancel"), (PadButton::X, "Quit app")];
+    let hint_bar = build_hint_bar(kind, &hints);
+    hint_bar.downcast_ref::<gtk::Box>().expect("hint bar is a Box").append(&build_shoulder_hint(kind, "Move"));
+    page.append(&hint_bar);
+
+    (page.into(), switcher_strip, switcher_scroller.into(), switcher_empty.into())
+}
+
+fn build_switcher_card(toplevel: &toplevels::Toplevel) -> (gtk::Widget, gtk::Button, gtk::Button) {
+    let icon_info = toplevels::resolve_app_info(toplevel.app_id.as_deref());
+
+    let icon = match icon_info.as_ref().and_then(|info| info.icon()) {
+        Some(gicon) => gtk::Image::from_gicon(&gicon),
+        None => gtk::Image::from_icon_name("application-x-executable"),
+    };
+    icon.set_pixel_size(SWITCH_ICON_SIZE);
+    icon.set_halign(gtk::Align::Center);
+
+    let name = icon_info
+        .as_ref()
+        .map(|info| info.display_name().to_string())
+        .or_else(|| toplevel.app_id.clone())
+        .unwrap_or_else(|| "Application".to_string());
+    let name_label = gtk::Label::new(Some(&name));
+    name_label.add_css_class("switcher-name");
+    name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    name_label.set_max_width_chars(18);
+
+    let title = toplevel.title.clone().unwrap_or_default();
+    let title_label = gtk::Label::new(Some(&title));
+    title_label.add_css_class("switcher-title");
+    title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    title_label.set_max_width_chars(22);
+    title_label.set_visible(!title.is_empty());
+
+    let box_ = gtk::Box::new(gtk::Orientation::Vertical, 14);
+    box_.append(&icon);
+    box_.append(&name_label);
+    box_.append(&title_label);
+
+    let button = gtk::Button::new();
+    button.set_child(Some(&box_));
+    button.add_css_class("switcher-card");
+
+    // A sibling of the card, not a child of it - two independently
+    // clickable buttons stacked via GtkOverlay pick cleanly by z-order,
+    // unlike a button nested inside another button.
+    let close_button = gtk::Button::from_icon_name("window-close-symbolic");
+    close_button.add_css_class("switcher-close");
+    close_button.set_halign(gtk::Align::End);
+    close_button.set_valign(gtk::Align::Start);
+    close_button.set_visible(false);
+    close_button.set_tooltip_text(Some("Quit app"));
+
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(&button));
+    overlay.add_overlay(&close_button);
+
+    // Shown only on hover so it never competes with the icon/name for
+    // attention; the gamepad's X hint below is the primary way to close.
+    let motion = gtk::EventControllerMotion::new();
+    let hover_target = close_button.clone();
+    motion.connect_enter(move |_, _, _| hover_target.set_visible(true));
+    let hover_target = close_button.clone();
+    motion.connect_leave(move |_| hover_target.set_visible(false));
+    overlay.add_controller(motion);
+
+    (overlay.into(), button, close_button)
+}
+
+/// Direct port of rebuild_switcher(): tears down and rebuilds every
+/// switcher card from the live toplevel list. Called each time the
+/// switcher is opened (see show_overlay()); wiring click handlers here
+/// each time (rather than once at startup, like the Home grid's) is
+/// unavoidable since the cards themselves are rebuilt each time.
+fn rebuild_switcher(state: &Rc<ShellState>) {
+    while let Some(child) = state.switcher_strip.first_child() {
+        state.switcher_strip.remove(&child);
+    }
+    state.switcher_cards.borrow_mut().clear();
+
+    let borrowed = state.toplevels.borrow();
+    let items: Vec<toplevels::Toplevel> = borrowed.as_ref().map(|client| client.items().cloned().collect()).unwrap_or_default();
+    drop(borrowed);
+
+    for (index, toplevel) in items.iter().enumerate() {
+        let (card, inner, close_button) = build_switcher_card(toplevel);
+
+        let click_state = state.clone();
+        inner.connect_clicked(move |_| {
+            select_switcher_index(&click_state, index);
+            activate_switcher_selection(&click_state);
+        });
+
+        let close_state = state.clone();
+        let id = toplevel.id;
+        close_button.connect_clicked(move |_| {
+            if let Some(client) = close_state.toplevels.borrow().as_ref() {
+                client.close(id);
+            }
+        });
+
+        state.switcher_strip.append(&card);
+        state.switcher_cards.borrow_mut().push(inner);
+    }
+
+    let empty = items.is_empty();
+    state.switcher_empty.set_visible(empty);
+    state.switcher_scroller.set_visible(!empty);
 }
