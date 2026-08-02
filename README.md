@@ -41,12 +41,12 @@ The system uses a clean two-process architecture separating compositor window ma
 * **Gamepad-First Navigation**: Direct `/dev/input/event*` evdev access with Linux kernel input normalization (`BTN_SOUTH`, etc.), hotplug monitoring, analogue stick deadzones, and exclusive input grabbing (`EVIOCGRAB`) when the shell overlay is active.
 * **Curated App Launcher**: Supports a prioritized `apps.list` configuration (XDG user config → `/etc/xdg` OEM config → default system catalog). Live-reloaded via a `GFileMonitor` on the curated list (`shell/src/app_catalog.rs`).
 * **Task Switcher**: Controller-friendly task switching powered by `zwlr_foreign_toplevel_manager_v1` with Most Recently Used (MRU) order.
-* **Integrated Settings**: A full-screen page, opened from the gear icon in the top bar, built directly into the shell instead of launching an external app - About (device/OS/hardware info), Network (Wi-Fi and Ethernet, via NetworkManager/libnm), Bluetooth (pairing and managing devices, primarily game controllers, via BlueZ), Display (a curated set of resolution/refresh/scale layouts), and Time (timezone, network time, manual override). The shell no longer launches `gnome-control-center`; the emulator/ISO images deliberately still ship it *installed* (just unused) rather than removing it, because removing it cascades to removing GDM itself - see PLAN.md §4.8.
+* **Integrated Settings**: A full-screen page, opened from the gear icon in the top bar, built directly into the shell instead of launching an external app - About (device/OS/hardware info), Network (Wi-Fi and Ethernet, via NetworkManager/libnm), Bluetooth (pairing and managing devices, primarily game controllers, via BlueZ), Display (a curated set of resolution/refresh/scale layouts), Time (timezone, network time, manual override), and Performance (see below). The shell no longer launches `gnome-control-center`; the emulator/ISO images deliberately still ship it *installed* (just unused) rather than removing it, because removing it cascades to removing GDM itself - see PLAN.md §4.8.
 * **Bluetooth Controller Pairing**: Xbox One, PS5 (DualSense) and Steam Controller are all supported out of the box - the kernel's `xpad`/`hid-playstation`/`hid-steam` drivers already normalise them to the same generic gamepad interface `shell/src/gamepad.rs` reads regardless of whether they're connected over USB or Bluetooth. Settings > Bluetooth handles pairing (auto-accepted, no PIN entry UI - all three pair via Just Works). Reconnect (keeping a paired controller reconnecting reliably even when the shell isn't running) is handled by a standalone daemon, `ubuntu-handheld-btinputd` (`btinputd/`).
 * **On-Screen Keyboard**: A gamepad-navigable keyboard panel (`shell/src/osk.rs`) summoned over a running app with Start, for logging into things like a Steam account without a physical keyboard. Types into whatever has keyboard focus via `zwp_virtual_keyboard_manager_v1` (`shell/src/vkbd.rs`), restricted to the shell the same way layer-shell and foreign-toplevel are.
 * **Ubuntu Yaru Styling**: Authentic Ubuntu 26.04 "Resolute Raccoon" look-and-feel with Yaru dark theme integration, status bar (UPower, NetworkManager, clock), and custom animated tile focus feedback.
 * **Session & GDM Integration**: Includes a Wayland session entry (`ubuntu-handheld.desktop`) and GDM autologin configuration helpers for handheld appliances.
-* **Performance Visibility**: The compositor continuously records its own frame cadence at near-zero cost - see [Performance Visibility](#performance-visibility) below.
+* **Performance Visibility**: The compositor continuously records its own frame cadence at near-zero cost, toggleable and viewable as a live histogram from Settings > Performance, or as an in-game corner HUD raised with Guide + Y - see [Performance Visibility](#performance-visibility) below.
 * **Testing & Emulator Suite**: Nested runner (`tools/run-nested.sh`) for rapid desktop iteration, a four-tier test suite (`tests/`, `meson test -C build`), plus QEMU emulator tools tailored for a 1920x1200 Legion-Go-S-class panel (with a `performance` display layout that drops to 1280x800, selected via `MIR_SERVER_DISPLAY_LAYOUT`) and raw input passthrough.
 
 ---
@@ -57,6 +57,7 @@ The system uses a clean two-process architecture separating compositor window ma
 | --- | --- | --- |
 | **Guide (tap)** | `Super` / `F12` | Toggle Launcher / Home |
 | **Guide (hold ≥ 380ms)** | `Alt` + `Tab` / `F9` (step) + `F10` (commit) | Open Task Switcher (release to activate selected app) |
+| **Guide + Y** (held together) | — | Raise / dismiss the [performance HUD](#performance-visibility) |
 | **A** | `Enter` / `Return` | Launch application or switch to running window |
 | **B** | `Escape` / `Backspace` | Dismiss overlay / Back to active app |
 | **X** | `Delete` | Close / Quit highlighted application |
@@ -186,18 +187,39 @@ client-side `LD_PRELOAD` overlay cannot reach), and it is the only source
 that can measure the compositor's own overhead rather than just a game's
 own render time.
 
-**Always on, not gated behind anything asking for it.** Capture is a fixed
-capacity ring buffer (60 seconds of samples at 60fps, ~3600 entries),
-pre-allocated once at startup - no per-frame allocation, no per-frame IPC
-traffic. Measured cost of `record_frame()` in isolation: ~57ns/call
-uncontended, ~71ns/call even with a reader thread calling `snapshot()`
-concurrently every 16ms (far more often than any real consumer would poll)
-- against a 144fps frame budget of ~6.9ms, that is roughly 0.001% of one
-frame.
+**Always on by default, but toggleable.** Capture is a fixed-capacity ring
+buffer (60 seconds of samples at 60fps, ~3600 entries), pre-allocated once
+at startup - no per-frame allocation, no per-frame IPC traffic. Measured
+cost of `record_frame()` in isolation: ~57ns/call uncontended, ~71ns/call
+even with a reader thread calling `snapshot()` concurrently every 16ms
+(far more often than any real consumer would poll) - against a 144fps
+frame budget of ~6.9ms, that is roughly 0.001% of one frame. If you would
+still rather it not run at all, **Settings > Performance** has a capture
+on/off toggle (sends `perf-capture on`/`off`; checked first thing in
+`record_frame()`, before the mutex, so disabling really is zero-cost, not
+just cheap).
 
-**Querying it today** is ad hoc - there is no shell-side UI yet, just an
-IPC command for manual/scripted use against the control socket
-(`$UBUNTU_HANDHELD_SOCKET`, or `$XDG_RUNTIME_DIR/ubuntu-handheld-shell-$WAYLAND_DISPLAY.sock`):
+**Two ways to look at it:**
+
+* **Settings > Performance** - a capture toggle, a one-line summary
+  (frame count, average fps, 1% low fps), and a bar-chart histogram of the
+  current ring buffer (1ms buckets, rightmost bar is the ≥49ms overflow),
+  redrawn every second while the page is open.
+* **The corner HUD** - a small always-available overlay (top-right,
+  layer-shell, never takes keyboard focus) showing live FPS and a compact
+  version of the same histogram, meant to be glanced at *during* play
+  rather than opened from a menu. Raise or dismiss it with **Guide + Y**
+  on the controller - chosen because real handheld platforms already
+  treat Guide as system-reserved and never route it to games, so this
+  chord cannot collide with anything a game itself binds. Polled faster
+  than the Settings page (twice a second) while actually visible, and not
+  at all while hidden.
+
+Both read the same two IPC commands the compositor answers on demand -
+`perf-report` (the summary line) and `perf-histogram` (bucket counts) -
+which are also usable by hand against the control socket
+(`$UBUNTU_HANDHELD_SOCKET`, or
+`$XDG_RUNTIME_DIR/ubuntu-handheld-shell-$WAYLAND_DISPLAY.sock`):
 
 ```bash
 python3 - <<'EOF'
@@ -231,13 +253,9 @@ channel until it reconnects.
 
 **Not built yet:**
 
-* A histogram-bucketed query - today's `perf-report` is a single summary
-  snapshot, not a distribution you can inspect over time.
-* A shell-side subscriber, so this is visible without hand-crafting an IPC
-  query.
-* The in-game corner HUD this is all in service of (FPS, frame-time
-  sparkline, GPU/CPU/temperature/power, layered over a running game via a
-  toggleable layer-shell surface).
+* GPU/CPU utilization, temperature, and power draw - a separate data
+  source from frame timing (shell-side sysfs/hwmon polling, not
+  compositor-side; never blocked by anything above, just not written).
 * A `hh-bench` tool and a real head-to-head comparison against `gamescope`
   (what SteamOS runs) and plain GNOME/KDE Wayland sessions, to answer "is
   this competitive" with actual numbers rather than assert it.
