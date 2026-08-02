@@ -11,14 +11,18 @@ pub mod app_catalog;
 pub mod bluetooth_manager;
 pub mod gamepad;
 pub mod ipc;
+pub mod native_gamepad;
+pub mod network_info;
 pub mod network_manager;
 pub mod osk;
 pub mod settings_display;
 pub mod status;
+pub mod status_client;
 pub mod system_info;
 pub mod timedate_manager;
 pub mod toplevels;
 pub mod vkbd;
+pub mod vpointer;
 
 #[cfg(test)]
 mod test_support;

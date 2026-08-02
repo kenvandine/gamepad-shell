@@ -1,0 +1,166 @@
+// Ubuntu Handheld Shell - status area live data (battery, network, bluetooth)
+//
+// Direct port of the D-Bus half of shell/hh-status.c: thin UPower and
+// NetworkManager proxies (the same lighter-weight "just read the root/
+// device properties" style hh-network-manager.c's own doc comment
+// mentions), plus a second, independent BluetoothManagerClient - matching
+// the C version's reasoning for not sharing Settings > Bluetooth's
+// instance (see hh-status.c's `bluetooth` field comment).
+//
+// Unlike this codebase's other live clients, `poll()` drains every
+// upstream channel (UPower/NM property changes, Bluetooth object-tree
+// changes) internally rather than handing the caller a `Receiver` to
+// drain itself - three sources feeding one "did anything change" boolean
+// reads more simply as a single method than as three receivers the
+// caller has to remember to drain every tick.
+//
+// Copyright (C) 2026 Canonical Ltd.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+
+use gio::prelude::*;
+
+use crate::bluetooth_manager::{BluetoothEvent, BluetoothManagerClient};
+use crate::status::{compute_battery_display, compute_network_display, BatteryDisplay, NetworkDisplay};
+
+const UPOWER_BUS_NAME: &str = "org.freedesktop.UPower";
+const UPOWER_IFACE: &str = "org.freedesktop.UPower.Device";
+const UPOWER_DISPLAY_DEVICE_PATH: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
+const UPOWER_BATTERY_BAT0_PATH: &str = "/org/freedesktop/UPower/devices/battery_BAT0";
+
+const NM_BUS_NAME: &str = "org.freedesktop.NetworkManager";
+const NM_PATH: &str = "/org/freedesktop/NetworkManager";
+const NM_IFACE: &str = "org.freedesktop.NetworkManager";
+
+const BLUEZ_DEVICE_IFACE: &str = "org.bluez.Device1";
+
+fn new_proxy_sync(connection: &gio::DBusConnection, bus_name: &str, path: &str, iface: &str) -> Option<gio::DBusProxy> {
+    gio::DBusProxy::new_sync(
+        connection,
+        // DO_NOT_AUTO_START, not _AT_CONSTRUCTION: UPower/NetworkManager
+        // are always-running system services here, so blocking activation
+        // entirely (rather than just at construction) matches the C
+        // version's flag and costs nothing - see connect_system_services().
+        gio::DBusProxyFlags::DO_NOT_AUTO_START,
+        None,
+        Some(bus_name),
+        path,
+        iface,
+        gio::Cancellable::NONE,
+    )
+    .inspect_err(|error| tracing::debug!(%error, bus_name, path, "cannot create D-Bus proxy"))
+    .ok()
+}
+
+fn get_bool(proxy: &gio::DBusProxy, name: &str) -> Option<bool> {
+    proxy.cached_property(name).and_then(|v| v.get::<bool>())
+}
+
+fn get_u32(proxy: &gio::DBusProxy, name: &str) -> Option<u32> {
+    proxy.cached_property(name).and_then(|v| v.get::<u32>())
+}
+
+fn get_f64(proxy: &gio::DBusProxy, name: &str) -> Option<f64> {
+    proxy.cached_property(name).and_then(|v| v.get::<f64>())
+}
+
+fn get_string(proxy: &gio::DBusProxy, name: &str) -> Option<String> {
+    proxy.cached_property(name).and_then(|v| v.get::<String>())
+}
+
+pub struct StatusClient {
+    upower: Option<gio::DBusProxy>,
+    network_manager: Option<gio::DBusProxy>,
+    bluetooth: BluetoothManagerClient,
+    bluetooth_rx: Receiver<BluetoothEvent>,
+    changed_rx: Receiver<()>,
+}
+
+impl StatusClient {
+    pub fn new() -> Self {
+        let (changed_tx, changed_rx) = sync_channel::<()>(64);
+
+        let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
+            .inspect_err(|error| tracing::debug!(%error, "cannot reach the system bus"))
+            .ok();
+
+        let upower = connection.as_ref().and_then(|connection| find_upower_device(connection));
+        watch(&upower, &changed_tx);
+
+        let network_manager = connection.as_ref().and_then(|connection| new_proxy_sync(connection, NM_BUS_NAME, NM_PATH, NM_IFACE));
+        watch(&network_manager, &changed_tx);
+
+        let (bluetooth, bluetooth_rx) = BluetoothManagerClient::new();
+
+        Self { upower, network_manager, bluetooth, bluetooth_rx, changed_rx }
+    }
+
+    /// Drains every pending change notification; `true` means the caller
+    /// should re-read `battery()`/`network()`/`bluetooth_connected()`,
+    /// matching every other live client in this codebase's "just re-read
+    /// current state" idiom.
+    pub fn poll(&self) -> bool {
+        let mut changed = false;
+        while self.changed_rx.try_recv().is_ok() {
+            changed = true;
+        }
+        while self.bluetooth_rx.try_recv().is_ok() {
+            changed = true;
+        }
+        changed
+    }
+
+    /// Direct port of update_battery()'s read half.
+    pub fn battery(&self) -> BatteryDisplay {
+        let Some(upower) = &self.upower else { return compute_battery_display(None, None, None, None) };
+
+        compute_battery_display(get_bool(upower, "IsPresent"), get_u32(upower, "Type"), get_f64(upower, "Percentage"), get_u32(upower, "State"))
+    }
+
+    pub fn network_available(&self) -> bool {
+        self.network_manager.is_some()
+    }
+
+    /// Direct port of update_network()'s read half.
+    pub fn network(&self) -> NetworkDisplay {
+        let Some(network_manager) = &self.network_manager else {
+            return compute_network_display(None, None);
+        };
+
+        compute_network_display(get_u32(network_manager, "State"), get_string(network_manager, "PrimaryConnectionType").as_deref())
+    }
+
+    /// Direct port of update_bluetooth().
+    pub fn bluetooth_connected(&self) -> bool {
+        let Some(objects) = self.bluetooth.objects() else { return false };
+
+        objects.objects().into_iter().any(|object| {
+            gio::prelude::DBusObjectExt::interface(&object, BLUEZ_DEVICE_IFACE)
+                .and_then(|iface| iface.downcast::<gio::DBusProxy>().ok())
+                .is_some_and(|device| get_bool(&device, "Connected").unwrap_or(false))
+        })
+    }
+}
+
+fn watch(proxy: &Option<gio::DBusProxy>, changed_tx: &SyncSender<()>) {
+    let Some(proxy) = proxy else { return };
+    let tx = changed_tx.clone();
+    proxy.connect_g_properties_changed(move |_, _, _| {
+        let _ = tx.try_send(());
+    });
+}
+
+/// Direct port of connect_system_services()'s UPower half: DisplayDevice
+/// is the aggregate UPower publishes for exactly this "one battery icon"
+/// use case, but some systems do not populate its Percentage - fall back
+/// to the first real battery device when that happens.
+fn find_upower_device(connection: &gio::DBusConnection) -> Option<gio::DBusProxy> {
+    if let Some(proxy) = new_proxy_sync(connection, UPOWER_BUS_NAME, UPOWER_DISPLAY_DEVICE_PATH, UPOWER_IFACE) {
+        if proxy.cached_property("Percentage").is_some() {
+            return Some(proxy);
+        }
+    }
+
+    new_proxy_sync(connection, UPOWER_BUS_NAME, UPOWER_BATTERY_BAT0_PATH, UPOWER_IFACE)
+}

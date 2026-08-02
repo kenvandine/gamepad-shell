@@ -12,14 +12,17 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod network_info_ui;
 mod settings_about_ui;
 mod settings_bluetooth_ui;
 mod settings_display_ui;
 mod settings_network_ui;
 mod settings_time_ui;
 mod settings_ui;
+mod status_ui;
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -32,9 +35,11 @@ use libadwaita as adw;
 use hh_shell::app_catalog::{App, AppCatalog};
 use hh_shell::gamepad::{self, GamepadEvent, GamepadHandle, PadButton, PadKind};
 use hh_shell::ipc::{self, IpcHandle};
+use hh_shell::native_gamepad;
 use hh_shell::osk;
 use hh_shell::toplevels::{self, ToplevelClient};
 use hh_shell::vkbd::VkbdClient;
+use hh_shell::vpointer::VpointerClient;
 
 const ICON_SIZE: i32 = 88;
 const SWITCH_ICON_SIZE: i32 = 72;
@@ -45,6 +50,9 @@ const CHANNEL_POLL: Duration = Duration::from_millis(16);
 /// How long Guide must be held before it summons the switcher instead of
 /// just toggling Home - see handle_gamepad_event()'s Guide handling.
 const GUIDE_HOLD: Duration = Duration::from_millis(380);
+/// How long the stick-driven pointer sits still before it tucks itself
+/// away - see `park_pointer_offscreen()` and `on_stick_motion()`.
+const POINTER_IDLE_HIDE: Duration = Duration::from_millis(3000);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
@@ -106,12 +114,32 @@ struct ShellState {
     /// use still works once that lands) but typing into another
     /// application's surface silently does nothing.
     vkbd: Option<VkbdClient>,
+    /// The one keycode currently held down for keyboard passthrough (see
+    /// `forward_pad_as_keyboard_key()`), so a release is delivered even if
+    /// the launcher opened while the button was held.
+    passthrough_keycode: Cell<Option<evdev::KeyCode>>,
     osk_window: gtk::Window,
     osk_root: gtk::Widget,
     osk_first_key: gtk::Widget,
     osk_shift_button: gtk::Button,
     osk_visible: Cell<bool>,
     osk_shift_active: Cell<bool>,
+    /// `Some` unless the compositor did not offer
+    /// zwlr_virtual_pointer_manager_v1 - see `VpointerClient::new()`.
+    vpointer: Option<VpointerClient>,
+    /// Current stick-driven pointer position, in output pixels. There is
+    /// no way to read the compositor's own cursor position back, so this
+    /// is authoritative on our side and just mirrored to it.
+    pointer_x: Cell<f64>,
+    pointer_y: Cell<f64>,
+    /// Set on every real stick motion, cleared (and the pointer parked -
+    /// see `park_pointer_offscreen()`) once it has sat still for
+    /// `POINTER_IDLE_HIDE_MS`.
+    pointer_idle_source: RefCell<Option<glib::SourceId>>,
+    /// Desktop-file ids of apps that handle raw gamepad input natively
+    /// and should not receive keyboard/pointer emulation - see
+    /// `hh_shell::native_gamepad`.
+    native_gamepad_ids: HashSet<String>,
 }
 
 /// gtk4-layer-shell hooks Wayland calls by symbol interposition, which only
@@ -202,6 +230,14 @@ fn main() -> glib::ExitCode {
         let toplevel_client = ToplevelClient::new(&display);
         let vkbd = VkbdClient::new(&display);
 
+        // NULL/None when the compositor does not offer the protocol; the
+        // stick then simply does nothing outside the launcher's own
+        // d-pad-driven nav.
+        let vpointer = VpointerClient::new(&display);
+        let (width, height) = output_size(&overlay.window);
+
+        let native_gamepad_ids = native_gamepad::load_native_gamepad_ids();
+
         let state = Rc::new(ShellState {
             overlay_window: overlay.window,
             stack: overlay.stack,
@@ -226,12 +262,18 @@ fn main() -> glib::ExitCode {
             guide_hold_source: RefCell::new(None),
             guide_handled: Cell::new(false),
             vkbd,
+            passthrough_keycode: Cell::new(None),
             osk_window: osk_window.window,
             osk_root: osk_window.root,
             osk_first_key: osk_window.first_key,
             osk_shift_button: osk_window.shift_button,
             osk_visible: Cell::new(false),
             osk_shift_active: Cell::new(false),
+            vpointer,
+            pointer_x: Cell::new(width as f64 / 2.0),
+            pointer_y: Cell::new(height as f64 / 2.0),
+            pointer_idle_source: RefCell::new(None),
+            native_gamepad_ids,
         });
 
         for (button, id) in overlay.app_buttons {
@@ -330,7 +372,14 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
 /// passthrough are deferred to when those modules land (task 29+) - there
 /// is nothing for them to act on yet.
 fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
-    let GamepadEvent::Button { button, pressed } = event else { return };
+    let (button, pressed) = match event {
+        GamepadEvent::Button { button, pressed } => (button, pressed),
+        GamepadEvent::StickMotion { dx, dy } => {
+            on_stick_motion(state, dx, dy);
+            return;
+        }
+        GamepadEvent::DevicesChanged | GamepadEvent::KindChanged => return,
+    };
 
     if button == PadButton::Guide {
         handle_guide_button(state, pressed);
@@ -357,6 +406,15 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
         if pressed && settings_ui::handle_button(&state.settings, &state.overlay_window, button) == settings_ui::SettingsAction::RequestClose {
             hide_overlay(state);
         }
+        return;
+    }
+
+    if matches!(button, PadButton::Up | PadButton::Down | PadButton::Left | PadButton::Right | PadButton::A) {
+        forward_pad_as_keyboard_key(state, button, pressed);
+    }
+
+    if button == PadButton::StickClick {
+        forward_stick_click(state, pressed);
         return;
     }
 
@@ -499,6 +557,144 @@ fn focus_first_app(state: &Rc<ShellState>) {
 
 fn sync_gamepad_grab(state: &Rc<ShellState>) {
     state.gamepad.set_grabbed(state.overlay_visible.get() || state.osk_visible.get());
+}
+
+// --------------------------------------------------------------- pointer
+
+/// Direct port of get_output_size(): a guess for the pathological case of
+/// no monitor reported at all; real use always has exactly one (the
+/// panel), which is the whole point of this being a fixed-geometry
+/// handheld shell rather than a desktop one.
+fn output_size(window: &gtk::Window) -> (i32, i32) {
+    let display = gtk::prelude::WidgetExt::display(window);
+    let monitor = display.monitors().item(0).and_then(|item| item.downcast::<gtk::gdk::Monitor>().ok());
+
+    match monitor {
+        Some(monitor) => {
+            let geometry = monitor.geometry();
+            (geometry.width(), geometry.height())
+        }
+        None => (1920, 1200),
+    }
+}
+
+/// Direct port of find_active_toplevel().
+fn find_active_toplevel(state: &Rc<ShellState>) -> Option<toplevels::Toplevel> {
+    state.toplevels.borrow().as_ref()?.items().find(|toplevel| toplevel.activated).cloned()
+}
+
+/// Direct port of app_wants_keyboard_passthrough(): resolves the
+/// toplevel's actual `GAppInfo` first (same normalization
+/// `resolve_app_info()` already does for the switcher/toplevel identity),
+/// rather than comparing the raw Wayland app id directly.
+fn app_wants_keyboard_passthrough(state: &Rc<ShellState>, toplevel: &toplevels::Toplevel) -> bool {
+    let Some(info) = toplevels::resolve_app_info(toplevel.app_id.as_deref()) else { return true };
+    let Some(id) = info.id() else { return true };
+    native_gamepad::wants_keyboard_passthrough(&state.native_gamepad_ids, Some(id.as_str()))
+}
+
+/// Direct port of pointer_context_active(): true wherever the left stick
+/// should drive the pointer instead of doing nothing - the shell's own
+/// launcher/switcher, or a desktop app that opted into
+/// keyboard-passthrough.list.
+fn pointer_context_active(state: &Rc<ShellState>) -> bool {
+    if state.overlay_visible.get() {
+        return true;
+    }
+
+    find_active_toplevel(state).is_some_and(|toplevel| app_wants_keyboard_passthrough(state, &toplevel))
+}
+
+/// Direct port of park_pointer_offscreen(): tucks the pointer into the
+/// top-left corner rather than truly hiding it - the compositor's own
+/// cursor has no "hide" of its own once real motion has made it visible,
+/// so this is the closest thing to making it unobtrusive when a
+/// native-gamepad game takes over, or when the stick has just sat still
+/// for a while.
+fn park_pointer_offscreen(state: &Rc<ShellState>) {
+    if let Some(source) = state.pointer_idle_source.borrow_mut().take() {
+        source.remove();
+    }
+
+    let Some(vpointer) = &state.vpointer else { return };
+    let (width, height) = output_size(&state.overlay_window);
+    vpointer.send_motion_absolute(0.0, 0.0, width, height);
+}
+
+/// Direct port of on_stick_motion().
+fn on_stick_motion(state: &Rc<ShellState>, dx: f64, dy: f64) {
+    if state.vpointer.is_none() || state.osk_visible.get() || !pointer_context_active(state) {
+        return;
+    }
+
+    let (width, height) = output_size(&state.overlay_window);
+
+    let x = (state.pointer_x.get() + dx).clamp(0.0, width as f64);
+    let y = (state.pointer_y.get() + dy).clamp(0.0, height as f64);
+    state.pointer_x.set(x);
+    state.pointer_y.set(y);
+
+    // Every real stick push counts as activity: push the idle deadline
+    // back out rather than letting a still-in-progress swipe get cut off
+    // mid-way.
+    if let Some(source) = state.pointer_idle_source.borrow_mut().take() {
+        source.remove();
+    }
+    let idle_state = state.clone();
+    let source = glib::source::timeout_add_local_once(POINTER_IDLE_HIDE, move || {
+        idle_state.pointer_idle_source.borrow_mut().take();
+        park_pointer_offscreen(&idle_state);
+    });
+    *state.pointer_idle_source.borrow_mut() = Some(source);
+
+    if let Some(vpointer) = &state.vpointer {
+        vpointer.send_motion_absolute(x, y, width, height);
+    }
+}
+
+/// Direct port of forward_stick_click().
+fn forward_stick_click(state: &Rc<ShellState>, pressed: bool) {
+    if state.osk_visible.get() || !pointer_context_active(state) {
+        return;
+    }
+    let Some(vpointer) = &state.vpointer else { return };
+    vpointer.send_button(evdev::KeyCode::BTN_LEFT.0 as u32, pressed);
+}
+
+/// Direct port of forward_pad_as_keyboard_key(): forwards D-pad directions
+/// as arrow keys and button A as Enter key to the currently active app
+/// (unless it has native gamepad support - see
+/// hh_shell::native_gamepad). Tracks the one keycode held down so a
+/// release is delivered even if the launcher opened while the button was
+/// held.
+fn forward_pad_as_keyboard_key(state: &Rc<ShellState>, button: PadButton, pressed: bool) {
+    let keycode = match button {
+        PadButton::Up => evdev::KeyCode::KEY_UP,
+        PadButton::Down => evdev::KeyCode::KEY_DOWN,
+        PadButton::Left => evdev::KeyCode::KEY_LEFT,
+        PadButton::Right => evdev::KeyCode::KEY_RIGHT,
+        PadButton::A => evdev::KeyCode::KEY_ENTER,
+        _ => return,
+    };
+
+    let Some(vkbd) = &state.vkbd else { return };
+
+    if pressed {
+        if state.overlay_visible.get() {
+            return;
+        }
+
+        let Some(active) = find_active_toplevel(state) else { return };
+        if !app_wants_keyboard_passthrough(state, &active) {
+            return;
+        }
+
+        state.passthrough_keycode.set(Some(keycode));
+        vkbd.send_key_state(keycode, true);
+    } else if state.passthrough_keycode.get() == Some(keycode) {
+        state.passthrough_keycode.set(None);
+        vkbd.send_key_state(keycode, false);
+    }
 }
 
 // ------------------------------------------------------------------- osk
@@ -1105,11 +1301,19 @@ fn build_top_bar(catalog: &AppCatalog) -> (gtk::Widget, gtk::Button, gtk::Button
     title_box.append(&source_label);
     top_bar.set_start_widget(Some(&title_box));
 
+    // Only present on a --developer-debug build, and only once the
+    // matching "Ubuntu Debug" GRUB entry was actually picked at boot -
+    // otherwise a device built that way still looks and behaves like an
+    // ordinary one.
+    if let Some(network_info) = network_info_ui::build_network_info_widget() {
+        top_bar.set_center_widget(Some(&network_info));
+    }
+
     let end_box = gtk::Box::new(gtk::Orientation::Horizontal, 16);
 
-    let clock_label = gtk::Label::new(Some(&chrono::Local::now().format("%-I:%M %p").to_string()));
-    clock_label.add_css_class("clock");
-    end_box.append(&clock_label);
+    let status = status_ui::build_status_widget();
+    end_box.append(&status.widget);
+    status_ui::start(status);
 
     let settings_button = gtk::Button::from_icon_name("emblem-system-symbolic");
     settings_button.add_css_class("settings-button");

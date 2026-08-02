@@ -106,6 +106,17 @@ pub fn compute_network_display(state: Option<u32>, connection_type: Option<&str>
     NetworkDisplay { icon_name }
 }
 
+/// Direct port of update_clock()'s formatting half. `%-I:%M %p` drops the
+/// leading zero, which is what a 12-hour clock should look like; `%R` is
+/// the locale-independent 24-hour form.
+pub fn clock_text(now: chrono::DateTime<chrono::Local>, twelve_hour: bool) -> String {
+    if twelve_hour {
+        now.format("%-I:%M %p").to_string()
+    } else {
+        now.format("%R").to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,5 +232,19 @@ mod tests {
             let display = compute_network_display(Some(NM_STATE_CONNECTED_GLOBAL), Some(connection_type));
             assert_eq!(display.icon_name, icon, "type {connection_type}");
         }
+    }
+
+    #[test]
+    fn clock_text_twelve_hour_drops_leading_zero() {
+        use chrono::TimeZone;
+        let morning = chrono::Local.with_ymd_and_hms(2026, 1, 1, 9, 5, 0).single().unwrap();
+        assert_eq!(clock_text(morning, true), "9:05 AM");
+    }
+
+    #[test]
+    fn clock_text_twenty_four_hour() {
+        use chrono::TimeZone;
+        let evening = chrono::Local.with_ymd_and_hms(2026, 1, 1, 21, 5, 0).single().unwrap();
+        assert_eq!(clock_text(evening, false), "21:05");
     }
 }
