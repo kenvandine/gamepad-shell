@@ -8,6 +8,17 @@ license.workspace = true
 name = "ubuntu-handheld-shell"
 path = "src/main.rs"
 
+# Test-only probes for tests/dbus's python-dbusmock driver scripts - see
+# each binary's doc comment. Not installed/packaged; built only when the
+# test suite needs them.
+[[bin]]
+name = "hh-status-probe"
+path = "src/bin/status_probe.rs"
+
+[[bin]]
+name = "hh-bluetooth-manager-probe"
+path = "src/bin/bluetooth_manager_probe.rs"
+
 [lib]
 name = "hh_shell"
 path = "src/lib.rs"

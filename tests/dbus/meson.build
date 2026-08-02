@@ -17,22 +17,37 @@ endif
 
 if not dbusmock_available
   message('python3-dbusmock not found; Tier 3 D-Bus integration tests are skipped (apt install python3-dbusmock to enable)')
+elif not cargo.found()
+  message('cargo not found; Tier 3 D-Bus integration tests are skipped')
 else
-  hh_status_probe = executable('hh-status-probe',
-    files(
-      'hh-status-probe.c',
-      '../../shell/hh-status.c',
-      '../fixtures/stub-hh-bluetooth-manager.c',
-    ),
-    include_directories: include_directories('../../shell'),
-    dependencies: [gtk_dep, gio_unix_dep],
-    c_args: ['-DG_LOG_DOMAIN="handheld-shell-test"'],
+  # hh-status.c and hh-bluetooth-manager.c are gone - hh_shell::status_client
+  # and hh_shell::bluetooth_manager (shell/src/status_client.rs,
+  # shell/src/bluetooth_manager.rs) are what these probes exercise now. See
+  # shell/src/bin/status_probe.rs and bluetooth_manager_probe.rs.
+  hh_status_probe = custom_target('cargo-hh-status-probe',
+    output: 'hh-status-probe',
+    command: [cargo_build_bin, shell_cargo_manifest, cargo_target_dir, 'hh-status-probe', '@OUTPUT@'],
+    build_always_stale: true,
   )
 
   test('hh-status-dbus', python3,
     args: [files('test_hh_status_dbus.py')],
     env: {'HH_STATUS_PROBE': hh_status_probe.full_path()},
     depends: hh_status_probe,
+    suite: 'dbus',
+    timeout: 60,
+  )
+
+  hh_bluetooth_manager_probe = custom_target('cargo-hh-bluetooth-manager-probe',
+    output: 'hh-bluetooth-manager-probe',
+    command: [cargo_build_bin, shell_cargo_manifest, cargo_target_dir, 'hh-bluetooth-manager-probe', '@OUTPUT@'],
+    build_always_stale: true,
+  )
+
+  test('hh-bluetooth-manager-dbus', python3,
+    args: [files('test_hh_bluetooth_manager_dbus.py')],
+    env: {'HH_BLUETOOTH_MANAGER_PROBE': hh_bluetooth_manager_probe.full_path()},
+    depends: hh_bluetooth_manager_probe,
     suite: 'dbus',
     timeout: 60,
   )
@@ -55,24 +70,6 @@ else
     args: [files('test_hh_settings_time_dbus.py')],
     env: {'HH_SETTINGS_TIME_PROBE': hh_settings_time_probe.full_path()},
     depends: hh_settings_time_probe,
-    suite: 'dbus',
-    timeout: 60,
-  )
-
-  hh_bluetooth_manager_probe = executable('hh-bluetooth-manager-probe',
-    files(
-      'hh-bluetooth-manager-probe.c',
-      '../../shell/hh-bluetooth-manager.c',
-    ),
-    include_directories: include_directories('../../shell'),
-    dependencies: [gio_unix_dep],
-    c_args: ['-DG_LOG_DOMAIN="handheld-shell-test"'],
-  )
-
-  test('hh-bluetooth-manager-dbus', python3,
-    args: [files('test_hh_bluetooth_manager_dbus.py')],
-    env: {'HH_BLUETOOTH_MANAGER_PROBE': hh_bluetooth_manager_probe.full_path()},
-    depends: hh_bluetooth_manager_probe,
     suite: 'dbus',
     timeout: 60,
   )

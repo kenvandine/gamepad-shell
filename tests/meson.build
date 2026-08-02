@@ -14,6 +14,16 @@
 glib_dep = dependency('glib-2.0')
 gobject_dep = dependency('gobject-2.0')
 
+# Builds one Cargo binary from shell/Cargo.toml and copies it to
+# @OUTPUT@ - used by tests/dbus and tests/visual to build Rust test
+# probes/harnesses alongside the C test suite. See build-cargo-bin.sh.
+# Cargo's own incremental build cache makes re-running this on every
+# `ninja`/`meson test` cheap when nothing actually changed.
+cargo = find_program('cargo', required: false)
+cargo_build_bin = find_program('build-cargo-bin.sh')
+cargo_target_dir = meson.project_build_root() / 'cargo-target'
+shell_cargo_manifest = meson.project_source_root() / 'shell' / 'Cargo.toml'
+
 subdir('protocol')
 subdir('dbus')
 subdir('visual')
