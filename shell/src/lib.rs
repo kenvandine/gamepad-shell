@@ -15,6 +15,7 @@ pub mod native_gamepad;
 pub mod network_info;
 pub mod network_manager;
 pub mod osk;
+pub mod power;
 pub mod settings_display;
 pub mod status;
 pub mod status_client;

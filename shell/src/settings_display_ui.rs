@@ -29,7 +29,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gio::prelude::*;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
@@ -90,32 +89,7 @@ fn on_option_clicked(state: &Rc<DisplayPageState>, name: &str) {
 /// version's comment: this button is only visible after a choice has
 /// already been made, so the confirmation already happened at that click.
 fn on_apply_clicked() {
-    match gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE) {
-        Ok(connection) => {
-            connection.call(
-                Some("org.freedesktop.login1"),
-                "/org/freedesktop/login1",
-                "org.freedesktop.login1.Manager",
-                "Reboot",
-                Some(&(true,).to_variant()),
-                None,
-                gio::DBusCallFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-                |result| {
-                    if let Err(error) = result {
-                        tracing::warn!(%error, "logind reboot request failed");
-                    }
-                },
-            );
-        }
-        Err(error) => {
-            tracing::debug!(%error, "system bus unreachable, falling back to systemctl reboot");
-            if let Err(error) = std::process::Command::new("systemctl").arg("reboot").spawn() {
-                tracing::warn!(%error, "systemctl reboot fallback failed");
-            }
-        }
-    }
+    hh_shell::power::reboot();
 }
 
 fn build_option_row(state: &Rc<DisplayPageState>, name: &str) -> gtk::Widget {

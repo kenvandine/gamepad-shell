@@ -37,6 +37,7 @@ use hh_shell::gamepad::{self, GamepadEvent, GamepadHandle, PadButton, PadKind};
 use hh_shell::ipc::{self, IpcHandle};
 use hh_shell::native_gamepad;
 use hh_shell::osk;
+use hh_shell::power;
 use hh_shell::toplevels::{self, ToplevelClient};
 use hh_shell::vkbd::VkbdClient;
 use hh_shell::vpointer::VpointerClient;
@@ -84,6 +85,8 @@ struct ShellState {
     settings_button: gtk::Button,
     settings: Rc<settings_ui::SettingsPageState>,
     power_button: gtk::Button,
+    power_popover: gtk::Popover,
+    reboot_button: gtk::Button,
     switcher_strip: gtk::Box,
     switcher_scroller: gtk::Widget,
     switcher_empty: gtk::Widget,
@@ -276,6 +279,8 @@ fn main() -> glib::ExitCode {
             settings_button: overlay.settings_button,
             settings: overlay.settings,
             power_button: overlay.power_button,
+            power_popover: overlay.power_popover,
+            reboot_button: overlay.reboot_button,
             switcher_strip: overlay.switcher_strip,
             switcher_scroller: overlay.switcher_scroller,
             switcher_empty: overlay.switcher_empty,
@@ -326,6 +331,29 @@ fn main() -> glib::ExitCode {
             let settings_button = state.settings_button.clone();
             let state = state.clone();
             settings_button.connect_clicked(move |_| show_overlay(&state, View::Settings));
+        }
+
+        {
+            let power_button = state.power_button.clone();
+            let state = state.clone();
+            power_button.connect_clicked(move |_| {
+                if state.power_popover.is_visible() {
+                    state.power_popover.popdown();
+                } else {
+                    state.power_popover.popup();
+                    state.reboot_button.grab_focus();
+                }
+            });
+        }
+
+        {
+            let power_popover = state.power_popover.clone();
+            let state = state.clone();
+            power_popover.connect_closed(move |_| {
+                if state.overlay_visible.get() {
+                    state.power_button.grab_focus();
+                }
+            });
         }
 
         for (button, kind, ch) in osk_window.key_buttons {
@@ -503,7 +531,14 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
         PadButton::Left => navigate(state, gtk::DirectionType::Left),
         PadButton::Right => navigate(state, gtk::DirectionType::Right),
         PadButton::A => activate_focused(state),
-        PadButton::B => hide_overlay(state),
+        PadButton::B => {
+            if state.power_popover.is_visible() {
+                state.power_popover.popdown();
+                state.power_button.grab_focus();
+            } else {
+                hide_overlay(state);
+            }
+        }
         PadButton::X => close_selection(state),
         PadButton::L1 => {
             if state.view.get() == View::Switcher {
@@ -574,6 +609,11 @@ fn navigate(state: &Rc<ShellState>, direction: gtk::DirectionType) {
         } else if direction == gtk::DirectionType::Right {
             step_switcher(state, 1);
         }
+        return;
+    }
+
+    if state.power_popover.is_visible() {
+        state.power_popover.child_focus(direction);
         return;
     }
 
@@ -931,8 +971,8 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
     }
 }
 
-/// Direct port of hide_overlay(), minus the power-popover/pointer-park
-/// steps (neither exists yet).
+/// Direct port of hide_overlay(), minus clear_launch_state() (no PID
+/// tracking yet - see close_selection()'s doc comment).
 fn hide_overlay(state: &Rc<ShellState>) {
     if !state.apps_running.get() {
         show_overlay(state, View::Home);
@@ -942,10 +982,23 @@ fn hide_overlay(state: &Rc<ShellState>) {
         return;
     }
 
+    if state.power_popover.is_visible() {
+        state.power_popover.popdown();
+    }
+
     state.overlay_window.set_keyboard_mode(KeyboardMode::None);
     state.overlay_window.set_visible(false);
     state.overlay_visible.set(false);
     state.view.set(View::Home);
+
+    // Leaving the shell view: park the pointer out of the way unless the
+    // app taking over wants it too - the compositor's cursor has no
+    // "hide" of its own once shown, so a stray one left in the middle of
+    // a running game would otherwise just sit there, visibly wrong.
+    if !pointer_context_active(state) {
+        park_pointer_offscreen(state);
+    }
+
     sync_gamepad_grab(state);
 }
 
@@ -1497,7 +1550,32 @@ fn build_app_grid(catalog: &AppCatalog) -> (gtk::Widget, gtk::FlowBox, Vec<(gtk:
 
 // ------------------------------------------------------------------ top bar
 
-fn build_top_bar(catalog: &AppCatalog) -> (gtk::Widget, gtk::Label, gtk::Button, gtk::Button) {
+struct TopBar {
+    widget: gtk::Widget,
+    source_label: gtk::Label,
+    settings_button: gtk::Button,
+    power_button: gtk::Button,
+    power_popover: gtk::Popover,
+    reboot_button: gtk::Button,
+}
+
+fn build_power_option_button(icon_name: &str, text: &str) -> gtk::Button {
+    let button = gtk::Button::new();
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let icon = gtk::Image::from_icon_name(icon_name);
+    let label = gtk::Label::new(Some(text));
+
+    icon.set_pixel_size(20);
+    row.append(&icon);
+    row.append(&label);
+
+    button.set_child(Some(&row));
+    button.add_css_class("power-option-button");
+
+    button
+}
+
+fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     let top_bar = gtk::CenterBox::new();
     top_bar.add_css_class("top-bar");
 
@@ -1547,7 +1625,43 @@ fn build_top_bar(catalog: &AppCatalog) -> (gtk::Widget, gtk::Label, gtk::Button,
 
     top_bar.set_end_widget(Some(&end_box));
 
-    (top_bar.into(), source_label, settings_button, power_button)
+    let power_popover = gtk::Popover::new();
+    power_popover.add_css_class("power-popover");
+    power_popover.set_has_arrow(true);
+    power_popover.set_parent(&power_button);
+
+    let popover_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    popover_box.add_css_class("power-popover-box");
+
+    let popover_title = gtk::Label::new(Some("Power Options"));
+    popover_title.add_css_class("power-popover-title");
+    popover_title.set_halign(gtk::Align::Start);
+    popover_box.append(&popover_title);
+
+    let reboot_button = build_power_option_button("system-reboot-symbolic", "Restart");
+    popover_box.append(&reboot_button);
+
+    let poweroff_button = build_power_option_button("system-shutdown-symbolic", "Power Off");
+    popover_box.append(&poweroff_button);
+
+    power_popover.set_child(Some(&popover_box));
+
+    {
+        let power_popover = power_popover.clone();
+        reboot_button.connect_clicked(move |_| {
+            power_popover.popdown();
+            power::reboot();
+        });
+    }
+    {
+        let power_popover = power_popover.clone();
+        poweroff_button.connect_clicked(move |_| {
+            power_popover.popdown();
+            power::poweroff();
+        });
+    }
+
+    TopBar { widget: top_bar.into(), source_label, settings_button, power_button, power_popover, reboot_button }
 }
 
 // -------------------------------------------------------------- home page
@@ -1561,6 +1675,8 @@ struct HomePage {
     y_hint_label: gtk::Label,
     settings_button: gtk::Button,
     power_button: gtk::Button,
+    power_popover: gtk::Popover,
+    reboot_button: gtk::Button,
     app_buttons: Vec<(gtk::Button, String)>,
     hint_glyphs: Vec<(gtk::Label, PadButton)>,
 }
@@ -1581,8 +1697,8 @@ fn build_home_page(catalog: &AppCatalog) -> HomePage {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     page.add_css_class("home-page");
 
-    let (top_bar, source_label, settings_button, power_button) = build_top_bar(catalog);
-    page.append(&top_bar);
+    let top_bar = build_top_bar(catalog);
+    page.append(&top_bar.widget);
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.set_vexpand(true);
@@ -1620,10 +1736,12 @@ fn build_home_page(catalog: &AppCatalog) -> HomePage {
         grid,
         empty_state,
         grid_scroller,
-        source_label,
+        source_label: top_bar.source_label,
         y_hint_label,
-        settings_button,
-        power_button,
+        settings_button: top_bar.settings_button,
+        power_button: top_bar.power_button,
+        power_popover: top_bar.power_popover,
+        reboot_button: top_bar.reboot_button,
         app_buttons,
         hint_glyphs: hint_bar.glyphs,
     }
@@ -1640,6 +1758,8 @@ struct OverlayWindow {
     settings_button: gtk::Button,
     settings: Rc<settings_ui::SettingsPageState>,
     power_button: gtk::Button,
+    power_popover: gtk::Popover,
+    reboot_button: gtk::Button,
     app_buttons: Vec<(gtk::Button, String)>,
     switcher_strip: gtk::Box,
     switcher_scroller: gtk::Widget,
@@ -1685,6 +1805,8 @@ fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHa
         settings_button: home.settings_button,
         settings,
         power_button: home.power_button,
+        power_popover: home.power_popover,
+        reboot_button: home.reboot_button,
         app_buttons: home.app_buttons,
         switcher_strip: switcher.strip,
         switcher_scroller: switcher.scroller,
