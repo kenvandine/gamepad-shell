@@ -10,6 +10,7 @@
 pub mod app_catalog;
 pub mod gamepad;
 pub mod ipc;
+pub mod network_manager;
 pub mod osk;
 pub mod settings_display;
 pub mod status;

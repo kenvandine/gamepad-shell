@@ -12,6 +12,8 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod settings_network_ui;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -43,6 +45,11 @@ const GUIDE_HOLD: Duration = Duration::from_millis(380);
 enum View {
     Home,
     Switcher,
+    /// Only reachable via the top bar's gear button for now, and only
+    /// shows the Network page directly - hh-settings.c's sidebar/gamepad
+    /// router (About/Network/Bluetooth/Time + hh_settings_handle_button())
+    /// is task 28.
+    Settings,
 }
 
 /// Everything the interactive callbacks (gamepad events, IPC commands,
@@ -225,6 +232,12 @@ fn main() -> glib::ExitCode {
             button.connect_clicked(move |_| launch_app(&state, &id));
         }
 
+        {
+            let settings_button = state.settings_button.clone();
+            let state = state.clone();
+            settings_button.connect_clicked(move |_| show_overlay(&state, View::Settings));
+        }
+
         for (button, kind, ch) in osk_window.key_buttons {
             let state = state.clone();
             button.connect_clicked(move |_| press_osk_key(&state, kind, ch));
@@ -325,6 +338,16 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     if state.osk_visible.get() {
         if pressed {
             handle_osk_button(state, button);
+        }
+        return;
+    }
+
+    // The Settings page has no gamepad router of its own yet
+    // (hh_settings_handle_button() - task 28); B backing out is all that
+    // works from a controller until then.
+    if state.overlay_visible.get() && state.view.get() == View::Settings {
+        if pressed && button == PadButton::B {
+            hide_overlay(state);
         }
         return;
     }
@@ -597,6 +620,9 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
         }
         View::Home => {
             state.stack.set_visible_child_name("home");
+        }
+        View::Settings => {
+            state.stack.set_visible_child_name("settings");
         }
     }
 
@@ -1154,10 +1180,12 @@ fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog) -> Overlay
 
     let (home_page, app_grid, settings_button, power_button, app_buttons) = build_home_page(catalog);
     let (switcher_page, switcher_strip, switcher_scroller, switcher_empty) = build_switcher_page();
+    let settings_page = settings_network_ui::build_network_settings_page();
 
     let stack = gtk::Stack::new();
     stack.add_named(&home_page, Some("home"));
     stack.add_named(&switcher_page, Some("switcher"));
+    stack.add_named(&settings_page, Some("settings"));
     window.set_child(Some(&stack));
 
     app.add_window(&window);
@@ -1336,7 +1364,7 @@ fn rebuild_switcher(state: &Rc<ShellState>) {
 
 // ----------------------------------------------------------------- osk ui
 
-fn build_osk_row(keys: &[osk::KeySpec]) -> (gtk::Widget, Vec<(gtk::Button, osk::KeyKind, char)>) {
+pub(crate) fn build_osk_row(keys: &[osk::KeySpec]) -> (gtk::Widget, Vec<(gtk::Button, osk::KeyKind, char)>) {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.set_halign(gtk::Align::Center);
 
@@ -1356,7 +1384,7 @@ fn build_osk_row(keys: &[osk::KeySpec]) -> (gtk::Widget, Vec<(gtk::Button, osk::
 }
 
 /// Direct port of hh_osk_init()'s row layout.
-fn build_osk_grid() -> (gtk::Widget, gtk::Widget, gtk::Button, Vec<(gtk::Button, osk::KeyKind, char)>) {
+pub(crate) fn build_osk_grid() -> (gtk::Widget, gtk::Widget, gtk::Button, Vec<(gtk::Button, osk::KeyKind, char)>) {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
     root.add_css_class("osk");
 
