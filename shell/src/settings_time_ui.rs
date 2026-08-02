@@ -19,7 +19,7 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 
 use hh_shell::osk;
-use hh_shell::timedate_manager::{TimedateEvent, TimedateManagerClient};
+use hh_shell::timedate_manager::{self, TimedateEvent, TimedateManagerClient};
 
 use crate::{build_osk_grid, CHANNEL_POLL};
 
@@ -151,12 +151,8 @@ fn press_osk_key(state: &Rc<TimePageState>, kind: osk::KeyKind, ch: char) {
 /// Direct port of mark_timezone_selected().
 fn mark_timezone_selected(state: &Rc<TimePageState>, tz: Option<&str>) {
     let ntp = state.timedate.ntp_enabled();
-    let sync_word = if ntp {
-        if state.timedate.ntp_synchronized() { "synchronized" } else { "syncing\u{2026}" }
-    } else {
-        "network time off"
-    };
-    state.current_label.set_text(&format!("{} \u{2014} {}", tz.unwrap_or("Unknown timezone"), sync_word));
+    let text = timedate_manager::current_text(tz, ntp, state.timedate.ntp_synchronized());
+    state.current_label.set_text(&text);
 
     let mut child = state.tz_list.first_child();
     while let Some(row) = child {
@@ -177,7 +173,7 @@ fn refresh_state(state: &Rc<TimePageState>) {
 
     mark_timezone_selected(state, tz.as_deref());
 
-    state.ntp_button.set_label(if ntp { "Network Time: On" } else { "Network Time: Off" });
+    state.ntp_button.set_label(timedate_manager::ntp_button_label(ntp));
     if ntp {
         state.ntp_button.add_css_class("current");
     } else {

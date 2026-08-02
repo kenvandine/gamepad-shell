@@ -52,18 +52,15 @@ else
     timeout: 60,
   )
 
-  hh_settings_time_probe = executable('hh-settings-time-probe',
-    files(
-      'hh-settings-time-probe.c',
-      '../../shell/hh-settings-time.c',
-      '../../shell/hh-osk.c',
-      '../../shell/hh-vkbd.c',
-    ),
-    virtual_keyboard_code,
-    virtual_keyboard_header,
-    include_directories: include_directories('../../shell'),
-    dependencies: [gtk_dep, xkbcommon_dep, wayland_client_dep],
-    c_args: ['-DG_LOG_DOMAIN="handheld-shell-test"'],
+  # settings_time_ui.rs (the GTK widget) is intentionally bin-private, so
+  # this probe drives hh_shell::timedate_manager directly instead of
+  # building the widget - see shell/src/bin/settings_time_probe.rs's doc
+  # comment for why that is still an equivalent test of the same
+  # displayed text/sensitivity.
+  hh_settings_time_probe = custom_target('cargo-hh-settings-time-probe',
+    output: 'hh-settings-time-probe',
+    command: [cargo_build_bin, shell_cargo_manifest, cargo_target_dir, 'hh-settings-time-probe', '@OUTPUT@'],
+    build_always_stale: true,
   )
 
   test('hh-settings-time-dbus', python3,

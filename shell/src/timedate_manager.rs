@@ -161,6 +161,28 @@ impl TimedateManagerClient {
     }
 }
 
+// --------------------------------------------------------------- pure logic
+
+/// Direct port of mark_timezone_selected()'s text-formatting half - pulled
+/// out as a pure function (rather than left inline in settings_time_ui.rs)
+/// so it is unit-testable without a display, and reusable by
+/// bin/settings_time_probe.rs, which exercises the same D-Bus round trip
+/// tests/dbus/test_hh_settings_time_dbus.py's C predecessor did but reads
+/// this text directly instead of walking a built GtkLabel.
+pub fn current_text(tz: Option<&str>, ntp_enabled: bool, ntp_synchronized: bool) -> String {
+    let sync_word = if ntp_enabled {
+        if ntp_synchronized { "synchronized" } else { "syncing\u{2026}" }
+    } else {
+        "network time off"
+    };
+    format!("{} \u{2014} {}", tz.unwrap_or("Unknown timezone"), sync_word)
+}
+
+/// Direct port of refresh_state()'s NTP button label text.
+pub fn ntp_button_label(ntp_enabled: bool) -> &'static str {
+    if ntp_enabled { "Network Time: On" } else { "Network Time: Off" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,5 +200,31 @@ mod tests {
         println!("timezone: {:?}", client.timezone());
         println!("ntp_enabled: {}", client.ntp_enabled());
         println!("ntp_synchronized: {}", client.ntp_synchronized());
+    }
+
+    #[test]
+    fn current_text_synced() {
+        assert_eq!(current_text(Some("Europe/London"), true, true), "Europe/London \u{2014} synchronized");
+    }
+
+    #[test]
+    fn current_text_syncing() {
+        assert_eq!(current_text(Some("Europe/London"), true, false), "Europe/London \u{2014} syncing\u{2026}");
+    }
+
+    #[test]
+    fn current_text_ntp_off() {
+        assert_eq!(current_text(Some("Europe/London"), false, false), "Europe/London \u{2014} network time off");
+    }
+
+    #[test]
+    fn current_text_unknown_timezone_falls_back() {
+        assert_eq!(current_text(None, false, false), "Unknown timezone \u{2014} network time off");
+    }
+
+    #[test]
+    fn ntp_button_label_text() {
+        assert_eq!(ntp_button_label(true), "Network Time: On");
+        assert_eq!(ntp_button_label(false), "Network Time: Off");
     }
 }

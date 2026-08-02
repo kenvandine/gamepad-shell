@@ -19,6 +19,10 @@ path = "src/bin/status_probe.rs"
 name = "hh-bluetooth-manager-probe"
 path = "src/bin/bluetooth_manager_probe.rs"
 
+[[bin]]
+name = "hh-settings-time-probe"
+path = "src/bin/settings_time_probe.rs"
+
 [lib]
 name = "hh_shell"
 path = "src/lib.rs"
