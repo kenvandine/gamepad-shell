@@ -1343,7 +1343,15 @@ fn wire_focus_highlight(state: &Rc<ShellState>) {
         }
 
         let Some(focus) = gtk::prelude::GtkWindowExt::focus(window) else { return };
-        let classes = ["app-card", "settings-button", "power-button"];
+        let classes = [
+            "app-card",
+            "settings-button",
+            "power-button",
+            "power-option-button",
+            "settings-row",
+            "settings-option-row",
+            "settings-entry",
+        ];
         if classes.iter().any(|class| focus.has_css_class(class)) {
             focus.add_css_class("selected");
             *state.selected.borrow_mut() = Some(focus);
