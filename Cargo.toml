@@ -11,6 +11,10 @@
 [workspace]
 resolver = "2"
 members = ["compositor", "shell", "tools"]
+# btinputd/ is built and packaged independently (see debian/rules) and
+# keeps its own Cargo.lock - excluded, not a member, so joining this
+# workspace does not fold its dependency resolution into the shared one.
+exclude = ["btinputd"]
 
 [workspace.package]
 version = "0.1.0"
