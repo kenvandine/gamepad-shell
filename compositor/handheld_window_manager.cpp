@@ -122,6 +122,22 @@ void uhs::HandheldWindowManager::handle_window_ready(WindowInfo& window_info)
         make_fullscreen(window_info);
 
     MinimalWindowManager::handle_window_ready(window_info);
+
+    if (is_application_window(window_info))
+    {
+        // Explicit, rather than trusting the base class to have done it:
+        // some clients (observed with Steam/Steam Input games) never see a
+        // clean "this window is now active" transition at launch without
+        // this, and Steam Input in particular decides when to switch from
+        // its desktop control scheme to the game's own bindings based on
+        // that transition - without it, the previous scheme stays active
+        // and every axis reads as whatever it was bound to (typically felt
+        // as a stuck/full-deflection stick). A manual Alt-Tab masks this,
+        // because Alt-Tab already does its own explicit focus change - so
+        // the fix is to make every new game window's *first* appearance
+        // behave the same way a later Alt-Tab into it already does.
+        tools.select_active_window(window_info.window());
+    }
 }
 
 void uhs::HandheldWindowManager::handle_modify_window(
