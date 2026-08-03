@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Steam Game
+Exec=steam steam://rungameid/220
+Icon=steam_icon_220
+Terminal=false

@@ -27,7 +27,6 @@ Depends: fonts-ubuntu,
          mir-graphics-drivers-desktop,
          ubuntu-handheld-btinputd (= ${binary:Version}),
          ubuntu-wallpapers,
-         xdg-desktop-portal-wlr,
          yaru-theme-gtk,
          yaru-theme-icon,
          ${misc:Depends},
@@ -37,6 +36,7 @@ Recommends: bluez,
             network-manager,
             polkitd,
             upower,
+            xdg-desktop-portal-wlr,
             xwayland
 Description: controller-driven gaming shell for handheld devices
  A Wayland desktop shell built on the Mir compositor and designed to be

@@ -667,9 +667,38 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
 
     if state.guide_handled.get() {
         activate_switcher_selection(state);
-    } else {
+    } else if state.overlay_visible.get() || !active_app_owns_guide_tap(state) {
         toggle_home(state);
     }
+    // Else: a plain tap while a Steam-owned game is fullscreen (see
+    // active_app_owns_guide_tap()) - left alone entirely so Steam's own
+    // guide-button hook (which sees the same raw press independently of
+    // us, since the device is only exclusively grabbed while our own
+    // overlay/OSK is up - see sync_gamepad_grab()) can open its own menu
+    // without our Home toggle racing it. A hold above still reaches the
+    // switcher regardless, via guide_handled above.
+}
+
+/// True when the currently focused app should keep the Guide/PS/Xbox
+/// button's plain tap entirely to itself: Steam's own client (listed in
+/// native-gamepad.list) and any game it launches (identified the same way
+/// launch_app() spots one to route through gamepadui - see
+/// native_gamepad::steam_uri_from_exec()) both drive their own
+/// guide-button menu, and our Home toggle must not race it. Only consulted
+/// for the tap case in handle_guide_button() - a long press always reaches
+/// the switcher regardless of what is running.
+fn active_app_owns_guide_tap(state: &Rc<ShellState>) -> bool {
+    let Some(active) = find_active_toplevel(state) else { return false };
+    let Some(info) = toplevels::resolve_app_info(active.app_id.as_deref()) else { return false };
+    let Some(id) = info.id() else { return false };
+
+    if !native_gamepad::wants_keyboard_passthrough(&state.native_gamepad_ids, Some(id.as_str())) {
+        return true;
+    }
+
+    info.downcast_ref::<gio_unix::DesktopAppInfo>()
+        .and_then(|info| info.string("Exec"))
+        .is_some_and(|exec| native_gamepad::steam_uri_from_exec(&exec).is_some())
 }
 
 fn same_widget(a: Option<&gtk::Widget>, b: Option<&gtk::Widget>) -> bool {
@@ -1555,6 +1584,23 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
     let info = { state.catalog.borrow().apps().iter().find(|app| app.id() == id).map(|app| app.info().clone()) };
     let Some(info) = info else { return };
 
+    // Steam writes a plain `steam steam://rungameid/<id>` Exec for every
+    // game it installs (see app_catalog.rs's is_steam_game()); launching
+    // that as-is cold-starts Steam in its normal desktop client rather
+    // than the SteamDeck-style gamepadui interface the rest of this shell
+    // assumes - unlike Steam's own launcher icon, which the emulator's
+    // provisioning already overrides to add `-gamepadui`/`SteamDeck=1`
+    // (see PLAN.md/emulator). Route through the same override here
+    // instead, without touching the Steam snap - but only while Steam
+    // is not already running: once it is up, launching it again cannot
+    // retroactively switch its display mode.
+    if let Some(uri) = info.string("Exec").and_then(|exec| native_gamepad::steam_uri_from_exec(&exec)) {
+        if !steam_client_running() {
+            launch_steam_game_in_gamepadui(state, id, &uri);
+            return;
+        }
+    }
+
     let context = gtk::prelude::WidgetExt::display(&state.overlay_window).app_launch_context();
 
     // New session (and process group) per launch: a force-kill later can
@@ -1592,6 +1638,60 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
         state.launch_pids.borrow_mut().insert(id.to_string(), nix::unistd::Pid::from_raw(pid.0));
     }
 
+    state.catalog.borrow_mut().note_launch(id);
+    hide_overlay(state);
+}
+
+/// Absolute path the Steam snap installs its launcher at - same binary
+/// PLAN.md's `steam_steam.desktop` override already invokes with these
+/// same two flags.
+const STEAM_SNAP_BIN: &str = "/snap/bin/steam";
+
+/// Whether the Steam client itself is currently a running process,
+/// independent of window focus or which toplevel is active - used to
+/// decide whether launching a per-game shortcut can still steer Steam
+/// into gamepadui mode (see launch_app()). Checks `/proc/<pid>/comm`
+/// rather than the toplevel/app-id machinery above, since Steam's main
+/// window need not be mapped (and so need not appear as a foreign
+/// toplevel at all) for the client to already be up.
+fn steam_client_running() -> bool {
+    let Ok(entries) = std::fs::read_dir("/proc") else { return false };
+    entries.flatten().any(|entry| {
+        let is_pid = entry.file_name().to_str().is_some_and(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_digit()));
+        is_pid
+            && std::fs::read_to_string(entry.path().join("comm")).is_ok_and(|comm| comm.trim() == "steam")
+    })
+}
+
+/// Cold-starts Steam straight into its gamepadui interface for one
+/// specific game, in place of the plain `steam <uri>` Exec Steam wrote for
+/// that game's own shortcut - see launch_app()'s doc comment on the call
+/// site. Mirrors the tail of launch_app() itself: new session per launch
+/// (so force_close_toplevel() can still killpg() the whole tree later),
+/// tracked pid, usage note, and closing the overlay.
+fn launch_steam_game_in_gamepadui(state: &Rc<ShellState>, id: &str, uri: &str) {
+    use std::os::unix::process::CommandExt;
+
+    let mut command = std::process::Command::new(STEAM_SNAP_BIN);
+    command.arg("-gamepadui").arg(uri).env("SteamDeck", "1");
+    // Safety: the closure only calls the async-signal-safe setsid(2) - see
+    // new_session_child_setup()'s identical use in launch_app() above.
+    unsafe {
+        command.pre_exec(|| {
+            let _ = nix::unistd::setsid();
+            Ok(())
+        });
+    }
+
+    let child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            tracing::warn!(%error, id, uri, "cannot launch steam game in gamepadui mode");
+            return;
+        }
+    };
+
+    state.launch_pids.borrow_mut().insert(id.to_string(), nix::unistd::Pid::from_raw(child.id() as i32));
     state.catalog.borrow_mut().note_launch(id);
     hide_overlay(state);
 }

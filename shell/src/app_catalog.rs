@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 use gio::prelude::*;
 use gio_unix::DesktopAppInfo;
 
+use crate::native_gamepad;
+
 /// Compile-time default; see main.rs's identical constant. Never present
 /// in a test environment, so the pkgdatadir fallback naturally resolves to
 /// nothing there, matching the C version's HH_PKGDATADIR.
@@ -131,6 +133,12 @@ fn should_show(info: &DesktopAppInfo) -> bool {
         return false;
     }
     true
+}
+
+/// See `native_gamepad::steam_uri_from_exec()` - identifies a `.desktop`
+/// entry Steam wrote for one of its installed games.
+fn is_steam_game(info: &DesktopAppInfo) -> bool {
+    info.string("Exec").is_some_and(|exec| native_gamepad::steam_uri_from_exec(&exec).is_some())
 }
 
 fn compare_apps(order: SortOrder, a: &App, b: &App) -> std::cmp::Ordering {
@@ -329,6 +337,30 @@ impl AppCatalog {
         added > 0
     }
 
+    /// Layers in every installed Steam game (see `is_steam_game()`) not
+    /// already present - the same additive idea as favorites on top of the
+    /// curated list, except these are never added to `favorites`: the user
+    /// did not pin them, Steam's own install did, so `is_favorite()` stays
+    /// false and no pin badge shows for them (see `pin_badge` in main.rs).
+    /// Skipped in "show all" mode, where `append_all_installed()` already
+    /// covers every installed app including these.
+    fn append_steam_games(&mut self, seen: &mut HashSet<String>) {
+        for info in gio::AppInfo::all() {
+            let Some(desktop_info) = info.downcast_ref::<DesktopAppInfo>() else { continue };
+            if !should_show(desktop_info) {
+                continue;
+            }
+            let Some(id) = AppInfoExt::id(desktop_info) else { continue };
+            if seen.contains(id.as_str()) || !is_steam_game(desktop_info) {
+                continue;
+            }
+
+            let (launches, last_used) = apply_usage(&self.usage, &id);
+            self.apps.push(App { id: id.to_string(), info: desktop_info.clone(), launches, last_used });
+            seen.insert(id.to_string());
+        }
+    }
+
     /// Re-reads the curated list (or re-enumerates every installed app, in
     /// "show all" mode) from scratch. Every setter above already calls this
     /// itself after changing what it affects; the one external caller is
@@ -345,6 +377,11 @@ impl AppCatalog {
             // everything is the safer failure mode.
             tracing::info!("no usable curated list; showing all installed applications");
             self.append_all_installed();
+        }
+
+        if !self.show_all {
+            let mut seen: HashSet<String> = self.apps.iter().map(|app| app.id.clone()).collect();
+            self.append_steam_games(&mut seen);
         }
 
         if self.sort_order != SortOrder::Curated || self.show_all {
@@ -403,7 +440,7 @@ mod tests {
         let catalog = AppCatalog::new();
         let ids = ids(&catalog);
 
-        assert_eq!(ids, vec!["normal-one.desktop", "normal-two.desktop"]);
+        assert_eq!(ids, vec!["normal-one.desktop", "normal-two.desktop", "steam-game.desktop"]);
         assert_eq!(catalog.list_path(), Some(paths.user_apps_list.as_path()));
     }
 
@@ -415,7 +452,7 @@ mod tests {
         write(&paths.user_apps_list, "normal-one.desktop\nnormal-one.desktop\n");
 
         let catalog = AppCatalog::new();
-        assert_eq!(ids(&catalog), vec!["normal-one.desktop", "normal-one.desktop"]);
+        assert_eq!(ids(&catalog), vec!["normal-one.desktop", "normal-one.desktop", "steam-game.desktop"]);
     }
 
     #[test]
@@ -427,11 +464,50 @@ mod tests {
         let catalog = AppCatalog::new();
         let ids = ids(&catalog);
 
-        assert_eq!(ids.len(), 3);
+        assert_eq!(ids.len(), 4);
         assert!(ids.contains(&"normal-one.desktop".to_string()));
         assert!(ids.contains(&"normal-two.desktop".to_string()));
         assert!(ids.contains(&"wm-class-app.desktop".to_string()));
+        assert!(ids.contains(&"steam-game.desktop".to_string()));
         assert!(!catalog.show_all());
+    }
+
+    #[test]
+    fn steam_game_auto_surfaces_without_being_favorited() {
+        let _guard = test_lock().lock().unwrap();
+        let paths = init_xdg();
+        reset(&paths);
+        write(&paths.user_apps_list, "normal-one.desktop\n");
+
+        let catalog = AppCatalog::new();
+
+        assert!(ids(&catalog).contains(&"steam-game.desktop".to_string()));
+        assert!(!catalog.is_favorite("steam-game.desktop"));
+    }
+
+    #[test]
+    fn steam_game_already_curated_is_not_duplicated() {
+        let _guard = test_lock().lock().unwrap();
+        let paths = init_xdg();
+        reset(&paths);
+        write(&paths.user_apps_list, "normal-one.desktop\nsteam-game.desktop\n");
+
+        let catalog = AppCatalog::new();
+
+        assert_eq!(ids(&catalog).iter().filter(|id| id.as_str() == "steam-game.desktop").count(), 1);
+    }
+
+    #[test]
+    fn show_all_does_not_duplicate_steam_game() {
+        let _guard = test_lock().lock().unwrap();
+        let paths = init_xdg();
+        reset(&paths);
+        write(&paths.user_apps_list, "normal-one.desktop\n");
+
+        let mut catalog = AppCatalog::new();
+        catalog.set_show_all(true);
+
+        assert_eq!(ids(&catalog).iter().filter(|id| id.as_str() == "steam-game.desktop").count(), 1);
     }
 
     #[test]
@@ -443,7 +519,7 @@ mod tests {
         write(&paths.system_apps_list, "normal-two.desktop\n");
 
         let catalog = AppCatalog::new();
-        assert_eq!(ids(&catalog), vec!["normal-one.desktop"]);
+        assert_eq!(ids(&catalog), vec!["normal-one.desktop", "steam-game.desktop"]);
         assert_eq!(catalog.list_path(), Some(paths.user_apps_list.as_path()));
     }
 
@@ -455,7 +531,7 @@ mod tests {
         write(&paths.system_apps_list, "normal-two.desktop\n");
 
         let catalog = AppCatalog::new();
-        assert_eq!(ids(&catalog), vec!["normal-two.desktop"]);
+        assert_eq!(ids(&catalog), vec!["normal-two.desktop", "steam-game.desktop"]);
         assert_eq!(catalog.list_path(), Some(paths.system_apps_list.as_path()));
     }
 
@@ -541,8 +617,8 @@ mod tests {
         let mut catalog = AppCatalog::new();
         catalog.set_sort_order(SortOrder::Alphabetical);
 
-        // "Alpha App Two" collates before "Normal App One".
-        assert_eq!(ids(&catalog), vec!["normal-two.desktop", "normal-one.desktop"]);
+        // "Alpha App Two" < "Normal App One" < "Steam Game".
+        assert_eq!(ids(&catalog), vec!["normal-two.desktop", "normal-one.desktop", "steam-game.desktop"]);
     }
 
     #[test]
@@ -553,7 +629,7 @@ mod tests {
         write(&paths.user_apps_list, "normal-two.desktop\nnormal-one.desktop\n");
 
         let catalog = AppCatalog::new();
-        assert_eq!(ids(&catalog), vec!["normal-two.desktop", "normal-one.desktop"]);
+        assert_eq!(ids(&catalog), vec!["normal-two.desktop", "normal-one.desktop", "steam-game.desktop"]);
     }
 
     #[test]
@@ -568,7 +644,9 @@ mod tests {
         catalog.note_launch("normal-two.desktop");
 
         catalog.set_sort_order(SortOrder::Recent);
-        assert_eq!(ids(&catalog), vec!["normal-two.desktop", "normal-one.desktop"]);
+        // The launched app sorts first; the untouched, tied-at-zero rest
+        // fall back to alphabetical ("Normal App One" < "Steam Game").
+        assert_eq!(ids(&catalog), vec!["normal-two.desktop", "normal-one.desktop", "steam-game.desktop"]);
     }
 
     #[test]
@@ -581,6 +659,6 @@ mod tests {
         let mut catalog = AppCatalog::new();
         catalog.set_sort_order(SortOrder::Recent);
 
-        assert_eq!(ids(&catalog), vec!["normal-two.desktop", "normal-one.desktop"]);
+        assert_eq!(ids(&catalog), vec!["normal-two.desktop", "normal-one.desktop", "steam-game.desktop"]);
     }
 }

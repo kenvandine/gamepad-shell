@@ -79,6 +79,18 @@ pub fn wants_keyboard_passthrough(ids: &HashSet<String>, app_id: Option<&str>) -
     }
 }
 
+/// Steam writes a `.desktop` shortcut for every game it installs whose
+/// `Exec` just runs `steam steam://rungameid/<id>` (or the older
+/// `steam://launch/<id>/...` form) - detecting that pattern identifies a
+/// Steam game even though individual games are never listed by name in
+/// native-gamepad.list themselves. Shared by app_catalog.rs (to
+/// auto-surface installed Steam games in the grid) and main.rs (to route
+/// a cold Steam launch through gamepadui mode, and to keep the Guide
+/// button's plain tap out of our own Home toggle while one is running).
+pub fn steam_uri_from_exec(exec: &str) -> Option<String> {
+    exec.split_whitespace().find(|token| token.starts_with("steam://")).map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,5 +129,23 @@ mod tests {
     fn no_app_id_wants_passthrough() {
         let ids = HashSet::new();
         assert!(wants_keyboard_passthrough(&ids, None));
+    }
+
+    #[test]
+    fn detects_rungameid_exec() {
+        assert_eq!(steam_uri_from_exec("steam steam://rungameid/220"), Some("steam://rungameid/220".to_string()));
+    }
+
+    #[test]
+    fn detects_launch_exec_with_env_prefix() {
+        assert_eq!(
+            steam_uri_from_exec("env SteamDeck=1 /snap/bin/steam steam://launch/220/Dialog"),
+            Some("steam://launch/220/Dialog".to_string())
+        );
+    }
+
+    #[test]
+    fn non_steam_exec_does_not_match() {
+        assert_eq!(steam_uri_from_exec("firefox %U"), None);
     }
 }

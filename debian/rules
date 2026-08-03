@@ -3,6 +3,14 @@
 
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 
+# The Rust binaries (btinputd, shell, ubuntu-handheld-record) are built
+# release-profile with `strip = true` (Cargo.toml) - they carry no debug
+# sections for dh_dwz/dh_strip to split off in the first place (hence its
+# ".debug_info section not present" warnings), so an automatic -dbgsym
+# package here would just be empty packaging overhead, not useful debug
+# info. dh_strip still adds ELF debuglinks either way.
+export DEB_BUILD_OPTIONS += noautodbgsym
+
 %:
 	dh $@ --buildsystem=meson
 
