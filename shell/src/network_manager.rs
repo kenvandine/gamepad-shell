@@ -1,20 +1,5 @@
 // Ubuntu Handheld Shell - NetworkManager control (Wi-Fi + Ethernet)
 //
-// Direct port of shell/hh-network-manager.c, minus libnm: that library
-// pulls in its own (ancient, glib-0.10-generation) Rust bindings crate
-// with no maintained alternative, so this talks to NetworkManager's own
-// D-Bus API directly with plain gio::DBusProxy - the same approach
-// shell/hh-status.c already uses for its lighter-weight connectivity
-// read. See https://networkmanager.dev/docs/api/latest/spec.html for the
-// interfaces used below.
-//
-// Unlike hh-network-manager.c's GObject-signal design (::ready/::changed/
-// ::error), this exposes a plain `refresh()` that re-reads current state
-// on demand and a `changed_rx` channel that just says "something changed,
-// go call refresh() again" - see NetworkManagerClient::new()'s doc
-// comment for why a channel rather than a direct signal-to-closure
-// connection.
-//
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 

@@ -2,9 +2,7 @@
 //
 // Most modules here are pure logic and/or live D-Bus/Wayland-protocol
 // clients, kept free of GTK widget-building so they stay testable without
-// a display - each with `#[test]`s mirroring the C GTest cases the module
-// it replaced used to have (see git history for the corresponding
-// tests/unit/*.c, now deleted).
+// a display.
 //
 // The settings_*_ui modules are the exception: they build real GTK4
 // widgets, but live here (rather than bin-private in
@@ -21,11 +19,8 @@
 use std::time::Duration;
 
 // Lets settings_*_ui.rs's `use hh_shell::foo` imports resolve whether
-// they are compiled as part of this crate (their normal home) or, before
-// this move, as bin-private modules under shell/src/main.rs that already
-// reached back into this same lib crate by its external name - keeping
-// that style uniform meant not having to rewrite every such import to
-// `crate::` when the modules moved.
+// they are compiled as part of this crate (their normal home) or as
+// bin-private modules under shell/src/main.rs.
 extern crate self as hh_shell;
 
 pub mod app_catalog;

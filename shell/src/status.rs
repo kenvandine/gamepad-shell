@@ -1,10 +1,7 @@
 // Ubuntu Handheld Shell - status area (clock, battery, network)
 //
-// This module currently covers the pure UPower/NetworkManager property ->
-// display decision logic that tests/unit/test-hh-status-display.c pinned
-// in the C version (compute_battery_display()/compute_network_display()).
-// The live D-Bus proxies and GTK4 status bar widget are wired in later,
-// once the GTK4 application is assembled (see RUST-MIGRATION.md).
+// Pure UPower/NetworkManager property -> display decision logic
+// (compute_battery_display()/compute_network_display()).
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later

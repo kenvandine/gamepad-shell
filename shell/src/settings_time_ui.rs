@@ -1,13 +1,13 @@
 // Ubuntu Handheld Shell - Settings: Time page (GTK widget)
 //
-// Direct port of shell/hh-settings-time.c, backed by hh_shell::timedate_manager.
-// Degrades to an "unavailable" state if timedated is not reachable.
+// Backed by hh_shell::timedate_manager. Degrades to an "unavailable" state
+// if timedated is not reachable.
 //
 // Owns its own on-screen keyboard, embedded inline and hidden until a text
 // field (manual date/time) is activated - same pattern as
 // settings_network_ui.rs (see that module's doc comment for the full
-// reasoning): the shared gamepad router (hh-settings.c's Rust port) is what
-// shows/targets it, this page never does either itself.
+// reasoning): the shared gamepad router is what shows/targets it, this page
+// never does either itself.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later

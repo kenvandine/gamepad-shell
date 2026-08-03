@@ -3,10 +3,8 @@
 // Renders the Home view (wallpaper, top bar, app grid, hint bar) under the
 // real, unmodified C++ compositor, reusing the exact same style.css, and
 // wires it up to the compositor's control socket (hh_shell::ipc) and a
-// gamepad (hh_shell::gamepad) for real navigation/launching. Direct port
-// of shell/main.c's show_overlay/hide_overlay/navigate/on_pad_button/
-// on_ipc_command state machine. See tests/visual/ for the baseline
-// screenshots this is measured against.
+// gamepad (hh_shell::gamepad) for real navigation/launching. See
+// tests/visual/ for the baseline screenshots this is measured against.
 //
 // The settings_*_ui pages themselves live in the hh_shell library crate,
 // not here - see lib.rs's doc comment for why. settings_ui.rs (their
