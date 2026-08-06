@@ -46,9 +46,25 @@ export GTK_THEME XCURSOR_THEME
 XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:/var/lib/snapd/desktop"
 export XDG_DATA_DIRS
 
+# Detect if we are running nested in a host desktop session. When nested,
+# we must not modify host-owned dconf databases, CSS files, or D-Bus
+# activation environment — the compositor's setenv() calls are sufficient
+# to propagate GTK_CSD and similar variables to child processes.
+# UBUNTU_HANDHELD_SHELL_BINARY is set by tools/run-nested.sh. We also
+# honour an explicit override for CI or other automated environments.
+_in_nested_session=false
+if [ -n "${UBUNTU_HANDHELD_SHELL_BINARY:-}" ]; then
+    _in_nested_session=true
+fi
+if [ "${UHS_IN_NESTED_SESSION:-}" = "1" ]; then
+    _in_nested_session=true
+fi
+
 # Pass session environment variables to D-Bus and systemd user services so
-# that D-Bus activated applications inherit XDG_CURRENT_DESKTOP.
-if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+# that D-Bus activated applications inherit XDG_CURRENT_DESKTOP. Skip in
+# nested mode to avoid polluting the host's D-Bus activation environment
+# with GTK_CSD=0 and other handheld-specific overrides.
+if [ "$_in_nested_session" = false ] && command -v dbus-update-activation-environment >/dev/null 2>&1; then
     dbus-update-activation-environment --systemd \
         XDG_SESSION_TYPE \
         XDG_CURRENT_DESKTOP \
@@ -64,18 +80,23 @@ if command -v dbus-update-activation-environment >/dev/null 2>&1; then
         XCURSOR_THEME
 fi
 
-# Disable window controls (minimize, maximize, close) in GTK/GNOME applications.
-if command -v gsettings >/dev/null 2>&1; then
+# Disable window controls (minimize, maximize, close) in GTK/GNOME
+# applications. Skip in nested mode so we don't clear the host's dconf
+# button-layout setting.
+if [ "$_in_nested_session" = false ] && command -v gsettings >/dev/null 2>&1; then
     gsettings set org.gnome.desktop.wm.preferences button-layout "" >/dev/null 2>&1 || true
 fi
 
 # Ensure GTK applications drop window controls and title bar decorations.
-for gtk_ver in gtk-3.0 gtk-4.0; do
-    conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/${gtk_ver}"
-    mkdir -p "${conf_dir}"
-    css_file="${conf_dir}/gtk.css"
-    if [ ! -f "${css_file}" ] || ! grep -q "Ubuntu Handheld Shell window controls override" "${css_file}" 2>/dev/null; then
-        cat << 'EOF' >> "${css_file}"
+# Skip in nested mode so we don't append handheld CSS to the host's
+# ~/.config/gtk-{3,4}.0/gtk.css files.
+if [ "$_in_nested_session" = false ]; then
+    for gtk_ver in gtk-3.0 gtk-4.0; do
+        conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/${gtk_ver}"
+        mkdir -p "${conf_dir}"
+        css_file="${conf_dir}/gtk.css"
+        if [ ! -f "${css_file}" ] || ! grep -q "Ubuntu Handheld Shell window controls override" "${css_file}" 2>/dev/null; then
+            cat << 'EOF' >> "${css_file}"
 
 /* Ubuntu Handheld Shell window controls override */
 windowcontrols,
@@ -114,8 +135,9 @@ titlebar.default-decoration {
     background-color: transparent;
 }
 EOF
-    fi
-done
+        fi
+    done
+fi
 
 # A handheld has no mouse, but the shell forwards the left stick as a
 # pointer for desktop apps and its own launcher (see
