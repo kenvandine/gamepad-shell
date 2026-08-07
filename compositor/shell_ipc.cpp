@@ -1,5 +1,5 @@
 /*
- * Ubuntu Handheld Shell - compositor <-> shell control channel
+ * Gamepad Shell - compositor <-> shell control channel
  *
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -69,7 +69,7 @@ void uhs::ShellIpc::set_command_handler(CommandHandler handler)
 
 bool uhs::ShellIpc::start(std::string const& wayland_display)
 {
-    self->path = runtime_dir() + "/ubuntu-handheld-shell-" + wayland_display + ".sock";
+    self->path = runtime_dir() + "/gamepad-shell-" + wayland_display + ".sock";
 
     // A stale socket from a crashed session would make bind() fail.
     ::unlink(self->path.c_str());
@@ -109,7 +109,7 @@ bool uhs::ShellIpc::start(std::string const& wayland_display)
     self->listen_handle = self->runner.register_fd_handler(
         mir::Fd{fd}, [this](int) { self->accept_shell(); });
 
-    setenv("UBUNTU_HANDHELD_SOCKET", self->path.c_str(), 1);
+    setenv("GAMEPAD_SOCKET", self->path.c_str(), 1);
     return true;
 }
 

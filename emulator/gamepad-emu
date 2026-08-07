@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Ubuntu Handheld Shell - run the emulator
+# Gamepad Shell - run the emulator
 #
 # Boots the emulator image on a display matching a Legion-Go-S-class handheld
 # panel (1920x1200, 16:10, 8") and hands an Xbox controller through to the
@@ -13,15 +13,15 @@ set -euo pipefail
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Installed, handheld-emu-common.sh lives out of bindir in its own package
+# Installed, gamepad-emu-common.sh lives out of bindir in its own package
 # data directory (it is not a command in its own right); uninstalled, it is
 # a sibling in this same checkout.
-if [ -r "$SELF_DIR/handheld-emu-common.sh" ]; then
-    COMMON="$SELF_DIR/handheld-emu-common.sh"
+if [ -r "$SELF_DIR/gamepad-emu-common.sh" ]; then
+    COMMON="$SELF_DIR/gamepad-emu-common.sh"
 else
-    COMMON="/usr/share/ubuntu-handheld-emulator/handheld-emu-common.sh"
+    COMMON="/usr/share/gamepad-emulator/gamepad-emu-common.sh"
 fi
-# shellcheck source=handheld-emu-common.sh
+# shellcheck source=gamepad-emu-common.sh
 . "$COMMON"
 
 FULLSCREEN=0
@@ -32,9 +32,9 @@ EXTRA_ARGS=()
 
 usage() {
     cat <<EOF
-Usage: handheld-emu [OPTIONS] [-- QEMU_ARGS...]
+Usage: gamepad-emu [OPTIONS] [-- QEMU_ARGS...]
 
-Runs the Ubuntu Handheld emulator at ${EMU_WIDTH}x${EMU_HEIGHT} (handheld
+Runs the Gamepad emulator at ${EMU_WIDTH}x${EMU_HEIGHT} (handheld
 panel geometry) with 3D acceleration and controller passthrough.
 
 Options:
@@ -53,10 +53,10 @@ Options:
 Compositor resolution:
   The compositor ignores QEMU's boot-time framebuffer and requests its own
   mode once running, defaulting to the native 1920x1200 (see
-  /etc/xdg/ubuntu-handheld-compositor.display in the guest). To render at
+  /etc/xdg/gamepad-compositor.display in the guest). To render at
   the lighter 1280x800 layout it also ships, set
   MIR_SERVER_DISPLAY_LAYOUT=performance in the guest's
-  /etc/ubuntu-handheld-shell/session.conf and restart the session.
+  /etc/gamepad-shell/session.conf and restart the session.
 
 Guest access:
   ssh -i $EMU_KEY -p $EMU_SSH_PORT ${EMU_GUEST_USER}@localhost
@@ -67,7 +67,7 @@ Controller notes:
   loses the controller while the emulator runs.
 
   A USB controller can instead be passed at the USB level with:
-    handheld-emu -- -device usb-host,vendorid=0x045e,productid=0x028e
+    gamepad-emu -- -device usb-host,vendorid=0x045e,productid=0x028e
 EOF
 }
 
@@ -92,7 +92,7 @@ done
 
 require_tool "$QEMU" qemu-system-x86
 
-[ -f "$EMU_DISK" ] || die "no emulator image. Create one with: handheld-emu-build-image"
+[ -f "$EMU_DISK" ] || die "no emulator image. Create one with: gamepad-emu-build-image"
 
 # ------------------------------------------------------------- controller
 

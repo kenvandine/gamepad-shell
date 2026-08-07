@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - compositor control channel
+// Gamepad Shell - compositor control channel
 //
 // Connects to the compositor's control socket and emits a command for
 // each line it sends. The compositor forwards global shortcuts this way,
@@ -42,17 +42,17 @@ impl IpcHandle {
     }
 }
 
-/// The compositor exports `$UBUNTU_HANDHELD_SOCKET`; the fallback keeps
+/// The compositor exports `$GAMEPAD_SOCKET`; the fallback keeps
 /// the shell runnable by hand against a known display for debugging.
 fn control_socket_path() -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("UBUNTU_HANDHELD_SOCKET") {
+    if let Ok(path) = std::env::var("GAMEPAD_SOCKET") {
         if !path.is_empty() {
             return Some(PathBuf::from(path));
         }
     }
 
     let display = std::env::var("WAYLAND_DISPLAY").ok()?;
-    Some(glib::user_runtime_dir().join(format!("ubuntu-handheld-shell-{display}.sock")))
+    Some(glib::user_runtime_dir().join(format!("gamepad-shell-{display}.sock")))
 }
 
 /// Starts the connection thread and returns a handle to send commands

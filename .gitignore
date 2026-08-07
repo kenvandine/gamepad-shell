@@ -4,11 +4,11 @@ obj-*/
 .ninja_*
 debian/.debhelper/
 debian/tmp/
-debian/ubuntu-handheld-shell/
-debian/ubuntu-handheld-shell-dbgsym/
-debian/ubuntu-handheld-emulator/
-debian/ubuntu-handheld-btinputd/
-debian/ubuntu-handheld-btinputd-dbgsym/
+debian/gamepad-shell/
+debian/gamepad-shell-dbgsym/
+debian/gamepad-emulator/
+debian/gamepad-btinputd/
+debian/gamepad-btinputd-dbgsym/
 target/
 debian/debhelper-build-stamp
 debian/files

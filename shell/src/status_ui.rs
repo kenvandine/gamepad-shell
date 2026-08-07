@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - status area widget (clock, battery, network, bluetooth)
+// Gamepad Shell - status area widget (clock, battery, network, bluetooth)
 //
 // Direct port of shell/hh-status.c's GTK4 widget, backed by
 // hh_shell::status_client::StatusClient (see that module's doc comment for

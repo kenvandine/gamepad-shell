@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - game controller input
+// Gamepad Shell - game controller input
 //
 // Direct port of shell/hh-gamepad.c. Runs its own background thread (see
 // `spawn()`) rather than integrating into a GLib main loop directly - the

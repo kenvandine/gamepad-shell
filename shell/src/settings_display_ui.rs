@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - Settings: Display page (GTK widget)
+// Gamepad Shell - Settings: Display page (GTK widget)
 //
 // Direct port of shell/hh-settings-display.c: lists the named display
 // layouts the compositor's own display-config file offers (see

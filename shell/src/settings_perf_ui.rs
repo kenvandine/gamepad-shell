@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - Settings: Performance page (GTK widget)
+// Gamepad Shell - Settings: Performance page (GTK widget)
 //
 // Shows the compositor's own always-on frame-time capture (see
 // compositor/frame_timing.h): a capture on/off toggle and a live
@@ -44,7 +44,7 @@ pub struct Histogram {
 }
 
 /// Which corner of the screen the HUD is anchored to - persisted as the
-/// `hud-corner` GSetting (see data/com.ubuntu.HandheldShell.gschema.xml).
+/// `hud-corner` GSetting (see data/com.ubuntu.Gamepad.gschema.xml).
 /// Lives here, not in hud.rs, because both this page's corner picker and
 /// hud.rs's own window need it, and hud.rs is bin-private - a lib module
 /// cannot reach back into it, the same reason Histogram lives here too.
@@ -103,7 +103,7 @@ pub struct PerfPageState {
     capture_enabled: Cell<bool>,
     histogram: RefCell<Option<Histogram>>,
     refresh_source: RefCell<Option<glib::SourceId>>,
-    /// `None` when com.ubuntu.HandheldShell's schema is not installed - the
+    /// `None` when com.ubuntu.Gamepad's schema is not installed - the
     /// corner picker still renders (top-left highlighted, matching
     /// Corner::from_nick()'s fallback) but clicking a button is a no-op,
     /// since there is nowhere to persist the choice. Kept alive for the
@@ -330,8 +330,8 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     root.append(&corner_row);
 
     let settings = gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup("com.ubuntu.HandheldShell", true))
-        .map(|_| gio::Settings::new("com.ubuntu.HandheldShell"));
+        .and_then(|source| source.lookup("com.ubuntu.Gamepad", true))
+        .map(|_| gio::Settings::new("com.ubuntu.Gamepad"));
 
     let state = Rc::new(PerfPageState {
         ipc,

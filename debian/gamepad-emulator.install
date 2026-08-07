@@ -1,0 +1,4 @@
+usr/bin/gamepad-emu
+usr/bin/gamepad-emu-build-image
+usr/bin/gamepad-emu-update
+usr/share/gamepad-emulator/

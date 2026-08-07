@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist>
 
-  <enum id="com.ubuntu.HandheldShell.SortOrder">
+  <enum id="com.ubuntu.Gamepad.SortOrder">
     <value nick="curated" value="0"/>
     <value nick="alphabetical" value="1"/>
     <value nick="recent" value="2"/>
   </enum>
 
-  <schema id="com.ubuntu.HandheldShell" path="/com/ubuntu/HandheldShell/">
+  <schema id="com.ubuntu.Gamepad" path="/com/ubuntu/Gamepad/">
 
     <key name="wallpaper-uri" type="s">
       <default>''</default>
@@ -29,7 +29,7 @@
       </description>
     </key>
 
-    <key name="sort-order" enum="com.ubuntu.HandheldShell.SortOrder">
+    <key name="sort-order" enum="com.ubuntu.Gamepad.SortOrder">
       <default>'curated'</default>
       <summary>Order of applications in the launcher</summary>
       <description>

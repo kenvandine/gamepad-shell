@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - Settings: Bluetooth page (GTK widget)
+// Gamepad Shell - Settings: Bluetooth page (GTK widget)
 //
 // Direct port of shell/hh-settings-bluetooth.c.
 //

@@ -1,9 +1,9 @@
 [Desktop Entry]
-Name=Ubuntu Handheld
+Name=Gamepad
 Comment=Controller-driven gaming shell for handheld devices
-Exec=@BINDIR@/ubuntu-handheld-session
-TryExec=@BINDIR@/ubuntu-handheld-compositor
+Exec=@BINDIR@/gamepad-session
+TryExec=@BINDIR@/gamepad-compositor
 Type=Application
-DesktopNames=ubuntu-handheld
+DesktopNames=gamepad
 Keywords=handheld;gaming;controller;
 X-GDM-SessionRegisters=false

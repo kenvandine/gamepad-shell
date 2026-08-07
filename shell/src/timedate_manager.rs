@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - date/time and timezone control
+// Gamepad Shell - date/time and timezone control
 //
 // Direct port of the D-Bus half of shell/hh-settings-time.c: a thin client
 // for `org.freedesktop.timedate1`, the same style as network_manager.rs and

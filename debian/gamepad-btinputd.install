@@ -1,0 +1,2 @@
+usr/libexec/gamepad-btinputd
+usr/lib/systemd/system/gamepad-btinputd.service

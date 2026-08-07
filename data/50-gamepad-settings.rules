@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - polkit rules for the in-shell Settings pages
+// Gamepad Shell - polkit rules for the in-shell Settings pages
 //
 // The Time page (SetTime/SetTimezone/SetNTP on org.freedesktop.timedate1)
 // and the Network page's wired static-IP editing

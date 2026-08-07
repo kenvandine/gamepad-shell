@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - single-widget harness for visual regression tests
+// Gamepad Shell - single-widget harness for visual regression tests
 //
 // Rust port of tests/visual/hh-visual-harness.c. Builds exactly one
 // Settings sub-page (or the OSK) via its real constructor, loads the
@@ -11,7 +11,7 @@
 //
 // Not the shell binary itself, so the compositor does not grant it
 // layer-shell/foreign-toplevel/etc (those are gated to
-// $UBUNTU_HANDHELD_SHELL_BINARY only) - a plain xdg_toplevel is exactly
+// $GAMEPAD_SHELL_BINARY only) - a plain xdg_toplevel is exactly
 // what is wanted here anyway.
 //
 // Usage: hh-visual-harness --page=about|network|display|bluetooth|time|performance|osk

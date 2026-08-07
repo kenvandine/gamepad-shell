@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - running application tracking
+// Gamepad Shell - running application tracking
 //
 // Wraps zwlr_foreign_toplevel_management_v1, which is how the shell learns
 // what is running without being the compositor. The compositor only offers

@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - entry point
+// Gamepad Shell - entry point
 //
 // Renders the Home view (wallpaper, top bar, app grid, hint bar) under the
 // real, unmodified C++ compositor, reusing the exact same style.css, and
@@ -206,7 +206,7 @@ struct ShellState {
 /// the only place to do it from inside the binary itself is to check for
 /// it and, if missing, re-exec with it set.
 fn ensure_layer_shell_preloaded() {
-    const REEXEC_MARKER: &str = "UBUNTU_HANDHELD_SHELL_LD_PRELOAD_SET";
+    const REEXEC_MARKER: &str = "GAMEPAD_SHELL_LD_PRELOAD_SET";
     if std::env::var_os(REEXEC_MARKER).is_some() {
         return; // already re-exec'd once - never loop.
     }
@@ -254,7 +254,7 @@ fn find_layer_shell_library() -> Option<String> {
 fn main() -> glib::ExitCode {
     ensure_layer_shell_preloaded();
 
-    let app = adw::Application::builder().application_id("com.ubuntu.HandheldShell").build();
+    let app = adw::Application::builder().application_id("com.ubuntu.Gamepad").build();
 
     app.connect_activate(|app| {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
@@ -1696,7 +1696,7 @@ fn launch_steam_game_in_gamepadui(state: &Rc<ShellState>, id: &str, uri: &str) {
 
 /// Compile-time default; see app_catalog.rs's identical constant. Where
 /// data/meson.build installs style.css.
-const PKGDATADIR: &str = "/usr/share/ubuntu-handheld-shell";
+const PKGDATADIR: &str = "/usr/share/gamepad-shell";
 
 /// Installed path first, falling back to the source tree so `cargo run`/
 /// run-nested.sh keep working without an install step.
@@ -1726,8 +1726,8 @@ fn schema_exists(schema_id: &str) -> bool {
 }
 
 fn resolve_wallpaper_path() -> Option<std::path::PathBuf> {
-    if schema_exists("com.ubuntu.HandheldShell") {
-        let settings = gio::Settings::new("com.ubuntu.HandheldShell");
+    if schema_exists("com.ubuntu.Gamepad") {
+        let settings = gio::Settings::new("com.ubuntu.Gamepad");
         let uri = settings.string("wallpaper-uri");
         if let Some(path) = path_from_uri(&uri) {
             return Some(path);
@@ -1757,7 +1757,7 @@ fn path_from_uri(uri: &str) -> Option<std::path::PathBuf> {
 fn build_background_window(app: &adw::Application) {
     let window = gtk::Window::new();
     window.init_layer_shell();
-    window.set_namespace(Some("ubuntu-handheld-wallpaper"));
+    window.set_namespace(Some("gamepad-wallpaper"));
     window.set_layer(Layer::Background);
     window.set_keyboard_mode(KeyboardMode::None);
     for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
@@ -2094,7 +2094,7 @@ fn build_empty_state() -> gtk::Widget {
     empty_state.set_icon_name(Some("application-x-executable-symbolic"));
     empty_state.set_title("No applications");
     empty_state.set_description(Some(
-        "Add desktop file IDs to ~/.config/ubuntu-handheld-shell/apps.list, \
+        "Add desktop file IDs to ~/.config/gamepad-shell/apps.list, \
          or press Y to show everything that is installed.",
     ));
     empty_state.set_vexpand(true);
@@ -2179,7 +2179,7 @@ struct OverlayWindow {
 fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHandle) -> OverlayWindow {
     let window = gtk::Window::new();
     window.init_layer_shell();
-    window.set_namespace(Some("ubuntu-handheld-overlay"));
+    window.set_namespace(Some("gamepad-overlay"));
     window.set_layer(Layer::Overlay);
     window.set_keyboard_mode(KeyboardMode::OnDemand);
     for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
@@ -2418,7 +2418,7 @@ struct OskWindow {
 fn build_osk_window(app: &adw::Application) -> OskWindow {
     let window = gtk::Window::new();
     window.init_layer_shell();
-    window.set_namespace(Some("ubuntu-handheld-shell-osk"));
+    window.set_namespace(Some("gamepad-shell-osk"));
     window.set_layer(Layer::Overlay);
     window.set_keyboard_mode(KeyboardMode::None);
     window.set_anchor(Edge::Bottom, true);

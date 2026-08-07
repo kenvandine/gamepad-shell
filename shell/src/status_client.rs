@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - status area live data (battery, network, bluetooth)
+// Gamepad Shell - status area live data (battery, network, bluetooth)
 //
 // Direct port of the D-Bus half of shell/hh-status.c: thin UPower and
 // NetworkManager proxies (the same lighter-weight "just read the root/

@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - synthetic keyboard input
+// Gamepad Shell - synthetic keyboard input
 //
 // Wraps zwp_virtual_keyboard_manager_v1, which lets the shell type into
 // whatever surface currently holds keyboard focus - the game or app the

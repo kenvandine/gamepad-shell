@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ubuntu Handheld Shell - D-Bus integration tests for hh-bluetooth-manager.c.
+"""Gamepad Shell - D-Bus integration tests for hh-bluetooth-manager.c.
 
 Runs the real hh-bluetooth-manager.c (compiled into
 tests/dbus/hh-bluetooth-manager-probe.c, see that file) against dbusmock's

@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - test probe for hh_shell::status_client against a
+// Gamepad Shell - test probe for hh_shell::status_client against a
 // mock D-Bus
 //
 // Rust port of tests/dbus/hh-status-probe.c. Constructs a real

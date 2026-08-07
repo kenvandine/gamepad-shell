@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# Ubuntu Handheld Shell - remove desktop-integration snaps this image has
+# Gamepad Shell - remove desktop-integration snaps this image has
 # no use for
 #
 # ubuntu-desktop-minimal preseeds a handful of snaps whose entire purpose
@@ -16,7 +16,7 @@
 # see PLAN.md for the boot that took minutes instead of seconds because of
 # it.
 #
-# Like ubuntu-handheld-install-snaps.sh, this can't just edit seed.yaml:
+# Like gamepad-install-snaps.sh, this can't just edit seed.yaml:
 # this image is snap-preseeded (snapd's installed-state database is
 # computed once at build time by snap-preseed and "unfrozen" on first real
 # boot rather than seed.yaml being reprocessed), so a real, running snapd

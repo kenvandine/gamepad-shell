@@ -1,4 +1,4 @@
-# Ubuntu Handheld Shell — design and implementation plan
+# Gamepad Shell — design and implementation plan
 
 A Wayland desktop shell for handheld gaming devices, built on the Mir
 compositor, driven entirely by a game controller, themed as Ubuntu 26.04
@@ -35,7 +35,7 @@ From the original request:
 
 ```
                       ┌──────────────────────────────────────────┐
-                      │  ubuntu-handheld-compositor  (C++/MirAL) │
+                      │  gamepad-compositor  (C++/MirAL) │
                       │                                          │
    evdev ────────────►│  • fullscreen-only window policy         │
    (gamepad, direct)  │  • global shortcut event filter          │
@@ -47,7 +47,7 @@ From the original request:
         │                         │ Wayland          ▲ unix socket
         │                         ▼                  │ (newline protocol)
         │             ┌──────────────────────────────┴───────────┐
-        └────────────►│  ubuntu-handheld-shell  (C/GTK4/libadwaita)│
+        └────────────►│  gamepad-shell  (C/GTK4/libadwaita)│
                       │                                          │
                       │  background layer  → wallpaper           │
                       │  overlay layer     → launcher + switcher │
@@ -79,7 +79,7 @@ executable, not to a name a client could claim.
 
 ### 2.2 Control socket
 
-`$XDG_RUNTIME_DIR/ubuntu-handheld-shell-$WAYLAND_DISPLAY.sock`, newline
+`$XDG_RUNTIME_DIR/gamepad-shell-$WAYLAND_DISPLAY.sock`, newline
 delimited. The compositor binds and listens; the shell connects and retries.
 Named after the display so nested test instances never collide with a real
 session.
@@ -94,9 +94,9 @@ session.
 | `switcher-next` / `switcher-prev` | Alt-Tab stepping |
 | `switcher-commit` | Alt released; activate the highlighted app |
 | `apps-present` / `apps-empty` | Whether any application window exists |
-| `osk-toggle` | `UBUNTU_HANDHELD_DEBUG_KEYS=1` alias for Start, for keyboard-only testing |
+| `osk-toggle` | `GAMEPAD_DEBUG_KEYS=1` alias for Start, for keyboard-only testing |
 | `quit-request` | Ctrl+Alt+Backspace |
-| `display-layouts <name,…>` | Reply to `display-list`: the named layouts `data/ubuntu-handheld-compositor.display` defines |
+| `display-layouts <name,…>` | Reply to `display-list`: the named layouts `data/gamepad-compositor.display` defines |
 | `display-current <name>` | The active layout, sent with `display-layouts` and again after any `display-select` |
 
 **Shell → compositor**
@@ -122,7 +122,7 @@ fixed during testing.
 
 * `main.cpp` — MirAL wiring: extension policy, event filter, external client
   launch, environment for child apps, `CursorTheme{"Yaru"}`,
-  `miral::DisplayConfiguration` (reads `/etc/xdg/ubuntu-handheld-compositor.display`,
+  `miral::DisplayConfiguration` (reads `/etc/xdg/gamepad-compositor.display`,
   see §4.6).
 * `handheld_window_manager.{h,cpp}` — derives `miral::MinimalWindowManager`.
   * Every normal/freestyle toplevel is forced to `mir_window_state_fullscreen`
@@ -189,9 +189,9 @@ Three windows:
 #### Launcher behaviour
 
 * Curated list resolution, most specific wins:
-  1. `$XDG_CONFIG_HOME/ubuntu-handheld-shell/apps.list`
-  2. `$XDG_CONFIG_DIRS/ubuntu-handheld-shell/apps.list` (`/etc/xdg` — OEM images)
-  3. `/usr/share/ubuntu-handheld-shell/apps.list` (shipped default)
+  1. `$XDG_CONFIG_HOME/gamepad-shell/apps.list`
+  2. `$XDG_CONFIG_DIRS/gamepad-shell/apps.list` (`/etc/xdg` — OEM images)
+  3. `/usr/share/gamepad-shell/apps.list` (shipped default)
 * Entries are freedesktop desktop-file IDs. **Not-installed entries are
   skipped silently**, so one list can ship across SKUs.
 * Watched with `GFileMonitor`; edits reload the grid live.
@@ -202,7 +202,7 @@ Three windows:
   the duplicate with.
 * Launch feedback: a "Starting …" banner, cleared when the compositor reports
   the window mapped, with a 20 s timeout so a failed launch cannot wedge the UI.
-* Usage counts persist to `$XDG_DATA_HOME/ubuntu-handheld-shell/usage.ini`.
+* Usage counts persist to `$XDG_DATA_HOME/gamepad-shell/usage.ini`.
 
 #### Navigation
 
@@ -283,15 +283,15 @@ app, or Home if nothing is running).
   `ConditionPathIsDirectory=/sys/class/bluetooth`, which never exists
   there), so real pairing has only been checked by code review, not
   end-to-end against real hardware.
-* **Display** — lists the named layouts `data/ubuntu-handheld-compositor.display`
+* **Display** — lists the named layouts `data/gamepad-compositor.display`
   defines (see §4.6) and picks one to apply **the next time the session
   starts** (§4.10: `miral::DisplayConfiguration::select_layout()`, called at
   runtime over the control socket via §2.2's `display-list`/`display-select`,
   does not reconfigure the already-running server — confirmed empirically,
   not just undocumented). Not a free-form resolution/refresh/scale picker
   either way: Mir has no protocol for that here (no `zwlr_output_manager_v1`).
-  The choice is persisted to `$XDG_STATE_HOME/ubuntu-handheld-shell/display-layout`,
-  which `ubuntu-handheld-session.in` reads on the next login (an explicit
+  The choice is persisted to `$XDG_STATE_HOME/gamepad-shell/display-layout`,
+  which `gamepad-session.in` reads on the next login (an explicit
   `MIR_SERVER_DISPLAY_LAYOUT` from `session.conf` still wins, unchanged) —
   the page says as much and points at Power → Restart for anyone who wants
   it applied immediately.
@@ -333,26 +333,26 @@ was never gamepad *recognition* — it was that nothing in the shell could
 
 ### 3.4 Session (`data/`)
 
-* `ubuntu-handheld.desktop` → `/usr/share/wayland-sessions/`, so it appears in
+* `gamepad.desktop` → `/usr/share/wayland-sessions/`, so it appears in
   the GDM session menu for manual testing on a desktop or laptop.
-* `ubuntu-handheld-session` — sets `XDG_CURRENT_DESKTOP`, toolkit backends
+* `gamepad-session` — sets `XDG_CURRENT_DESKTOP`, toolkit backends
   (Wayland preferred, X11 fallback for games), Yaru, `MIR_SERVER_CURSOR=null`
   (no pointer on a handheld), idle timeout; sources
-  `/etc/ubuntu-handheld-shell/session.conf` for site overrides; wraps in
+  `/etc/gamepad-shell/session.conf` for site overrides; wraps in
   `dbus-run-session` when no session bus exists.
-* `com.ubuntu.HandheldShell.gschema.xml` — `wallpaper-uri`, `show-all-apps`,
+* `com.ubuntu.Gamepad.gschema.xml` — `wallpaper-uri`, `show-all-apps`,
   `sort-order`.
 * `examples/autologin.conf` — OEM GDM autologin. Sets both
   `/etc/gdm3/custom.conf` **and** AccountsService, because GDM takes the
   session to start from AccountsService and `custom.conf` alone is not enough.
 
-Wallpaper resolution: `com.ubuntu.HandheldShell wallpaper-uri` →
+Wallpaper resolution: `com.ubuntu.Gamepad wallpaper-uri` →
 `org.gnome.desktop.background picture-uri-dark` →
 `/usr/share/backgrounds/ubuntu-wallpaper-d.png` → flat gradient.
 
 ### 3.5 Emulator (`emulator/`)
 
-* `handheld-emu-build-image` — builds the `.deb`, downloads the Ubuntu 26.04
+* `gamepad-emu-build-image` — builds the `.deb`, downloads the Ubuntu 26.04
   cloud image, generates a cloud-init seed carrying the `.deb` and the
   autologin config, boots once headless to install `ubuntu-desktop` and the
   Steam snap, powers off by itself and verifies a `UHS-PROVISION-OK` marker.
@@ -363,15 +363,15 @@ Wallpaper resolution: `com.ubuntu.HandheldShell wallpaper-uri` →
   than snapd's own copy, so this shadows it everywhere) to add `-gamepadui`
   and `SteamDeck=1`, which is what launches Steam straight into its
   Deck-style interface instead of the desktop client.
-* `handheld-emu` — boots at **1920x1200** (an 8", 16:10 panel matching
+* `gamepad-emu` — boots at **1920x1200** (an 8", 16:10 panel matching
   Legion-Go-S-class handhelds) with `virtio-vga-gl`, and passes a controller
   through with `virtio-input-host-pci`, which forwards the **raw evdev
   device** so the guest sees a genuine gamepad with correct buttons and axes.
   `usb-host` is documented as an alternative. `--performance` (or
   `--resolution 1280x800`) resizes the QEMU window and boot framebuffer —
   see §4.6 for why that alone does not change what the compositor renders
-  at, and `data/ubuntu-handheld-compositor.display` for the actual switch.
-* `handheld-emu-update` — rebuilds the `.deb`, scp's it into the running VM,
+  at, and `data/gamepad-compositor.display` for the actual switch.
+* `gamepad-emu-update` — rebuilds the `.deb`, scp's it into the running VM,
   installs it and restarts the session. This is the inner development loop.
 
 ### 3.6 Packaging (`debian/`)
@@ -401,7 +401,7 @@ Depends on `mir-graphics-drivers-desktop`, Yaru, `ubuntu-wallpapers`,
 events that **no client consumed**. On a handheld a fullscreen app always has
 focus, so the policy saw nothing and Alt-Tab reached the game instead of the
 shell. Fixed by moving global shortcuts to `miral::PrependEventFilter`, which
-runs ahead of client dispatch. Confirmed with `UBUNTU_HANDHELD_DEBUG_KEYS=1`.
+runs ahead of client dispatch. Confirmed with `GAMEPAD_DEBUG_KEYS=1`.
 
 ### 4.2 IPC ordering
 
@@ -424,10 +424,10 @@ transition, giving the same "tile grows and lights up" read.
 ### 4.5 Testing artefacts (not product bugs)
 
 * GNOME's Mutter grabs `Alt`+`Tab` and `Super` before a nested session can see
-  them. `UBUNTU_HANDHELD_DEBUG_KEYS=1` adds `F9`/`F10`/`F12` aliases for
+  them. `GAMEPAD_DEBUG_KEYS=1` adds `F9`/`F10`/`F12` aliases for
   exactly this case.
 * `pkill -x` silently matches nothing for names longer than 15 characters, and
-  `pkill -f ubuntu-handheld-compositor` matches the killing command's own
+  `pkill -f gamepad-compositor` matches the killing command's own
   command line. Use `pkill -f -- '[u]buntu-handheld-compositor'`.
 * XTest key injection into the nested window is unreliable under XWayland even
   with X input focus confirmed. The emulator (QEMU `sendkey` + `screendump`)
@@ -436,7 +436,7 @@ transition, giving the same "tile grows and lights up" read.
 ### 4.6 The emulator booted at 720x400, not 1920x1200
 
 Found by actually booting the built image and checking `journalctl` for
-"Initial display configuration", after `handheld-emu` reported "booting
+"Initial display configuration", after `gamepad-emu` reported "booting
 1920x1200" but the compositor's own log showed `Current mode 720x400
 143.98Hz`. `/sys/class/drm/card0-Virtual-1/modes` on the guest confirmed
 1920x1200 (and many other sizes) were genuinely available — QEMU's
@@ -476,7 +476,7 @@ one NetworkManager auto-created) has the same shape of problem, though most
 other NM actions already default to `allow_active=yes` and need nothing
 extra.
 
-Fixed by shipping `data/50-ubuntu-handheld-settings.rules`, a polkit rule
+Fixed by shipping `data/50-gamepad-settings.rules`, a polkit rule
 that grants exactly those actions to the active local session — the same
 scope `allow_active` itself already means for the actions that ship with a
 more permissive default. Installed to `/usr/share/polkit-1/rules.d/` (not
@@ -505,7 +505,7 @@ accepted by `apt-get remove -y … || true`.
 
 Fixed by not removing the package at all: leaving `gnome-control-center`
 installed-but-unused is harmless (a few MB), losing GDM is not. The `||
-true`-wrapped removal in both `handheld-emu-build-image` and
+true`-wrapped removal in both `gamepad-emu-build-image` and
 `handheld-iso-build` was deleted outright rather than guarded further —
 there is no flag that means "remove X but not anything X's own reverse
 dependents need", because such a system would be broken by definition.
@@ -545,7 +545,7 @@ reference to would, in fact, reconfigure the running server. Asked
 directly whether Display settings apply immediately or need a restart,
 this got tested for real instead of re-asserted: sent `display-select
 performance` straight at the emulator's control socket by hand (Python,
-`AF_UNIX` to `$XDG_RUNTIME_DIR/ubuntu-handheld-shell-*.sock`, bypassing the
+`AF_UNIX` to `$XDG_RUNTIME_DIR/gamepad-shell-*.sock`, bypassing the
 UI entirely), got back the expected `display-current performance`
 acknowledgement — and a screenshot straight after (`hh-shot`, copied into
 the guest and run against its own Wayland socket) was still 1920x1200, not
@@ -602,7 +602,7 @@ Fixed at two layers:
 
 * **Root cause**: static group membership doesn't have this race — it's
   set on the process's credentials at login, before anything execs, unlike
-  a dynamically-applied device ACL. `emulator/handheld-emu-build-image`'s
+  a dynamically-applied device ACL. `emulator/gamepad-emu-build-image`'s
   cloud-init `users:` list already put its guest user in `render`/`video`/
   `input` (which is exactly why this was never seen in the emulator);
   `emulator/handheld-iso-build`'s subiquity `identity:` block has no
@@ -611,7 +611,7 @@ Fixed at two layers:
   (`usermod -aG render,video,input`) to close that gap, and corrected
   `data/examples/autologin.conf`'s comment, which had flatly (and now
   provably incorrectly) asserted group membership was unnecessary.
-* **Defense in depth**: `ubuntu-handheld-session.in` now waits (bounded at
+* **Defense in depth**: `gamepad-session.in` now waits (bounded at
   2s, polling every 100ms, opening each `/dev/dri/renderD*` node
   read-write via a plain shell `<>` redirection - no extra tooling needed)
   for a render node to actually be usable before launching the compositor
@@ -656,11 +656,11 @@ Fixed by removing it (and four sibling snaps with the same "GNOME
 desktop integration nothing here uses" shape -
 `desktop-security-center`, `firmware-updater`, `snap-store`,
 `prompting-client`) via a new first-boot oneshot systemd unit,
-`data/ubuntu-handheld-remove-unwanted-snaps.service` +
-`.sh`, mirroring the existing `ubuntu-handheld-install-snaps.service`
+`data/gamepad-remove-unwanted-snaps.service` +
+`.sh`, mirroring the existing `gamepad-install-snaps.service`
 pattern exactly (`After=`/`Wants=snapd.seeded.service`,
 `Before=graphical.target`). Not a build-time seed.yaml edit, for the same
-reason `ubuntu-handheld-install-snaps.sh` already documents: this image is
+reason `gamepad-install-snaps.sh` already documents: this image is
 snap-*preseeded* (state.json computed once by `snap-preseed` and
 "unfrozen" on first real boot, seed.yaml never reprocessed), so only a
 real running snapd on the target's own first boot can remove them
@@ -705,7 +705,7 @@ keyboard to authenticate, which this device has none of by design.
 Both found and the device recovered via `ssh player@192.168.1.236`
 (temporary passwordless sudo already in place from an earlier session -
 see the Bluetooth debugging entries): `echo default >
-~/.local/state/ubuntu-handheld-shell/display-layout` then `sudo
+~/.local/state/gamepad-shell/display-layout` then `sudo
 systemctl restart gdm.service`.
 
 Fixed by reverting the scale-125/175/200 layouts and the picker entries
@@ -753,17 +753,17 @@ broke, left for deliberate follow-up rather than unilaterally removed.
       that need real frame callbacks)
 - [x] `zwp_virtual_keyboard_manager_v1` binds and a keymap uploads without
       warnings under the real compositor
-- [x] `ubuntu-handheld-shell` and `ubuntu-handheld-emulator` build as separate
+- [x] `gamepad-shell` and `gamepad-emulator` build as separate
       binary packages; `lintian` clean on both (`no-manual-page` only)
-- [x] Emulator image built end to end (`handheld-emu-build-image`), booted,
-      updated in place (`handheld-emu-update --deb`), autologin into the
+- [x] Emulator image built end to end (`gamepad-emu-build-image`), booted,
+      updated in place (`gamepad-emu-update --deb`), autologin into the
       handheld session confirmed via SSH + journalctl on each of three
       successive updates
 - [x] Compositor negotiates the correct **1920x1200** panel resolution in
       the real emulator, not just nested/headless dev testing (see §4.6 —
       this needed a real fix, it was not already working)
 - [x] Xbox controller detected and passed through to the guest
-      (`virtio-input-host-pci`); `handheld-emu` logged
+      (`virtio-input-host-pci`); `gamepad-emu` logged
       "passing through controller: Controller"
 - [x] Steam snap installs in the emulator; the `steam_steam.desktop`
       override is confirmed to shadow snapd's own copy (checked with
@@ -780,7 +780,7 @@ broke, left for deliberate follow-up rather than unilaterally removed.
       this way (§4.9, §4.10) that code review alone had missed
 - [x] A Display layout choice persists across a real session restart: it
       showed up as the previously-picked `compact` layout (`display-current
-      compact`) after multiple independent `handheld-emu-update` session
+      compact`) after multiple independent `gamepad-emu-update` session
       restarts, not just immediately after being set
 - [x] Settings > Bluetooth loads and degrades correctly with no crash and no
       warnings when `bluetoothd` cannot start at all (confirmed directly:
@@ -804,7 +804,7 @@ broke, left for deliberate follow-up rather than unilaterally removed.
 
 - [ ] Rebuild a real ISO with `handheld-iso-build` end to end (autoinstall,
       `render`/`video`/`input` group membership, the new
-      `ubuntu-handheld-remove-unwanted-snaps.service`) and confirm a truly
+      `gamepad-remove-unwanted-snaps.service`) and confirm a truly
       *fresh* install boots straight to the launcher in a couple of
       seconds, GPU-accelerated, no crash-looping snaps - §4.11/§4.12 were
       both diagnosed and fixed against an *already-installed* laptop
@@ -825,7 +825,7 @@ broke, left for deliberate follow-up rather than unilaterally removed.
       link (scan, connect open, connect PSK, forget, DHCP, static IPv4) —
       the libnm calls compile against the real headers but have not been
       run against a live NetworkManager
-- [ ] Confirm `data/50-ubuntu-handheld-settings.rules` actually suppresses
+- [ ] Confirm `data/50-gamepad-settings.rules` actually suppresses
       the polkit prompt for `timedate1` and
       `NetworkManager.settings.modify.system` (needs `pkaction`/a real
       polkitd, not exercised)

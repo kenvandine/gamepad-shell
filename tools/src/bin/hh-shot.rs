@@ -1,9 +1,9 @@
-// Ubuntu Handheld Shell - capture the screen of a running handheld session
+// Gamepad Shell - capture the screen of a running handheld session
 //
 // A minimal wlr-screencopy client. The compositor does not offer the
 // protocol by default; start it with
 //
-//   ubuntu-handheld-compositor --add-wayland-extensions=zwlr_screencopy_manager_v1
+//   gamepad-compositor --add-wayland-extensions=zwlr_screencopy_manager_v1
 //
 // Intended for development, QA and bug reports, where "what does it
 // actually look like" is otherwise surprisingly hard to answer on a

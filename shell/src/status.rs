@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - status area (clock, battery, network)
+// Gamepad Shell - status area (clock, battery, network)
 //
 // Pure UPower/NetworkManager property -> display decision logic
 // (compute_battery_display()/compute_network_display()).

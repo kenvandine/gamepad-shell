@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ubuntu Handheld Shell - D-Bus integration tests for hh-status.c.
+"""Gamepad Shell - D-Bus integration tests for hh-status.c.
 
 Runs the real hh-status.c (compiled into tests/dbus/hh-status-probe.c, see
 that file) against mock org.freedesktop.UPower / org.freedesktop.NetworkManager

@@ -1,11 +1,11 @@
 /*
- * Ubuntu Handheld Shell - always-on frame-time capture
+ * Gamepad Shell - always-on frame-time capture
  *
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-#ifndef UHS_FRAME_TIMING_H
-#define UHS_FRAME_TIMING_H
+#ifndef GAMEPAD_FRAME_TIMING_H
+#define GAMEPAD_FRAME_TIMING_H
 
 #include <atomic>
 #include <chrono>
@@ -120,4 +120,4 @@ auto compute_histogram(std::vector<double> const& samples_ms, double bucket_widt
 
 }
 
-#endif // UHS_FRAME_TIMING_H
+#endif // GAMEPAD_FRAME_TIMING_H

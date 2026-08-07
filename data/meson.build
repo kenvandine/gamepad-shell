@@ -1,6 +1,6 @@
 session_script = configure_file(
-  input: 'ubuntu-handheld-session.in',
-  output: 'ubuntu-handheld-session',
+  input: 'gamepad-session.in',
+  output: 'gamepad-session',
   configuration: conf,
   install: true,
   install_dir: bindir,
@@ -8,8 +8,8 @@ session_script = configure_file(
 )
 
 configure_file(
-  input: 'ubuntu-handheld.desktop.in',
-  output: 'ubuntu-handheld.desktop',
+  input: 'gamepad.desktop.in',
+  output: 'gamepad.desktop',
   configuration: conf,
   install: true,
   install_dir: datadir / 'wayland-sessions',
@@ -24,24 +24,24 @@ install_data('native-gamepad.list', install_dir: pkgdatadir)
 install_data('../shell/style.css', install_dir: pkgdatadir)
 
 install_data(
-  'ubuntu-handheld-install-snaps.sh',
+  'gamepad-install-snaps.sh',
   install_dir: pkgdatadir,
   install_mode: 'rwxr-xr-x',
 )
 
 install_data(
-  'ubuntu-handheld-install-snaps.service',
+  'gamepad-install-snaps.service',
   install_dir: '/usr/lib/systemd/system',
 )
 
 install_data(
-  'ubuntu-handheld-remove-unwanted-snaps.sh',
+  'gamepad-remove-unwanted-snaps.sh',
   install_dir: pkgdatadir,
   install_mode: 'rwxr-xr-x',
 )
 
 install_data(
-  'ubuntu-handheld-remove-unwanted-snaps.service',
+  'gamepad-remove-unwanted-snaps.service',
   install_dir: '/usr/lib/systemd/system',
 )
 
@@ -50,17 +50,17 @@ install_data(
 # above, so it goes through the same meson install path even though its
 # ExecStart is not built by this meson project.
 install_data(
-  'ubuntu-handheld-btinputd.service',
+  'gamepad-btinputd.service',
   install_dir: '/usr/lib/systemd/system',
 )
 
 install_data(
-  'ubuntu-handheld-portals.conf',
+  'gamepad-portals.conf',
   install_dir: datadir / 'xdg-desktop-portal',
 )
 
 install_data(
-  'com.ubuntu.HandheldShell.gschema.xml',
+  'com.ubuntu.Gamepad.gschema.xml',
   install_dir: datadir / 'glib-2.0/schemas',
 )
 
@@ -75,7 +75,7 @@ install_data(
 # 720x400 regardless of the panel size it was started with; harmless on
 # real hardware, which reports its native mode as preferred correctly.
 install_data(
-  'ubuntu-handheld-compositor.display',
+  'gamepad-compositor.display',
   install_dir: sysconfdir / 'xdg',
 )
 
@@ -83,6 +83,6 @@ install_data(
 # polkit authentication agent, which this session does not run - see the
 # comment in the rules file itself.
 install_data(
-  '50-ubuntu-handheld-settings.rules',
+  '50-gamepad-settings.rules',
   install_dir: datadir / 'polkit-1/rules.d',
 )

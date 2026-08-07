@@ -1,4 +1,4 @@
-ubuntu-handheld-shell (0.1.0) resolute; urgency=medium
+gamepad-shell (0.1.0) resolute; urgency=medium
 
   * Initial release.
     - Mir/MirAL compositor with a fullscreen-only window policy.

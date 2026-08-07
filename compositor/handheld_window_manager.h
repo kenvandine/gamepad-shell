@@ -1,11 +1,11 @@
 /*
- * Ubuntu Handheld Shell - window management policy
+ * Gamepad Shell - window management policy
  *
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-#ifndef UHS_HANDHELD_WINDOW_MANAGER_H
-#define UHS_HANDHELD_WINDOW_MANAGER_H
+#ifndef GAMEPAD_HANDHELD_WINDOW_MANAGER_H
+#define GAMEPAD_HANDHELD_WINDOW_MANAGER_H
 
 #include <miral/minimal_window_manager.h>
 #include <miral/window_manager_tools.h>
@@ -79,4 +79,4 @@ private:
 };
 }
 
-#endif // UHS_HANDHELD_WINDOW_MANAGER_H
+#endif // GAMEPAD_HANDHELD_WINDOW_MANAGER_H

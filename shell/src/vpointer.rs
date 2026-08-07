@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - synthetic pointer input
+// Gamepad Shell - synthetic pointer input
 //
 // Wraps zwlr_virtual_pointer_manager_v1, which lets the shell drive the
 // pointer of whatever surface it is over - a desktop app with no gamepad

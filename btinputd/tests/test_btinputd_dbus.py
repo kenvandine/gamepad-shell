@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Ubuntu Handheld Shell - D-Bus integration tests for ubuntu-handheld-btinputd.
+"""Gamepad Shell - D-Bus integration tests for gamepad-btinputd.
 
-Runs the real, compiled `ubuntu-handheld-btinputd` binary as a subprocess
+Runs the real, compiled `gamepad-btinputd` binary as a subprocess
 against dbusmock's official "bluez5" template on a private system bus,
 verifying the daemon's startup sequence: `adapter::run()` powering the
 radio on and making it connectable, and `agent::run()` registering the
@@ -30,9 +30,9 @@ import unittest
 import dbus
 from dbusmock import MOCK_IFACE, DBusTestCase
 
-AGENT_PATH = "/com/ubuntu/HandheldShell/BtInputAgent"
+AGENT_PATH = "/com/ubuntu/Gamepad/BtInputAgent"
 BTINPUTD_BIN = os.path.join(
-    os.path.dirname(__file__), "..", "target", "debug", "ubuntu-handheld-btinputd"
+    os.path.dirname(__file__), "..", "target", "debug", "gamepad-btinputd"
 )
 
 

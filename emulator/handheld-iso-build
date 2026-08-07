@@ -1,10 +1,10 @@
 #!/bin/bash
 #
-# Ubuntu Handheld Shell - build an installable ISO image
+# Gamepad Shell - build an installable ISO image
 #
 # Uses livefs-edit to inject packages, PPA, and autoinstall config into
 # the Ubuntu Desktop 26.04 installer ISO. Produces a custom ISO that
-# installs the Ubuntu Handheld experience when booted on real hardware.
+# installs the Gamepad experience when booted on real hardware.
 #
 # The install is fully automated via autoinstall (subiquity), with one
 # interactive confirmation prompt before the disk is wiped.
@@ -16,12 +16,12 @@ set -euo pipefail
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-if [ -r "$SELF_DIR/handheld-emu-common.sh" ]; then
-    COMMON="$SELF_DIR/handheld-emu-common.sh"
+if [ -r "$SELF_DIR/gamepad-emu-common.sh" ]; then
+    COMMON="$SELF_DIR/gamepad-emu-common.sh"
 else
-    COMMON="/usr/share/ubuntu-handheld-emulator/handheld-emu-common.sh"
+    COMMON="/usr/share/gamepad-emulator/gamepad-emu-common.sh"
 fi
-# shellcheck source=handheld-emu-common.sh
+# shellcheck source=gamepad-emu-common.sh
 . "$COMMON"
 
 ISO_RELEASE="${EMU_RELEASE_VERSION}"
@@ -30,9 +30,9 @@ ISO_TYPE="desktop"
 ISO_ARCH="amd64"
 ISO_RELEASE_VERSION="${EMU_RELEASE_VERSION}"
 
-ISO_STATE_DIR="${ISO_STATE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/ubuntu-handheld-iso}"
+ISO_STATE_DIR="${ISO_STATE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/gamepad-iso}"
 ISO_DIR="$ISO_STATE_DIR"
-ISO_FILE="$ISO_DIR/ubuntu-handheld-${ISO_CODENAME}-${ISO_ARCH}.iso"
+ISO_FILE="$ISO_DIR/gamepad-${ISO_CODENAME}-${ISO_ARCH}.iso"
 
 DESKTOP_PACKAGE="ubuntu-desktop-minimal"
 GUEST_USER="player"
@@ -51,7 +51,7 @@ usage() {
 Usage: handheld-iso-build [OPTIONS]
 
 Creates an installable ISO image of Ubuntu ${ISO_RELEASE_VERSION} with the
-Ubuntu Handheld experience pre-configured. The resulting ISO installs
+Gamepad experience pre-configured. The resulting ISO installs
 automatically via autoinstall (subiquity), with a single confirmation
 prompt before wiping the target drive.
 
@@ -61,7 +61,7 @@ Options:
   --minimal             Install ubuntu-desktop-minimal (default).
   --deb PATH            Use this .deb instead of building one.
   --source-dir PATH     Source tree to build the .deb from.
-  --settings-dir PATH   ubuntu-handheld-settings source tree.
+  --settings-dir PATH   gamepad-settings source tree.
   --iso PATH            Path to Ubuntu Desktop ISO (default: ~/Downloads/ubuntu-26.04-desktop-amd64.iso).
   --user USERNAME       Username for the installed system (default: player).
   --password PASSWORD   Password for the user (default: player).
@@ -79,7 +79,7 @@ Options:
 
 The ISO is built by modifying the Ubuntu Desktop installer with livefs-edit:
   - Injects the ken-vandine/gaming PPA
-  - Adds ubuntu-handheld-shell and dependencies to the live image pool
+  - Adds gamepad-shell and dependencies to the live image pool
   - Embeds an autoinstall.yaml that configures everything non-interactively
   - Triggers autoinstall on boot with kernel cmdline arguments
 
@@ -157,8 +157,8 @@ trap 'rm -rf "$WORK"' EXIT
 
 if [ -n "$DEB_OVERRIDE" ]; then
     [ -f "$DEB_OVERRIDE" ] || die "no such file: $DEB_OVERRIDE"
-    cp -f "$DEB_OVERRIDE" "$WORK/ubuntu-handheld-shell.deb"
-    DEB="$WORK/ubuntu-handheld-shell.deb"
+    cp -f "$DEB_OVERRIDE" "$WORK/gamepad-shell.deb"
+    DEB="$WORK/gamepad-shell.deb"
 else
     if [ -z "$SOURCE_DIR" ]; then
         SOURCE_DIR="$(find_source_dir)" \
@@ -169,20 +169,20 @@ fi
 
 log "using package $(basename "$DEB")"
 
-COMPOSITOR_DEB="$(ls -t "$(dirname "${SOURCE_DIR:-$SELF_DIR/..}")"/ubuntu-handheld-compositor_*.deb 2>/dev/null | head -n1 || true)"
+COMPOSITOR_DEB="$(ls -t "$(dirname "${SOURCE_DIR:-$SELF_DIR/..}")"/gamepad-compositor_*.deb 2>/dev/null | head -n1 || true)"
 if [ -n "$COMPOSITOR_DEB" ] && [ -f "$COMPOSITOR_DEB" ]; then
-    cp -f "$COMPOSITOR_DEB" "$WORK/ubuntu-handheld-compositor.deb"
+    cp -f "$COMPOSITOR_DEB" "$WORK/gamepad-compositor.deb"
     log "using compositor package $(basename "$COMPOSITOR_DEB")"
 fi
 
-# Build ubuntu-handheld-settings from local source (or use --settings-dir override)
+# Build gamepad-settings from local source (or use --settings-dir override)
 SETTINGS_DEB=""
-SETTINGS_SEARCH_DIR="${SETTINGS_DIR:-$SELF_DIR/../ubuntu-handheld-settings}"
+SETTINGS_SEARCH_DIR="${SETTINGS_DIR:-$SELF_DIR/../gamepad-settings}"
 if [ -f "$SETTINGS_SEARCH_DIR/debian/control" ]; then
     SETTINGS_DIR="$SETTINGS_SEARCH_DIR"
-    log "building ubuntu-handheld-settings from $SETTINGS_DIR"
-    SETTINGS_DEB="$(build_deb "$SETTINGS_DIR" "$WORK" "ubuntu-handheld-settings")"
-    cp -f "$SETTINGS_DEB" "$WORK/ubuntu-handheld-settings.deb"
+    log "building gamepad-settings from $SETTINGS_DIR"
+    SETTINGS_DEB="$(build_deb "$SETTINGS_DIR" "$WORK" "gamepad-settings")"
+    cp -f "$SETTINGS_DEB" "$WORK/gamepad-settings.deb"
     log "using settings package $(basename "$SETTINGS_DEB")"
 elif [ -n "$SETTINGS_DIR" ]; then
     die "no debian/control found in $SETTINGS_DIR"
@@ -200,16 +200,16 @@ fi
 # this same livefs-edit invocation - confirmed by hitting exactly that
 # KeyError the first time this was tried.
 if [ -z "$SETTINGS_DEB" ]; then
-    log "no local ubuntu-handheld-settings checkout found; downloading from apt instead"
+    log "no local gamepad-settings checkout found; downloading from apt instead"
     # apt-get download resolves against this host's own cached package
     # indexes, not what is actually published on the PPA right now - without
     # this, a host that has not run `apt update` since the last PPA upload
     # silently ships a stale version with no error of any kind.
     sudo apt-get update || die "apt-get update failed on this host"
-    ( cd "$WORK" && apt-get download ubuntu-handheld-settings ) \
-        || die "could not download ubuntu-handheld-settings (is ppa:ken-vandine/gaming enabled on this host?)"
-    SETTINGS_DEB="$(ls "$WORK"/ubuntu-handheld-settings_*.deb | head -n1)"
-    cp -f "$SETTINGS_DEB" "$WORK/ubuntu-handheld-settings.deb"
+    ( cd "$WORK" && apt-get download gamepad-settings ) \
+        || die "could not download gamepad-settings (is ppa:ken-vandine/gaming enabled on this host?)"
+    SETTINGS_DEB="$(ls "$WORK"/gamepad-settings_*.deb | head -n1)"
+    cp -f "$SETTINGS_DEB" "$WORK/gamepad-settings.deb"
 fi
 
 # ---------------------------------------------------- setup-target.sh
@@ -229,7 +229,7 @@ cat > /target/etc/gdm3/custom.conf <<'EOF'
 [daemon]
 AutomaticLoginEnable=true
 AutomaticLogin=__GUEST_USER__
-DefaultSession=ubuntu-handheld
+DefaultSession=gamepad
 WaylandEnable=true
 
 [security]
@@ -245,15 +245,15 @@ EOF
 mkdir -p /target/var/lib/AccountsService/users
 cat > "/target/var/lib/AccountsService/users/__GUEST_USER__" <<'EOF'
 [User]
-Session=ubuntu-handheld
+Session=gamepad
 SessionType=wayland
 SystemAccount=false
 EOF
 
 # Set up the curated apps list.
-mkdir -p /target/etc/xdg/ubuntu-handheld-shell
-cat > /target/etc/xdg/ubuntu-handheld-shell/apps.list <<'EOF'
-# Ubuntu Handheld Shell - curated application list
+mkdir -p /target/etc/xdg/gamepad-shell
+cat > /target/etc/xdg/gamepad-shell/apps.list <<'EOF'
+# Gamepad Shell - curated application list
 # OEM default library. Edit and the launcher reloads on the fly.
 steam_steam
 org.gnome.TwentyFortyEight
@@ -275,8 +275,8 @@ PrefersNonDefaultGPU=true
 EOF
 
 # Set up session environment overrides.
-mkdir -p /target/etc/ubuntu-handheld-shell
-cat > /target/etc/ubuntu-handheld-shell/session.conf <<'EOF'
+mkdir -p /target/etc/gamepad-shell
+cat > /target/etc/gamepad-shell/session.conf <<'EOF'
 # The default (software) cursor already shows up correctly on stick
 # motion; forcing "auto" here used to pick the hardware cursor
 # instead, which does not track zwlr_virtual_pointer_v1 motion at
@@ -285,14 +285,14 @@ export MIR_SERVER_IDLE_TIMEOUT=0
 EOF
 
 # Portal configuration ships as part of the .deb itself, correctly installed
-# to /usr/share/xdg-desktop-portal/ubuntu-handheld-portals.conf (this used to
+# to /usr/share/xdg-desktop-portal/gamepad-portals.conf (this used to
 # duplicate it at /etc/xdg/, which xdg-desktop-portal never actually reads -
-# see data/ubuntu-handheld-portals.conf for the real one).
+# see data/gamepad-portals.conf for the real one).
 
 # Install Mir display configuration.
 mkdir -p /target/etc/xdg
-cat > /target/etc/xdg/ubuntu-handheld-compositor.display <<'EOF'
-# Ubuntu Handheld Shell - default display configuration
+cat > /target/etc/xdg/gamepad-compositor.display <<'EOF'
+# Gamepad Shell - default display configuration
 layouts:
   default:
     cards:
@@ -318,8 +318,8 @@ layouts:
 EOF
 
 # Set up user config directory.
-mkdir -p /target/home/__GUEST_USER__/.config/ubuntu-handheld-shell
-cp /target/etc/xdg/ubuntu-handheld-shell/apps.list /target/home/__GUEST_USER__/.config/ubuntu-handheld-shell/apps.list
+mkdir -p /target/home/__GUEST_USER__/.config/gamepad-shell
+cp /target/etc/xdg/gamepad-shell/apps.list /target/home/__GUEST_USER__/.config/gamepad-shell/apps.list
 chroot /target chown -R __GUEST_USER__:__GUEST_USER__ /home/__GUEST_USER__/.config
 
 # SSH authorized_keys for remote debugging is appended below by the build
@@ -328,8 +328,8 @@ chroot /target chown -R __GUEST_USER__:__GUEST_USER__ /home/__GUEST_USER__/.conf
 # Enable graphical target and gdm3.
 systemctl --root=/target enable snapd
 
-# Stage steam and gaming-graphics-core24 for ubuntu-handheld-install-snaps.service
-# (part of the ubuntu-handheld-shell package) to actually install on first
+# Stage steam and gaming-graphics-core24 for gamepad-install-snaps.service
+# (part of the gamepad-shell package) to actually install on first
 # real boot. Appending to /var/lib/snapd/seed/seed.yaml, tried first, does
 # NOT work on a preseeded image like this one: the whole installed-state
 # database (/var/lib/snapd/state.json) is computed once at build time by
@@ -338,15 +338,15 @@ systemctl --root=/target enable snapd
 # by checking the target after install: the files and the seed.yaml edit
 # were both genuinely there, but snap list/snap changes showed no trace of
 # either snap ever being considered.
-mkdir -p /target/var/lib/ubuntu-handheld-shell/snaps
-cp /target/tmp/steam.snap /target/tmp/steam.assert /target/var/lib/ubuntu-handheld-shell/snaps/
-cp /target/tmp/gaming-graphics-core24.snap /target/tmp/gaming-graphics-core24.assert /target/var/lib/ubuntu-handheld-shell/snaps/
+mkdir -p /target/var/lib/gamepad-shell/snaps
+cp /target/tmp/steam.snap /target/tmp/steam.assert /target/var/lib/gamepad-shell/snaps/
+cp /target/tmp/gaming-graphics-core24.snap /target/tmp/gaming-graphics-core24.assert /target/var/lib/gamepad-shell/snaps/
 # A local-file install has no store channel to track (snap list would show
-# no Tracking); these tell ubuntu-handheld-install-snaps.sh what channel to
+# no Tracking); these tell gamepad-install-snaps.sh what channel to
 # amend onto each one after installing it.
-echo latest/stable > /target/var/lib/ubuntu-handheld-shell/snaps/steam.channel
-echo kisak-fresh/stable > /target/var/lib/ubuntu-handheld-shell/snaps/gaming-graphics-core24.channel
-systemctl --root=/target enable ubuntu-handheld-install-snaps.service
+echo latest/stable > /target/var/lib/gamepad-shell/snaps/steam.channel
+echo kisak-fresh/stable > /target/var/lib/gamepad-shell/snaps/gaming-graphics-core24.channel
+systemctl --root=/target enable gamepad-install-snaps.service
 
 # Remove desktop-integration snaps ubuntu-desktop-minimal preseeds that this
 # fullscreen, gamepad-driven shell has no use for - snapd-desktop-integration
@@ -356,7 +356,7 @@ systemctl --root=/target enable ubuntu-handheld-install-snaps.service
 # preseeded-image reasoning as the install-snaps unit above for why this has
 # to be a first-boot unit with a real running snapd rather than an
 # image-build-time seed.yaml edit - see the script for the full explanation.
-systemctl --root=/target enable ubuntu-handheld-remove-unwanted-snaps.service
+systemctl --root=/target enable gamepad-remove-unwanted-snaps.service
 
 # Configure Ubuntu sources and gaming PPA for future online updates
 mkdir -p /target/etc/apt/sources.list.d
@@ -495,7 +495,7 @@ menuentry 'Ubuntu Debug' {
 	insmod part_gpt
 	insmod ext2
 	search --no-floppy --fs-uuid --set=root ${root_uuid}
-	linux ${vmlinuz} root=UUID=${root_uuid} ro quiet splash ubuntu-handheld-debug
+	linux ${vmlinuz} root=UUID=${root_uuid} ro quiet splash gamepad-debug
 	initrd ${initrd}
 }
 GRUBENTRY
@@ -555,11 +555,11 @@ autoinstall:
     # fell back to software rendering (llvmpipe) for the entire session, no
     # error, just everything laggy. Static group membership is set on the
     # process's credentials at login, before anything execs, so it has no
-    # such race. handheld-emu-build-image's cloud-init `users:` list already
+    # such race. gamepad-emu-build-image's cloud-init `users:` list already
     # does this (groups: [... video, render ...]) for the emulator - this is
     # the same fix for the real subiquity-installed path, which has no
     # equivalent `groups:` key under `identity:` and needs a late-command
-    # instead. ubuntu-handheld-session.in also waits briefly for the render
+    # instead. gamepad-session.in also waits briefly for the render
     # node to become accessible as a second line of defense, but should not
     # need to now that the user is in the right group from first boot.
     - chroot /target usermod -aG render,video,input ${GUEST_USER}
@@ -572,7 +572,7 @@ autoinstall:
     # Install local debs (and their dependencies, added to the cdrom pool at
     # build time) via apt so dependencies resolve correctly. dpkg -i alone
     # can't see them: the live image's dpkg database is shadowed by a
-    # higher-priority squashfs layer, so ubuntu-handheld-shell.deb's deps
+    # higher-priority squashfs layer, so gamepad-shell.deb's deps
     # must instead be resolved for real, against /target once it's a normal
     # single filesystem.
     - mkdir -p /target/cdrom
@@ -593,7 +593,7 @@ autoinstall:
     # nothing launches it anymore - Settings is now built into the shell
     # itself (the gear icon in the top bar) - see shell/hh-settings.c. It is
     # deliberately *not* removed from the image, though: confirmed directly
-    # (in handheld-emu-build-image, which hits the same package set) that
+    # (in gamepad-emu-build-image, which hits the same package set) that
     # `apt-get remove gnome-control-center` cascades all the way to removing
     # gdm3 itself (gnome-shell-ubuntu-extensions, which GDM's own greeter
     # session depends on, itself Depends: gnome-control-center), leaving the
@@ -642,14 +642,14 @@ if [ -n "$UPDATE_AUTOINSTALL" ]; then
         --add-cmdline-arg "autoinstall"
         --add-cmdline-arg "priority=critical"
         --add-cmdline-arg "subiquity.refresh=0"
-        --cp "$DEB" "new/iso/ubuntu-handheld-shell.deb"
+        --cp "$DEB" "new/iso/gamepad-shell.deb"
         --cp "$WORK/setup-target.sh" "new/iso/setup-target.sh"
     )
-    if [ -f "$WORK/ubuntu-handheld-compositor.deb" ]; then
-        UPDATE_LIVEFS_ARGS+=( --cp "$WORK/ubuntu-handheld-compositor.deb" "new/iso/ubuntu-handheld-compositor.deb" )
+    if [ -f "$WORK/gamepad-compositor.deb" ]; then
+        UPDATE_LIVEFS_ARGS+=( --cp "$WORK/gamepad-compositor.deb" "new/iso/gamepad-compositor.deb" )
     fi
     if [ -n "$SETTINGS_DEB" ]; then
-        UPDATE_LIVEFS_ARGS+=( --cp "$SETTINGS_DEB" "new/iso/ubuntu-handheld-settings.deb" )
+        UPDATE_LIVEFS_ARGS+=( --cp "$SETTINGS_DEB" "new/iso/gamepad-settings.deb" )
     fi
 
     sudo livefs-edit "${UPDATE_LIVEFS_ARGS[@]}" || die "livefs-edit failed"
@@ -691,7 +691,7 @@ fi
 
 log "injecting packages, PPA, and autoinstall config with livefs-edit"
 
-# Copy the ubuntu-handheld-shell .deb into the ISO so it's available at /cdrom/
+# Copy the gamepad-shell .deb into the ISO so it's available at /cdrom/
 # during the install. We use --cp to place it at the ISO root.
 # livefs-edit will handle the squashfs modifications.
 
@@ -766,7 +766,7 @@ LIVEFS_ARGS=(
     --add-cmdline-arg "autoinstall"
     --add-cmdline-arg "priority=critical"
     --add-cmdline-arg "subiquity.refresh=0"
-    --cp "$DEB" "new/iso/ubuntu-handheld-shell.deb"
+    --cp "$DEB" "new/iso/gamepad-shell.deb"
     --cp "$WORK/setup-target.sh" "new/iso/setup-target.sh"
     --cp "$WORK/steam.snap" "new/iso/steam.snap"
     --cp "$WORK/steam.assert" "new/iso/steam.assert"
@@ -774,12 +774,12 @@ LIVEFS_ARGS=(
     --cp "$WORK/gaming-graphics-core24.assert" "new/iso/gaming-graphics-core24.assert"
 )
 
-if [ -f "$WORK/ubuntu-handheld-compositor.deb" ]; then
-    LIVEFS_ARGS+=( --cp "$WORK/ubuntu-handheld-compositor.deb" "new/iso/ubuntu-handheld-compositor.deb" )
+if [ -f "$WORK/gamepad-compositor.deb" ]; then
+    LIVEFS_ARGS+=( --cp "$WORK/gamepad-compositor.deb" "new/iso/gamepad-compositor.deb" )
 fi
 
 if [ -n "$SETTINGS_DEB" ]; then
-    LIVEFS_ARGS+=( --cp "$SETTINGS_DEB" "new/iso/ubuntu-handheld-settings.deb" )
+    LIVEFS_ARGS+=( --cp "$SETTINGS_DEB" "new/iso/gamepad-settings.deb" )
 fi
 
 log "running livefs-edit with elevated privileges (needs losetup)"
@@ -815,4 +815,4 @@ log "  3. The installer will auto-start after a brief delay"
 log "  4. Type 'install' when prompted to confirm the disk wipe"
 log "  5. The install proceeds non-interactively after confirmation"
 log ""
-log "After first boot the device will autologin into the Ubuntu Handheld session."
+log "After first boot the device will autologin into the Gamepad session."

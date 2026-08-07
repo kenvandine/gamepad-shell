@@ -1,5 +1,5 @@
 /*
- * Ubuntu Handheld Shell - always-on frame-time capture
+ * Gamepad Shell - always-on frame-time capture
  *
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later

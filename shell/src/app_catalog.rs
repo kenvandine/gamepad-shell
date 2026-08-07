@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - curated application catalog
+// Gamepad Shell - curated application catalog
 //
 // The launcher shows a list curated by the OEM (or the user), expressed as
 // freedesktop desktop-file IDs in a plain text file. Entries that are not
@@ -23,7 +23,7 @@ use crate::native_gamepad;
 /// Compile-time default; see main.rs's identical constant. Never present
 /// in a test environment, so the pkgdatadir fallback naturally resolves to
 /// nothing there, matching the C version's HH_PKGDATADIR.
-const PKGDATADIR: &str = "/usr/share/ubuntu-handheld-shell";
+const PKGDATADIR: &str = "/usr/share/gamepad-shell";
 
 #[derive(Clone)]
 pub struct App {
@@ -81,13 +81,13 @@ pub struct AppCatalog {
 /// Search the standard XDG config path for the curated list, most specific
 /// first, so a user override beats /etc/xdg which beats our shipped default.
 fn find_curated_list() -> Option<PathBuf> {
-    let candidate = glib::user_config_dir().join("ubuntu-handheld-shell/apps.list");
+    let candidate = glib::user_config_dir().join("gamepad-shell/apps.list");
     if candidate.exists() {
         return Some(candidate);
     }
 
     for dir in glib::system_config_dirs() {
-        let candidate = dir.join("ubuntu-handheld-shell/apps.list");
+        let candidate = dir.join("gamepad-shell/apps.list");
         if candidate.exists() {
             return Some(candidate);
         }
@@ -102,7 +102,7 @@ fn find_curated_list() -> Option<PathBuf> {
 }
 
 fn load_usage() -> (glib::KeyFile, PathBuf, HashSet<String>) {
-    let usage_path = glib::user_data_dir().join("ubuntu-handheld-shell/usage.ini");
+    let usage_path = glib::user_data_dir().join("gamepad-shell/usage.ini");
     let keyfile = glib::KeyFile::new();
     let _ = keyfile.load_from_file(&usage_path, glib::KeyFileFlags::NONE);
 

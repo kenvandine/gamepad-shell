@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - NetworkManager control (Wi-Fi + Ethernet)
+// Gamepad Shell - NetworkManager control (Wi-Fi + Ethernet)
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later

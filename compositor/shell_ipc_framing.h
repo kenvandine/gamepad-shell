@@ -1,11 +1,11 @@
 /*
- * Ubuntu Handheld Shell - compositor <-> shell control channel: framing
+ * Gamepad Shell - compositor <-> shell control channel: framing
  *
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-#ifndef UHS_SHELL_IPC_FRAMING_H
-#define UHS_SHELL_IPC_FRAMING_H
+#ifndef GAMEPAD_SHELL_IPC_FRAMING_H
+#define GAMEPAD_SHELL_IPC_FRAMING_H
 
 #include <string>
 #include <vector>
@@ -24,4 +24,4 @@ namespace uhs
 std::vector<std::string> extract_commands(std::string& inbox);
 }
 
-#endif // UHS_SHELL_IPC_FRAMING_H
+#endif // GAMEPAD_SHELL_IPC_FRAMING_H

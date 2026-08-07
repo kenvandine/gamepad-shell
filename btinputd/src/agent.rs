@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - Bluetooth controller reconnect daemon
+// Gamepad Shell - Bluetooth controller reconnect daemon
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -16,7 +16,7 @@
 
 use crate::bluez;
 
-const AGENT_PATH: &str = "/com/ubuntu/HandheldShell/BtInputAgent";
+const AGENT_PATH: &str = "/com/ubuntu/Gamepad/BtInputAgent";
 
 struct Agent;
 

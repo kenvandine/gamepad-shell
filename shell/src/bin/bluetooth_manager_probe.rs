@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - test probe for hh_shell::bluetooth_manager
+// Gamepad Shell - test probe for hh_shell::bluetooth_manager
 // against a mock org.bluez
 //
 // Rust port of tests/dbus/hh-bluetooth-manager-probe.c. Prints the

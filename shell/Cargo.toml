@@ -1,11 +1,11 @@
 [package]
-name = "ubuntu-handheld-shell"
+name = "gamepad-shell"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "ubuntu-handheld-shell"
+name = "gamepad-shell"
 path = "src/main.rs"
 
 # Test-only probes for tests/dbus's python-dbusmock driver scripts - see

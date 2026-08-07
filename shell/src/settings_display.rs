@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - Settings: Display page
+// Gamepad Shell - Settings: Display page
 //
 // Lists the named display layouts the compositor's own display-config
 // file offers and lets the user pick one via a "display-select"
@@ -11,7 +11,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /// Layout names are the technical keys from the compositor's own config
-/// file (data/ubuntu-handheld-compositor.display); this is purely
+/// file (data/gamepad-compositor.display); this is purely
 /// cosmetic so the picker does not just show raw YAML keys. Anything not
 /// listed here still shows up, titlecased, so a layout added later
 /// without a matching entry here degrades instead of disappearing.
@@ -34,21 +34,21 @@ pub fn layout_description(name: &str) -> Option<&'static str> {
 }
 
 /// `known_layouts`'s names, for tests/tooling that check this table stays
-/// in sync with data/ubuntu-handheld-compositor.display.
+/// in sync with data/gamepad-compositor.display.
 pub fn known_layout_names() -> impl Iterator<Item = &'static str> {
     KNOWN_LAYOUTS.iter().map(|(name, _, _)| *name)
 }
 
-/// Writes `name` to `$XDG_STATE_HOME/ubuntu-handheld-shell/display-layout`.
+/// Writes `name` to `$XDG_STATE_HOME/gamepad-shell/display-layout`.
 pub fn persist_choice(name: &str) -> std::io::Result<()> {
-    let dir = glib::user_state_dir().join("ubuntu-handheld-shell");
+    let dir = glib::user_state_dir().join("gamepad-shell");
     std::fs::create_dir_all(&dir)?;
     std::fs::write(dir.join("display-layout"), name)
 }
 
 #[cfg(test)]
 fn persisted_choice_path() -> std::path::PathBuf {
-    glib::user_state_dir().join("ubuntu-handheld-shell/display-layout")
+    glib::user_state_dir().join("gamepad-shell/display-layout")
 }
 
 #[cfg(test)]
@@ -90,7 +90,7 @@ mod tests {
 
     #[test]
     fn known_layouts_matches_display_config() {
-        let display_config_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/ubuntu-handheld-compositor.display");
+        let display_config_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/gamepad-compositor.display");
         let contents = std::fs::read_to_string(display_config_path).unwrap();
 
         let mut config_names = Vec::new();

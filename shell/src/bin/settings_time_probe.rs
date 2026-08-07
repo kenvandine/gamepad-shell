@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - test probe for the Settings > Time page's D-Bus
+// Gamepad Shell - test probe for the Settings > Time page's D-Bus
 // behavior against a mock org.freedesktop.timedate1
 //
 // Rust port of tests/dbus/hh-settings-time-probe.c. Unlike the C probe,

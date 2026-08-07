@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - system information (Settings > About)
+// Gamepad Shell - system information (Settings > About)
 //
 // Direct port of shell/hh-settings-about.c's data gathering. Split into a
 // pure parsing half (tested against fixture text below) and a thin file-

@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# Ubuntu Handheld Shell - install any snaps bundled with this image
+# Gamepad Shell - install any snaps bundled with this image
 #
 # For a preseeded image, snapd's own installed-state database
 # (/var/lib/snapd/state.json) is computed once at build time by
@@ -15,7 +15,7 @@
 
 set -eu
 
-SNAP_DIR="/var/lib/ubuntu-handheld-shell/snaps"
+SNAP_DIR="/var/lib/gamepad-shell/snaps"
 
 [ -d "$SNAP_DIR" ] || exit 0
 

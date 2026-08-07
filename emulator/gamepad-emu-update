@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Ubuntu Handheld Shell - push a local build into the emulator
+# Gamepad Shell - push a local build into the emulator
 #
 # Rebuilds the .deb from the source tree and installs it into the running
 # emulator over ssh, then restarts the session. This is the inner development
@@ -13,15 +13,15 @@ set -euo pipefail
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Installed, handheld-emu-common.sh lives out of bindir in its own package
+# Installed, gamepad-emu-common.sh lives out of bindir in its own package
 # data directory (it is not a command in its own right); uninstalled, it is
 # a sibling in this same checkout.
-if [ -r "$SELF_DIR/handheld-emu-common.sh" ]; then
-    COMMON="$SELF_DIR/handheld-emu-common.sh"
+if [ -r "$SELF_DIR/gamepad-emu-common.sh" ]; then
+    COMMON="$SELF_DIR/gamepad-emu-common.sh"
 else
-    COMMON="/usr/share/ubuntu-handheld-emulator/handheld-emu-common.sh"
+    COMMON="/usr/share/gamepad-emulator/gamepad-emu-common.sh"
 fi
-# shellcheck source=handheld-emu-common.sh
+# shellcheck source=gamepad-emu-common.sh
 . "$COMMON"
 
 DEB_OVERRIDE=""
@@ -31,9 +31,9 @@ WAIT_SECONDS=90
 
 usage() {
     cat <<EOF
-Usage: handheld-emu-update [OPTIONS]
+Usage: gamepad-emu-update [OPTIONS]
 
-Builds ubuntu-handheld-shell from source and installs it into the running
+Builds gamepad-shell from source and installs it into the running
 emulator, replacing the version already there.
 
 Options:
@@ -43,7 +43,7 @@ Options:
   --wait SECONDS      How long to wait for the emulator to answer (default ${WAIT_SECONDS}).
   -h, --help          Show this help.
 
-The emulator must already be running (start it with handheld-emu). The
+The emulator must already be running (start it with gamepad-emu). The
 session restart drops you back at the launcher; anything running in the
 guest is closed.
 EOF
@@ -63,7 +63,7 @@ done
 require_tool ssh openssh-client
 require_tool scp openssh-client
 
-[ -f "$EMU_KEY" ] || die "no emulator ssh key. Build the image first: handheld-emu-build-image"
+[ -f "$EMU_KEY" ] || die "no emulator ssh key. Build the image first: gamepad-emu-build-image"
 
 # ------------------------------------------------------- reach the guest
 
@@ -71,7 +71,7 @@ log "waiting for the emulator on port $EMU_SSH_PORT"
 deadline=$(( SECONDS + WAIT_SECONDS ))
 until vm_is_up; do
     if [ "$SECONDS" -ge "$deadline" ]; then
-        die "the emulator did not answer on port $EMU_SSH_PORT. Is it running? Start it with: handheld-emu"
+        die "the emulator did not answer on port $EMU_SSH_PORT. Is it running? Start it with: gamepad-emu"
     fi
     sleep 2
 done
@@ -93,9 +93,9 @@ else
     fi
     DEB="$(build_deb "$SOURCE_DIR" "$WORK")"
 
-    SETTINGS_DIR="$(dirname "$SOURCE_DIR")/ubuntu-handheld-settings"
+    SETTINGS_DIR="$(dirname "$SOURCE_DIR")/gamepad-settings"
     if [ -f "$SETTINGS_DIR/debian/control" ]; then
-        SETTINGS_DEB="$(build_deb "$SETTINGS_DIR" "$WORK" "ubuntu-handheld-settings")"
+        SETTINGS_DEB="$(build_deb "$SETTINGS_DIR" "$WORK" "gamepad-settings")"
     else
         SETTINGS_DEB=""
     fi
@@ -104,12 +104,12 @@ fi
 # --------------------------------------------------------------- install
 
 log "copying packages to the emulator"
-emu_scp "$DEB" "${EMU_GUEST_USER}@localhost:/tmp/ubuntu-handheld-shell.deb"
+emu_scp "$DEB" "${EMU_GUEST_USER}@localhost:/tmp/gamepad-shell.deb"
 
-INSTALL_FILES="/tmp/ubuntu-handheld-shell.deb"
+INSTALL_FILES="/tmp/gamepad-shell.deb"
 if [ -n "$SETTINGS_DEB" ]; then
-    emu_scp "$SETTINGS_DEB" "${EMU_GUEST_USER}@localhost:/tmp/ubuntu-handheld-settings.deb"
-    INSTALL_FILES="$INSTALL_FILES /tmp/ubuntu-handheld-settings.deb"
+    emu_scp "$SETTINGS_DEB" "${EMU_GUEST_USER}@localhost:/tmp/gamepad-settings.deb"
+    INSTALL_FILES="$INSTALL_FILES /tmp/gamepad-settings.deb"
 fi
 
 log "installing"

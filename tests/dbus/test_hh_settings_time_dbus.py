@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ubuntu Handheld Shell - D-Bus integration tests for hh-settings-time.c.
+"""Gamepad Shell - D-Bus integration tests for hh-settings-time.c.
 
 Runs the real hh-settings-time.c (compiled into
 tests/dbus/hh-settings-time-probe.c, see that file) against dbusmock's

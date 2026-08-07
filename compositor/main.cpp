@@ -1,5 +1,5 @@
 /*
- * Ubuntu Handheld Shell - Mir based compositor for gaming handhelds
+ * Gamepad Shell - Mir based compositor for gaming handhelds
  *
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -148,8 +148,8 @@ int main(int argc, char const* argv[])
     if (auto const env_layout = getenv("MIR_SERVER_DISPLAY_LAYOUT"))
         current_layout = env_layout;
 
-    std::string shell_binary = UHS_SHELL_BINARY;
-    if (auto const override_path = getenv("UBUNTU_HANDHELD_SHELL_BINARY"))
+    std::string shell_binary = GAMEPAD_SHELL_BINARY;
+    if (auto const override_path = getenv("GAMEPAD_SHELL_BINARY"))
         shell_binary = override_path;
 
     // Only the shell may drive the surface stack or enumerate other clients'
@@ -229,7 +229,7 @@ int main(int argc, char const* argv[])
         // rather than pushed every frame, so there is no per-frame IPC
         // cost either. Polled periodically by the Settings > Performance
         // page and the corner HUD while either is visible; also usable
-        // ad hoc, e.g. `nc -U $UBUNTU_HANDHELD_SOCKET`.
+        // ad hoc, e.g. `nc -U $GAMEPAD_SOCKET`.
         if (command == "perf-report")
         {
             ipc.send(format_stats(uhs::compute_stats(frame_timing.snapshot())));
@@ -263,8 +263,8 @@ int main(int argc, char const* argv[])
     // connects, for scripted nested testing (see tests/visual/capture.py)
     // where synthetic input via XTest proved unreliable in a sandboxed X11
     // nesting environment - this sidesteps input injection entirely. Not
-    // documented outside the test suite, same as UBUNTU_HANDHELD_NO_SHELL
-    // and UBUNTU_HANDHELD_DEBUG_KEYS above.
+    // documented outside the test suite, same as GAMEPAD_NO_SHELL
+    // and GAMEPAD_DEBUG_KEYS above.
     std::thread test_command_thread;
 
     runner.add_start_callback([&]
@@ -283,7 +283,7 @@ int main(int argc, char const* argv[])
         // Inherited by the shell and by every app it launches, which is what
         // makes toolkits pick Wayland, Yaru and Ubuntu Sans without extra config.
         setenv("XDG_SESSION_TYPE", "wayland", 1);
-        setenv("XDG_CURRENT_DESKTOP", "ubuntu-handheld", 1);
+        setenv("XDG_CURRENT_DESKTOP", "gamepad", 1);
         setenv("GDK_BACKEND", "wayland", 1);
         setenv("QT_QPA_PLATFORM", "wayland;xcb", 1);
         setenv("SDL_VIDEODRIVER", "wayland,x11", 1);
@@ -292,20 +292,20 @@ int main(int argc, char const* argv[])
         setenv("GTK_CSD", "0", 1);
         setenv("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1", 1);
 
-        if (getenv("UBUNTU_HANDHELD_NO_SHELL"))
+        if (getenv("GAMEPAD_NO_SHELL"))
         {
-            std::cerr << "handheld: UBUNTU_HANDHELD_NO_SHELL set, not launching " << shell_binary << '\n';
+            std::cerr << "handheld: GAMEPAD_NO_SHELL set, not launching " << shell_binary << '\n';
             return;
         }
 
         if (external_client.launch(std::vector<std::string>{shell_binary}) < 0)
             std::cerr << "handheld: failed to launch shell: " << shell_binary << '\n';
 
-        if (auto const test_command = getenv("UBUNTU_HANDHELD_TEST_COMMAND"))
+        if (auto const test_command = getenv("GAMEPAD_TEST_COMMAND"))
         {
             std::string const command = test_command;
             int delay_ms = 2000;
-            if (auto const delay_env = getenv("UBUNTU_HANDHELD_TEST_COMMAND_DELAY_MS"))
+            if (auto const delay_env = getenv("GAMEPAD_TEST_COMMAND_DELAY_MS"))
                 delay_ms = std::atoi(delay_env);
 
             test_command_thread = std::thread([&ipc, command, delay_ms]

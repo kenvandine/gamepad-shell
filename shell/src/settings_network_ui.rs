@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - Settings: Network page (GTK widget)
+// Gamepad Shell - Settings: Network page (GTK widget)
 //
 // Direct port of shell/hh-settings-network.c: Wi-Fi scan/connect/forget
 // and Ethernet DHCP/static IPv4, backed by hh_shell::network_manager.

@@ -1,8 +1,8 @@
 #!/bin/bash
 #
-# Ubuntu Handheld Shell - shared emulator helpers
+# Gamepad Shell - shared emulator helpers
 #
-# Sourced by handheld-emu, handheld-emu-build-image and handheld-emu-update.
+# Sourced by gamepad-emu, gamepad-emu-build-image and gamepad-emu-update.
 #
 # Copyright (C) 2026 Canonical Ltd.
 # SPDX-License-Identifier: GPL-3.0-or-later
@@ -10,7 +10,7 @@
 set -euo pipefail
 
 # An 8" 1920x1200, 16:10 panel, matching Legion-Go-S-class handhelds. Pass
-# --resolution 1280x800 (or --performance) to handheld-emu for a lighter
+# --resolution 1280x800 (or --performance) to gamepad-emu for a lighter
 # panel that costs the GPU less to composite and encode.
 : "${EMU_WIDTH:=1920}"
 : "${EMU_HEIGHT:=1200}"
@@ -23,7 +23,7 @@ set -euo pipefail
 : "${EMU_RELEASE:=resolute}"
 : "${EMU_RELEASE_VERSION:=26.04}"
 
-EMU_STATE_DIR="${EMU_STATE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/ubuntu-handheld-emu}"
+EMU_STATE_DIR="${EMU_STATE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/gamepad-emu}"
 EMU_DISK="$EMU_STATE_DIR/handheld.qcow2"
 EMU_SEED="$EMU_STATE_DIR/seed.iso"
 EMU_KEY="$EMU_STATE_DIR/id_ed25519"
@@ -85,8 +85,8 @@ vm_is_up() {
 find_source_dir() {
     local candidate
 
-    if [ -n "${UHS_SOURCE_DIR:-}" ]; then
-        printf '%s' "$UHS_SOURCE_DIR"
+    if [ -n "${GAMEPAD_SOURCE_DIR:-}" ]; then
+        printf '%s' "$GAMEPAD_SOURCE_DIR"
         return 0
     fi
 
@@ -103,7 +103,7 @@ find_source_dir() {
 build_deb() {
     local source_dir="$1"
     local outdir="$2"
-    local pkg_prefix="${3:-ubuntu-handheld-shell}"
+    local pkg_prefix="${3:-gamepad-shell}"
 
     require_tool dpkg-buildpackage dpkg-dev
 

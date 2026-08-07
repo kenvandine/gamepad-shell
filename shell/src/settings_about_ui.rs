@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - Settings: About page (GTK widget)
+// Gamepad Shell - Settings: About page (GTK widget)
 //
 // Direct port of shell/hh-settings-about.c. Static, read-once page - no
 // D-Bus client, no polling, no gamepad-specific wiring beyond what the

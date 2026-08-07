@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - Settings: Time page (GTK widget)
+// Gamepad Shell - Settings: Time page (GTK widget)
 //
 // Backed by hh_shell::timedate_manager. Degrades to an "unavailable" state
 // if timedated is not reachable.

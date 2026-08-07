@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - apps with native gamepad support
+// Gamepad Shell - apps with native gamepad support
 //
 // Desktop-file IDs of apps that handle raw gamepad input themselves (such
 // as Steam) and should NOT receive the shell's keyboard/pointer emulation
@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 /// Compile-time default; see app_catalog.rs's identical constant.
-const PKGDATADIR: &str = "/usr/share/ubuntu-handheld-shell";
+const PKGDATADIR: &str = "/usr/share/gamepad-shell";
 
 const LIST_NAMES: &[&str] = &["native-gamepad.list", "keyboard-passthrough.list"];
 
@@ -34,13 +34,13 @@ pub fn parse_gamepad_list(contents: &str) -> Vec<String> {
 /// Same XDG search order as app_catalog.rs's find_curated_list(), just
 /// generalized to an arbitrary filename since this checks two.
 fn find_data_list(filename: &str) -> Option<PathBuf> {
-    let candidate = glib::user_config_dir().join("ubuntu-handheld-shell").join(filename);
+    let candidate = glib::user_config_dir().join("gamepad-shell").join(filename);
     if candidate.exists() {
         return Some(candidate);
     }
 
     for dir in glib::system_config_dirs() {
-        let candidate = dir.join("ubuntu-handheld-shell").join(filename);
+        let candidate = dir.join("gamepad-shell").join(filename);
         if candidate.exists() {
             return Some(candidate);
         }

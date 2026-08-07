@@ -295,6 +295,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "gamepad-compositor"
+version = "0.1.0"
+
+[[package]]
+name = "gamepad-shell"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "evdev",
+ "gdk4-wayland",
+ "gio",
+ "gio-unix",
+ "glib",
+ "gtk4",
+ "gtk4-layer-shell",
+ "inotify",
+ "libadwaita",
+ "memmap2",
+ "nix",
+ "tracing",
+ "wayland-client",
+ "wayland-protocols-misc",
+ "wayland-protocols-wlr",
+ "xkbcommon",
+]
+
+[[package]]
+name = "gamepad-tools"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "image",
+ "memmap2",
+ "nix",
+ "tempfile",
+ "wayland-client",
+ "wayland-protocols-wlr",
+]
+
+[[package]]
 name = "gdk-pixbuf"
 version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1212,46 +1252,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
-]
-
-[[package]]
-name = "ubuntu-handheld-compositor"
-version = "0.1.0"
-
-[[package]]
-name = "ubuntu-handheld-shell"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "evdev",
- "gdk4-wayland",
- "gio",
- "gio-unix",
- "glib",
- "gtk4",
- "gtk4-layer-shell",
- "inotify",
- "libadwaita",
- "memmap2",
- "nix",
- "tracing",
- "wayland-client",
- "wayland-protocols-misc",
- "wayland-protocols-wlr",
- "xkbcommon",
-]
-
-[[package]]
-name = "ubuntu-handheld-tools"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "image",
- "memmap2",
- "nix",
- "tempfile",
- "wayland-client",
- "wayland-protocols-wlr",
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - integrated Settings page (GTK widget)
+// Gamepad Shell - integrated Settings page (GTK widget)
 //
 // Direct port of shell/hh-settings.c: a sidebar of categories plus a
 // content pane, laid out and navigated the same way as the rest of the

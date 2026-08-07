@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# Ubuntu Handheld Shell - meson helper: build one Cargo binary and copy it
+# Gamepad Shell - meson helper: build one Cargo binary and copy it
 # to the path meson's custom_target() expects at @OUTPUT@.
 #
 # Used by tests/dbus/meson.build and tests/visual/meson.build to build

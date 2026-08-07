@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - Bluetooth control (pairing, connecting, forgetting)
+// Gamepad Shell - Bluetooth control (pairing, connecting, forgetting)
 //
 // Direct port of shell/hh-bluetooth-manager.c. Talks to `bluetoothd` over
 // its `org.bluez` D-Bus API with a `gio::DBusObjectManagerClient` - there
@@ -9,7 +9,7 @@
 //
 // A thin client only: powering the radio on, making it connectable, and
 // registering the system's Bluetooth pairing agent are all owned by the
-// standalone ubuntu-handheld-btinputd daemon (see btinputd/ and the
+// standalone gamepad-btinputd daemon (see btinputd/ and the
 // bluetooth-feature memory), so they happen independently of whether this
 // shell process is even running. This client assumes that daemon is
 // already doing its job.

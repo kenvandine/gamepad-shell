@@ -1,5 +1,5 @@
 [package]
-name = "ubuntu-handheld-tools"
+name = "gamepad-tools"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,7 @@ name = "hh-shot"
 path = "src/bin/hh-shot.rs"
 
 [[bin]]
-name = "ubuntu-handheld-record"
+name = "gamepad-record"
 path = "src/bin/hh-record.rs"
 
 [dependencies]

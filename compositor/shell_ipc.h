@@ -1,11 +1,11 @@
 /*
- * Ubuntu Handheld Shell - compositor <-> shell control channel
+ * Gamepad Shell - compositor <-> shell control channel
  *
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-#ifndef UHS_SHELL_IPC_H
-#define UHS_SHELL_IPC_H
+#ifndef GAMEPAD_SHELL_IPC_H
+#define GAMEPAD_SHELL_IPC_H
 
 #include <miral/runner.h>
 
@@ -60,4 +60,4 @@ private:
 };
 }
 
-#endif // UHS_SHELL_IPC_H
+#endif // GAMEPAD_SHELL_IPC_H

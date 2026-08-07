@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ubuntu Handheld Shell - meson entry point for the visual regression suite.
+"""Gamepad Shell - meson entry point for the visual regression suite.
 
 Runs capture.py then compare.py against the harness binary meson built.
 See capture.py/compare.py for the actual logic; this just chains them the

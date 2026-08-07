@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - IP address display widget (GTK)
+// Gamepad Shell - IP address display widget (GTK)
 //
 // Direct port of shell/hh-network-info.c's GTK4 widget, backed by
 // hh_shell::network_info. Only built at all when the kernel command line

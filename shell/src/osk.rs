@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - on-screen keyboard
+// Gamepad Shell - on-screen keyboard
 //
 // A gamepad-navigable key grid. This module currently covers the
 // hand-maintained key-row tables that tests/unit/test-hh-osk.c pinned in

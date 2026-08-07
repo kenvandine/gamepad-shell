@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - library crate
+// Gamepad Shell - library crate
 //
 // Most modules here are pure logic and/or live D-Bus/Wayland-protocol
 // clients, kept free of GTK widget-building so they stay testable without

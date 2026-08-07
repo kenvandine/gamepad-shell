@@ -3,7 +3,7 @@
 
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 
-# The Rust binaries (btinputd, shell, ubuntu-handheld-record) are built
+# The Rust binaries (btinputd, shell, gamepad-record) are built
 # release-profile with `strip = true` (Cargo.toml) - they carry no debug
 # sections for dh_dwz/dh_strip to split off in the first place (hence its
 # ".debug_info section not present" warnings), so an automatic -dbgsym
@@ -20,17 +20,17 @@ override_dh_auto_configure:
 override_dh_auto_build:
 	dh_auto_build --buildsystem=meson
 	cargo build --release --manifest-path btinputd/Cargo.toml
-	cargo build --release --manifest-path shell/Cargo.toml --bin ubuntu-handheld-shell
-	cargo build --release --manifest-path tools/Cargo.toml --bin ubuntu-handheld-record
+	cargo build --release --manifest-path shell/Cargo.toml --bin gamepad-shell
+	cargo build --release --manifest-path tools/Cargo.toml --bin gamepad-record
 
 override_dh_auto_install:
 	dh_auto_install --buildsystem=meson
-	install -D -m0755 btinputd/target/release/ubuntu-handheld-btinputd \
-		debian/tmp/usr/libexec/ubuntu-handheld-btinputd
-	install -D -m0755 target/release/ubuntu-handheld-shell \
-		debian/tmp/usr/bin/ubuntu-handheld-shell
-	install -D -m0755 target/release/ubuntu-handheld-record \
-		debian/tmp/usr/bin/ubuntu-handheld-record
+	install -D -m0755 btinputd/target/release/gamepad-btinputd \
+		debian/tmp/usr/libexec/gamepad-btinputd
+	install -D -m0755 target/release/gamepad-shell \
+		debian/tmp/usr/bin/gamepad-shell
+	install -D -m0755 target/release/gamepad-record \
+		debian/tmp/usr/bin/gamepad-record
 
 # Not part of this debhelper's default sequence (unlike dh_installsystemd),
 # so it needs an explicit call - anywhere before dh_installdeb collects

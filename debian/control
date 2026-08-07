@@ -1,4 +1,4 @@
-Source: ubuntu-handheld-shell
+Source: gamepad-shell
 Section: x11
 Priority: optional
 Maintainer: Ken VanDine <ken.vandine@canonical.com>
@@ -21,11 +21,11 @@ Homepage: https://github.com/kenvandine/ubuntu-handheld-shell
 Vcs-Git: https://github.com/kenvandine/ubuntu-handheld-shell.git
 Vcs-Browser: https://github.com/kenvandine/ubuntu-handheld-shell
 
-Package: ubuntu-handheld-shell
+Package: gamepad-shell
 Architecture: any
 Depends: fonts-ubuntu,
          mir-graphics-drivers-desktop,
-         ubuntu-handheld-btinputd (= ${binary:Version}),
+         gamepad-btinputd (= ${binary:Version}),
          ubuntu-wallpapers,
          yaru-theme-gtk,
          yaru-theme-icon,
@@ -54,13 +54,13 @@ Description: controller-driven gaming shell for handheld devices
  be configured to log in to it automatically while a developer can still
  select it by hand on a desktop or laptop.
 
-Package: ubuntu-handheld-btinputd
+Package: gamepad-btinputd
 Architecture: any
 Depends: bluez,
          dbus,
          ${misc:Depends},
          ${shlibs:Depends}
-Description: Bluetooth controller reconnect daemon for ubuntu-handheld-shell
+Description: Bluetooth controller reconnect daemon for gamepad-shell
  A small standalone systemd service that keeps a paired Bluetooth game
  controller reconnecting reliably, independent of whether the GTK shell is
  running: it powers the adapter on and makes it connectable (BlueZ leaves
@@ -70,7 +70,7 @@ Description: Bluetooth controller reconnect daemon for ubuntu-handheld-shell
  backed-off host-initiated Connect() for devices that do not reconnect
  passively.
 
-Package: ubuntu-handheld-emulator
+Package: gamepad-emulator
 Architecture: all
 Depends: curl,
          genisoimage | xorriso,
@@ -80,14 +80,14 @@ Depends: curl,
          ${misc:Depends}
 Recommends: dpkg-dev
 Suggests: acl
-Description: QEMU emulator for testing ubuntu-handheld-shell
+Description: QEMU emulator for testing gamepad-shell
   A QEMU virtual machine that behaves like an OEM gaming handheld, for
-  testing ubuntu-handheld-shell without real hardware: a 1920x1200, 16:10,
+  testing gamepad-shell without real hardware: a 1920x1200, 16:10,
   8" panel matching a Legion-Go-S-class device, 3D acceleration, and a real
   Xbox controller passed through to the guest.
   .
   Scripts are provided to create the disk image from an Ubuntu 26.04 cloud
-  image with ubuntu-handheld-shell installed and autologin configured, boot
+  image with gamepad-shell installed and autologin configured, boot
   it, and refresh it with a freshly built package. Building the package
-  requires dpkg-dev and a copy of the ubuntu-handheld-shell source, or a
+  requires dpkg-dev and a copy of the gamepad-shell source, or a
   prebuilt one can be supplied directly.

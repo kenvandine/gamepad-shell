@@ -1,4 +1,4 @@
-# Ubuntu Handheld Shell - default display configuration
+# Gamepad Shell - default display configuration
 #
 # Pins the emulator's virtio-gpu output to its native panel resolution.
 #
@@ -10,12 +10,12 @@
 # preferred correctly, so this entry, keyed on the "Virtual-1" name QEMU's
 # virtio-gpu identifies as, has no effect anywhere else.
 #
-# handheld-emu's --resolution/--performance change the QEMU window and the
+# gamepad-emu's --resolution/--performance change the QEMU window and the
 # guest's boot-time framebuffer, but not this file, so they do not affect
 # which mode the compositor asks for once it is running. Select the
 # "performance" layout below instead, e.g. by setting
 # MIR_SERVER_DISPLAY_LAYOUT=performance in
-# /etc/ubuntu-handheld-shell/session.conf.
+# /etc/gamepad-shell/session.conf.
 #
 # Mir watches this file while running, so editing it applies live.
 #

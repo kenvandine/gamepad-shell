@@ -1,5 +1,5 @@
 /*
- * Ubuntu Handheld Shell - window management policy
+ * Gamepad Shell - window management policy
  *
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -225,11 +225,11 @@ bool uhs::HandheldWindowManager::handle_global_event(MirEvent const* raw_event)
     auto const modifiers = mir_keyboard_event_modifiers(event) & modifier_mask;
 
     // Shortcut handling is invisible when it goes wrong: the key simply
-    // reaches the application instead. UBUNTU_HANDHELD_DEBUG_KEYS=1 logs what
+    // reaches the application instead. GAMEPAD_DEBUG_KEYS=1 logs what
     // the compositor received, and adds function-key aliases for the
     // shortcuts a host desktop grabs before a nested session can see them
     // (GNOME takes Alt-Tab and Super, so neither works when nested).
-    static bool const debug_keys = getenv("UBUNTU_HANDHELD_DEBUG_KEYS") != nullptr;
+    static bool const debug_keys = getenv("GAMEPAD_DEBUG_KEYS") != nullptr;
 
     if (debug_keys)
     {

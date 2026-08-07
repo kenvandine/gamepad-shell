@@ -1,4 +1,4 @@
-# Ubuntu Handheld Shell - test suite
+# Gamepad Shell - test suite
 #
 # Organized by how close each test sits to a stable contract (wire
 # protocol, file format, D-Bus interface) rather than by which source file
