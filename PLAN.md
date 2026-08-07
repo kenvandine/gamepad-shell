@@ -360,7 +360,10 @@ Wallpaper resolution: `com.ubuntu.Gamepad wallpaper-uri` →
 * `gamepad-emu-build-image` — builds the `.deb`, downloads the Ubuntu 26.04
   cloud image, generates a cloud-init seed carrying the `.deb` and the
   autologin config, boots once headless to install `ubuntu-desktop` and the
-  Steam snap, powers off by itself and verifies a `UHS-PROVISION-OK` marker.
+  Steam snap, powers off by itself and verifies a `GAMEPAD-PROVISION-OK` marker.
+  `--ppa` installs gamepad-shell straight from `ppa:ken-vandine/gamepad`
+  (as a plain apt package, alongside gamepad-settings which already always
+  comes from there) instead of building or copying a local `.deb`.
   The curated `apps.list` ships `steam_steam`, `org.gnome.TwentyFortyEight`
   and `org.gnome.Calculator`. Steam's own desktop file just runs
   `/snap/bin/steam %U`; `write_files` overrides
@@ -378,6 +381,9 @@ Wallpaper resolution: `com.ubuntu.Gamepad wallpaper-uri` →
   at, and `data/gamepad-compositor.display` for the actual switch.
 * `gamepad-emu-update` — rebuilds the `.deb`, scp's it into the running VM,
   installs it and restarts the session. This is the inner development loop.
+  `--ppa` instead reinstalls from `ppa:ken-vandine/gamepad` over ssh, no
+  local build or scp - the emulator's own apt sources already have that PPA
+  configured from image build time.
 
 ### 3.6 Packaging (`debian/`)
 

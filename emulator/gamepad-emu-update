@@ -26,6 +26,7 @@ fi
 
 DEB_OVERRIDE=""
 SOURCE_DIR=""
+PULL_FROM_PPA=0
 RESTART=1
 WAIT_SECONDS=90
 
@@ -39,6 +40,9 @@ emulator, replacing the version already there.
 Options:
   --deb PATH          Install this .deb instead of building one.
   --source-dir PATH   Source tree to build from (default: autodetected).
+  --ppa               Reinstall from ppa:ken-vandine/gamepad instead of
+                       building or copying a local package. Mutually
+                       exclusive with --deb/--source-dir.
   --no-restart        Install but do not restart the session.
   --wait SECONDS      How long to wait for the emulator to answer (default ${WAIT_SECONDS}).
   -h, --help          Show this help.
@@ -53,12 +57,17 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --deb)         DEB_OVERRIDE="$2"; shift 2 ;;
         --source-dir)  SOURCE_DIR="$2"; shift 2 ;;
+        --ppa)         PULL_FROM_PPA=1; shift ;;
         --no-restart)  RESTART=0; shift ;;
         --wait)        WAIT_SECONDS="$2"; shift 2 ;;
         -h|--help)     usage; exit 0 ;;
         *)             die "unknown option: $1 (try --help)" ;;
     esac
 done
+
+if [ "$PULL_FROM_PPA" -eq 1 ] && { [ -n "$DEB_OVERRIDE" ] || [ -n "$SOURCE_DIR" ]; }; then
+    die "--ppa is mutually exclusive with --deb/--source-dir"
+fi
 
 require_tool ssh openssh-client
 require_tool scp openssh-client
@@ -82,40 +91,52 @@ log "connected"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-if [ -n "$DEB_OVERRIDE" ]; then
-    [ -f "$DEB_OVERRIDE" ] || die "no such file: $DEB_OVERRIDE"
-    DEB="$DEB_OVERRIDE"
-    SETTINGS_DEB=""
-else
-    if [ -z "$SOURCE_DIR" ]; then
-        SOURCE_DIR="$(find_source_dir)" \
-            || die "cannot find the source tree; pass --source-dir or --deb"
-    fi
-    DEB="$(build_deb "$SOURCE_DIR" "$WORK")"
+if [ "$PULL_FROM_PPA" -ne 1 ]; then
+    if [ -n "$DEB_OVERRIDE" ]; then
+        [ -f "$DEB_OVERRIDE" ] || die "no such file: $DEB_OVERRIDE"
+        DEB="$DEB_OVERRIDE"
+        SETTINGS_DEB=""
+    else
+        if [ -z "$SOURCE_DIR" ]; then
+            SOURCE_DIR="$(find_source_dir)" \
+                || die "cannot find the source tree; pass --source-dir or --deb"
+        fi
+        DEB="$(build_deb "$SOURCE_DIR" "$WORK")"
 
-    # gamepad-settings is a binary package built from this same source tree
-    # (debian/control), so build_deb's dpkg-buildpackage call above already
-    # produced it as a sibling of $DEB - no separate build needed.
-    SETTINGS_DEB="$(ls -t "$(dirname "$SOURCE_DIR")"/gamepad-settings_*.deb 2>/dev/null | head -n1 || true)"
-    if [ -n "$SETTINGS_DEB" ]; then
-        cp -f "$SETTINGS_DEB" "$WORK/"
-        SETTINGS_DEB="$WORK/$(basename "$SETTINGS_DEB")"
+        # gamepad-settings is a binary package built from this same source tree
+        # (debian/control), so build_deb's dpkg-buildpackage call above already
+        # produced it as a sibling of $DEB - no separate build needed.
+        SETTINGS_DEB="$(ls -t "$(dirname "$SOURCE_DIR")"/gamepad-settings_*.deb 2>/dev/null | head -n1 || true)"
+        if [ -n "$SETTINGS_DEB" ]; then
+            cp -f "$SETTINGS_DEB" "$WORK/"
+            SETTINGS_DEB="$WORK/$(basename "$SETTINGS_DEB")"
+        fi
     fi
 fi
 
 # --------------------------------------------------------------- install
 
-log "copying packages to the emulator"
-emu_scp "$DEB" "${EMU_GUEST_USER}@localhost:/tmp/gamepad-shell.deb"
+if [ "$PULL_FROM_PPA" -eq 1 ]; then
+    # The running emulator's own /etc/apt/sources.list.d already has
+    # ppa:ken-vandine/gamepad configured (gamepad-emu-build-image put it
+    # there via cloud-init), so nothing needs copying over ssh here -
+    # gamepad-shell's Depends on gamepad-btinputd resolves straight from
+    # that same PPA.
+    log "reinstalling from ppa:ken-vandine/gamepad"
+    emu_ssh "sudo apt-get update && sudo apt-get install -y --allow-downgrades --reinstall gamepad-shell gamepad-settings"
+else
+    log "copying packages to the emulator"
+    emu_scp "$DEB" "${EMU_GUEST_USER}@localhost:/tmp/gamepad-shell.deb"
 
-INSTALL_FILES="/tmp/gamepad-shell.deb"
-if [ -n "$SETTINGS_DEB" ]; then
-    emu_scp "$SETTINGS_DEB" "${EMU_GUEST_USER}@localhost:/tmp/gamepad-settings.deb"
-    INSTALL_FILES="$INSTALL_FILES /tmp/gamepad-settings.deb"
+    INSTALL_FILES="/tmp/gamepad-shell.deb"
+    if [ -n "$SETTINGS_DEB" ]; then
+        emu_scp "$SETTINGS_DEB" "${EMU_GUEST_USER}@localhost:/tmp/gamepad-settings.deb"
+        INSTALL_FILES="$INSTALL_FILES /tmp/gamepad-settings.deb"
+    fi
+
+    log "installing"
+    emu_ssh "sudo apt-get install -y --allow-downgrades --reinstall $INSTALL_FILES"
 fi
-
-log "installing"
-emu_ssh "sudo apt-get install -y --allow-downgrades --reinstall $INSTALL_FILES"
 
 # The compositor caches nothing across runs, but GSettings schemas are
 # compiled at install time and the running session holds the old binaries.

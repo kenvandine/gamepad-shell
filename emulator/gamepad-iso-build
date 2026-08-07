@@ -40,6 +40,7 @@ GUEST_PASSWORD="player"
 FORCE=0
 DEB_OVERRIDE=""
 SOURCE_DIR=""
+PULL_FROM_PPA=0
 ISO_PATH=""
 CONTINUE_ON_CONFIRM_FAIL=0
 UPDATE_AUTOINSTALL=""
@@ -60,6 +61,11 @@ Options:
   --minimal             Install ubuntu-desktop-minimal (default).
   --deb PATH            Use this .deb instead of building one.
   --source-dir PATH     Source tree to build the .deb from.
+  --ppa                 Download gamepad-shell, gamepad-btinputd and
+                        gamepad-settings from ppa:ken-vandine/gamepad
+                        (on this build host) instead of building or
+                        copying a local package. Mutually exclusive with
+                        --deb/--source-dir.
   --iso PATH            Path to Ubuntu Desktop ISO (default: ~/Downloads/ubuntu-26.04-desktop-amd64.iso).
   --user USERNAME       Username for the installed system (default: player).
   --password PASSWORD   Password for the user (default: player).
@@ -93,6 +99,7 @@ while [ $# -gt 0 ]; do
         --minimal)                  DESKTOP_PACKAGE="ubuntu-desktop-minimal"; shift ;;
         --deb)                      [ $# -ge 2 ] || die "--deb requires a path"; DEB_OVERRIDE="$2"; shift 2 ;;
         --source-dir)               [ $# -ge 2 ] || die "--source-dir requires a path"; SOURCE_DIR="$2"; shift 2 ;;
+        --ppa)                      PULL_FROM_PPA=1; shift ;;
         --iso)                      [ $# -ge 2 ] || die "--iso requires a path"; ISO_PATH="$2"; shift 2 ;;
         --user)                     [ $# -ge 2 ] || die "--user requires a username"; GUEST_USER="$2"; shift 2 ;;
         --password)                 [ $# -ge 2 ] || die "--password requires a password"; GUEST_PASSWORD="$2"; shift 2 ;;
@@ -112,6 +119,10 @@ while [ $# -gt 0 ]; do
         *)                          die "unknown option: $1 (try --help)" ;;
     esac
 done
+
+if [ "$PULL_FROM_PPA" -eq 1 ] && { [ -n "$DEB_OVERRIDE" ] || [ -n "$SOURCE_DIR" ]; }; then
+    die "--ppa is mutually exclusive with --deb/--source-dir"
+fi
 
 # openssh-server is only pulled in (both into the cdrom pool and onto the
 # target) when --developer-debug is set; a shipped device shouldn't carry
@@ -152,7 +163,13 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-if [ -n "$DEB_OVERRIDE" ]; then
+if [ "$PULL_FROM_PPA" -eq 1 ]; then
+    log "pulling gamepad-shell from ppa:ken-vandine/gamepad instead of building"
+    sudo apt-get update || die "apt-get update failed on this host"
+    ( cd "$WORK" && apt-get download gamepad-shell ) \
+        || die "could not download gamepad-shell (is ppa:ken-vandine/gamepad enabled on this host?)"
+    DEB="$(ls "$WORK"/gamepad-shell_*.deb | head -n1)"
+elif [ -n "$DEB_OVERRIDE" ]; then
     [ -f "$DEB_OVERRIDE" ] || die "no such file: $DEB_OVERRIDE"
     cp -f "$DEB_OVERRIDE" "$WORK/gamepad-shell.deb"
     DEB="$WORK/gamepad-shell.deb"
@@ -172,20 +189,33 @@ if [ -n "$COMPOSITOR_DEB" ] && [ -f "$COMPOSITOR_DEB" ]; then
     log "using compositor package $(basename "$COMPOSITOR_DEB")"
 fi
 
-# gamepad-settings is a binary package built from this same source tree
-# (debian/control), so the build_deb call above already produced it as a
-# sibling of $DEB, the same way COMPOSITOR_DEB is found above - no separate
-# build needed.
-SETTINGS_DEB="$(ls -t "$(dirname "${SOURCE_DIR:-$SELF_DIR/..}")"/gamepad-settings_*.deb 2>/dev/null | head -n1 || true)"
-if [ -n "$SETTINGS_DEB" ]; then
-    cp -f "$SETTINGS_DEB" "$WORK/gamepad-settings.deb"
-    SETTINGS_DEB="$WORK/gamepad-settings.deb"
-    log "using settings package $(basename "$SETTINGS_DEB")"
+# gamepad-btinputd and gamepad-settings are binary packages built from this
+# same source tree (debian/control), so the build_deb call above already
+# produced them as siblings of $DEB, the same way COMPOSITOR_DEB is found
+# above - no separate build needed. Only set when SOURCE_DIR was actually
+# used (not --ppa/--deb), same as COMPOSITOR_DEB above; the fallback blocks
+# below handle both of those cases instead.
+BTINPUTD_DEB=""
+SETTINGS_DEB=""
+if [ -n "$SOURCE_DIR" ]; then
+    BTINPUTD_DEB="$(ls -t "$(dirname "$SOURCE_DIR")"/gamepad-btinputd_*.deb 2>/dev/null | head -n1 || true)"
+    if [ -n "$BTINPUTD_DEB" ]; then
+        cp -f "$BTINPUTD_DEB" "$WORK/gamepad-btinputd.deb"
+        BTINPUTD_DEB="$WORK/gamepad-btinputd.deb"
+        log "using btinputd package $(basename "$BTINPUTD_DEB")"
+    fi
+    SETTINGS_DEB="$(ls -t "$(dirname "$SOURCE_DIR")"/gamepad-settings_*.deb 2>/dev/null | head -n1 || true)"
+    if [ -n "$SETTINGS_DEB" ]; then
+        cp -f "$SETTINGS_DEB" "$WORK/gamepad-settings.deb"
+        SETTINGS_DEB="$WORK/gamepad-settings.deb"
+        log "using settings package $(basename "$SETTINGS_DEB")"
+    fi
 fi
 
-# No local checkout to build from - fall back to downloading the published
-# apt package (same PPA as everything else here) on the build host and
-# shipping it as a local .deb, same as the locally-built case above.
+# No local checkout to build from (--ppa or --deb) - fall back to
+# downloading the published apt packages (same PPA as everything else
+# here) on the build host and shipping them as local .debs, same as the
+# locally-built case above.
 #
 # This can't instead be added to --add-packages-to-pool's package list like
 # gnome-2048: that action resolves against a mount of the *pristine* source
@@ -194,12 +224,22 @@ fi
 # PPA-only package is invisible to it no matter what already ran earlier in
 # this same livefs-edit invocation - confirmed by hitting exactly that
 # KeyError the first time this was tried.
-if [ -z "$SETTINGS_DEB" ]; then
-    log "no local gamepad-settings build found (e.g. --deb was used); downloading from apt instead"
+if [ -z "$BTINPUTD_DEB" ]; then
+    log "no local gamepad-btinputd build found (e.g. --deb/--ppa was used); downloading from apt instead"
     # apt-get download resolves against this host's own cached package
     # indexes, not what is actually published on the PPA right now - without
     # this, a host that has not run `apt update` since the last PPA upload
-    # silently ships a stale version with no error of any kind.
+    # silently ships a stale version with no error of any kind. Harmless to
+    # repeat if the block above already ran one for gamepad-shell.
+    sudo apt-get update || die "apt-get update failed on this host"
+    ( cd "$WORK" && apt-get download gamepad-btinputd ) \
+        || die "could not download gamepad-btinputd (is ppa:ken-vandine/gamepad enabled on this host?)"
+    BTINPUTD_DEB="$(ls "$WORK"/gamepad-btinputd_*.deb | head -n1)"
+    cp -f "$BTINPUTD_DEB" "$WORK/gamepad-btinputd.deb"
+fi
+
+if [ -z "$SETTINGS_DEB" ]; then
+    log "no local gamepad-settings build found (e.g. --deb/--ppa was used); downloading from apt instead"
     sudo apt-get update || die "apt-get update failed on this host"
     ( cd "$WORK" && apt-get download gamepad-settings ) \
         || die "could not download gamepad-settings (is ppa:ken-vandine/gamepad enabled on this host?)"
@@ -643,6 +683,9 @@ if [ -n "$UPDATE_AUTOINSTALL" ]; then
     if [ -f "$WORK/gamepad-compositor.deb" ]; then
         UPDATE_LIVEFS_ARGS+=( --cp "$WORK/gamepad-compositor.deb" "new/iso/gamepad-compositor.deb" )
     fi
+    if [ -n "$BTINPUTD_DEB" ]; then
+        UPDATE_LIVEFS_ARGS+=( --cp "$BTINPUTD_DEB" "new/iso/gamepad-btinputd.deb" )
+    fi
     if [ -n "$SETTINGS_DEB" ]; then
         UPDATE_LIVEFS_ARGS+=( --cp "$SETTINGS_DEB" "new/iso/gamepad-settings.deb" )
     fi
@@ -771,6 +814,10 @@ LIVEFS_ARGS=(
 
 if [ -f "$WORK/gamepad-compositor.deb" ]; then
     LIVEFS_ARGS+=( --cp "$WORK/gamepad-compositor.deb" "new/iso/gamepad-compositor.deb" )
+fi
+
+if [ -n "$BTINPUTD_DEB" ]; then
+    LIVEFS_ARGS+=( --cp "$BTINPUTD_DEB" "new/iso/gamepad-btinputd.deb" )
 fi
 
 if [ -n "$SETTINGS_DEB" ]; then
