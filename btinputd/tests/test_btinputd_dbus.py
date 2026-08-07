@@ -67,7 +67,7 @@ class TestBtinputdDBus(DBusTestCase):
         bus = self.get_dbus(system_bus=True)
         self.adapter = bus.get_object("org.bluez", self.adapter_path)
         # Not in the template's default property set (see
-        # test_hh_bluetooth_manager_dbus.py's analogous note) - start it
+        # test_gp_bluetooth_manager_dbus.py's analogous note) - start it
         # False so the daemon setting it True is actually observable.
         dbus.Interface(self.adapter, MOCK_IFACE).AddProperties(
             "org.bluez.Adapter1", {"Connectable": dbus.Boolean(False)}

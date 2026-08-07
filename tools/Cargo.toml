@@ -5,12 +5,12 @@ edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "hh-shot"
-path = "src/bin/hh-shot.rs"
+name = "gp-shot"
+path = "src/bin/gp-shot.rs"
 
 [[bin]]
 name = "gamepad-record"
-path = "src/bin/hh-record.rs"
+path = "src/bin/gp-record.rs"
 
 [dependencies]
 wayland-client = "0.31"

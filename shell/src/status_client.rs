@@ -1,11 +1,9 @@
 // Gamepad Shell - status area live data (battery, network, bluetooth)
 //
-// Direct port of the D-Bus half of shell/hh-status.c: thin UPower and
-// NetworkManager proxies (the same lighter-weight "just read the root/
-// device properties" style hh-network-manager.c's own doc comment
-// mentions), plus a second, independent BluetoothManagerClient - matching
-// the C version's reasoning for not sharing Settings > Bluetooth's
-// instance (see hh-status.c's `bluetooth` field comment).
+// Thin UPower and NetworkManager proxies (the same lighter-weight "just
+// read the root/device properties" style network_manager.rs uses), plus
+// a second, independent BluetoothManagerClient, deliberately not shared
+// with Settings > Bluetooth's own instance.
 //
 // Unlike this codebase's other live clients, `poll()` drains every
 // upstream channel (UPower/NM property changes, Bluetooth object-tree
@@ -111,7 +109,6 @@ impl StatusClient {
         changed
     }
 
-    /// Direct port of update_battery()'s read half.
     pub fn battery(&self) -> BatteryDisplay {
         let Some(upower) = &self.upower else { return compute_battery_display(None, None, None, None) };
 
@@ -122,7 +119,6 @@ impl StatusClient {
         self.network_manager.is_some()
     }
 
-    /// Direct port of update_network()'s read half.
     pub fn network(&self) -> NetworkDisplay {
         let Some(network_manager) = &self.network_manager else {
             return compute_network_display(None, None);
@@ -131,7 +127,6 @@ impl StatusClient {
         compute_network_display(get_u32(network_manager, "State"), get_string(network_manager, "PrimaryConnectionType").as_deref())
     }
 
-    /// Direct port of update_bluetooth().
     pub fn bluetooth_connected(&self) -> bool {
         let Some(objects) = self.bluetooth.objects() else { return false };
 
@@ -151,9 +146,9 @@ fn watch(proxy: &Option<gio::DBusProxy>, changed_tx: &SyncSender<()>) {
     });
 }
 
-/// Direct port of connect_system_services()'s UPower half: DisplayDevice
-/// is the aggregate UPower publishes for exactly this "one battery icon"
-/// use case, but some systems do not populate its Percentage - fall back
+/// DisplayDevice is the aggregate UPower publishes for exactly this "one
+/// battery icon" use case, but some systems do not populate its
+/// Percentage - fall back
 /// to the first real battery device when that happens.
 fn find_upower_device(connection: &gio::DBusConnection) -> Option<gio::DBusProxy> {
     if let Some(proxy) = new_proxy_sync(connection, UPOWER_BUS_NAME, UPOWER_DISPLAY_DEVICE_PATH, UPOWER_IFACE) {

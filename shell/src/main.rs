@@ -2,11 +2,11 @@
 //
 // Renders the Home view (wallpaper, top bar, app grid, hint bar) under the
 // real, unmodified C++ compositor, reusing the exact same style.css, and
-// wires it up to the compositor's control socket (hh_shell::ipc) and a
-// gamepad (hh_shell::gamepad) for real navigation/launching. See
+// wires it up to the compositor's control socket (gp_shell::ipc) and a
+// gamepad (gp_shell::gamepad) for real navigation/launching. See
 // tests/visual/ for the baseline screenshots this is measured against.
 //
-// The settings_*_ui pages themselves live in the hh_shell library crate,
+// The settings_*_ui pages themselves live in the gp_shell library crate,
 // not here - see lib.rs's doc comment for why. settings_ui.rs (their
 // sidebar container), status_ui.rs, and network_info_ui.rs stay
 // bin-private: nothing outside this binary needs to build them standalone.
@@ -32,16 +32,16 @@ use gtk::prelude::*;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
 
-use hh_shell::app_catalog::{App, AppCatalog};
-use hh_shell::gamepad::{self, GamepadEvent, GamepadHandle, PadButton, PadKind};
-use hh_shell::ipc::{self, IpcHandle};
-use hh_shell::native_gamepad;
-use hh_shell::osk;
-use hh_shell::power;
-use hh_shell::toplevels::{self, ToplevelClient};
-use hh_shell::vkbd::VkbdClient;
-use hh_shell::vpointer::VpointerClient;
-use hh_shell::CHANNEL_POLL;
+use gp_shell::app_catalog::{App, AppCatalog};
+use gp_shell::gamepad::{self, GamepadEvent, GamepadHandle, PadButton, PadKind};
+use gp_shell::ipc::{self, IpcHandle};
+use gp_shell::native_gamepad;
+use gp_shell::osk;
+use gp_shell::power;
+use gp_shell::toplevels::{self, ToplevelClient};
+use gp_shell::vkbd::VkbdClient;
+use gp_shell::vpointer::VpointerClient;
+use gp_shell::CHANNEL_POLL;
 
 const ICON_SIZE: i32 = 88;
 const SWITCH_ICON_SIZE: i32 = 72;
@@ -63,14 +63,13 @@ enum View {
 /// Everything the interactive callbacks (gamepad events, IPC commands,
 /// button clicks, focus changes) need to share. One instance per process,
 /// built once the windows exist, then handed out as `Rc` clones - GTK
-/// callbacks are `'static` closures on the main thread, so this plays the
-/// role `HhShell *shell` plays in the C version.
+/// callbacks are `'static` closures on the main thread, so this is where
+/// all of that shared state has to live.
 struct ShellState {
     overlay_window: gtk::Window,
     stack: gtk::Stack,
     app_grid: gtk::FlowBox,
-    /// Always built, visibility toggled by `rebuild_app_grid()` - matches
-    /// the C version's `empty_state`/`grid_scroller` pair.
+    /// Always built, visibility toggled by `rebuild_app_grid()`.
     empty_state: gtk::Widget,
     grid_scroller: gtk::Widget,
     /// "Library" vs "All applications" - see `rebuild_app_grid()`.
@@ -89,13 +88,11 @@ struct ShellState {
     switcher_scroller: gtk::Widget,
     switcher_empty: gtk::Widget,
     /// The inner (clickable) button of each switcher card, in the same
-    /// order as `ToplevelClient::items()` at the last `rebuild_switcher()`
-    /// - matches `switcher_cards` in the C version.
+    /// order as `ToplevelClient::items()` at the last `rebuild_switcher()`.
     switcher_cards: RefCell<Vec<gtk::Button>>,
     switcher_index: Cell<usize>,
     /// App-card button -> catalog id, for close_selection()'s "X quits the
-    /// highlighted Home app" lookup (find_focused_app_id()) - the Rust
-    /// equivalent of the C version's `g_object_get_data (button, "hh-app")`.
+    /// highlighted Home app" lookup (find_focused_app_id()).
     app_buttons: RefCell<Vec<(gtk::Button, String, gtk::Label)>>,
     /// Every hint glyph label built so far (Home/Switcher/OSK), paired
     /// with the logical button it names - re-labeled in place by
@@ -109,15 +106,14 @@ struct ShellState {
     catalog: RefCell<AppCatalog>,
     overlay_visible: Cell<bool>,
     /// Y-button tap-vs-hold state - see handle_gamepad_event()'s Y
-    /// handling, a direct port of on_pad_button()'s favorite_hold_source/
-    /// favorite_held pair.
+    /// handling.
     favorite_hold_source: RefCell<Option<glib::SourceId>>,
     favorite_held: Cell<bool>,
     /// `Some` unless the compositor did not offer
     /// zwlr_foreign_toplevel_manager_v1 - see `ToplevelClient::new()`. When
     /// absent, `apps_running` falls back to the compositor's own
     /// "apps-present"/"apps-empty" IPC commands (see
-    /// compositor/handheld_window_manager.cpp), which is coarser (no
+    /// compositor/window_manager.cpp), which is coarser (no
     /// per-app identity) but still correct for the hide/show-overlay guard.
     toplevels: RefCell<Option<ToplevelClient>>,
     apps_running: Cell<bool>,
@@ -136,8 +132,7 @@ struct ShellState {
     gamepad: GamepadHandle,
     selected: RefCell<Option<gtk::Widget>>,
     /// Guide tap-vs-hold state - see handle_gamepad_event()'s Guide
-    /// handling, a direct port of on_pad_button()'s guide_hold_source/
-    /// guide_handled pair.
+    /// handling.
     guide_hold_source: RefCell<Option<glib::SourceId>>,
     guide_handled: Cell<bool>,
     /// `Some` unless the compositor did not offer
@@ -170,7 +165,7 @@ struct ShellState {
     pointer_idle_source: RefCell<Option<glib::SourceId>>,
     /// Desktop-file ids of apps that handle raw gamepad input natively
     /// and should not receive keyboard/pointer emulation - see
-    /// `hh_shell::native_gamepad`.
+    /// `gp_shell::native_gamepad`.
     native_gamepad_ids: HashSet<String>,
     /// Kept alive for the process lifetime once `watch_curated_list()`
     /// arms it - dropping a `GFileMonitor` stops its "changed" signal.
@@ -276,8 +271,7 @@ fn main() -> glib::ExitCode {
 
         // Must come after the windows exist: binding either protocol needs
         // a display, and the toplevel manager immediately reports any
-        // toplevels already open - same ordering as hh_toplevel_manager_new()/
-        // hh_vkbd_new()'s call sites.
+        // toplevels already open.
         let display = gtk::prelude::WidgetExt::display(&overlay.window);
         let toplevel_client = ToplevelClient::new(&display);
         let vkbd = VkbdClient::new(&display);
@@ -351,8 +345,7 @@ fn main() -> glib::ExitCode {
 
         // Applies the real controller kind (build_hint_bar() defaulted to
         // Xbox glyphs before any device was known) and arms the live
-        // refresh for future hotplugs/kind changes - direct port of the
-        // initial refresh_hint_glyphs() call in main.c's constructor.
+        // refresh for future hotplugs/kind changes.
         refresh_hint_glyphs(&state);
 
         for (button, id, _) in overlay.app_buttons {
@@ -451,9 +444,7 @@ fn wire_channels(
     });
 }
 
-/// Direct port of on_ipc_command()'s dispatch. osk-toggle is accepted (so
-/// the compositor's debug-key forwarding does not warn about an "unknown
-/// command") but is a no-op until the OSK module lands (task 25).
+/// Dispatches a command the compositor forwards over the control socket.
 fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
     tracing::debug!(command, "compositor says");
 
@@ -527,7 +518,6 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
         return;
     }
 
-    // Direct port of the HH_VIEW_SETTINGS block in on_pad_button().
     if state.overlay_visible.get() && state.view.get() == View::Settings {
         if pressed && settings_ui::handle_button(&state.settings, &state.overlay_window, button) == settings_ui::SettingsAction::RequestClose {
             hide_overlay(state);
@@ -626,10 +616,9 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     }
 }
 
-/// Direct port of the Guide-button block in on_pad_button(): a tap toggles
-/// Home, a hold past `GUIDE_HOLD` summons the switcher (landing on index 1
-/// - "the app you were just in"), and releasing after a hold commits
-/// whatever is currently selected there.
+/// A tap toggles Home, a hold past `GUIDE_HOLD` summons the switcher
+/// (landing on index 1 - "the app you were just in"), and releasing
+/// after a hold commits whatever is currently selected there.
 fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
     state.guide_down.set(pressed);
 
@@ -707,8 +696,8 @@ fn same_widget(a: Option<&gtk::Widget>, b: Option<&gtk::Widget>) -> bool {
     }
 }
 
-/// Direct port of navigate(), minus the switcher/power-popover branches
-/// (neither exists yet).
+/// D-pad navigation: routes to the switcher or power popover if either is
+/// showing, otherwise moves plain GTK focus.
 fn navigate(state: &Rc<ShellState>, direction: gtk::DirectionType) {
     if state.view.get() == View::Switcher {
         if direction == gtk::DirectionType::Left {
@@ -783,10 +772,9 @@ fn sync_gamepad_grab(state: &Rc<ShellState>) {
 
 // --------------------------------------------------------------- pointer
 
-/// Direct port of get_output_size(): a guess for the pathological case of
-/// no monitor reported at all; real use always has exactly one (the
-/// panel), which is the whole point of this being a fixed-geometry
-/// handheld shell rather than a desktop one.
+/// A guess for the pathological case of no monitor reported at all; real
+/// use always has exactly one (the panel), which is the whole point of
+/// this being a fixed-geometry handheld shell rather than a desktop one.
 fn output_size(window: &gtk::Window) -> (i32, i32) {
     let display = gtk::prelude::WidgetExt::display(window);
     let monitor = display.monitors().item(0).and_then(|item| item.downcast::<gtk::gdk::Monitor>().ok());
@@ -800,13 +788,11 @@ fn output_size(window: &gtk::Window) -> (i32, i32) {
     }
 }
 
-/// Direct port of find_active_toplevel().
 fn find_active_toplevel(state: &Rc<ShellState>) -> Option<toplevels::Toplevel> {
     state.toplevels.borrow().as_ref()?.items().find(|toplevel| toplevel.activated).cloned()
 }
 
-/// Direct port of app_wants_keyboard_passthrough(): resolves the
-/// toplevel's actual `GAppInfo` first (same normalization
+/// Resolves the toplevel's actual `GAppInfo` first (same normalization
 /// `resolve_app_info()` already does for the switcher/toplevel identity),
 /// rather than comparing the raw Wayland app id directly.
 fn app_wants_keyboard_passthrough(state: &Rc<ShellState>, toplevel: &toplevels::Toplevel) -> bool {
@@ -815,8 +801,8 @@ fn app_wants_keyboard_passthrough(state: &Rc<ShellState>, toplevel: &toplevels::
     native_gamepad::wants_keyboard_passthrough(&state.native_gamepad_ids, Some(id.as_str()))
 }
 
-/// Direct port of pointer_context_active(): true wherever the left stick
-/// should drive the pointer instead of doing nothing - the shell's own
+/// True wherever the left stick should drive the pointer instead of
+/// doing nothing - the shell's own
 /// launcher/switcher, or a desktop app that opted into
 /// keyboard-passthrough.list.
 fn pointer_context_active(state: &Rc<ShellState>) -> bool {
@@ -827,8 +813,8 @@ fn pointer_context_active(state: &Rc<ShellState>) -> bool {
     find_active_toplevel(state).is_some_and(|toplevel| app_wants_keyboard_passthrough(state, &toplevel))
 }
 
-/// Direct port of park_pointer_offscreen(): tucks the pointer into the
-/// top-left corner rather than truly hiding it - the compositor's own
+/// Tucks the pointer into the top-left corner rather than truly hiding
+/// it - the compositor's own
 /// cursor has no "hide" of its own once real motion has made it visible,
 /// so this is the closest thing to making it unobtrusive when a
 /// native-gamepad game takes over, or when the stick has just sat still
@@ -843,7 +829,6 @@ fn park_pointer_offscreen(state: &Rc<ShellState>) {
     vpointer.send_motion_absolute(0.0, 0.0, width, height);
 }
 
-/// Direct port of on_stick_motion().
 fn on_stick_motion(state: &Rc<ShellState>, dx: f64, dy: f64) {
     if state.vpointer.is_none() || state.osk_visible.get() || !pointer_context_active(state) {
         return;
@@ -874,7 +859,6 @@ fn on_stick_motion(state: &Rc<ShellState>, dx: f64, dy: f64) {
     }
 }
 
-/// Direct port of forward_stick_click().
 fn forward_stick_click(state: &Rc<ShellState>, pressed: bool) {
     if state.osk_visible.get() || !pointer_context_active(state) {
         return;
@@ -883,10 +867,10 @@ fn forward_stick_click(state: &Rc<ShellState>, pressed: bool) {
     vpointer.send_button(evdev::KeyCode::BTN_LEFT.0 as u32, pressed);
 }
 
-/// Direct port of forward_pad_as_keyboard_key(): forwards D-pad directions
-/// as arrow keys and button A as Enter key to the currently active app
+/// Forwards D-pad directions as arrow keys and button A as Enter key to
+/// the currently active app
 /// (unless it has native gamepad support - see
-/// hh_shell::native_gamepad). Tracks the one keycode held down so a
+/// gp_shell::native_gamepad). Tracks the one keycode held down so a
 /// release is delivered even if the launcher opened while the button was
 /// held.
 fn forward_pad_as_keyboard_key(state: &Rc<ShellState>, button: PadButton, pressed: bool) {
@@ -921,7 +905,6 @@ fn forward_pad_as_keyboard_key(state: &Rc<ShellState>, button: PadButton, presse
 
 // ------------------------------------------------------------------- osk
 
-/// Direct port of show_osk().
 fn show_osk(state: &Rc<ShellState>) {
     if state.osk_visible.get() || state.overlay_visible.get() {
         return;
@@ -933,7 +916,6 @@ fn show_osk(state: &Rc<ShellState>) {
     sync_gamepad_grab(state);
 }
 
-/// Direct port of hide_osk().
 fn hide_osk(state: &Rc<ShellState>) {
     if !state.osk_visible.get() {
         return;
@@ -952,7 +934,6 @@ fn toggle_osk(state: &Rc<ShellState>) {
     }
 }
 
-/// Direct port of hh_osk_reset().
 fn osk_reset(state: &Rc<ShellState>) {
     set_osk_shift(state, false);
     state.osk_first_key.grab_focus();
@@ -973,9 +954,10 @@ fn osk_backspace(state: &Rc<ShellState>) {
     }
 }
 
-/// Direct port of press_key(). There is no local-GtkEditable branch yet
-/// (hh_osk_set_entry()'s target) - nothing constructs the OSK with a
-/// Settings text field to type into until task 26+.
+/// This is the system-wide OSK overlay, which only ever types into
+/// another application's surface through `VkbdClient` - unlike the
+/// per-page OSKs in settings_network_ui.rs/settings_time_ui.rs, it has no
+/// local-GtkEditable branch.
 fn press_osk_key(state: &Rc<ShellState>, kind: osk::KeyKind, ch: char) {
     match kind {
         osk::KeyKind::Shift => set_osk_shift(state, !state.osk_shift_active.get()),
@@ -1005,7 +987,6 @@ fn press_osk_key(state: &Rc<ShellState>, kind: osk::KeyKind, ch: char) {
     }
 }
 
-/// Direct port of hh_osk_handle_button().
 fn handle_osk_button(state: &Rc<ShellState>, button: PadButton) {
     match button {
         PadButton::Up => {
@@ -1032,7 +1013,6 @@ fn handle_osk_button(state: &Rc<ShellState>, button: PadButton) {
     }
 }
 
-/// Direct port of show_overlay().
 fn show_overlay(state: &Rc<ShellState>, view: View) {
     let was_visible = state.overlay_visible.get();
 
@@ -1078,8 +1058,6 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
     }
 }
 
-/// Direct port of hide_overlay(), minus clear_launch_state() (no PID
-/// tracking yet - see close_selection()'s doc comment).
 fn hide_overlay(state: &Rc<ShellState>) {
     if !state.apps_running.get() {
         show_overlay(state, View::Home);
@@ -1109,9 +1087,9 @@ fn hide_overlay(state: &Rc<ShellState>) {
     sync_gamepad_grab(state);
 }
 
-/// Direct port of on_overlay_key(): keyboard equivalents for every gamepad
-/// action, so the shell can be developed and tested on a laptop without a
-/// controller plugged in. Returns whether the key was handled.
+/// Keyboard equivalents for every gamepad action, so the shell can be
+/// developed and tested on a laptop without a controller plugged in.
+/// Returns whether the key was handled.
 fn on_overlay_key(state: &Rc<ShellState>, keyval: gtk::gdk::Key) -> glib::Propagation {
     use gtk::gdk::Key;
 
@@ -1169,7 +1147,7 @@ fn toggle_home(state: &Rc<ShellState>) {
     }
 }
 
-/// Direct port of step_switcher(): `delta` is `1`/`-1` for next/previous.
+/// `delta` is `1`/`-1` for next/previous.
 /// If the switcher is not showing yet, opens it landing on index 1 (or 0
 /// if only one app is running) - "the app you were just in" - matching
 /// Alt-Tab/guide-hold on a desktop.
@@ -1196,8 +1174,8 @@ fn step_switcher(state: &Rc<ShellState>, delta: i32) {
     select_switcher_index(state, next);
 }
 
-/// Direct port of select_switcher_index(): highlights `index` and focuses
-/// its card (focusing is what scrolls it into view).
+/// Highlights `index` and focuses its card (focusing is what scrolls it
+/// into view).
 fn select_switcher_index(state: &Rc<ShellState>, index: usize) {
     let cards = state.switcher_cards.borrow();
     if cards.is_empty() {
@@ -1218,7 +1196,6 @@ fn select_switcher_index(state: &Rc<ShellState>, index: usize) {
     cards[index].grab_focus();
 }
 
-/// Direct port of activate_switcher_selection().
 fn activate_switcher_selection(state: &Rc<ShellState>) {
     let toplevel_id = {
         let borrowed = state.toplevels.borrow();
@@ -1236,10 +1213,6 @@ fn activate_switcher_selection(state: &Rc<ShellState>) {
     hide_overlay(state);
 }
 
-/// Politely asks the toplevel to close. Unlike force_close_toplevel() in
-/// the C version, there is no grace-period force-kill fallback yet - that
-/// needs PID tracking from a manager-style launch (see launch_app()'s doc
-/// comment), which is not wired up.
 fn find_focused_app_id(state: &Rc<ShellState>, focus: &gtk::Widget) -> Option<String> {
     state
         .app_buttons
@@ -1281,7 +1254,7 @@ fn close_selection(state: &Rc<ShellState>) {
 /// there forever. Backed up with `killpg()` if the toplevel is still
 /// around after a few seconds. Only apps this shell itself launched (see
 /// `launch_app()`, which gives each its own session) can be force-killed
-/// this way. Direct port of force_close_toplevel().
+/// this way.
 const FORCE_CLOSE_GRACE: Duration = Duration::from_millis(3000);
 
 fn force_close_toplevel(state: &Rc<ShellState>, toplevel_id: u64) {
@@ -1295,7 +1268,6 @@ fn force_close_toplevel(state: &Rc<ShellState>, toplevel_id: u64) {
     });
 }
 
-/// Direct port of on_force_close_timeout().
 fn on_force_close_timeout(state: &Rc<ShellState>, toplevel_id: u64) {
     let toplevel = state.toplevels.borrow().as_ref().and_then(|client| client.items().find(|t| t.id == toplevel_id).cloned());
     let Some(toplevel) = toplevel else { return };
@@ -1321,8 +1293,7 @@ fn on_force_close_timeout(state: &Rc<ShellState>, toplevel_id: u64) {
 /// Drops launch_pids entries for apps that are no longer running, whether
 /// they quit on their own, were closed politely, or were force-killed.
 /// Without this a PID could eventually be recycled by the kernel and a
-/// later force-close would kill an unrelated process. Direct port of
-/// prune_launch_pids().
+/// later force-close would kill an unrelated process.
 fn prune_launch_pids(state: &Rc<ShellState>) {
     let running_ids: HashSet<String> = state
         .toplevels
@@ -1340,9 +1311,9 @@ fn prune_launch_pids(state: &Rc<ShellState>) {
     state.launch_pids.borrow_mut().retain(|id, _| running_ids.contains(id));
 }
 
-/// Re-labels every tracked hint glyph in place - direct port of
-/// refresh_hint_glyphs(). Called once at startup (build_hint_bar()
-/// defaults to Xbox glyphs before any device is known) and again whenever
+/// Re-labels every tracked hint glyph in place. Called once at startup
+/// (build_hint_bar() defaults to Xbox glyphs before any device is known)
+/// and again whenever
 /// `GamepadEvent::KindChanged` fires (controller plugged, unplugged, or a
 /// different one picked up).
 fn refresh_hint_glyphs(state: &Rc<ShellState>) {
@@ -1356,9 +1327,9 @@ fn refresh_hint_glyphs(state: &Rc<ShellState>) {
     state.shoulder_hint_label.set_text(shoulder_glyph);
 }
 
-/// Direct port of watch_curated_list(): so an OEM/user editing apps.list
-/// by hand (or a config-management tool dropping in a new one) shows up
-/// without restarting the shell. A no-op, not an error, if there is
+/// So an OEM/user editing apps.list by hand (or a config-management tool
+/// dropping in a new one) shows up without restarting the shell. A
+/// no-op, not an error, if there is
 /// nothing to watch (show-all-everything fallback) or the watch itself
 /// cannot be set up (e.g. an unsupported filesystem).
 fn watch_curated_list(state: &Rc<ShellState>) {
@@ -1374,8 +1345,7 @@ fn watch_curated_list(state: &Rc<ShellState>) {
     };
 
     // Editors rewrite files as several events (truncate, write, rename) -
-    // coalesce them into one reload, same as the C version's reload_idle()/
-    // on_list_changed() pair.
+    // coalesce them into one reload.
     {
         let state = state.clone();
         monitor.connect_changed(move |_monitor, _file, _other_file, _event| {
@@ -1397,10 +1367,10 @@ fn watch_curated_list(state: &Rc<ShellState>) {
     *state.list_monitor.borrow_mut() = Some(monitor);
 }
 
-/// Direct port of rebuild_app_grid(): tears down and rebuilds every app
-/// card from the current catalog state, since there is no incremental-diff
-/// state to maintain (toggling "show all" or a favorite always changes
-/// which apps - and how many - are on screen).
+/// Tears down and rebuilds every app card from the current catalog
+/// state, since there is no incremental-diff state to maintain (toggling
+/// "show all" or a favorite always changes which apps - and how many -
+/// are on screen).
 fn rebuild_app_grid(state: &Rc<ShellState>) {
     while let Some(child) = state.app_grid.first_child() {
         state.app_grid.remove(&child);
@@ -1460,9 +1430,8 @@ fn rebuild_app_grid(state: &Rc<ShellState>) {
     update_running_badges(state);
 }
 
-/// Direct port of update_running_badges(): marks cards whose application
-/// already has a window, so pressing A on them reads as "resume" rather
-/// than "launch".
+/// Marks cards whose application already has a window, so pressing A on
+/// them reads as "resume" rather than "launch".
 fn update_running_badges(state: &Rc<ShellState>) {
     for (button, id, running_badge) in state.app_buttons.borrow().iter() {
         let running = find_running_toplevel(state, id).is_some();
@@ -1475,7 +1444,6 @@ fn update_running_badges(state: &Rc<ShellState>) {
     }
 }
 
-/// Direct port of toggle_all_apps().
 fn toggle_all_apps(state: &Rc<ShellState>) {
     let show_all = !state.catalog.borrow().show_all();
     state.catalog.borrow_mut().set_show_all(show_all);
@@ -1488,7 +1456,7 @@ fn toggle_all_apps(state: &Rc<ShellState>) {
 /// from scratch, so toggling a favorite does not bounce focus back to the
 /// first app - falls back to the first app if the id is no longer in the
 /// model (e.g. unfavoriting the one app that was only there because it
-/// was favorited). Direct port of focus_app_by_id().
+/// was favorited).
 fn focus_app_by_id(state: &Rc<ShellState>, id: &str) {
     let found = state.app_buttons.borrow().iter().find(|(_, button_id, _)| button_id == id).map(|(button, _, _)| button.clone());
 
@@ -1504,8 +1472,7 @@ fn focus_app_by_id(state: &Rc<ShellState>, id: &str) {
 /// into the curated library, without touching the curated file itself.
 /// Only armed while browsing "show all", since that is the only place
 /// pinning (or un-pinning something already pinned) makes sense - the
-/// curated file's own entries are not editable this way. Direct port of
-/// toggle_focused_favorite().
+/// curated file's own entries are not editable this way.
 fn toggle_focused_favorite(state: &Rc<ShellState>) {
     if !state.overlay_visible.get() || state.view.get() != View::Home || !state.catalog.borrow().show_all() {
         return;
@@ -1521,8 +1488,8 @@ fn toggle_focused_favorite(state: &Rc<ShellState>) {
     focus_app_by_id(state, &id);
 }
 
-/// Direct port of on_focus_widget_changed(): keeps a "selected" CSS class
-/// on whatever has keyboard focus, for the visible focus ring.
+/// Keeps a "selected" CSS class on whatever has keyboard focus, for the
+/// visible focus ring.
 fn wire_focus_highlight(state: &Rc<ShellState>) {
     let overlay_window = state.overlay_window.clone();
     let state = state.clone();
@@ -1548,9 +1515,8 @@ fn wire_focus_highlight(state: &Rc<ShellState>) {
     });
 }
 
-/// Looks for a toplevel whose resolved app-id identity matches `id`, the
-/// same matching find_running_toplevel() does through
-/// hh_toplevel_get_app_info()/g_app_info_get_id().
+/// Looks for a toplevel whose resolved app-id identity matches `id`,
+/// using the same `resolve_app_info()` normalization as elsewhere.
 fn find_running_toplevel(state: &Rc<ShellState>, id: &str) -> Option<u64> {
     let borrowed = state.toplevels.borrow();
     let client = borrowed.as_ref()?;
@@ -1603,7 +1569,7 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
 
     // New session (and process group) per launch: a force-kill later can
     // take out the whole tree with killpg() instead of just the
-    // immediate child - direct port of new_session_child_setup().
+    // immediate child.
     let user_setup: Box<dyn FnOnce()> = Box::new(|| {
         let _ = nix::unistd::setsid();
     });
@@ -2116,7 +2082,7 @@ fn build_home_page(catalog: &AppCatalog) -> HomePage {
 
     // Both always built, so a later rebuild (toggling "show all", etc.)
     // can just flip visibility rather than needing to know whether either
-    // widget currently exists - matches rebuild_app_grid()'s C version.
+    // widget currently exists.
     content.append(&empty_state);
     content.append(&grid_scroller);
     empty_state.set_visible(catalog.apps().is_empty());
@@ -2359,8 +2325,8 @@ fn build_switcher_card(toplevel: &toplevels::Toplevel) -> (gtk::Widget, gtk::But
     (overlay.into(), button, close_button)
 }
 
-/// Direct port of rebuild_switcher(): tears down and rebuilds every
-/// switcher card from the live toplevel list. Called each time the
+/// Tears down and rebuilds every switcher card from the live toplevel
+/// list. Called each time the
 /// switcher is opened (see show_overlay()); wiring click handlers here
 /// each time (rather than once at startup, like the Home grid's) is
 /// unavoidable since the cards themselves are rebuilt each time.
@@ -2411,8 +2377,8 @@ struct OskWindow {
     hint_glyphs: Vec<(gtk::Label, PadButton)>,
 }
 
-/// Direct port of build_osk_window(). Like the C version, this window
-/// never takes Wayland keyboard focus: the whole point of the panel is
+/// This window never takes Wayland keyboard focus: the whole point of
+/// the panel is
 /// that the game or app underneath keeps it, and keys typed here go out
 /// through VkbdClient instead - see handle_osk_button()/press_osk_key().
 fn build_osk_window(app: &adw::Application) -> OskWindow {

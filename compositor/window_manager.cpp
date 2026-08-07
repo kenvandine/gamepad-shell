@@ -4,7 +4,7 @@
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-#include "handheld_window_manager.h"
+#include "window_manager.h"
 #include "shell_ipc.h"
 
 #include <miral/application_info.h>
@@ -32,13 +32,13 @@ auto constexpr modifier_mask =
     mir_input_event_modifier_function;
 }
 
-uhs::HandheldWindowManager::HandheldWindowManager(WindowManagerTools const& tools, ShellIpc& ipc) :
+gp::WindowManager::WindowManager(WindowManagerTools const& tools, ShellIpc& ipc) :
     MinimalWindowManager{tools},
     ipc{ipc}
 {
 }
 
-bool uhs::HandheldWindowManager::is_shell_surface(WindowSpecification const& spec)
+bool gp::WindowManager::is_shell_surface(WindowSpecification const& spec)
 {
     // Layer-shell surfaces (our wallpaper and overlay) arrive with an explicit
     // depth layer outside the application band, and/or the "attached" state.
@@ -51,7 +51,7 @@ bool uhs::HandheldWindowManager::is_shell_surface(WindowSpecification const& spe
     return false;
 }
 
-bool uhs::HandheldWindowManager::is_application_window(WindowInfo const& info)
+bool gp::WindowManager::is_application_window(WindowInfo const& info)
 {
     if (info.depth_layer() != mir_depth_layer_application)
         return false;
@@ -69,7 +69,7 @@ bool uhs::HandheldWindowManager::is_application_window(WindowInfo const& info)
     }
 }
 
-auto uhs::HandheldWindowManager::place_new_window(
+auto gp::WindowManager::place_new_window(
     ApplicationInfo const& app_info, WindowSpecification const& requested_specification)
     -> WindowSpecification
 {
@@ -105,7 +105,7 @@ auto uhs::HandheldWindowManager::place_new_window(
     return spec;
 }
 
-void uhs::HandheldWindowManager::make_fullscreen(WindowInfo& window_info)
+void gp::WindowManager::make_fullscreen(WindowInfo& window_info)
 {
     if (window_info.state() == mir_window_state_fullscreen)
         return;
@@ -116,7 +116,7 @@ void uhs::HandheldWindowManager::make_fullscreen(WindowInfo& window_info)
     tools.modify_window(window_info, spec);
 }
 
-void uhs::HandheldWindowManager::handle_window_ready(WindowInfo& window_info)
+void gp::WindowManager::handle_window_ready(WindowInfo& window_info)
 {
     if (is_application_window(window_info))
         make_fullscreen(window_info);
@@ -140,7 +140,7 @@ void uhs::HandheldWindowManager::handle_window_ready(WindowInfo& window_info)
     }
 }
 
-void uhs::HandheldWindowManager::handle_modify_window(
+void gp::WindowManager::handle_modify_window(
     WindowInfo& window_info, WindowSpecification const& modifications)
 {
     auto spec = modifications;
@@ -159,7 +159,7 @@ void uhs::HandheldWindowManager::handle_modify_window(
     MinimalWindowManager::handle_modify_window(window_info, spec);
 }
 
-void uhs::HandheldWindowManager::advise_new_window(WindowInfo const& window_info)
+void gp::WindowManager::advise_new_window(WindowInfo const& window_info)
 {
     MinimalWindowManager::advise_new_window(window_info);
 
@@ -178,7 +178,7 @@ void uhs::HandheldWindowManager::advise_new_window(WindowInfo const& window_info
     ipc.send("overlay-hide");
 }
 
-void uhs::HandheldWindowManager::advise_delete_window(WindowInfo const& window_info)
+void gp::WindowManager::advise_delete_window(WindowInfo const& window_info)
 {
     MinimalWindowManager::advise_delete_window(window_info);
 
@@ -194,12 +194,12 @@ void uhs::HandheldWindowManager::advise_delete_window(WindowInfo const& window_i
     }
 }
 
-bool uhs::HandheldWindowManager::has_application_windows() const
+bool gp::WindowManager::has_application_windows() const
 {
     return !app_windows.empty();
 }
 
-void uhs::HandheldWindowManager::close_active_application()
+void gp::WindowManager::close_active_application()
 {
     if (auto const window = tools.active_window())
     {
@@ -209,7 +209,7 @@ void uhs::HandheldWindowManager::close_active_application()
     }
 }
 
-bool uhs::HandheldWindowManager::handle_global_event(MirEvent const* raw_event)
+bool gp::WindowManager::handle_global_event(MirEvent const* raw_event)
 {
     if (mir_event_get_type(raw_event) != mir_event_type_input)
         return false;
@@ -313,7 +313,7 @@ bool uhs::HandheldWindowManager::handle_global_event(MirEvent const* raw_event)
     return false;
 }
 
-void uhs::HandheldWindowManager::handle_shell_command(std::string const& command)
+void gp::WindowManager::handle_shell_command(std::string const& command)
 {
     if (command == "close-active")
     {

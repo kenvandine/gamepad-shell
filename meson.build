@@ -43,8 +43,8 @@ conf.set('SYSCONFDIR', prefix / sysconfdir)
 # debian/rules directly, the same way btinputd/ is - see that file's
 # comment. Nothing under this meson project builds or installs it.
 #
-# tools/hh-shot and tools/gamepad-record are Cargo binaries too
-# (tools/Cargo.toml) - hh-shot is dev/test-only and still built through
+# tools/gp-shot and tools/gamepad-record are Cargo binaries too
+# (tools/Cargo.toml) - gp-shot is dev/test-only and still built through
 # meson (see tools/meson.build) so `meson test`'s visual suite can depend
 # on a freshly built copy; gamepad-record is installed, so
 # debian/rules builds and installs it directly, the same as the shell

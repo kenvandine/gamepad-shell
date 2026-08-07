@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "frame_timing.h"
-#include "handheld_window_manager.h"
+#include "window_manager.h"
 #include "shell_ipc.h"
 #include "timing_renderer.h"
 
@@ -72,7 +72,7 @@ auto is_our_shell(miral::Application const& app, std::string const& shell_binary
 /// Formats a frame-timing snapshot as the single space-separated
 /// key=value line the "perf-report" IPC command sends back - see that
 /// command's doc comment in main() for the reasoning.
-auto format_stats(uhs::FrameTimingStats const& stats) -> std::string
+auto format_stats(gp::FrameTimingStats const& stats) -> std::string
 {
     std::ostringstream out;
     out.precision(2);
@@ -90,7 +90,7 @@ auto format_stats(uhs::FrameTimingStats const& stats) -> std::string
 /// <count>,<count>,..." - comma-joined so a single split on whitespace
 /// still separates the header fields from the (variable-length) bucket
 /// list cleanly.
-auto format_histogram(uhs::FrameTimingHistogram const& histogram) -> std::string
+auto format_histogram(gp::FrameTimingHistogram const& histogram) -> std::string
 {
     std::ostringstream out;
     out.precision(2);
@@ -116,14 +116,14 @@ int main(int argc, char const* argv[])
     miral::MirRunner runner{argc, argv};
 
     miral::ExternalClientLauncher external_client;
-    uhs::ShellIpc ipc{runner};
+    gp::ShellIpc ipc{runner};
     miral::DisplayConfiguration display_config{runner};
 
     // Always capturing, regardless of whether anything is asking for the
     // data right now - see frame_timing.h's doc comment for the
     // thread-safety/overhead reasoning, and TimingRenderer for where
     // record_frame() actually gets called from.
-    uhs::FrameTimingRecorder frame_timing;
+    gp::FrameTimingRecorder frame_timing;
 
     miral::CustomRenderer const custom_renderer{
         [&frame_timing](
@@ -137,7 +137,7 @@ int main(int argc, char const* argv[])
             // headers but not actually exported from libmirplatform on
             // this build (a link error, checked).
             auto inner = std::make_unique<mir::renderer::gl::Renderer>(std::move(gl_provider), std::move(output_surface));
-            return std::make_unique<uhs::TimingRenderer>(std::move(inner), frame_timing);
+            return std::make_unique<gp::TimingRenderer>(std::move(inner), frame_timing);
         }};
 
     // miral::DisplayConfiguration has no getter for the active layout, only
@@ -177,12 +177,12 @@ int main(int argc, char const* argv[])
 
     // MirAL owns the policy for the lifetime of the server; this observer lets
     // the IPC callback reach it without taking ownership.
-    uhs::HandheldWindowManager* window_manager = nullptr;
+    gp::WindowManager* window_manager = nullptr;
 
     miral::SetWindowManagementPolicy const set_policy{
         [&](miral::WindowManagerTools const& tools) -> std::unique_ptr<miral::WindowManagementPolicy>
         {
-            auto policy = std::make_unique<uhs::HandheldWindowManager>(tools, ipc);
+            auto policy = std::make_unique<gp::WindowManager>(tools, ipc);
             window_manager = policy.get();
             return policy;
         }};
@@ -232,12 +232,12 @@ int main(int argc, char const* argv[])
         // ad hoc, e.g. `nc -U $GAMEPAD_SOCKET`.
         if (command == "perf-report")
         {
-            ipc.send(format_stats(uhs::compute_stats(frame_timing.snapshot())));
+            ipc.send(format_stats(gp::compute_stats(frame_timing.snapshot())));
             return;
         }
         if (command == "perf-histogram")
         {
-            ipc.send(format_histogram(uhs::compute_histogram(frame_timing.snapshot(), 1.0, 50)));
+            ipc.send(format_histogram(gp::compute_histogram(frame_timing.snapshot(), 1.0, 50)));
             return;
         }
         if (command == "perf-capture-status")

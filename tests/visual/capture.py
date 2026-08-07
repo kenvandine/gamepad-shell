@@ -2,7 +2,7 @@
 """Gamepad Shell - visual regression: capture screenshots.
 
 Starts the real compositor nested (via tools/run-nested.sh, PLATFORM=x11)
-and captures each view with tools/hh-shot:
+and captures each view with tools/gp-shot:
 
   - "home" / "switcher": the real shell binary, auto-launched by the
     compositor the same way it is for real use. Switcher is reached via
@@ -14,7 +14,7 @@ and captures each view with tools/hh-shot:
     entirely rather than depend on it.
   - Each Settings page / the OSK: the compositor started with
     GAMEPAD_NO_SHELL=1 (skips auto-launching the real shell) and
-    tests/visual/hh-visual-harness run as the sole client instead, built
+    tests/visual/gp-visual-harness run as the sole client instead, built
     with --page=NAME.
 
 HandheldWindowManager forces every client window fullscreen, so whichever
@@ -22,7 +22,7 @@ client is on screen fills the captured frame exactly - no window-specific
 cropping needed.
 
 Usage:
-    python3 tests/visual/capture.py <path-to-hh-visual-harness> [--update-baselines] [name ...]
+    python3 tests/visual/capture.py <path-to-gp-visual-harness> [--update-baselines] [name ...]
 
 Requires a real X11 $DISPLAY (nests into it) and python3-xlib, used here
 only to detect the nested window's readiness, not for input.
@@ -42,7 +42,7 @@ from Xlib import display as xdisplay
 SOURCE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 BUILD_DIR = os.environ.get("BUILD_DIR", os.path.join(SOURCE_DIR, "build"))
 RUN_NESTED = os.path.join(SOURCE_DIR, "tools", "run-nested.sh")
-HH_SHOT = os.path.join(BUILD_DIR, "tools", "hh-shot")
+GP_SHOT = os.path.join(BUILD_DIR, "tools", "gp-shot")
 
 ACTUAL_DIR = os.path.join(os.path.dirname(__file__), "actual")
 BASELINES_DIR = os.path.join(os.path.dirname(__file__), "baselines")
@@ -54,7 +54,7 @@ VIEWS = {
     "home": ("shell", None, False),
     # step_switcher()/on_ipc_command's "switcher-next" is a no-op with
     # nothing running - there is no "empty switcher" state to capture.
-    # hh-visual-harness itself (in --page=about mode) is launched first as
+    # gp-visual-harness itself (in --page=about mode) is launched first as
     # a stand-in "running app" so the switcher has one real toplevel to
     # show, the same way it would with any actual app. The test-command
     # delay is set generously past that launch (see capture_view()).
@@ -131,7 +131,7 @@ def stop(*procs):
 def shoot(wayland_display, out_path):
     env = dict(os.environ)
     env["WAYLAND_DISPLAY"] = wayland_display
-    subprocess.run([HH_SHOT, out_path], env=env, check=True, cwd=os.path.dirname(out_path))
+    subprocess.run([GP_SHOT, out_path], env=env, check=True, cwd=os.path.dirname(out_path))
 
 
 def capture_view(name, harness_path, disp):
@@ -192,7 +192,7 @@ def capture_view(name, harness_path, disp):
 
 def main():
     if len(sys.argv) < 2:
-        print(f"usage: {sys.argv[0]} <path-to-hh-visual-harness> [--update-baselines] [name ...]",
+        print(f"usage: {sys.argv[0]} <path-to-gp-visual-harness> [--update-baselines] [name ...]",
               file=sys.stderr)
         return 2
 

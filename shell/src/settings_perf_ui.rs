@@ -24,7 +24,7 @@ use gio::prelude::*;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
-use hh_shell::ipc::IpcHandle;
+use gp_shell::ipc::IpcHandle;
 
 /// How often the page re-requests a fresh histogram/report while visible -
 /// independent of CHANNEL_POLL (which just drains whatever already

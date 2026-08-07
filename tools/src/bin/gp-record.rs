@@ -13,10 +13,9 @@
 // enables it unconditionally; only the nested dev/test invocation needs
 // the flag spelled out).
 //
-// Direct port of tools/hh-record.c. Installed on the device as
-// gamepad-record (see debian/rules); the source stays hh-record.rs
-// to match this tree's hh-* convention for source files regardless of what
-// the built binary ends up named.
+// Installed on the device as gamepad-record (see debian/rules); the
+// source stays gp-record.rs, this tree's convention for dev-tool source
+// files regardless of what the built binary ends up named.
 //
 // Typical use over ssh, where WAYLAND_DISPLAY is not already in the
 // environment the way it would be in a real graphical login:
@@ -268,7 +267,7 @@ fn dispatch_until_frame_done(event_queue: &mut EventQueue<Recorder>, rec: &mut R
 
 /// Wayland shm formats are little-endian packed; ffmpeg's rawvideo demuxer
 /// wants a plain pixel-format name. No byte shuffling needed here (unlike
-/// hh-shot.rs, which converts to RGBA for the `image` crate) - ffmpeg
+/// gp-shot.rs, which converts to RGBA for the `image` crate) - ffmpeg
 /// understands both native layouts directly.
 fn ffmpeg_pix_fmt(format: wl_shm::Format) -> Option<&'static str> {
     match format {

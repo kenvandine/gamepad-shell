@@ -347,8 +347,8 @@ runcmd:
   - [ sh, -c, "apt-get remove -y xdg-desktop-portal-gnome xdg-desktop-portal-gtk || true" ]
   # gnome-control-center comes along with the desktop meta-package too, and
   # nothing launches it anymore - Settings is now built into the shell
-  # itself (the gear icon in the top bar) - see shell/hh-settings.c. It is
-  # deliberately *not* removed from the image, though: confirmed directly
+  # itself (the gear icon in the top bar, see shell/src/settings_ui.rs).
+  # It is deliberately *not* removed from the image, though: confirmed directly
   # that `apt-get remove gnome-control-center` cascades all the way to
   # removing gdm3 itself (gnome-shell-ubuntu-extensions, which GDM's own
   # greeter session depends on, itself Depends: gnome-control-center), which

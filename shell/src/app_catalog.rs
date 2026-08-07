@@ -4,10 +4,9 @@
 // freedesktop desktop-file IDs in a plain text file. Entries that are not
 // installed are skipped silently so one list can be shipped across SKUs.
 //
-// Direct port of shell/hh-app-catalog.c. Uses `gio_unix::DesktopAppInfo`
-// (the same underlying GIO library the C version calls) rather than
-// reimplementing desktop-file parsing, so app resolution behaves
-// identically.
+// Uses `gio_unix::DesktopAppInfo` rather than reimplementing desktop-file
+// parsing, so app resolution matches what any other GIO-based launcher
+// would show.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -22,7 +21,7 @@ use crate::native_gamepad;
 
 /// Compile-time default; see main.rs's identical constant. Never present
 /// in a test environment, so the pkgdatadir fallback naturally resolves to
-/// nothing there, matching the C version's HH_PKGDATADIR.
+/// nothing there.
 const PKGDATADIR: &str = "/usr/share/gamepad-shell";
 
 #[derive(Clone)]

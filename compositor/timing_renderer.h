@@ -11,7 +11,7 @@
 
 #include <memory>
 
-namespace uhs
+namespace gp
 {
 class FrameTimingRecorder;
 

@@ -103,9 +103,8 @@ pub fn compute_network_display(state: Option<u32>, connection_type: Option<&str>
     NetworkDisplay { icon_name }
 }
 
-/// Direct port of update_clock()'s formatting half. `%-I:%M %p` drops the
-/// leading zero, which is what a 12-hour clock should look like; `%R` is
-/// the locale-independent 24-hour form.
+/// `%-I:%M %p` drops the leading zero, which is what a 12-hour clock
+/// should look like; `%R` is the locale-independent 24-hour form.
 pub fn clock_text(now: chrono::DateTime<chrono::Local>, twelve_hour: bool) -> String {
     if twelve_hour {
         now.format("%-I:%M %p").to_string()

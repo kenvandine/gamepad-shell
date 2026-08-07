@@ -30,8 +30,8 @@ use gtk::prelude::*;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
 
-use hh_shell::ipc::IpcHandle;
-use hh_shell::settings_perf_ui::{self, Corner, Histogram};
+use gp_shell::ipc::IpcHandle;
+use gp_shell::settings_perf_ui::{self, Corner, Histogram};
 
 const HUD_POLL: Duration = Duration::from_millis(500);
 const HUD_MARGIN: i32 = 24;

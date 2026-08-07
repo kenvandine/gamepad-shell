@@ -1,7 +1,7 @@
 // Gamepad Shell - status area widget (clock, battery, network, bluetooth)
 //
-// Direct port of shell/hh-status.c's GTK4 widget, backed by
-// hh_shell::status_client::StatusClient (see that module's doc comment for
+// The status bar widget (clock, battery, network, bluetooth), backed by
+// gp_shell::status_client::StatusClient (see that module's doc comment for
 // why it owns a second, independent Bluetooth watcher rather than sharing
 // Settings > Bluetooth's).
 //
@@ -11,8 +11,8 @@
 use gtk4 as gtk;
 use gtk::prelude::*;
 
-use hh_shell::status::clock_text;
-use hh_shell::status_client::StatusClient;
+use gp_shell::status::clock_text;
+use gp_shell::status_client::StatusClient;
 
 use crate::CHANNEL_POLL;
 
@@ -33,16 +33,14 @@ fn make_icon(icon_name: &str) -> gtk::Image {
     icon
 }
 
-/// Direct port of update_clock().
 fn update_clock(clock_label: &gtk::Label, interface_settings: Option<&gio::Settings>) {
     let twelve_hour = interface_settings.is_some_and(|settings| settings.string("clock-format") == "12h");
 
     clock_label.set_text(&clock_text(chrono::Local::now(), twelve_hour));
 }
 
-/// Direct port of start_clock(): aligns to the top of the minute, then
-/// ticks once a minute, so the display is never more than a second
-/// behind the real time.
+/// Aligns to the top of the minute, then ticks once a minute, so the
+/// display is never more than a second behind the real time.
 fn start_clock(clock_label: gtk::Label, interface_settings: Option<gio::Settings>) {
     use chrono::Timelike;
 
@@ -58,7 +56,6 @@ fn start_clock(clock_label: gtk::Label, interface_settings: Option<gio::Settings
     });
 }
 
-/// Direct port of update_battery().
 fn update_battery(widgets: &StatusWidgets, client: &StatusClient) {
     let display = client.battery();
 
@@ -77,7 +74,6 @@ fn update_battery(widgets: &StatusWidgets, client: &StatusClient) {
     }
 }
 
-/// Direct port of update_network().
 fn update_network(widgets: &StatusWidgets, client: &StatusClient) {
     if !client.network_available() {
         widgets.network_icon.set_visible(false);
@@ -88,12 +84,10 @@ fn update_network(widgets: &StatusWidgets, client: &StatusClient) {
     widgets.network_icon.set_visible(true);
 }
 
-/// Direct port of update_bluetooth().
 fn update_bluetooth(widgets: &StatusWidgets, client: &StatusClient) {
     widgets.bluetooth_icon.set_visible(client.bluetooth_connected());
 }
 
-/// Direct port of hh_status_new()/hh_status_init().
 pub fn build_status_widget() -> StatusWidgets {
     let root = gtk::Box::new(gtk::Orientation::Horizontal, 14);
     root.add_css_class("status-area");
@@ -143,9 +137,7 @@ pub fn build_status_widget() -> StatusWidgets {
 /// `build_status_widget()` because the caller needs the plain widget
 /// available immediately (for top-bar layout) but the client's first
 /// `poll()`-worthy read only makes sense once everything is in the
-/// window tree - matches the C constructor's own ordering
-/// (`start_clock()`/`connect_system_services()` run at the end of
-/// `hh_status_init()`).
+/// window tree.
 pub fn start(widgets: StatusWidgets) {
     let client = StatusClient::new();
 

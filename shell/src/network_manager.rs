@@ -40,7 +40,6 @@ pub enum DeviceState {
     Connecting,
 }
 
-/// Direct port of rebuild_ethernet()'s state switch.
 pub fn device_state_from_wire(raw: u32) -> DeviceState {
     match raw {
         NM_DEVICE_STATE_ACTIVATED => DeviceState::Activated,
@@ -49,12 +48,10 @@ pub fn device_state_from_wire(raw: u32) -> DeviceState {
     }
 }
 
-/// Direct port of ap_is_secured() (hh-settings-network.c).
 pub fn ap_is_secured(flags: u32, wpa_flags: u32, rsn_flags: u32) -> bool {
     (flags & NM_802_11_AP_FLAGS_PRIVACY) != 0 || wpa_flags != 0 || rsn_flags != 0
 }
 
-/// Direct port of build_ap_row()'s strength->icon thresholds.
 pub fn strength_icon_name(strength: u8) -> &'static str {
     if strength >= 80 {
         "network-wireless-signal-excellent-symbolic"
@@ -139,8 +136,7 @@ fn new_proxy_sync(connection: &gio::DBusConnection, path: &str, iface: &str) -> 
 
 /// Live handle to NetworkManager. `is_available()` is `false` (rather than
 /// this whole type being `Option`-wrapped) when NetworkManager is not
-/// running, matching hh_network_manager_is_available()'s "the page shows
-/// this rather than treats it as an error" framing.
+/// running, so the page shows that rather than treating it as an error.
 pub struct NetworkManagerClient {
     connection: Option<gio::DBusConnection>,
     root: Option<gio::DBusProxy>,
@@ -153,8 +149,8 @@ pub struct NetworkManagerClient {
 
 impl NetworkManagerClient {
     /// Connecting to the system bus and constructing the root proxy are
-    /// both done synchronously - like hh-status.c's proxies, this is a
-    /// local, already-running system service, not a network round trip.
+    /// both done synchronously - this is a local, already-running system
+    /// service, not a network round trip.
     /// `changed_rx`'s messages carry no payload; every one just means "call
     /// refresh() again", since a GDBusProxy's "g-properties-changed" signal
     /// requires `Send + Sync` closures (DBusProxyExtManual's bound) that a
@@ -198,10 +194,8 @@ impl NetworkManagerClient {
     }
 
     /// Re-reads devices and access points from scratch and returns a
-    /// snapshot - the equivalent of rewire_devices() + every rebuild_*()
-    /// function in hh-settings-network.c combined, since there is no
-    /// incremental-diff state to maintain here (see this module's doc
-    /// comment).
+    /// snapshot; there is no incremental-diff state to maintain here (see
+    /// this module's doc comment).
     pub fn refresh(&mut self) -> NetworkSnapshot {
         for (proxy, id) in self.subscriptions.drain(..) {
             proxy.disconnect(id);
@@ -307,7 +301,6 @@ impl NetworkManagerClient {
         );
     }
 
-    /// Direct port of hh_network_manager_connect_wifi().
     pub fn connect_wifi(&self, ap_path: &str, ssid: &[u8], psk: Option<&str>) {
         let (Some(_connection), Some(root), Some(device_path)) = (&self.connection, &self.root, self.wifi_device_path()) else {
             return;
@@ -344,9 +337,8 @@ impl NetworkManagerClient {
         );
     }
 
-    /// Direct port of hh_network_manager_forget_wifi(): finds the saved
-    /// connection profile whose `802-11-wireless.ssid` matches and deletes
-    /// it - a no-op if there is none.
+    /// Finds the saved connection profile whose `802-11-wireless.ssid`
+    /// matches and deletes it - a no-op if there is none.
     pub fn forget_wifi(&self, ssid: &[u8]) {
         let Some(connection) = &self.connection else { return };
         let Some(settings_service) = new_proxy_sync(connection, NM_SETTINGS_PATH, NM_SETTINGS_IFACE) else { return };

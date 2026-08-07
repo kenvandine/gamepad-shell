@@ -1,9 +1,8 @@
 // Gamepad Shell - Settings: About page (GTK widget)
 //
-// Direct port of shell/hh-settings-about.c. Static, read-once page - no
-// D-Bus client, no polling, no gamepad-specific wiring beyond what the
-// shared settings router (hh-settings.c's Rust port) provides for free
-// via plain widget focus.
+// Static, read-once page - no D-Bus client, no polling, no
+// gamepad-specific wiring beyond what the shared settings router
+// (settings_ui.rs) provides for free via plain widget focus.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -11,11 +10,10 @@
 use gtk4 as gtk;
 use gtk::prelude::*;
 
-use hh_shell::system_info;
+use gp_shell::system_info;
 
 const SHELL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Direct port of build_row().
 fn build_row(label_text: &str, value_text: &str) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 24);
     let label = gtk::Label::new(Some(label_text));
@@ -37,7 +35,6 @@ fn build_row(label_text: &str, value_text: &str) -> gtk::Box {
     row
 }
 
-/// Direct port of hh_settings_about_new().
 pub fn build_about_settings_page() -> gtk::Widget {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 4);
     page.add_css_class("about-page");

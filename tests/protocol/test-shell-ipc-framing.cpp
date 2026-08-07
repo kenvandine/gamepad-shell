@@ -8,7 +8,7 @@
 
 #include <glib.h>
 
-using uhs::extract_commands;
+using gp::extract_commands;
 
 static void
 test_single_command (void)

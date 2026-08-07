@@ -1,6 +1,6 @@
 // Gamepad Shell - Settings: Time page (GTK widget)
 //
-// Backed by hh_shell::timedate_manager. Degrades to an "unavailable" state
+// Backed by gp_shell::timedate_manager. Degrades to an "unavailable" state
 // if timedated is not reachable.
 //
 // Owns its own on-screen keyboard, embedded inline and hidden until a text
@@ -18,9 +18,9 @@ use std::rc::Rc;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
-use hh_shell::osk::{self, build_osk_grid};
-use hh_shell::timedate_manager::{self, TimedateEvent, TimedateManagerClient};
-use hh_shell::CHANNEL_POLL;
+use gp_shell::osk::{self, build_osk_grid};
+use gp_shell::timedate_manager::{self, TimedateEvent, TimedateManagerClient};
+use gp_shell::CHANNEL_POLL;
 
 struct TimePageState {
     timedate: TimedateManagerClient,
@@ -122,8 +122,8 @@ fn osk_insert(state: &Rc<TimePageState>, text: &str) {
     entry.set_position(pos);
 }
 
-/// Direct port of press_key(), minus the HhVkbd branches: this page's OSK
-/// never has one, same as settings_network_ui.rs's.
+/// This page's OSK never has a vkbd of its own, same as
+/// settings_network_ui.rs's.
 fn press_osk_key(state: &Rc<TimePageState>, kind: osk::KeyKind, ch: char) {
     match kind {
         osk::KeyKind::Shift => set_osk_shift(state, !state.osk_shift_active.get()),
@@ -147,7 +147,6 @@ fn press_osk_key(state: &Rc<TimePageState>, kind: osk::KeyKind, ch: char) {
 
 // --------------------------------------------------------------- state
 
-/// Direct port of mark_timezone_selected().
 fn mark_timezone_selected(state: &Rc<TimePageState>, tz: Option<&str>) {
     let ntp = state.timedate.ntp_enabled();
     let text = timedate_manager::current_text(tz, ntp, state.timedate.ntp_synchronized());
@@ -165,7 +164,6 @@ fn mark_timezone_selected(state: &Rc<TimePageState>, tz: Option<&str>) {
     }
 }
 
-/// Direct port of refresh_state().
 fn refresh_state(state: &Rc<TimePageState>) {
     let tz = state.timedate.timezone();
     let ntp = state.timedate.ntp_enabled();
@@ -182,7 +180,6 @@ fn refresh_state(state: &Rc<TimePageState>) {
     state.manual_box.set_visible(!ntp);
 }
 
-/// Direct port of on_timezones_ready().
 fn rebuild_timezones(state: &Rc<TimePageState>, zones: &[String]) {
     while let Some(child) = state.tz_list.first_child() {
         state.tz_list.remove(&child);
@@ -200,9 +197,8 @@ fn rebuild_timezones(state: &Rc<TimePageState>, zones: &[String]) {
         button.add_css_class("settings-option-row");
         button.set_halign(gtk::Align::Fill);
         // Doubles as the "which row is this" lookup mark_timezone_selected()
-        // walks - the C version keeps the name as attached object data
-        // instead; GtkWidget's name serves the same purpose here without
-        // needing a side table.
+        // walks; GtkWidget's name serves that purpose without needing a
+        // side table.
         button.set_widget_name(name);
 
         let click_state = state.clone();
@@ -211,7 +207,7 @@ fn rebuild_timezones(state: &Rc<TimePageState>, zones: &[String]) {
             // Applies immediately - marks the row selected right away
             // rather than waiting on the SetTimezone round trip and the
             // properties-changed event it triggers, so the click reads as
-            // instant. Direct port of on_tz_row_clicked().
+            // instant.
             mark_timezone_selected(&click_state, Some(&tz_name));
             click_state.tz_section.set_visible(false);
             click_state.timedate.set_timezone(&tz_name);
@@ -402,9 +398,8 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
     (root.into(), osk_handle)
 }
 
-/// Direct port of on_manual_set_clicked()'s parsing half:
-/// `sscanf("%d-%d-%d")`/`sscanf("%d:%d:%d")` (seconds optional) then
-/// `g_date_time_new_local()`.
+/// Parses "YYYY-MM-DD" and "HH:MM[:SS]" (seconds optional) into a local
+/// datetime.
 fn parse_local_datetime(date_text: &str, time_text: &str) -> Option<chrono::DateTime<chrono::Local>> {
     let mut date_parts = date_text.splitn(3, '-');
     let year: i32 = date_parts.next()?.trim().parse().ok()?;

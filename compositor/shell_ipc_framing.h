@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace uhs
+namespace gp
 {
 /**
  * Splits complete newline-delimited commands out of a byte buffer.

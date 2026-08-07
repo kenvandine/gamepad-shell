@@ -185,10 +185,9 @@ COMPOSITOR="${BINDIR}/gamepad-compositor"
 # never retries once running. Confirmed on real hardware: the ACL was
 # genuinely in place moments later, but the already-running compositor had
 # no way to know that, and nothing about "everything is laggy" looks like a
-# permissions error. Same shape of problem as the 300ms udev-ACL delay
-# shell/hh-gamepad.c already applies before opening a freshly-hotplugged
-# controller node, just for a different device class that nothing
-# previously waited for. Bounded at 2s so a genuinely GPU-less or
+# permissions error. Same shape of udev-ACL race this shell has hit
+# before with hotplugged controller nodes, just for a device class
+# nothing previously waited for. Bounded at 2s so a genuinely GPU-less or
 # permission-misconfigured system does not hang session start forever - it
 # just starts in software rendering the way it always has.
 n=0

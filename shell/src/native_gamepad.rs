@@ -3,10 +3,8 @@
 // Desktop-file IDs of apps that handle raw gamepad input themselves (such
 // as Steam) and should NOT receive the shell's keyboard/pointer emulation
 // (D-pad -> arrow keys, A -> Enter, left stick -> pointer motion). All
-// other apps default to receiving it. Direct port of the
-// load_native_gamepad_list()/app_wants_keyboard_passthrough() half of
-// shell/main.c - checks both native-gamepad.list and the older
-// keyboard-passthrough.list name for the same file.
+// other apps default to receiving it. Checks both native-gamepad.list
+// and the older keyboard-passthrough.list name for the same file.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -19,9 +17,8 @@ const PKGDATADIR: &str = "/usr/share/gamepad-shell";
 
 const LIST_NAMES: &[&str] = &["native-gamepad.list", "keyboard-passthrough.list"];
 
-/// Direct port of load_native_gamepad_list()'s per-line parsing: blank
-/// lines and `#`-comments are skipped, and every id is normalized to end
-/// in `.desktop`.
+/// Per-line parsing: blank lines and `#`-comments are skipped, and every
+/// id is normalized to end in `.desktop`.
 pub fn parse_gamepad_list(contents: &str) -> Vec<String> {
     contents
         .lines()
@@ -54,7 +51,6 @@ fn find_data_list(filename: &str) -> Option<PathBuf> {
     None
 }
 
-/// Direct port of load_native_gamepad_list().
 pub fn load_native_gamepad_ids() -> HashSet<String> {
     let mut ids = HashSet::new();
 
@@ -67,11 +63,10 @@ pub fn load_native_gamepad_ids() -> HashSet<String> {
     ids
 }
 
-/// Direct port of app_wants_keyboard_passthrough(): `app_id` is a desktop
-/// file id (e.g. `"steam.desktop"`); apps in `ids` handle gamepad input
-/// natively and do not want the emulation, everything else does. Matches
-/// the C version's "no app id -> TRUE" default for a toplevel with no
-/// resolvable `.desktop` entry.
+/// `app_id` is a desktop file id (e.g. `"steam.desktop"`); apps in `ids`
+/// handle gamepad input natively and do not want the emulation,
+/// everything else does. Defaults to `true` (emulation wanted) for a
+/// toplevel with no resolvable `.desktop` entry.
 pub fn wants_keyboard_passthrough(ids: &HashSet<String>, app_id: Option<&str>) -> bool {
     match app_id {
         Some(id) => !ids.contains(id),

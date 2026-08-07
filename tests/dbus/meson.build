@@ -20,53 +20,53 @@ if not dbusmock_available
 elif not cargo.found()
   message('cargo not found; Tier 3 D-Bus integration tests are skipped')
 else
-  # hh-status.c and hh-bluetooth-manager.c are gone - hh_shell::status_client
-  # and hh_shell::bluetooth_manager (shell/src/status_client.rs,
-  # shell/src/bluetooth_manager.rs) are what these probes exercise now. See
-  # shell/src/bin/status_probe.rs and bluetooth_manager_probe.rs.
-  hh_status_probe = custom_target('cargo-hh-status-probe',
-    output: 'hh-status-probe',
-    command: [cargo_build_bin, shell_cargo_manifest, cargo_target_dir, 'hh-status-probe', '@OUTPUT@'],
+  # gp_shell::status_client and gp_shell::bluetooth_manager
+  # (shell/src/status_client.rs, shell/src/bluetooth_manager.rs) are what
+  # these probes exercise. See shell/src/bin/status_probe.rs and
+  # bluetooth_manager_probe.rs.
+  gp_status_probe = custom_target('cargo-gp-status-probe',
+    output: 'gp-status-probe',
+    command: [cargo_build_bin, shell_cargo_manifest, cargo_target_dir, 'gp-status-probe', '@OUTPUT@'],
     build_always_stale: true,
   )
 
-  test('hh-status-dbus', python3,
-    args: [files('test_hh_status_dbus.py')],
-    env: {'HH_STATUS_PROBE': hh_status_probe.full_path()},
-    depends: hh_status_probe,
+  test('gp-status-dbus', python3,
+    args: [files('test_gp_status_dbus.py')],
+    env: {'GP_STATUS_PROBE': gp_status_probe.full_path()},
+    depends: gp_status_probe,
     suite: 'dbus',
     timeout: 60,
   )
 
-  hh_bluetooth_manager_probe = custom_target('cargo-hh-bluetooth-manager-probe',
-    output: 'hh-bluetooth-manager-probe',
-    command: [cargo_build_bin, shell_cargo_manifest, cargo_target_dir, 'hh-bluetooth-manager-probe', '@OUTPUT@'],
+  gp_bluetooth_manager_probe = custom_target('cargo-gp-bluetooth-manager-probe',
+    output: 'gp-bluetooth-manager-probe',
+    command: [cargo_build_bin, shell_cargo_manifest, cargo_target_dir, 'gp-bluetooth-manager-probe', '@OUTPUT@'],
     build_always_stale: true,
   )
 
-  test('hh-bluetooth-manager-dbus', python3,
-    args: [files('test_hh_bluetooth_manager_dbus.py')],
-    env: {'HH_BLUETOOTH_MANAGER_PROBE': hh_bluetooth_manager_probe.full_path()},
-    depends: hh_bluetooth_manager_probe,
+  test('gp-bluetooth-manager-dbus', python3,
+    args: [files('test_gp_bluetooth_manager_dbus.py')],
+    env: {'GP_BLUETOOTH_MANAGER_PROBE': gp_bluetooth_manager_probe.full_path()},
+    depends: gp_bluetooth_manager_probe,
     suite: 'dbus',
     timeout: 60,
   )
 
   # settings_time_ui.rs (the GTK widget) is intentionally bin-private, so
-  # this probe drives hh_shell::timedate_manager directly instead of
+  # this probe drives gp_shell::timedate_manager directly instead of
   # building the widget - see shell/src/bin/settings_time_probe.rs's doc
   # comment for why that is still an equivalent test of the same
   # displayed text/sensitivity.
-  hh_settings_time_probe = custom_target('cargo-hh-settings-time-probe',
-    output: 'hh-settings-time-probe',
-    command: [cargo_build_bin, shell_cargo_manifest, cargo_target_dir, 'hh-settings-time-probe', '@OUTPUT@'],
+  gp_settings_time_probe = custom_target('cargo-gp-settings-time-probe',
+    output: 'gp-settings-time-probe',
+    command: [cargo_build_bin, shell_cargo_manifest, cargo_target_dir, 'gp-settings-time-probe', '@OUTPUT@'],
     build_always_stale: true,
   )
 
-  test('hh-settings-time-dbus', python3,
-    args: [files('test_hh_settings_time_dbus.py')],
-    env: {'HH_SETTINGS_TIME_PROBE': hh_settings_time_probe.full_path()},
-    depends: hh_settings_time_probe,
+  test('gp-settings-time-dbus', python3,
+    args: [files('test_gp_settings_time_dbus.py')],
+    env: {'GP_SETTINGS_TIME_PROBE': gp_settings_time_probe.full_path()},
+    depends: gp_settings_time_probe,
     suite: 'dbus',
     timeout: 60,
   )

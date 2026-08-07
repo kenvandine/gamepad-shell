@@ -28,7 +28,7 @@ pub struct XdgPaths {
 pub fn xdg_paths() -> &'static XdgPaths {
     static INIT: OnceLock<XdgPaths> = OnceLock::new();
     INIT.get_or_init(|| {
-        let root = std::env::temp_dir().join(format!("hh-shell-rs-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("gp-shell-rs-test-{}", std::process::id()));
         let config_home = root.join("config-home");
         let config_dirs = root.join("config-dirs");
         let data_home = root.join("data-home");

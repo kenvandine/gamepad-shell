@@ -12,7 +12,7 @@ executable('gamepad-compositor',
   files(
     'main.cpp',
     'frame_timing.cpp',
-    'handheld_window_manager.cpp',
+    'window_manager.cpp',
     'shell_ipc.cpp',
     'shell_ipc_framing.cpp',
     'timing_renderer.cpp',

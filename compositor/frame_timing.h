@@ -13,7 +13,7 @@
 #include <mutex>
 #include <vector>
 
-namespace uhs
+namespace gp
 {
 
 /**

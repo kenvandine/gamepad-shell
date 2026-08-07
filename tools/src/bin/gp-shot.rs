@@ -7,7 +7,7 @@
 //
 // Intended for development, QA and bug reports, where "what does it
 // actually look like" is otherwise surprisingly hard to answer on a
-// device. Direct port of the C tools/hh-shot.c.
+// device.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later

@@ -18,7 +18,7 @@ HERE = os.path.dirname(__file__)
 
 def main():
     if len(sys.argv) != 2:
-        print(f"usage: {sys.argv[0]} <path-to-hh-visual-harness>", file=sys.stderr)
+        print(f"usage: {sys.argv[0]} <path-to-gp-visual-harness>", file=sys.stderr)
         return 2
 
     harness_path = sys.argv[1]

@@ -104,7 +104,7 @@ sudo apt install \
 
 ### Compiling
 
-The compositor is a Meson/C++ project; the shell, `hh-record`/`hh-shot`, and
+The compositor is a Meson/C++ project; the shell, `gp-record`/`gp-shot`, and
 the Bluetooth reconnect daemon (`btinputd/`) are separate Cargo crates in
 the same workspace (`Cargo.toml` at the repo root). A full build needs both:
 
@@ -260,7 +260,7 @@ channel until it reconnects.
 * GPU/CPU utilization, temperature, and power draw - a separate data
   source from frame timing (shell-side sysfs/hwmon polling, not
   compositor-side; never blocked by anything above, just not written).
-* A `hh-bench` tool and a real head-to-head comparison against `gamescope`
+* A `gp-bench` tool and a real head-to-head comparison against `gamescope`
   (what SteamOS runs) and plain GNOME/KDE Wayland sessions, to answer "is
   this competitive" with actual numbers rather than assert it.
 

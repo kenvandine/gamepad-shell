@@ -1,6 +1,7 @@
 // Gamepad Shell - Settings: Bluetooth page (GTK widget)
 //
-// Direct port of shell/hh-settings-bluetooth.c.
+// The Bluetooth settings page: pairing, connecting, and forgetting
+// devices, driven through bluetooth_manager.rs.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -11,8 +12,8 @@ use gio::prelude::*;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
-use hh_shell::bluetooth_manager::BluetoothManagerClient;
-use hh_shell::CHANNEL_POLL;
+use gp_shell::bluetooth_manager::BluetoothManagerClient;
+use gp_shell::CHANNEL_POLL;
 
 struct BluetoothPageState {
     bt: BluetoothManagerClient,
@@ -21,10 +22,9 @@ struct BluetoothPageState {
     device_list: gtk::Box,
 }
 
-/// Transfer of `nm_utils_ssid_to_utf8()`-style "always something to show"
-/// behaviour: BlueZ's own Alias property already falls back to the
-/// address when a device has not announced a friendly name, so this is
-/// never empty for a real device - direct port of device_label().
+/// BlueZ's own Alias property already falls back to the address when a
+/// device has not announced a friendly name, so this is never empty for
+/// a real device.
 fn device_label(device: &gio::DBusProxy) -> String {
     device.cached_property("Alias").and_then(|v| v.get::<String>()).unwrap_or_else(|| "Unknown device".to_string())
 }
@@ -36,7 +36,7 @@ fn device_bool(device: &gio::DBusProxy, property: &str) -> bool {
 /// Connected-and-paired first, then paired, then everything discovery
 /// turned up but nobody has paired yet - so the controller you actually
 /// use stays at the top instead of scrolling off under whatever nearby
-/// devices discovery happens to find. Direct port of device_rank().
+/// devices discovery happens to find.
 fn device_rank(connected: bool, paired: bool) -> i32 {
     if connected {
         0
@@ -111,7 +111,6 @@ fn build_device_row(state: &Rc<BluetoothPageState>, path: &str, device: &gio::DB
     wrapper.into()
 }
 
-/// Direct port of rebuild_devices().
 fn rebuild_devices(state: &Rc<BluetoothPageState>) {
     while let Some(child) = state.device_list.first_child() {
         state.device_list.remove(&child);
@@ -201,16 +200,16 @@ pub fn build_bluetooth_settings_page() -> gtk::Widget {
             let mut changed = false;
             while let Ok(event) = events_rx.try_recv() {
                 match event {
-                    hh_shell::bluetooth_manager::BluetoothEvent::Changed => {
+                    gp_shell::bluetooth_manager::BluetoothEvent::Changed => {
                         state.bt.update_adapter_path();
                         state.bt.check_autopair();
                         changed = true;
                     }
-                    hh_shell::bluetooth_manager::BluetoothEvent::Error(message) => {
+                    gp_shell::bluetooth_manager::BluetoothEvent::Error(message) => {
                         state.status_label.set_visible(true);
                         state.status_label.set_text(&message);
                     }
-                    hh_shell::bluetooth_manager::BluetoothEvent::AutopairTimedOut => {
+                    gp_shell::bluetooth_manager::BluetoothEvent::AutopairTimedOut => {
                         state.bt.stop_autopair_scan();
                     }
                 }

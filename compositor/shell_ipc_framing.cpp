@@ -6,7 +6,7 @@
  */
 #include "shell_ipc_framing.h"
 
-std::vector<std::string> uhs::extract_commands(std::string& inbox)
+std::vector<std::string> gp::extract_commands(std::string& inbox)
 {
     std::vector<std::string> commands;
 

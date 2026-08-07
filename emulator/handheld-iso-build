@@ -463,7 +463,7 @@ EOF
     fi
 
     # Add a "Ubuntu Debug" GRUB entry that boots with an extra kernel param
-    # the shell checks for (see shell/hh-network-info.c) to decide whether to
+    # the shell checks for (see shell/src/network_info.rs) to decide whether to
     # display the IP address. The grub.d script re-detects the newest
     # kernel/initrd and root UUID at grub-mkconfig time rather than hardcoding
     # paths, so it keeps working across future kernel updates. GRUB_TIMEOUT
@@ -591,8 +591,8 @@ autoinstall:
     - sh -c "chroot /target apt-get remove -y xdg-desktop-portal-gnome xdg-desktop-portal-gtk || true"
     # gnome-control-center comes along with ubuntu-desktop-minimal too, and
     # nothing launches it anymore - Settings is now built into the shell
-    # itself (the gear icon in the top bar) - see shell/hh-settings.c. It is
-    # deliberately *not* removed from the image, though: confirmed directly
+    # itself (the gear icon in the top bar, see shell/src/settings_ui.rs).
+    # It is deliberately *not* removed from the image, though: confirmed directly
     # (in gamepad-emu-build-image, which hits the same package set) that
     # `apt-get remove gnome-control-center` cascades all the way to removing
     # gdm3 itself (gnome-shell-ubuntu-extensions, which GDM's own greeter

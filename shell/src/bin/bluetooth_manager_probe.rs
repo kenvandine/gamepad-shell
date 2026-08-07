@@ -1,20 +1,19 @@
-// Gamepad Shell - test probe for hh_shell::bluetooth_manager
+// Gamepad Shell - test probe for gp_shell::bluetooth_manager
 // against a mock org.bluez
 //
-// Rust port of tests/dbus/hh-bluetooth-manager-probe.c. Prints the
-// manager's state as key=value lines. An optional argument
+// Prints the manager's state as key=value lines. An optional argument
 // ("start-discovery" or "set-powered-off") also drives the matching
 // action before re-printing the relevant property, pumping the main
 // context briefly so the round trip (call -> mock -> PropertiesChanged ->
 // GDBusObjectManagerClient's own proxy cache) has time to land - see
-// tests/dbus/test_hh_bluetooth_manager_dbus.py.
+// tests/dbus/test_gp_bluetooth_manager_dbus.py.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::time::{Duration, Instant};
 
-use hh_shell::bluetooth_manager::BluetoothManagerClient;
+use gp_shell::bluetooth_manager::BluetoothManagerClient;
 
 fn print_bool(key: &str, value: bool) {
     println!("{key}={}", if value { "true" } else { "false" });

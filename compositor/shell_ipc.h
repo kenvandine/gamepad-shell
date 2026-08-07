@@ -13,7 +13,7 @@
 #include <memory>
 #include <string>
 
-namespace uhs
+namespace gp
 {
 /**
  * A tiny newline-delimited control channel between the compositor and the

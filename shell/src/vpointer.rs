@@ -4,10 +4,9 @@
 // pointer of whatever surface it is over - a desktop app with no gamepad
 // support of its own, or the shell's own launcher. The compositor only
 // offers this protocol to the shell binary itself, the same way it gates
-// layer-shell, foreign-toplevel and the virtual keyboard. Direct port of
-// shell/hh-vpointer.c; the live client borrows GDK's Wayland connection
-// the same way vkbd.rs's VkbdClient does - see that module's doc comment
-// for why.
+// layer-shell, foreign-toplevel and the virtual keyboard. The live
+// client borrows GDK's Wayland connection the same way vkbd.rs's
+// VkbdClient does - see that module's doc comment for why.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -51,8 +50,7 @@ fn current_time_ms() -> u32 {
 }
 
 /// Live handle to the compositor's virtual pointer. `None` both off-
-/// Wayland and when the compositor does not offer the protocol - see
-/// `hh_vpointer_new()`'s doc comment.
+/// Wayland and when the compositor does not offer the protocol.
 pub struct VpointerClient {
     /// Kept alive so the reconstructed connection outlives the pointer
     /// object; every send flushes through it explicitly since nothing
@@ -90,7 +88,6 @@ impl VpointerClient {
         Some(Self { connection, pointer })
     }
 
-    /// Direct port of hh_vpointer_send_motion_absolute().
     pub fn send_motion_absolute(&self, x: f64, y: f64, width: i32, height: i32) {
         if width <= 0 || height <= 0 {
             return;
@@ -104,7 +101,6 @@ impl VpointerClient {
         let _ = self.connection.flush();
     }
 
-    /// Direct port of hh_vpointer_send_button().
     pub fn send_button(&self, button: u32, pressed: bool) {
         let state = if pressed { ButtonState::Pressed } else { ButtonState::Released };
 

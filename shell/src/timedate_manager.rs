@@ -1,9 +1,9 @@
 // Gamepad Shell - date/time and timezone control
 //
-// Direct port of the D-Bus half of shell/hh-settings-time.c: a thin client
-// for `org.freedesktop.timedate1`, the same style as network_manager.rs and
-// bluetooth_manager.rs (plain gio, no client library exists for this
-// service). Property-change notifications and async call results are both
+// A thin client for `org.freedesktop.timedate1`, the same style as
+// network_manager.rs and bluetooth_manager.rs (plain gio, no client
+// library exists for this service). Property-change notifications and
+// async call results are both
 // forwarded through an `mpsc::SyncSender` rather than connected directly to
 // a closure, for the same reason as those two modules: GDBusProxy's signal
 // connections require `Send + Sync` closures that this codebase's
@@ -90,17 +90,14 @@ impl TimedateManagerClient {
         self.proxy.is_some()
     }
 
-    /// Direct port of current_timezone().
     pub fn timezone(&self) -> Option<String> {
         self.proxy.as_ref()?.cached_property("Timezone").and_then(|v| v.get::<String>())
     }
 
-    /// Direct port of ntp_enabled().
     pub fn ntp_enabled(&self) -> bool {
         self.proxy.as_ref().and_then(|proxy| proxy.cached_property("NTP")).and_then(|v| v.get::<bool>()).unwrap_or(false)
     }
 
-    /// Direct port of ntp_synchronized().
     pub fn ntp_synchronized(&self) -> bool {
         self.proxy
             .as_ref()
@@ -119,28 +116,23 @@ impl TimedateManagerClient {
         });
     }
 
-    /// Direct port of the SetTimezone call in on_tz_row_clicked(). `true`
-    /// (interactive polkit auth) matches the C version's hardcoded `TRUE`.
+    /// `true` requests interactive polkit auth.
     pub fn set_timezone(&self, name: &str) {
         self.call("SetTimezone", Some(&(name, true).to_variant()));
     }
 
-    /// Direct port of the SetNTP call in on_ntp_clicked().
     pub fn set_ntp(&self, enabled: bool) {
         self.call("SetNTP", Some(&(enabled, true).to_variant()));
     }
 
-    /// `usec` is Unix microseconds - direct port of the
-    /// `g_date_time_to_unix (local) * G_USEC_PER_SEC` call in
-    /// on_manual_set_clicked(). `relative` is always `false` (absolute
-    /// time), matching the C version.
+    /// `usec` is Unix microseconds. `relative` is always `false`
+    /// (absolute time).
     pub fn set_time(&self, usec: i64) {
         self.call("SetTime", Some(&(usec, false, true).to_variant()));
     }
 
-    /// Async: ~400 entries, fetched lazily - see hh-settings-time.c's
-    /// request_timezones() doc comment for why this is not fetched up
-    /// front. Result arrives as `TimedateEvent::TimezonesReady`/
+    /// Async: ~400 entries, fetched lazily rather than up front. Result
+    /// arrives as `TimedateEvent::TimezonesReady`/
     /// `TimedateEvent::Error` through the same channel as everything else,
     /// since `DBusProxy::call`'s completion closure has the same
     /// `Send + Sync`-incompatibility as property-change signals.
@@ -163,11 +155,11 @@ impl TimedateManagerClient {
 
 // --------------------------------------------------------------- pure logic
 
-/// Direct port of mark_timezone_selected()'s text-formatting half - pulled
-/// out as a pure function (rather than left inline in settings_time_ui.rs)
-/// so it is unit-testable without a display, and reusable by
+/// Pulled out as a pure function (rather than left inline in
+/// settings_time_ui.rs) so it is unit-testable without a display, and
+/// reusable by
 /// bin/settings_time_probe.rs, which exercises the same D-Bus round trip
-/// tests/dbus/test_hh_settings_time_dbus.py's C predecessor did but reads
+/// tests/dbus/test_gp_settings_time_dbus.py's C predecessor did but reads
 /// this text directly instead of walking a built GtkLabel.
 pub fn current_text(tz: Option<&str>, ntp_enabled: bool, ntp_synchronized: bool) -> String {
     let sync_word = if ntp_enabled {
@@ -178,7 +170,6 @@ pub fn current_text(tz: Option<&str>, ntp_enabled: bool, ntp_synchronized: bool)
     format!("{} \u{2014} {}", tz.unwrap_or("Unknown timezone"), sync_word)
 }
 
-/// Direct port of refresh_state()'s NTP button label text.
 pub fn ntp_button_label(ntp_enabled: bool) -> &'static str {
     if ntp_enabled { "Network Time: On" } else { "Network Time: Off" }
 }

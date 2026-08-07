@@ -18,10 +18,10 @@
 
 use std::time::Duration;
 
-// Lets settings_*_ui.rs's `use hh_shell::foo` imports resolve whether
+// Lets settings_*_ui.rs's `use gp_shell::foo` imports resolve whether
 // they are compiled as part of this crate (their normal home) or as
 // bin-private modules under shell/src/main.rs.
-extern crate self as hh_shell;
+extern crate self as gp_shell;
 
 pub mod app_catalog;
 pub mod bluetooth_manager;

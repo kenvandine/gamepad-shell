@@ -1,9 +1,8 @@
 // Gamepad Shell - on-screen keyboard
 //
-// A gamepad-navigable key grid. This module currently covers the
-// hand-maintained key-row tables that tests/unit/test-hh-osk.c pinned in
-// the C version; the live GTK4 widget (grid, focus handling, shift latch)
-// is wired in later, once the GTK4 application is assembled.
+// A gamepad-navigable key grid: hand-maintained key-row tables plus the
+// live GTK4 widget (grid, focus handling, shift latch) built on top of
+// them.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -119,7 +118,6 @@ pub fn build_osk_row(keys: &[KeySpec]) -> (gtk::Widget, Vec<(gtk::Button, KeyKin
     (row.into(), buttons)
 }
 
-/// Direct port of hh_osk_init()'s row layout.
 pub fn build_osk_grid() -> (gtk::Widget, gtk::Widget, gtk::Button, Vec<(gtk::Button, KeyKind, char)>) {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
     root.add_css_class("osk");

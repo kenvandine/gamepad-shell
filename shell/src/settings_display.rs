@@ -2,10 +2,9 @@
 //
 // Lists the named display layouts the compositor's own display-config
 // file offers and lets the user pick one via a "display-select"
-// control-socket message. This module currently covers the pure
-// label/description lookup and persisted-choice logic that
-// tests/unit/test-hh-settings-display.c pinned in the C version; the
-// live GTK4 widget is wired in later.
+// control-socket message. This module covers the pure label/description
+// lookup and persisted-choice logic; the live GTK4 widget built on top
+// of it lives in settings_display_ui.rs.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -77,7 +76,7 @@ mod tests {
 
     #[test]
     fn persist_choice_round_trip() {
-        let root = std::env::temp_dir().join(format!("hh-settings-display-rs-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("gp-settings-display-rs-test-{}", std::process::id()));
         std::env::set_var("XDG_STATE_HOME", &root);
 
         persist_choice("performance").unwrap();

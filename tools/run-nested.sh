@@ -71,7 +71,7 @@ export WAYLAND_DISPLAY="${NESTED_WAYLAND_DISPLAY:-wayland-handheld}"
 # exact output size, which is the whole point of testing at panel geometry.
 #
 # Over ssh there is no display to nest into, so fall back to Mir's virtual
-# platform: the session runs with nothing on screen, and tools/hh-shot
+# platform: the session runs with nothing on screen, and tools/gp-shot
 # reads frames back over zwlr_screencopy_manager_v1.
 #
 # Note on the virtual platform: it delivers no frame callbacks, so clients
@@ -109,7 +109,7 @@ x11)
            "$@"
     ;;
 virtual)
-    log "no DISPLAY: running headless. Capture with $BUILD_DIR/tools/hh-shot out.png"
+    log "no DISPLAY: running headless. Capture with $BUILD_DIR/tools/gp-shot out.png"
     set -- --platform-display-libs=mir:virtual \
            --virtual-output="$RESOLUTION" \
            "$@"

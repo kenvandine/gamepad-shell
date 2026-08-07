@@ -16,18 +16,18 @@ From the original request:
 | # | Requirement | Where it lives |
 | --- | --- | --- |
 | G1 | Wayland shell on the Mir compositor | `compositor/` |
-| G2 | Controller-friendly launcher over a curated desktop-file list | `shell/hh-app-catalog.c`, `shell/main.c` |
-| G3 | Launch selected apps fullscreen | `compositor/handheld_window_manager.cpp` |
-| G4 | Controller-friendly app switching (Alt-Tab equivalent) | `shell/hh-toplevels.c`, `shell/main.c` |
+| G2 | Controller-friendly launcher over a curated desktop-file list | `shell/src/app_catalog.rs`, `shell/src/main.rs` |
+| G3 | Launch selected apps fullscreen | `compositor/window_manager.cpp` |
+| G4 | Controller-friendly app switching (Alt-Tab equivalent) | `shell/src/toplevels.rs`, `shell/src/main.rs` |
 | G5 | Standard Linux/freedesktop mechanisms for config and app discovery | XDG dirs, GSettings, `GDesktopAppInfo`, evdev |
 | G6 | Slick, polished, Ubuntu 26.04 Yaru theming + default wallpaper | `shell/style.css` |
 | G7 | Appears as a session in GDM; autologin for OEM, manual for testing | `data/` |
 | G8 | QEMU emulator matching a Legion-Go-S-class panel, Xbox controller input | `emulator/` |
 | G9 | Emulator image is Ubuntu 26.04 desktop, `ubuntu` user autologin, shell installed as a `.deb`, create + update workflows | `emulator/`, `debian/` |
 | G10 | Debian packaging | `debian/` |
-| G11 | Gamepad-navigable on-screen keyboard, for logging into things like a Steam account | `shell/hh-osk.c`, `shell/hh-vkbd.c` |
-| G12 | Integrated Settings (About, Network, Bluetooth, Display, Time) built into the shell; nothing launches `gnome-control-center` anymore | `shell/hh-settings*.c`, `shell/hh-network-manager.c`, `shell/hh-bluetooth-manager.c` |
-| G13 | Bluetooth pairing/management, and Xbox One/PS5/Steam Controller support over both USB and Bluetooth | `shell/hh-bluetooth-manager.c`, `shell/hh-gamepad.c` |
+| G11 | Gamepad-navigable on-screen keyboard, for logging into things like a Steam account | `shell/src/osk.rs`, `shell/src/vkbd.rs` |
+| G12 | Integrated Settings (About, Network, Bluetooth, Display, Time) built into the shell; nothing launches `gnome-control-center` anymore | `shell/src/settings_*.rs`, `shell/src/network_manager.rs`, `shell/src/bluetooth_manager.rs` |
+| G13 | Bluetooth pairing/management, and Xbox One/PS5/Steam Controller support over both USB and Bluetooth | `shell/src/bluetooth_manager.rs`, `shell/src/gamepad.rs` |
 
 ---
 
@@ -124,7 +124,7 @@ fixed during testing.
   launch, environment for child apps, `CursorTheme{"Yaru"}`,
   `miral::DisplayConfiguration` (reads `/etc/xdg/gamepad-compositor.display`,
   see §4.6).
-* `handheld_window_manager.{h,cpp}` — derives `miral::MinimalWindowManager`.
+* `window_manager.{h,cpp}` — derives `miral::MinimalWindowManager`.
   * Every normal/freestyle toplevel is forced to `mir_window_state_fullscreen`
     with `server_side_decorated = false`, on map **and** on any later
     `handle_modify_window` — an app does not get to un-fullscreen itself.
@@ -140,27 +140,30 @@ fixed during testing.
 
 ### 3.2 Shell (`shell/`)
 
-Written in C because GTK4, GObject and `wayland-scanner` output are all C;
-C++ would only add interop friction.
+A pure Cargo crate using GTK4, libadwaita and gtk4-layer-shell via gtk4-rs
+(lib target `gp_shell`).
 
 | File | Responsibility |
 | --- | --- |
-| `main.c` | Layer surfaces, views, input routing, launching |
-| `hh-app-catalog.{c,h}` | Curated app list, usage stats, live reload |
-| `hh-gamepad.{c,h}` | evdev controllers, hotplug, deadzone, repeat, grab |
-| `hh-toplevels.{c,h}` | `zwlr_foreign_toplevel_manager_v1` client, MRU order |
-| `hh-ipc.{c,h}` | Compositor control channel with reconnect |
-| `hh-status.{c,h}` | Clock, battery (UPower), network (NetworkManager) |
-| `hh-vkbd.{c,h}` | `zwp_virtual_keyboard_manager_v1` client: xkb keymap upload, char → evdev keycode |
-| `hh-osk.{c,h}` | On-screen keyboard grid: focus navigation, Shift, key press → `hh-vkbd`, or straight into a local `GtkEditable` (see hh_osk_set_entry()) |
-| `hh-settings.{c,h}` | Settings page: sidebar (About/Network/Display/Time) + content pane, gamepad router for all of them |
-| `hh-settings-about.{c,h}` | About page: local `/proc`, `/sys`, `/etc/os-release` reads |
-| `hh-settings-network.{c,h}` | Network page UI: Wi-Fi scan/connect/forget, Ethernet DHCP/static |
-| `hh-network-manager.{c,h}` | `NMClient` (libnm) wrapper backing the Network page |
-| `hh-settings-bluetooth.{c,h}` | Bluetooth page UI: adapter power, discovery, pair/connect/forget |
-| `hh-bluetooth-manager.{c,h}` | `org.bluez` (BlueZ) `GDBusObjectManager`/`GDBusProxy` wrapper + pairing agent backing the Bluetooth page |
-| `hh-settings-display.{c,h}` | Display page UI: lists and selects layouts over the control socket |
-| `hh-settings-time.{c,h}` | Time page: timezone/NTP/manual time over `org.freedesktop.timedate1` |
+| `main.rs` | Layer surfaces, views, input routing, launching |
+| `app_catalog.rs` | Curated app list, usage stats, live reload |
+| `gamepad.rs` | evdev controllers, hotplug, deadzone, repeat, grab |
+| `native_gamepad.rs` | Apps that handle gamepad input themselves; keyboard-passthrough opt-out |
+| `toplevels.rs` | `zwlr_foreign_toplevel_manager_v1` client, MRU order |
+| `ipc.rs` | Compositor control channel with reconnect |
+| `status.rs` / `status_client.rs` / `status_ui.rs` | Clock, battery (UPower), network (NetworkManager), Bluetooth — pure formatting, D-Bus client, and GTK widget kept apart |
+| `vkbd.rs` | `zwp_virtual_keyboard_manager_v1` client: xkb keymap upload, char → evdev keycode |
+| `osk.rs` | On-screen keyboard grid: focus navigation, Shift, key press → `vkbd.rs`, or straight into a local `GtkEditable` |
+| `settings_ui.rs` | Settings page: sidebar (About/Network/Display/Time/Performance) + content pane, gamepad router for all of them |
+| `settings_about_ui.rs` / `system_info.rs` | About page UI and its local `/proc`, `/sys`, `/etc/os-release` reads |
+| `settings_network_ui.rs` / `network_manager.rs` | Network page UI (Wi-Fi scan/connect/forget, Ethernet DHCP/static) and its `NMClient` (libnm)-backed D-Bus client |
+| `settings_bluetooth_ui.rs` / `bluetooth_manager.rs` | Bluetooth page UI (adapter power, discovery, pair/connect/forget) and its `org.bluez` `DBusObjectManagerClient`/`DBusProxy` wrapper + pairing agent |
+| `settings_display_ui.rs` / `settings_display.rs` | Display page UI and its layout label/persisted-choice logic |
+| `settings_time_ui.rs` / `timedate_manager.rs` | Time page UI and its `org.freedesktop.timedate1` client |
+| `settings_perf_ui.rs` / `hud.rs` | Performance page UI and the corner performance HUD overlay |
+| `network_info.rs` / `network_info_ui.rs` | Debug-mode IP address display |
+| `power.rs` | System reboot/power off |
+| `vpointer.rs` | `zwlr_virtual_pointer_manager_v1` client for pointer emulation |
 | `style.css` | The entire visual design |
 
 Three windows:
@@ -175,16 +178,17 @@ Three windows:
    bottom edge, keyboard mode **always** `NONE`. It never takes Wayland
    keyboard focus, on purpose: whatever the user is typing into (a game, a
    Steam login prompt) keeps it, and keys picked on the panel go out through
-   `hh-vkbd` instead. Mutually exclusive with the overlay — showing one hides
+   `vkbd.rs` instead. Mutually exclusive with the overlay — showing one hides
    the other — and shares the same gamepad grab bookkeeping.
 
    The Settings pages that need text entry (Network, Time) do **not** use
    this window: it can never be shown at the same time as the overlay, but
    their fields live inside the overlay itself. Each embeds its own private
-   `HhOsk` instance directly in its layout (hidden until a field is
+   on-screen keyboard grid directly in its layout (hidden until a field is
    activated) and types straight into the focused `GtkEditable` rather than
-   injecting via `hh-vkbd` — see `hh-settings.c`'s `get_page_osk()` for how
-   the shared gamepad router finds and drives whichever one is active.
+   injecting via `vkbd.rs` — see settings_ui.rs's `NetworkOskHandle`/
+   `TimeOskHandle` for how the shared gamepad router finds and drives
+   whichever one is active.
 
 #### Launcher behaviour
 
@@ -233,8 +237,8 @@ opens Settings — see below — instead of launching an external app.
 
 #### On-screen keyboard
 
-Summoned with Start while a game owns the screen (`shell/hh-osk.c`,
-`shell/hh-vkbd.c`). A-Z, 0-9, `@ - _ .`, space, enter and backspace — enough
+Summoned with Start while a game owns the screen (`shell/src/osk.rs`,
+`shell/src/vkbd.rs`). A-Z, 0-9, `@ - _ .`, space, enter and backspace — enough
 for a username, email or password, not a full symbol set. Shift is
 single-shot, like a mobile keyboard: arm it, type one capital, it drops back
 down. D-pad moves the highlight (GTK's own directional focus algorithm, the
@@ -247,7 +251,7 @@ keyboard focus, i.e. the app underneath.
 
 #### Settings
 
-A fourth overlay page (`shell/hh-settings.c`), replacing what used to be an
+A fourth overlay page (`shell/src/settings_ui.rs`), replacing what used to be an
 external `gnome-control-center`/`org.gnome.Settings` launch. Sidebar on the
 left (About / Network / Display / Time, `GtkButton`s styled and
 focus-highlighted the same way as everything else — see Navigation above),
@@ -261,17 +265,18 @@ app, or Home if nothing is running).
   storage, GPU driver, shell version), no D-Bus or network dependency, so it
   always has something to show.
 * **Network** — Wi-Fi (scan, connect with a PSK, forget) and Ethernet (DHCP
-  or static IPv4), via `libnm`'s `NMClient` (`hh-network-manager.c`) — a
-  separate connection from `hh-status.c`'s own lightweight, read-only NM
+  or static IPv4), via `libnm`'s `NMClient` (`shell/src/network_manager.rs`) — a
+  separate connection from `status_client.rs`'s own lightweight, read-only NM
   status proxy used for the top-bar icon. Degrades to an "unavailable"
   message if NetworkManager isn't running.
 * **Bluetooth** — adapter power, discovery, and pair/connect/forget for any
   nearby device (not filtered to a "controller" class — a general device
   list, like a real Bluetooth panel), over BlueZ's `org.bluez` D-Bus API
-  (`hh-bluetooth-manager.c`). There is no client library for Bluetooth the
-  way libnm exists for NetworkManager, so this is plain
-  `GDBusObjectManager`/`GDBusProxy`, closer in style to `hh-status.c`'s
-  proxies than to the Network page's `NMClient`. Registers the shell as the
+  (`shell/src/bluetooth_manager.rs`). There is no client library for Bluetooth
+  the way libnm exists for NetworkManager, so this is plain
+  `gio::DBusObjectManagerClient`/`gio::DBusProxy`, closer in style to
+  `status_client.rs`'s proxies than to the Network page's `NMClient`.
+  Registers the shell as the
   system's pairing agent with `NoInputNoOutput` capability — every pairing
   request is auto-accepted, no PIN-entry UI exists here or is needed: Xbox
   One, PS5 (DualSense) and Steam Controller all pair via Just Works /
@@ -296,8 +301,8 @@ app, or Home if nothing is running).
   the page says as much and points at Power → Restart for anyone who wants
   it applied immediately.
 * **Time** — timezone, network-time toggle and manual date/time, over
-  `org.freedesktop.timedate1` on the system bus (same `GDBusProxy` pattern
-  as `hh-status.c`'s UPower/NM usage, no new library). See §4.7: this page
+  `org.freedesktop.timedate1` on the system bus (same `gio::DBusProxy`
+  pattern as `status_client.rs`'s UPower/NM usage, no new library). See §4.7: this page
   does nothing at all without the polkit rule in `data/`, because there is
   no authentication agent in this session to answer the prompt its actions
   would otherwise trigger.
@@ -386,7 +391,7 @@ Depends on `mir-graphics-drivers-desktop`, Yaru, `ubuntu-wallpapers`,
   `RESOLUTION=WxH`) inside an existing desktop using Mir's X11 platform (the
   only platform that takes an exact output size), against in-tree data
   files. Nothing needs installing.
-* `hh-shot.c` — a minimal `zwlr_screencopy_v1` client that writes a PNG.
+* `gp-shot.c` — a minimal `zwlr_screencopy_v1` client that writes a PNG.
   Screenshotting a Mir session is otherwise surprisingly hard: the host
   compositor's screenshot API is blocked, and rootless XWayland's root window
   is black. Not installed.
@@ -512,12 +517,12 @@ dependents need", because such a system would be broken by definition.
 
 ### 4.9 Settings > Time: "Could not list timezones" every time
 
-`hh-settings-time.c`'s `org.freedesktop.timedate1` proxy copied
-`hh-status.c`'s `G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START` verbatim. That flag
-means what it says for *any* call through the proxy, not just at
-construction (confirmed straight from `gioenums.h`'s doc comment: "do not
+`shell/src/timedate_manager.rs`'s `org.freedesktop.timedate1` proxy originally
+copied `status_client.rs`'s `gio::DBusProxyFlags::DO_NOT_AUTO_START` verbatim.
+That flag means what it says for *any* call through the proxy, not just at
+construction (confirmed straight from GLib's doc comment: "do not
 ask the bus to launch an owner during proxy initialization **or a method
-call**") — harmless for `hh-status.c`'s UPower/NetworkManager proxies,
+call**") — harmless for `status_client.rs`'s UPower/NetworkManager proxies,
 which are always-running services, but `systemd-timedated` is D-Bus
 *activated on demand* and stops itself after a short idle timeout
 (confirmed with `systemctl status systemd-timedated`: repeated
@@ -528,13 +533,14 @@ attempted - which given the idle timeout was most of the time.
 what made this look like a timedated problem rather than a proxy-flags one
 at first.
 
-Fixed by switching to `G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START_AT_CONSTRUCTION`
+Fixed by switching to `gio::DBusProxyFlags::DO_NOT_AUTO_START_AT_CONSTRUCTION`
 instead - it skips launching the service just because a proxy was created
 (so opening the page doesn't needlessly wake it up) while still letting an
-actual method call activate it. Also added `g_warning()` around every
-failed D-Bus call in this file and in `hh-network-manager.c`'s `emit_error()`
-- neither logged the real reason before, which is exactly why this took an
-SSH session and `busctl` to diagnose instead of a `journalctl` grep.
+actual method call activate it (see the dbus-proxy-auto-start-flag memory).
+Also added logging around every failed D-Bus call in this file and in
+`network_manager.rs`'s error path - neither logged the real reason before,
+which is exactly why this took an SSH session and `busctl` to diagnose
+instead of a `journalctl` grep.
 
 ### 4.10 Settings > Display's `display-select` doesn't actually apply live
 
@@ -547,7 +553,7 @@ this got tested for real instead of re-asserted: sent `display-select
 performance` straight at the emulator's control socket by hand (Python,
 `AF_UNIX` to `$XDG_RUNTIME_DIR/gamepad-shell-*.sock`, bypassing the
 UI entirely), got back the expected `display-current performance`
-acknowledgement — and a screenshot straight after (`hh-shot`, copied into
+acknowledgement — and a screenshot straight after (`gp-shot`, copied into
 the guest and run against its own Wayland socket) was still 1920x1200, not
 `performance`'s 1280x800.
 
@@ -615,10 +621,9 @@ Fixed at two layers:
   2s, polling every 100ms, opening each `/dev/dri/renderD*` node
   read-write via a plain shell `<>` redirection - no extra tooling needed)
   for a render node to actually be usable before launching the compositor
-  at all. Same shape of fix as the pre-existing 300ms udev-ACL delay
-  `shell/hh-gamepad.c` already applies before opening a freshly-hotplugged
-  controller node (§3.3) - just for a device class nothing previously
-  waited for. Should rarely matter once the group-membership fix is in
+  at all. Same shape of udev-ACL race as the controller hotplug delay
+  described in §3.3, just for a device class nothing previously waited
+  for. Should rarely matter once the group-membership fix is in
   place, but is cheap insurance against whatever *other* startup race
   might exist on hardware not yet tested against.
 
@@ -788,9 +793,9 @@ broke, left for deliberate follow-up rather than unilaterally removed.
       `ConditionPathIsDirectory=/sys/class/bluetooth` is never met, since
       QEMU passes through no Bluetooth adapter here)
 - [x] `dpkg-buildpackage`/`lintian` clean with the Bluetooth page and
-      `hh-bluetooth-manager.c` added — no new build dependency was needed
+      `bluetooth_manager.rs` added — no new build dependency was needed
       (BlueZ has no client library the way NetworkManager has libnm; this
-      is plain `GDBusObjectManager`/`GDBusProxy`)
+      is plain `gio::DBusObjectManagerClient`/`gio::DBusProxy`)
 - [x] Real GPU rendering confirmed working on real hardware after the
       §4.11 render-node/group-membership fix: `GL renderer: AMD Radeon
       860M Graphics (radeonsi, krackan1, ACO, ...)` in `journalctl` after a
@@ -839,7 +844,7 @@ broke, left for deliberate follow-up rather than unilaterally removed.
 - [ ] Pair and use an Xbox One controller, a PS5 (DualSense) controller and
       a Steam Controller over Bluetooth on real hardware — §3.3's claim
       that all three Just Work is by code review of how the kernel drivers
-      and `hh-gamepad.c` interact, not by testing any of the three over
+      and `gamepad.rs` interact, not by testing any of the three over
       Bluetooth (none was attached to the dev environment this was built in)
 
 ---

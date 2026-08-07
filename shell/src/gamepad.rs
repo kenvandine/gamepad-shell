@@ -1,6 +1,6 @@
 // Gamepad Shell - game controller input
 //
-// Direct port of shell/hh-gamepad.c. Runs its own background thread (see
+// Runs its own background thread (see
 // `spawn()`) rather than integrating into a GLib main loop directly - the
 // GTK4 application wires the returned `Receiver<GamepadEvent>` into its own
 // event handling (e.g. via `glib::MainContext` channel adapters).
@@ -113,7 +113,6 @@ impl GamepadHandle {
         let _ = self.commands.send(GamepadCommand::SetGrabbed(grabbed));
     }
 
-    /// Direct port of hh_gamepad_get_kind().
     pub fn kind(&self) -> PadKind {
         *self.kind.lock().expect("gamepad kind lock poisoned")
     }
@@ -129,7 +128,7 @@ pub fn spawn() -> (GamepadHandle, Receiver<GamepadEvent>) {
 
     let thread_kind = kind.clone();
     std::thread::Builder::new()
-        .name("hh-gamepad".into())
+        .name("gp-gamepad".into())
         .spawn(move || run(event_tx, command_rx, thread_kind))
         .expect("failed to spawn gamepad thread");
 
