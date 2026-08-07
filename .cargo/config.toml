@@ -3,6 +3,12 @@
 # which have no network access during the build. Regenerate vendor/ with:
 #   cargo vendor-filterer --platform x86_64-unknown-linux-gnu \
 #     --platform aarch64-unknown-linux-gnu --sync btinputd/Cargo.toml vendor
+#
+# After regenerating, delete every vendored Cargo.toml.orig and its entry
+# in the crate's .cargo-checksum.json "files" map: Launchpad's source
+# packaging strips *.orig backup-pattern files from the uploaded source,
+# and a checksum entry pointing at a file that's no longer there makes
+# cargo's vendor integrity check fail for that crate.
 [source.crates-io]
 replace-with = "vendored-sources"
 
