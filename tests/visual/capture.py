@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
-"""Ubuntu Handheld Shell - visual regression: capture screenshots.
+"""Gamepad Shell - visual regression: capture screenshots.
 
 Starts the real compositor nested (via tools/run-nested.sh, PLATFORM=x11)
-and captures each view with tools/hh-shot:
+and captures each view with tools/gp-shot:
 
   - "home" / "switcher": the real shell binary, auto-launched by the
     compositor the same way it is for real use. Switcher is reached via
-    UBUNTU_HANDHELD_TEST_COMMAND=switcher-next, a test-only hook in
+    GAMEPAD_TEST_COMMAND=switcher-next, a test-only hook in
     compositor/main.cpp that sends one IPC command to the shell shortly
     after it connects (see that file's comment) - added because
     synthetic input via XTest proved unreliable nesting X11 inside this
     sandbox's own host display, so this sidesteps input injection
     entirely rather than depend on it.
   - Each Settings page / the OSK: the compositor started with
-    UBUNTU_HANDHELD_NO_SHELL=1 (skips auto-launching the real shell) and
-    tests/visual/hh-visual-harness run as the sole client instead, built
+    GAMEPAD_NO_SHELL=1 (skips auto-launching the real shell) and
+    tests/visual/gp-visual-harness run as the sole client instead, built
     with --page=NAME.
 
-HandheldWindowManager forces every client window fullscreen, so whichever
+gp::WindowManager forces every client window fullscreen, so whichever
 client is on screen fills the captured frame exactly - no window-specific
 cropping needed.
 
 Usage:
-    python3 tests/visual/capture.py <path-to-hh-visual-harness> [--update-baselines] [name ...]
+    python3 tests/visual/capture.py <path-to-gp-visual-harness> [--update-baselines] [name ...]
 
 Requires a real X11 $DISPLAY (nests into it) and python3-xlib, used here
 only to detect the nested window's readiness, not for input.
@@ -42,19 +42,19 @@ from Xlib import display as xdisplay
 SOURCE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 BUILD_DIR = os.environ.get("BUILD_DIR", os.path.join(SOURCE_DIR, "build"))
 RUN_NESTED = os.path.join(SOURCE_DIR, "tools", "run-nested.sh")
-HH_SHOT = os.path.join(BUILD_DIR, "tools", "hh-shot")
+GP_SHOT = os.path.join(BUILD_DIR, "tools", "gp-shot")
 
 ACTUAL_DIR = os.path.join(os.path.dirname(__file__), "actual")
 BASELINES_DIR = os.path.join(os.path.dirname(__file__), "baselines")
 
-NESTED_WINDOW_TITLE = "Ubuntu Handheld (nested)"
+NESTED_WINDOW_TITLE = "Gamepad (nested)"
 
 # name -> ("shell", ipc-command-or-None, needs_running_app) | ("harness", page, False)
 VIEWS = {
     "home": ("shell", None, False),
     # step_switcher()/on_ipc_command's "switcher-next" is a no-op with
     # nothing running - there is no "empty switcher" state to capture.
-    # hh-visual-harness itself (in --page=about mode) is launched first as
+    # gp-visual-harness itself (in --page=about mode) is launched first as
     # a stand-in "running app" so the switcher has one real toplevel to
     # show, the same way it would with any actual app. The test-command
     # delay is set generously past that launch (see capture_view()).
@@ -131,7 +131,7 @@ def stop(*procs):
 def shoot(wayland_display, out_path):
     env = dict(os.environ)
     env["WAYLAND_DISPLAY"] = wayland_display
-    subprocess.run([HH_SHOT, out_path], env=env, check=True, cwd=os.path.dirname(out_path))
+    subprocess.run([GP_SHOT, out_path], env=env, check=True, cwd=os.path.dirname(out_path))
 
 
 def capture_view(name, harness_path, disp):
@@ -145,19 +145,19 @@ def capture_view(name, harness_path, disp):
         if kind == "shell":
             env_overrides = {}
             if command is not None:
-                env_overrides["UBUNTU_HANDHELD_TEST_COMMAND"] = command
+                env_overrides["GAMEPAD_TEST_COMMAND"] = command
                 # Give a stand-in app time to launch and render first (see
                 # the "switcher" comment in VIEWS above) before the
                 # command fires - otherwise it lands while nothing is
                 # running yet and is a no-op.
-                env_overrides["UBUNTU_HANDHELD_TEST_COMMAND_DELAY_MS"] = (
+                env_overrides["GAMEPAD_TEST_COMMAND_DELAY_MS"] = (
                     "5000" if needs_running_app else "2000"
                 )
             log(f"{name}: starting compositor + real shell (nested)")
             compositor = start_compositor(env_overrides, wayland_display)
         else:
             log(f"{name}: starting compositor with no auto-launched shell")
-            compositor = start_compositor({"UBUNTU_HANDHELD_NO_SHELL": "1"}, wayland_display)
+            compositor = start_compositor({"GAMEPAD_NO_SHELL": "1"}, wayland_display)
 
         wait_for_window(disp, NESTED_WINDOW_TITLE)
         time.sleep(1.5)  # let the first frame(s) settle: fonts, icons, CSS
@@ -177,9 +177,9 @@ def capture_view(name, harness_path, disp):
                 time.sleep(1.5)
             if command is not None:
                 log(f"{name}: waiting for the compositor's own delayed '{command}'")
-                # UBUNTU_HANDHELD_TEST_COMMAND_DELAY_MS above; pad a little
+                # GAMEPAD_TEST_COMMAND_DELAY_MS above; pad a little
                 # for IPC + shell redraw on top of it.
-                delay_s = int(env_overrides["UBUNTU_HANDHELD_TEST_COMMAND_DELAY_MS"]) / 1000
+                delay_s = int(env_overrides["GAMEPAD_TEST_COMMAND_DELAY_MS"]) / 1000
                 time.sleep(delay_s + 1.0 - 1.5)  # 1.5s of it already elapsed above
 
         log(f"{name}: capturing")
@@ -192,7 +192,7 @@ def capture_view(name, harness_path, disp):
 
 def main():
     if len(sys.argv) < 2:
-        print(f"usage: {sys.argv[0]} <path-to-hh-visual-harness> [--update-baselines] [name ...]",
+        print(f"usage: {sys.argv[0]} <path-to-gp-visual-harness> [--update-baselines] [name ...]",
               file=sys.stderr)
         return 2
 

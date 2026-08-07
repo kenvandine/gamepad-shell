@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Ubuntu Handheld Shell - D-Bus integration tests for hh-bluetooth-manager.c.
+"""Gamepad Shell - D-Bus integration tests for gp_shell::bluetooth_manager.
 
-Runs the real hh-bluetooth-manager.c (compiled into
-tests/dbus/hh-bluetooth-manager-probe.c, see that file) against dbusmock's
-official "bluez5" template on a private system bus - the exact bus name,
-root object-manager path ("/"), and org.bluez.Adapter1/Device1 interfaces
-hh-bluetooth-manager.c targets, with real StartDiscovery/StopDiscovery
-methods that mutate the mock's own properties via a real PropertiesChanged
-round trip.
+Runs the real gp_shell::bluetooth_manager (via the
+shell/src/bin/bluetooth_manager_probe.rs probe, built as
+gp-bluetooth-manager-probe) against dbusmock's official "bluez5" template
+on a private system bus - the exact bus name, root object-manager path
+("/"), and org.bluez.Adapter1/Device1 interfaces it targets, with real
+StartDiscovery/StopDiscovery methods that mutate the mock's own
+properties via a real PropertiesChanged round trip.
 
 Requires python3-dbusmock (apt install python3-dbusmock) - skipped by
 tests/dbus/meson.build otherwise, see that file.
@@ -23,7 +23,7 @@ import unittest
 import dbus
 from dbusmock import DBusTestCase
 
-PROBE_KEY = "HH_BLUETOOTH_MANAGER_PROBE"
+PROBE_KEY = "GP_BLUETOOTH_MANAGER_PROBE"
 
 
 def run_probe(*args):
@@ -32,7 +32,7 @@ def run_probe(*args):
     return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
 
 
-class TestHhBluetoothManagerDBus(DBusTestCase):
+class TestGpBluetoothManagerDBus(DBusTestCase):
     @classmethod
     def setUpClass(cls):
         cls.start_system_bus()
@@ -54,7 +54,7 @@ class TestHhBluetoothManagerDBus(DBusTestCase):
         # unconditionally and KeyErrors if it was never set - real
         # bluetoothd always has it populated by the time anything calls
         # StartDiscovery, so this is a template quirk to route around, not
-        # something hh-bluetooth-manager.c itself needs to guard against.
+        # something the manager itself needs to guard against.
         bus = self.get_dbus(system_bus=True)
         adapter = bus.get_object("org.bluez", path)
         dbus.Interface(adapter, "org.bluez.Adapter1").SetDiscoveryFilter({})
@@ -85,12 +85,11 @@ class TestHhBluetoothManagerDBus(DBusTestCase):
     def test_no_bluez_service_at_all_still_reports_available(self):
         # Pinning actual behavior, which is easy to get backwards (same
         # shape as the NetworkManager/timedate1 findings in the other
-        # dbus tests): g_dbus_object_manager_client_new_for_bus_sync()
-        # succeeds even with nothing owning org.bluez yet - self->objects
-        # ends up non-NULL, so hh_bluetooth_manager_is_available() is
+        # dbus tests): `DBusObjectManagerClient` construction succeeds
+        # even with nothing owning org.bluez yet, so `is_available()` is
         # *not* a reliable "is bluetoothd actually running" check by
-        # itself. get_powered()/get_discovering() are what actually
-        # degrade to FALSE, via get_adapter_proxy() finding no adapter.
+        # itself. `powered()`/`discovering()` are what actually degrade
+        # to false, via `adapter_proxy()` finding no adapter.
         status = run_probe()
 
         self.assertEqual(status["available"], "true")

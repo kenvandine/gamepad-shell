@@ -1,13 +1,13 @@
-// Ubuntu Handheld Shell - synthetic keyboard input
+// Gamepad Shell - synthetic keyboard input
 //
 // Wraps zwp_virtual_keyboard_manager_v1, which lets the shell type into
 // whatever surface currently holds keyboard focus - the game or app the
 // on-screen keyboard was opened over, not the shell's own (non-focusable)
 // keyboard panel. The compositor only offers this protocol to the shell
 // binary itself, the same way it gates layer-shell and foreign-toplevel.
-// Direct port of shell/hh-vkbd.c; the live client borrows GDK's Wayland
-// connection the same way toplevels.rs's ToplevelClient does - see that
-// module's doc comment for why, and shell/src/main.rs's
+// The live client borrows GDK's Wayland connection the same way
+// toplevels.rs's ToplevelClient does - see that module's doc comment for
+// why, and shell/src/main.rs's
 // ensure_layer_shell_preloaded() for the gtk4-layer-shell interaction that
 // borrowing requires.
 //
@@ -132,9 +132,8 @@ fn current_time_ms() -> u32 {
 }
 
 /// Compiles a plain US keymap and hands it to the compositor over a
-/// memfd - direct port of upload_keymap(). Returns the modifier bitmask
-/// for Shift, needed by every `key()` call that types an uppercase letter
-/// or shifted symbol.
+/// memfd. Returns the modifier bitmask for Shift, needed by every
+/// `key()` call that types an uppercase letter or shifted symbol.
 fn upload_keymap(keyboard: &ZwpVirtualKeyboardV1) -> Option<u32> {
     let context = xkbcommon::xkb::Context::new(xkbcommon::xkb::CONTEXT_NO_FLAGS);
     let keymap = xkbcommon::xkb::Keymap::new_from_names(
@@ -155,7 +154,7 @@ fn upload_keymap(keyboard: &ZwpVirtualKeyboardV1) -> Option<u32> {
     // upload_keymap()'s strlen() + 1.
     let size = bytes.len() + 1;
 
-    let fd = nix::sys::memfd::memfd_create(c"hh-vkbd-keymap", nix::sys::memfd::MemFdCreateFlag::MFD_CLOEXEC).ok()?;
+    let fd = nix::sys::memfd::memfd_create(c"gp-vkbd-keymap", nix::sys::memfd::MemFdCreateFlag::MFD_CLOEXEC).ok()?;
     nix::unistd::ftruncate(&fd, size as i64).ok()?;
 
     {
@@ -171,8 +170,7 @@ fn upload_keymap(keyboard: &ZwpVirtualKeyboardV1) -> Option<u32> {
 }
 
 /// Live handle to the compositor's virtual keyboard. `None` both off-
-/// Wayland and when the compositor does not offer the protocol - see
-/// `hh_vkbd_new()`'s doc comment.
+/// Wayland and when the compositor does not offer the protocol.
 pub struct VkbdClient {
     /// Kept alive so the reconstructed connection outlives the keyboard
     /// object; every send flushes through it explicitly since nothing

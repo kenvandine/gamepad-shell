@@ -1,6 +1,5 @@
-// Ubuntu Handheld Shell - system power control (reboot, power off)
+// Gamepad Shell - system power control (reboot, power off)
 //
-// Direct port of do_system_reboot()/do_system_poweroff() from main.c.
 // Fire-and-forget: an `org.freedesktop.login1.Manager` call over the
 // system bus, falling back to a `systemctl` subprocess only if the bus
 // itself is unreachable. Shared by the top bar's power popover and

@@ -1,23 +1,22 @@
-// Ubuntu Handheld Shell - test probe for the Settings > Time page's D-Bus
+// Gamepad Shell - test probe for the Settings > Time page's D-Bus
 // behavior against a mock org.freedesktop.timedate1
 //
-// Rust port of tests/dbus/hh-settings-time-probe.c. Unlike the C probe,
-// this does not build the actual GTK widget (settings_time_ui.rs is
+// This does not build the actual GTK widget (settings_time_ui.rs is
 // intentionally bin-private, per this codebase's UI-code-stays-in-the-
 // binary convention, and building it here would mean duplicating it into
-// a second binary) - instead it drives hh_shell::timedate_manager
+// a second binary) - instead it drives gp_shell::timedate_manager
 // directly and derives the same displayed text/sensitivity
 // settings_time_ui.rs's refresh_state()/mark_timezone_selected() would,
 // via the pure timedate_manager::current_text()/ntp_button_label()
 // helpers those functions themselves call. Same observable contract
-// (key=value lines), same tests/dbus/test_hh_settings_time_dbus.py.
+// (key=value lines), checked against tests/dbus/test_gp_settings_time_dbus.py.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::time::{Duration, Instant};
 
-use hh_shell::timedate_manager::{self, TimedateManagerClient};
+use gp_shell::timedate_manager::{self, TimedateManagerClient};
 
 fn print_bool(key: &str, value: bool) {
     println!("{key}={}", if value { "true" } else { "false" });
@@ -49,7 +48,6 @@ fn main() {
     pump_for_a_moment();
 
     if std::env::args().nth(1).as_deref() == Some("click-ntp") {
-        // Direct port of on_ntp_clicked(): SetNTP(!ntp_enabled).
         client.set_ntp(!client.ntp_enabled());
         pump_for_a_moment();
     }

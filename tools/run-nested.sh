@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Ubuntu Handheld Shell - run from the build tree, nested in your desktop
+# Gamepad Shell - run from the build tree, nested in your desktop
 #
 # Starts the compositor as a window inside your existing session at the
 # target handheld's panel geometry, running the freshly built shell against
@@ -28,11 +28,11 @@ CARGO_TARGET_DIR="$BUILD_DIR/cargo-target"
 cargo build --quiet \
     --manifest-path "$SOURCE_DIR/shell/Cargo.toml" \
     --target-dir "$CARGO_TARGET_DIR" \
-    --bin ubuntu-handheld-shell
+    --bin gamepad-shell
 
-COMPOSITOR="$BUILD_DIR/compositor/ubuntu-handheld-compositor"
+COMPOSITOR="$BUILD_DIR/compositor/gamepad-compositor"
 # Overridable to point at a different shell build entirely.
-SHELL_BIN="${UBUNTU_HANDHELD_SHELL_BINARY:-$CARGO_TARGET_DIR/debug/ubuntu-handheld-shell}"
+SHELL_BIN="${GAMEPAD_SHELL_BINARY:-$CARGO_TARGET_DIR/debug/gamepad-shell}"
 
 [ -x "$COMPOSITOR" ] || die "missing $COMPOSITOR"
 [ -x "$SHELL_BIN" ] || die "missing $SHELL_BIN"
@@ -40,7 +40,7 @@ SHELL_BIN="${UBUNTU_HANDHELD_SHELL_BINARY:-$CARGO_TARGET_DIR/debug/ubuntu-handhe
 # --- in-tree GSettings schema ------------------------------------------
 SCHEMA_DIR="$BUILD_DIR/test-schemas"
 mkdir -p "$SCHEMA_DIR"
-cp -f "$SOURCE_DIR/data/com.ubuntu.HandheldShell.gschema.xml" "$SCHEMA_DIR/"
+cp -f "$SOURCE_DIR/data/com.ubuntu.Gamepad.gschema.xml" "$SCHEMA_DIR/"
 glib-compile-schemas "$SCHEMA_DIR"
 
 # The system schemas must stay reachable: the shell reads the GNOME
@@ -49,19 +49,19 @@ export GSETTINGS_SCHEMA_DIR="$SCHEMA_DIR:${GSETTINGS_SCHEMA_DIR:-/usr/share/glib
 
 # --- in-tree curated list ----------------------------------------------
 CONFIG_DIR="$BUILD_DIR/test-config"
-mkdir -p "$CONFIG_DIR/ubuntu-handheld-shell"
-cp -f "$SOURCE_DIR/data/apps.list" "$CONFIG_DIR/ubuntu-handheld-shell/apps.list"
-cp -f "$SOURCE_DIR/data/keyboard-passthrough.list" "$CONFIG_DIR/ubuntu-handheld-shell/keyboard-passthrough.list"
+mkdir -p "$CONFIG_DIR/gamepad-shell"
+cp -f "$SOURCE_DIR/data/apps.list" "$CONFIG_DIR/gamepad-shell/apps.list"
+cp -f "$SOURCE_DIR/data/keyboard-passthrough.list" "$CONFIG_DIR/gamepad-shell/keyboard-passthrough.list"
 
 # Same reasoning: without this, miral::DisplayConfiguration falls through
 # to whatever got installed at /etc/xdg by a previous .deb (stale, and easy
 # to mistake for the in-tree file actually being tested - this bit once
 # already, see git history).
-cp -f "$SOURCE_DIR/data/ubuntu-handheld-compositor.display" "$CONFIG_DIR/ubuntu-handheld-compositor.display"
+cp -f "$SOURCE_DIR/data/gamepad-compositor.display" "$CONFIG_DIR/gamepad-compositor.display"
 
 export XDG_CONFIG_DIRS="$CONFIG_DIR:${XDG_CONFIG_DIRS:-/etc/xdg}"
 
-export UBUNTU_HANDHELD_SHELL_BINARY="$SHELL_BIN"
+export GAMEPAD_SHELL_BINARY="$SHELL_BIN"
 
 # Mir names the socket it creates after WAYLAND_DISPLAY. Inheriting the host
 # session's value makes it try to take over wayland-0 and abort.
@@ -71,7 +71,7 @@ export WAYLAND_DISPLAY="${NESTED_WAYLAND_DISPLAY:-wayland-handheld}"
 # exact output size, which is the whole point of testing at panel geometry.
 #
 # Over ssh there is no display to nest into, so fall back to Mir's virtual
-# platform: the session runs with nothing on screen, and tools/hh-shot
+# platform: the session runs with nothing on screen, and tools/gp-shot
 # reads frames back over zwlr_screencopy_manager_v1.
 #
 # Note on the virtual platform: it delivers no frame callbacks, so clients
@@ -97,19 +97,19 @@ wayland)
     log "nesting in host compositor $HOST_WAYLAND"
     set -- --platform-display-libs=mir:wayland \
            --wayland-host="$HOST_WAYLAND" \
-           --wayland-surface-title="Ubuntu Handheld (nested)" \
-           --wayland-surface-app-id="ubuntu-handheld-shell" \
+           --wayland-surface-title="Gamepad (nested)" \
+           --wayland-surface-app-id="gamepad-shell" \
            "$@"
     ;;
 x11)
     [ -n "${DISPLAY:-}" ] || die "PLATFORM=x11 needs a DISPLAY."
     set -- --platform-display-libs=mir:x11 \
            --x11-output="$RESOLUTION" \
-           --x11-window-title="Ubuntu Handheld (nested)" \
+           --x11-window-title="Gamepad (nested)" \
            "$@"
     ;;
 virtual)
-    log "no DISPLAY: running headless. Capture with $BUILD_DIR/tools/hh-shot out.png"
+    log "no DISPLAY: running headless. Capture with $BUILD_DIR/tools/gp-shot out.png"
     set -- --platform-display-libs=mir:virtual \
            --virtual-output="$RESOLUTION" \
            "$@"

@@ -1,12 +1,11 @@
-// Ubuntu Handheld Shell - Bluetooth controller reconnect daemon
+// Gamepad Shell - Bluetooth controller reconnect daemon
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The system's Bluetooth pairing agent - moved here from the shell's
-//! `hh-bluetooth-manager.c` (`register_agent()`/`AGENT_XML`) so it is owned
-//! by one long-running process instead of being re-registered by every
-//! shell launch. `NoInputNoOutput`: every pairing request is accepted
+//! The system's Bluetooth pairing agent - owned by this one long-running
+//! daemon instead of being re-registered by every shell launch.
+//! `NoInputNoOutput`: every pairing request is accepted
 //! without prompting, since none of the controllers this targets (Xbox
 //! One, PS5 DualSense, Steam Controller) need anything beyond Just Works /
 //! Secure Simple Pairing. RequestPinCode/RequestPasskey return a fallback
@@ -16,7 +15,7 @@
 
 use crate::bluez;
 
-const AGENT_PATH: &str = "/com/ubuntu/HandheldShell/BtInputAgent";
+const AGENT_PATH: &str = "/com/ubuntu/Gamepad/BtInputAgent";
 
 struct Agent;
 

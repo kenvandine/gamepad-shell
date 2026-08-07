@@ -1,18 +1,17 @@
-// Ubuntu Handheld Shell - Settings: Network page (GTK widget)
+// Gamepad Shell - Settings: Network page (GTK widget)
 //
-// Direct port of shell/hh-settings-network.c: Wi-Fi scan/connect/forget
-// and Ethernet DHCP/static IPv4, backed by hh_shell::network_manager.
-// Degrades to an "unavailable" state if NetworkManager is not running.
+// Wi-Fi scan/connect/forget and Ethernet DHCP/static IPv4, backed by
+// gp_shell::network_manager. Degrades to an "unavailable" state if
+// NetworkManager is not running.
 //
 // Owns its own on-screen keyboard, embedded inline and hidden until a
-// text field (Wi-Fi password, static IP fields) is activated - same as
-// the C version, this page never shows or targets it itself; that is the
-// shared gamepad router's job (hh-settings.c's Rust port, settings_ui.rs),
-// which drives it through the `NetworkOskHandle` this module returns
-// alongside the page widget. Unlike main.rs's own OSK (which types into
-// another application's surface through VkbdClient), this one only ever
-// types into a local GtkEditable, so it has no vkbd of its own - matches
-// `hh_osk_new(NULL)` in the C version.
+// text field (Wi-Fi password, static IP fields) is activated - this page
+// never shows or targets it itself; that is the shared gamepad router's
+// job (settings_ui.rs), which drives it through the `NetworkOskHandle`
+// this module returns alongside the page widget. Unlike main.rs's own
+// OSK (which types into another application's surface through
+// VkbdClient), this one only ever types into a local GtkEditable, so it
+// has no vkbd of its own.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -24,9 +23,9 @@ use gio::prelude::*;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
-use hh_shell::network_manager::{AccessPointInfo, DeviceState, NetworkManagerClient, NetworkSnapshot};
-use hh_shell::osk::{self, build_osk_grid};
-use hh_shell::CHANNEL_POLL;
+use gp_shell::network_manager::{AccessPointInfo, DeviceState, NetworkManagerClient, NetworkSnapshot};
+use gp_shell::osk::{self, build_osk_grid};
+use gp_shell::CHANNEL_POLL;
 
 struct NetworkPageState {
     nm: RefCell<NetworkManagerClient>,
@@ -57,11 +56,9 @@ struct NetworkPageState {
     osk_local_entry: RefCell<Option<gtk::Editable>>,
 }
 
-/// Handle for the shared settings gamepad router (hh-settings.c's Rust
-/// port, settings_ui.rs) to drive this page's embedded OSK without needing
-/// access to `NetworkPageState`'s private fields - matches how the C
-/// version's router looks up a page's `HhOsk*` via `hh-settings-osk`
-/// object data, just done through Rust's type system instead.
+/// Handle for the shared settings gamepad router (settings_ui.rs) to
+/// drive this page's embedded OSK without needing access to
+/// `NetworkPageState`'s private fields.
 #[derive(Clone)]
 pub struct NetworkOskHandle(Rc<NetworkPageState>);
 
@@ -74,7 +71,6 @@ impl NetworkOskHandle {
         self.0.osk_widget.is_visible()
     }
 
-    /// Direct port of hh_osk_reset().
     pub fn reset(&self) {
         set_osk_shift(&self.0, false);
         self.0.osk_first_key.grab_focus();
@@ -92,8 +88,7 @@ impl NetworkOskHandle {
         set_osk_shift(&self.0, !self.0.osk_shift_active.get());
     }
 
-    /// Direct port of the HH_PAD_A branch in hh_settings_handle_button():
-    /// targets this OSK at `entry`, resets it, and shows it.
+    /// Targets this OSK at `entry`, resets it, and shows it.
     pub fn show_for_editable(&self, entry: gtk::Editable) {
         set_osk_entry(&self.0, Some(entry));
         self.reset();
@@ -103,7 +98,7 @@ impl NetworkOskHandle {
 
 // --------------------------------------------------------------- osk
 
-/// Direct port of hide_osk() (hh-settings-network.c's, not main.rs's).
+/// This page's own OSK hide, not main.rs's.
 fn hide_osk(state: &Rc<NetworkPageState>) {
     state.osk_widget.set_visible(false);
     set_osk_entry(state, None);
@@ -139,8 +134,8 @@ fn osk_insert(state: &Rc<NetworkPageState>, text: &str) {
     entry.set_position(pos);
 }
 
-/// Direct port of press_key(), minus the HhVkbd branches: this page's OSK
-/// never has one (see the module doc comment).
+/// This page's OSK never has a vkbd of its own (see the module doc
+/// comment).
 fn press_osk_key(state: &Rc<NetworkPageState>, kind: osk::KeyKind, ch: char) {
     match kind {
         osk::KeyKind::Shift => set_osk_shift(state, !state.osk_shift_active.get()),
@@ -200,7 +195,7 @@ fn build_ap_row(state: &Rc<NetworkPageState>, ap: &AccessPointInfo) -> gtk::Butt
         row.append(&gtk::Image::from_icon_name("network-wireless-encrypted-symbolic"));
     }
 
-    row.append(&gtk::Image::from_icon_name(hh_shell::network_manager::strength_icon_name(ap.strength)));
+    row.append(&gtk::Image::from_icon_name(gp_shell::network_manager::strength_icon_name(ap.strength)));
 
     button.set_child(Some(&row));
     button.add_css_class("settings-option-row");

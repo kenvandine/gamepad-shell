@@ -1,4 +1,4 @@
-# Ubuntu Handheld Shell — design and implementation plan
+# Gamepad Shell — design and implementation plan
 
 A Wayland desktop shell for handheld gaming devices, built on the Mir
 compositor, driven entirely by a game controller, themed as Ubuntu 26.04
@@ -16,18 +16,18 @@ From the original request:
 | # | Requirement | Where it lives |
 | --- | --- | --- |
 | G1 | Wayland shell on the Mir compositor | `compositor/` |
-| G2 | Controller-friendly launcher over a curated desktop-file list | `shell/hh-app-catalog.c`, `shell/main.c` |
-| G3 | Launch selected apps fullscreen | `compositor/handheld_window_manager.cpp` |
-| G4 | Controller-friendly app switching (Alt-Tab equivalent) | `shell/hh-toplevels.c`, `shell/main.c` |
+| G2 | Controller-friendly launcher over a curated desktop-file list | `shell/src/app_catalog.rs`, `shell/src/main.rs` |
+| G3 | Launch selected apps fullscreen | `compositor/window_manager.cpp` |
+| G4 | Controller-friendly app switching (Alt-Tab equivalent) | `shell/src/toplevels.rs`, `shell/src/main.rs` |
 | G5 | Standard Linux/freedesktop mechanisms for config and app discovery | XDG dirs, GSettings, `GDesktopAppInfo`, evdev |
 | G6 | Slick, polished, Ubuntu 26.04 Yaru theming + default wallpaper | `shell/style.css` |
 | G7 | Appears as a session in GDM; autologin for OEM, manual for testing | `data/` |
 | G8 | QEMU emulator matching a Legion-Go-S-class panel, Xbox controller input | `emulator/` |
 | G9 | Emulator image is Ubuntu 26.04 desktop, `ubuntu` user autologin, shell installed as a `.deb`, create + update workflows | `emulator/`, `debian/` |
 | G10 | Debian packaging | `debian/` |
-| G11 | Gamepad-navigable on-screen keyboard, for logging into things like a Steam account | `shell/hh-osk.c`, `shell/hh-vkbd.c` |
-| G12 | Integrated Settings (About, Network, Bluetooth, Display, Time) built into the shell; nothing launches `gnome-control-center` anymore | `shell/hh-settings*.c`, `shell/hh-network-manager.c`, `shell/hh-bluetooth-manager.c` |
-| G13 | Bluetooth pairing/management, and Xbox One/PS5/Steam Controller support over both USB and Bluetooth | `shell/hh-bluetooth-manager.c`, `shell/hh-gamepad.c` |
+| G11 | Gamepad-navigable on-screen keyboard, for logging into things like a Steam account | `shell/src/osk.rs`, `shell/src/vkbd.rs` |
+| G12 | Integrated Settings (About, Network, Bluetooth, Display, Time) built into the shell; nothing launches `gnome-control-center` anymore | `shell/src/settings_*.rs`, `shell/src/network_manager.rs`, `shell/src/bluetooth_manager.rs` |
+| G13 | Bluetooth pairing/management, and Xbox One/PS5/Steam Controller support over both USB and Bluetooth | `shell/src/bluetooth_manager.rs`, `shell/src/gamepad.rs` |
 
 ---
 
@@ -35,7 +35,7 @@ From the original request:
 
 ```
                       ┌──────────────────────────────────────────┐
-                      │  ubuntu-handheld-compositor  (C++/MirAL) │
+                      │  gamepad-compositor  (C++/MirAL) │
                       │                                          │
    evdev ────────────►│  • fullscreen-only window policy         │
    (gamepad, direct)  │  • global shortcut event filter          │
@@ -47,7 +47,7 @@ From the original request:
         │                         │ Wayland          ▲ unix socket
         │                         ▼                  │ (newline protocol)
         │             ┌──────────────────────────────┴───────────┐
-        └────────────►│  ubuntu-handheld-shell  (C/GTK4/libadwaita)│
+        └────────────►│  gamepad-shell  (C/GTK4/libadwaita)│
                       │                                          │
                       │  background layer  → wallpaper           │
                       │  overlay layer     → launcher + switcher │
@@ -79,7 +79,7 @@ executable, not to a name a client could claim.
 
 ### 2.2 Control socket
 
-`$XDG_RUNTIME_DIR/ubuntu-handheld-shell-$WAYLAND_DISPLAY.sock`, newline
+`$XDG_RUNTIME_DIR/gamepad-shell-$WAYLAND_DISPLAY.sock`, newline
 delimited. The compositor binds and listens; the shell connects and retries.
 Named after the display so nested test instances never collide with a real
 session.
@@ -94,9 +94,9 @@ session.
 | `switcher-next` / `switcher-prev` | Alt-Tab stepping |
 | `switcher-commit` | Alt released; activate the highlighted app |
 | `apps-present` / `apps-empty` | Whether any application window exists |
-| `osk-toggle` | `UBUNTU_HANDHELD_DEBUG_KEYS=1` alias for Start, for keyboard-only testing |
+| `osk-toggle` | `GAMEPAD_DEBUG_KEYS=1` alias for Start, for keyboard-only testing |
 | `quit-request` | Ctrl+Alt+Backspace |
-| `display-layouts <name,…>` | Reply to `display-list`: the named layouts `data/ubuntu-handheld-compositor.display` defines |
+| `display-layouts <name,…>` | Reply to `display-list`: the named layouts `data/gamepad-compositor.display` defines |
 | `display-current <name>` | The active layout, sent with `display-layouts` and again after any `display-select` |
 
 **Shell → compositor**
@@ -122,9 +122,9 @@ fixed during testing.
 
 * `main.cpp` — MirAL wiring: extension policy, event filter, external client
   launch, environment for child apps, `CursorTheme{"Yaru"}`,
-  `miral::DisplayConfiguration` (reads `/etc/xdg/ubuntu-handheld-compositor.display`,
+  `miral::DisplayConfiguration` (reads `/etc/xdg/gamepad-compositor.display`,
   see §4.6).
-* `handheld_window_manager.{h,cpp}` — derives `miral::MinimalWindowManager`.
+* `window_manager.{h,cpp}` — derives `miral::MinimalWindowManager`.
   * Every normal/freestyle toplevel is forced to `mir_window_state_fullscreen`
     with `server_side_decorated = false`, on map **and** on any later
     `handle_modify_window` — an app does not get to un-fullscreen itself.
@@ -140,27 +140,30 @@ fixed during testing.
 
 ### 3.2 Shell (`shell/`)
 
-Written in C because GTK4, GObject and `wayland-scanner` output are all C;
-C++ would only add interop friction.
+A pure Cargo crate using GTK4, libadwaita and gtk4-layer-shell via gtk4-rs
+(lib target `gp_shell`).
 
 | File | Responsibility |
 | --- | --- |
-| `main.c` | Layer surfaces, views, input routing, launching |
-| `hh-app-catalog.{c,h}` | Curated app list, usage stats, live reload |
-| `hh-gamepad.{c,h}` | evdev controllers, hotplug, deadzone, repeat, grab |
-| `hh-toplevels.{c,h}` | `zwlr_foreign_toplevel_manager_v1` client, MRU order |
-| `hh-ipc.{c,h}` | Compositor control channel with reconnect |
-| `hh-status.{c,h}` | Clock, battery (UPower), network (NetworkManager) |
-| `hh-vkbd.{c,h}` | `zwp_virtual_keyboard_manager_v1` client: xkb keymap upload, char → evdev keycode |
-| `hh-osk.{c,h}` | On-screen keyboard grid: focus navigation, Shift, key press → `hh-vkbd`, or straight into a local `GtkEditable` (see hh_osk_set_entry()) |
-| `hh-settings.{c,h}` | Settings page: sidebar (About/Network/Display/Time) + content pane, gamepad router for all of them |
-| `hh-settings-about.{c,h}` | About page: local `/proc`, `/sys`, `/etc/os-release` reads |
-| `hh-settings-network.{c,h}` | Network page UI: Wi-Fi scan/connect/forget, Ethernet DHCP/static |
-| `hh-network-manager.{c,h}` | `NMClient` (libnm) wrapper backing the Network page |
-| `hh-settings-bluetooth.{c,h}` | Bluetooth page UI: adapter power, discovery, pair/connect/forget |
-| `hh-bluetooth-manager.{c,h}` | `org.bluez` (BlueZ) `GDBusObjectManager`/`GDBusProxy` wrapper + pairing agent backing the Bluetooth page |
-| `hh-settings-display.{c,h}` | Display page UI: lists and selects layouts over the control socket |
-| `hh-settings-time.{c,h}` | Time page: timezone/NTP/manual time over `org.freedesktop.timedate1` |
+| `main.rs` | Layer surfaces, views, input routing, launching |
+| `app_catalog.rs` | Curated app list, usage stats, live reload |
+| `gamepad.rs` | evdev controllers, hotplug, deadzone, repeat, grab |
+| `native_gamepad.rs` | Apps that handle gamepad input themselves; keyboard-passthrough opt-out |
+| `toplevels.rs` | `zwlr_foreign_toplevel_manager_v1` client, MRU order |
+| `ipc.rs` | Compositor control channel with reconnect |
+| `status.rs` / `status_client.rs` / `status_ui.rs` | Clock, battery (UPower), network (NetworkManager), Bluetooth — pure formatting, D-Bus client, and GTK widget kept apart |
+| `vkbd.rs` | `zwp_virtual_keyboard_manager_v1` client: xkb keymap upload, char → evdev keycode |
+| `osk.rs` | On-screen keyboard grid: focus navigation, Shift, key press → `vkbd.rs`, or straight into a local `GtkEditable` |
+| `settings_ui.rs` | Settings page: sidebar (About/Network/Display/Time/Performance) + content pane, gamepad router for all of them |
+| `settings_about_ui.rs` / `system_info.rs` | About page UI and its local `/proc`, `/sys`, `/etc/os-release` reads |
+| `settings_network_ui.rs` / `network_manager.rs` | Network page UI (Wi-Fi scan/connect/forget, Ethernet DHCP/static) and its `NMClient` (libnm)-backed D-Bus client |
+| `settings_bluetooth_ui.rs` / `bluetooth_manager.rs` | Bluetooth page UI (adapter power, discovery, pair/connect/forget) and its `org.bluez` `DBusObjectManagerClient`/`DBusProxy` wrapper + pairing agent |
+| `settings_display_ui.rs` / `settings_display.rs` | Display page UI and its layout label/persisted-choice logic |
+| `settings_time_ui.rs` / `timedate_manager.rs` | Time page UI and its `org.freedesktop.timedate1` client |
+| `settings_perf_ui.rs` / `hud.rs` | Performance page UI and the corner performance HUD overlay |
+| `network_info.rs` / `network_info_ui.rs` | Debug-mode IP address display |
+| `power.rs` | System reboot/power off |
+| `vpointer.rs` | `zwlr_virtual_pointer_manager_v1` client for pointer emulation |
 | `style.css` | The entire visual design |
 
 Three windows:
@@ -175,23 +178,24 @@ Three windows:
    bottom edge, keyboard mode **always** `NONE`. It never takes Wayland
    keyboard focus, on purpose: whatever the user is typing into (a game, a
    Steam login prompt) keeps it, and keys picked on the panel go out through
-   `hh-vkbd` instead. Mutually exclusive with the overlay — showing one hides
+   `vkbd.rs` instead. Mutually exclusive with the overlay — showing one hides
    the other — and shares the same gamepad grab bookkeeping.
 
    The Settings pages that need text entry (Network, Time) do **not** use
    this window: it can never be shown at the same time as the overlay, but
    their fields live inside the overlay itself. Each embeds its own private
-   `HhOsk` instance directly in its layout (hidden until a field is
+   on-screen keyboard grid directly in its layout (hidden until a field is
    activated) and types straight into the focused `GtkEditable` rather than
-   injecting via `hh-vkbd` — see `hh-settings.c`'s `get_page_osk()` for how
-   the shared gamepad router finds and drives whichever one is active.
+   injecting via `vkbd.rs` — see settings_ui.rs's `NetworkOskHandle`/
+   `TimeOskHandle` for how the shared gamepad router finds and drives
+   whichever one is active.
 
 #### Launcher behaviour
 
 * Curated list resolution, most specific wins:
-  1. `$XDG_CONFIG_HOME/ubuntu-handheld-shell/apps.list`
-  2. `$XDG_CONFIG_DIRS/ubuntu-handheld-shell/apps.list` (`/etc/xdg` — OEM images)
-  3. `/usr/share/ubuntu-handheld-shell/apps.list` (shipped default)
+  1. `$XDG_CONFIG_HOME/gamepad-shell/apps.list`
+  2. `$XDG_CONFIG_DIRS/gamepad-shell/apps.list` (`/etc/xdg` — OEM images)
+  3. `/usr/share/gamepad-shell/apps.list` (shipped default)
 * Entries are freedesktop desktop-file IDs. **Not-installed entries are
   skipped silently**, so one list can ship across SKUs.
 * Watched with `GFileMonitor`; edits reload the grid live.
@@ -202,7 +206,7 @@ Three windows:
   the duplicate with.
 * Launch feedback: a "Starting …" banner, cleared when the compositor reports
   the window mapped, with a 20 s timeout so a failed launch cannot wedge the UI.
-* Usage counts persist to `$XDG_DATA_HOME/ubuntu-handheld-shell/usage.ini`.
+* Usage counts persist to `$XDG_DATA_HOME/gamepad-shell/usage.ini`.
 
 #### Navigation
 
@@ -233,8 +237,8 @@ opens Settings — see below — instead of launching an external app.
 
 #### On-screen keyboard
 
-Summoned with Start while a game owns the screen (`shell/hh-osk.c`,
-`shell/hh-vkbd.c`). A-Z, 0-9, `@ - _ .`, space, enter and backspace — enough
+Summoned with Start while a game owns the screen (`shell/src/osk.rs`,
+`shell/src/vkbd.rs`). A-Z, 0-9, `@ - _ .`, space, enter and backspace — enough
 for a username, email or password, not a full symbol set. Shift is
 single-shot, like a mobile keyboard: arm it, type one capital, it drops back
 down. D-pad moves the highlight (GTK's own directional focus algorithm, the
@@ -247,7 +251,7 @@ keyboard focus, i.e. the app underneath.
 
 #### Settings
 
-A fourth overlay page (`shell/hh-settings.c`), replacing what used to be an
+A fourth overlay page (`shell/src/settings_ui.rs`), replacing what used to be an
 external `gnome-control-center`/`org.gnome.Settings` launch. Sidebar on the
 left (About / Network / Display / Time, `GtkButton`s styled and
 focus-highlighted the same way as everything else — see Navigation above),
@@ -261,17 +265,18 @@ app, or Home if nothing is running).
   storage, GPU driver, shell version), no D-Bus or network dependency, so it
   always has something to show.
 * **Network** — Wi-Fi (scan, connect with a PSK, forget) and Ethernet (DHCP
-  or static IPv4), via `libnm`'s `NMClient` (`hh-network-manager.c`) — a
-  separate connection from `hh-status.c`'s own lightweight, read-only NM
+  or static IPv4), via `libnm`'s `NMClient` (`shell/src/network_manager.rs`) — a
+  separate connection from `status_client.rs`'s own lightweight, read-only NM
   status proxy used for the top-bar icon. Degrades to an "unavailable"
   message if NetworkManager isn't running.
 * **Bluetooth** — adapter power, discovery, and pair/connect/forget for any
   nearby device (not filtered to a "controller" class — a general device
   list, like a real Bluetooth panel), over BlueZ's `org.bluez` D-Bus API
-  (`hh-bluetooth-manager.c`). There is no client library for Bluetooth the
-  way libnm exists for NetworkManager, so this is plain
-  `GDBusObjectManager`/`GDBusProxy`, closer in style to `hh-status.c`'s
-  proxies than to the Network page's `NMClient`. Registers the shell as the
+  (`shell/src/bluetooth_manager.rs`). There is no client library for Bluetooth
+  the way libnm exists for NetworkManager, so this is plain
+  `gio::DBusObjectManagerClient`/`gio::DBusProxy`, closer in style to
+  `status_client.rs`'s proxies than to the Network page's `NMClient`.
+  Registers the shell as the
   system's pairing agent with `NoInputNoOutput` capability — every pairing
   request is auto-accepted, no PIN-entry UI exists here or is needed: Xbox
   One, PS5 (DualSense) and Steam Controller all pair via Just Works /
@@ -283,21 +288,21 @@ app, or Home if nothing is running).
   `ConditionPathIsDirectory=/sys/class/bluetooth`, which never exists
   there), so real pairing has only been checked by code review, not
   end-to-end against real hardware.
-* **Display** — lists the named layouts `data/ubuntu-handheld-compositor.display`
+* **Display** — lists the named layouts `data/gamepad-compositor.display`
   defines (see §4.6) and picks one to apply **the next time the session
   starts** (§4.10: `miral::DisplayConfiguration::select_layout()`, called at
   runtime over the control socket via §2.2's `display-list`/`display-select`,
   does not reconfigure the already-running server — confirmed empirically,
   not just undocumented). Not a free-form resolution/refresh/scale picker
   either way: Mir has no protocol for that here (no `zwlr_output_manager_v1`).
-  The choice is persisted to `$XDG_STATE_HOME/ubuntu-handheld-shell/display-layout`,
-  which `ubuntu-handheld-session.in` reads on the next login (an explicit
+  The choice is persisted to `$XDG_STATE_HOME/gamepad-shell/display-layout`,
+  which `gamepad-session.in` reads on the next login (an explicit
   `MIR_SERVER_DISPLAY_LAYOUT` from `session.conf` still wins, unchanged) —
   the page says as much and points at Power → Restart for anyone who wants
   it applied immediately.
 * **Time** — timezone, network-time toggle and manual date/time, over
-  `org.freedesktop.timedate1` on the system bus (same `GDBusProxy` pattern
-  as `hh-status.c`'s UPower/NM usage, no new library). See §4.7: this page
+  `org.freedesktop.timedate1` on the system bus (same `gio::DBusProxy`
+  pattern as `status_client.rs`'s UPower/NM usage, no new library). See §4.7: this page
   does nothing at all without the polkit rule in `data/`, because there is
   no authentication agent in this session to answer the prompt its actions
   would otherwise trigger.
@@ -333,26 +338,26 @@ was never gamepad *recognition* — it was that nothing in the shell could
 
 ### 3.4 Session (`data/`)
 
-* `ubuntu-handheld.desktop` → `/usr/share/wayland-sessions/`, so it appears in
+* `gamepad.desktop` → `/usr/share/wayland-sessions/`, so it appears in
   the GDM session menu for manual testing on a desktop or laptop.
-* `ubuntu-handheld-session` — sets `XDG_CURRENT_DESKTOP`, toolkit backends
+* `gamepad-session` — sets `XDG_CURRENT_DESKTOP`, toolkit backends
   (Wayland preferred, X11 fallback for games), Yaru, `MIR_SERVER_CURSOR=null`
   (no pointer on a handheld), idle timeout; sources
-  `/etc/ubuntu-handheld-shell/session.conf` for site overrides; wraps in
+  `/etc/gamepad-shell/session.conf` for site overrides; wraps in
   `dbus-run-session` when no session bus exists.
-* `com.ubuntu.HandheldShell.gschema.xml` — `wallpaper-uri`, `show-all-apps`,
+* `com.ubuntu.Gamepad.gschema.xml` — `wallpaper-uri`, `show-all-apps`,
   `sort-order`.
 * `examples/autologin.conf` — OEM GDM autologin. Sets both
   `/etc/gdm3/custom.conf` **and** AccountsService, because GDM takes the
   session to start from AccountsService and `custom.conf` alone is not enough.
 
-Wallpaper resolution: `com.ubuntu.HandheldShell wallpaper-uri` →
+Wallpaper resolution: `com.ubuntu.Gamepad wallpaper-uri` →
 `org.gnome.desktop.background picture-uri-dark` →
 `/usr/share/backgrounds/ubuntu-wallpaper-d.png` → flat gradient.
 
 ### 3.5 Emulator (`emulator/`)
 
-* `handheld-emu-build-image` — builds the `.deb`, downloads the Ubuntu 26.04
+* `gamepad-emu-build-image` — builds the `.deb`, downloads the Ubuntu 26.04
   cloud image, generates a cloud-init seed carrying the `.deb` and the
   autologin config, boots once headless to install `ubuntu-desktop` and the
   Steam snap, powers off by itself and verifies a `UHS-PROVISION-OK` marker.
@@ -363,22 +368,33 @@ Wallpaper resolution: `com.ubuntu.HandheldShell wallpaper-uri` →
   than snapd's own copy, so this shadows it everywhere) to add `-gamepadui`
   and `SteamDeck=1`, which is what launches Steam straight into its
   Deck-style interface instead of the desktop client.
-* `handheld-emu` — boots at **1920x1200** (an 8", 16:10 panel matching
+* `gamepad-emu` — boots at **1920x1200** (an 8", 16:10 panel matching
   Legion-Go-S-class handhelds) with `virtio-vga-gl`, and passes a controller
   through with `virtio-input-host-pci`, which forwards the **raw evdev
   device** so the guest sees a genuine gamepad with correct buttons and axes.
   `usb-host` is documented as an alternative. `--performance` (or
   `--resolution 1280x800`) resizes the QEMU window and boot framebuffer —
   see §4.6 for why that alone does not change what the compositor renders
-  at, and `data/ubuntu-handheld-compositor.display` for the actual switch.
-* `handheld-emu-update` — rebuilds the `.deb`, scp's it into the running VM,
+  at, and `data/gamepad-compositor.display` for the actual switch.
+* `gamepad-emu-update` — rebuilds the `.deb`, scp's it into the running VM,
   installs it and restarts the session. This is the inner development loop.
 
 ### 3.6 Packaging (`debian/`)
 
-Single binary package, `dh` + meson buildsystem, native source format.
-Depends on `mir-graphics-drivers-desktop`, Yaru, `ubuntu-wallpapers`,
-`fonts-ubuntu`.
+One source package, `dh` + meson buildsystem, native source format,
+producing four binary packages:
+
+* `gamepad-shell` — the shell and compositor. Depends on
+  `mir-graphics-drivers-desktop`, Yaru, `ubuntu-wallpapers`, `fonts-ubuntu`,
+  and `gamepad-btinputd`; Recommends `gamepad-settings`.
+* `gamepad-btinputd` — the Bluetooth reconnect daemon (`btinputd/`).
+* `gamepad-settings` — gaming-optimized gsettings defaults
+  (`data/20_gamepad-settings.gschema.override`), merged in from the
+  formerly separate ubuntu-handheld-settings source package - it is pure
+  config with no code of its own, kept as its own binary package (rather
+  than folded into `gamepad-shell`) so a site can remove or replace it
+  independently.
+* `gamepad-emulator` — the QEMU dev-emulator scripts (`emulator/`).
 
 ### 3.7 Development tools (`tools/`)
 
@@ -386,7 +402,7 @@ Depends on `mir-graphics-drivers-desktop`, Yaru, `ubuntu-wallpapers`,
   `RESOLUTION=WxH`) inside an existing desktop using Mir's X11 platform (the
   only platform that takes an exact output size), against in-tree data
   files. Nothing needs installing.
-* `hh-shot.c` — a minimal `zwlr_screencopy_v1` client that writes a PNG.
+* `gp-shot.rs` — a minimal `zwlr_screencopy_v1` client that writes a PNG.
   Screenshotting a Mir session is otherwise surprisingly hard: the host
   compositor's screenshot API is blocked, and rootless XWayland's root window
   is black. Not installed.
@@ -401,7 +417,7 @@ Depends on `mir-graphics-drivers-desktop`, Yaru, `ubuntu-wallpapers`,
 events that **no client consumed**. On a handheld a fullscreen app always has
 focus, so the policy saw nothing and Alt-Tab reached the game instead of the
 shell. Fixed by moving global shortcuts to `miral::PrependEventFilter`, which
-runs ahead of client dispatch. Confirmed with `UBUNTU_HANDHELD_DEBUG_KEYS=1`.
+runs ahead of client dispatch. Confirmed with `GAMEPAD_DEBUG_KEYS=1`.
 
 ### 4.2 IPC ordering
 
@@ -424,10 +440,10 @@ transition, giving the same "tile grows and lights up" read.
 ### 4.5 Testing artefacts (not product bugs)
 
 * GNOME's Mutter grabs `Alt`+`Tab` and `Super` before a nested session can see
-  them. `UBUNTU_HANDHELD_DEBUG_KEYS=1` adds `F9`/`F10`/`F12` aliases for
+  them. `GAMEPAD_DEBUG_KEYS=1` adds `F9`/`F10`/`F12` aliases for
   exactly this case.
 * `pkill -x` silently matches nothing for names longer than 15 characters, and
-  `pkill -f ubuntu-handheld-compositor` matches the killing command's own
+  `pkill -f gamepad-compositor` matches the killing command's own
   command line. Use `pkill -f -- '[u]buntu-handheld-compositor'`.
 * XTest key injection into the nested window is unreliable under XWayland even
   with X input focus confirmed. The emulator (QEMU `sendkey` + `screendump`)
@@ -436,7 +452,7 @@ transition, giving the same "tile grows and lights up" read.
 ### 4.6 The emulator booted at 720x400, not 1920x1200
 
 Found by actually booting the built image and checking `journalctl` for
-"Initial display configuration", after `handheld-emu` reported "booting
+"Initial display configuration", after `gamepad-emu` reported "booting
 1920x1200" but the compositor's own log showed `Current mode 720x400
 143.98Hz`. `/sys/class/drm/card0-Virtual-1/modes` on the guest confirmed
 1920x1200 (and many other sizes) were genuinely available — QEMU's
@@ -476,7 +492,7 @@ one NetworkManager auto-created) has the same shape of problem, though most
 other NM actions already default to `allow_active=yes` and need nothing
 extra.
 
-Fixed by shipping `data/50-ubuntu-handheld-settings.rules`, a polkit rule
+Fixed by shipping `data/50-gamepad-settings.rules`, a polkit rule
 that grants exactly those actions to the active local session — the same
 scope `allow_active` itself already means for the actions that ship with a
 more permissive default. Installed to `/usr/share/polkit-1/rules.d/` (not
@@ -505,19 +521,19 @@ accepted by `apt-get remove -y … || true`.
 
 Fixed by not removing the package at all: leaving `gnome-control-center`
 installed-but-unused is harmless (a few MB), losing GDM is not. The `||
-true`-wrapped removal in both `handheld-emu-build-image` and
-`handheld-iso-build` was deleted outright rather than guarded further —
+true`-wrapped removal in both `gamepad-emu-build-image` and
+`gamepad-iso-build` was deleted outright rather than guarded further —
 there is no flag that means "remove X but not anything X's own reverse
 dependents need", because such a system would be broken by definition.
 
 ### 4.9 Settings > Time: "Could not list timezones" every time
 
-`hh-settings-time.c`'s `org.freedesktop.timedate1` proxy copied
-`hh-status.c`'s `G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START` verbatim. That flag
-means what it says for *any* call through the proxy, not just at
-construction (confirmed straight from `gioenums.h`'s doc comment: "do not
+`shell/src/timedate_manager.rs`'s `org.freedesktop.timedate1` proxy originally
+copied `status_client.rs`'s `gio::DBusProxyFlags::DO_NOT_AUTO_START` verbatim.
+That flag means what it says for *any* call through the proxy, not just at
+construction (confirmed straight from GLib's doc comment: "do not
 ask the bus to launch an owner during proxy initialization **or a method
-call**") — harmless for `hh-status.c`'s UPower/NetworkManager proxies,
+call**") — harmless for `status_client.rs`'s UPower/NetworkManager proxies,
 which are always-running services, but `systemd-timedated` is D-Bus
 *activated on demand* and stops itself after a short idle timeout
 (confirmed with `systemctl status systemd-timedated`: repeated
@@ -528,13 +544,14 @@ attempted - which given the idle timeout was most of the time.
 what made this look like a timedated problem rather than a proxy-flags one
 at first.
 
-Fixed by switching to `G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START_AT_CONSTRUCTION`
+Fixed by switching to `gio::DBusProxyFlags::DO_NOT_AUTO_START_AT_CONSTRUCTION`
 instead - it skips launching the service just because a proxy was created
 (so opening the page doesn't needlessly wake it up) while still letting an
-actual method call activate it. Also added `g_warning()` around every
-failed D-Bus call in this file and in `hh-network-manager.c`'s `emit_error()`
-- neither logged the real reason before, which is exactly why this took an
-SSH session and `busctl` to diagnose instead of a `journalctl` grep.
+actual method call activate it (see the dbus-proxy-auto-start-flag memory).
+Also added logging around every failed D-Bus call in this file and in
+`network_manager.rs`'s error path - neither logged the real reason before,
+which is exactly why this took an SSH session and `busctl` to diagnose
+instead of a `journalctl` grep.
 
 ### 4.10 Settings > Display's `display-select` doesn't actually apply live
 
@@ -545,9 +562,9 @@ reference to would, in fact, reconfigure the running server. Asked
 directly whether Display settings apply immediately or need a restart,
 this got tested for real instead of re-asserted: sent `display-select
 performance` straight at the emulator's control socket by hand (Python,
-`AF_UNIX` to `$XDG_RUNTIME_DIR/ubuntu-handheld-shell-*.sock`, bypassing the
+`AF_UNIX` to `$XDG_RUNTIME_DIR/gamepad-shell-*.sock`, bypassing the
 UI entirely), got back the expected `display-current performance`
-acknowledgement — and a screenshot straight after (`hh-shot`, copied into
+acknowledgement — and a screenshot straight after (`gp-shot`, copied into
 the guest and run against its own Wayland socket) was still 1920x1200, not
 `performance`'s 1280x800.
 
@@ -602,23 +619,22 @@ Fixed at two layers:
 
 * **Root cause**: static group membership doesn't have this race — it's
   set on the process's credentials at login, before anything execs, unlike
-  a dynamically-applied device ACL. `emulator/handheld-emu-build-image`'s
+  a dynamically-applied device ACL. `emulator/gamepad-emu-build-image`'s
   cloud-init `users:` list already put its guest user in `render`/`video`/
   `input` (which is exactly why this was never seen in the emulator);
-  `emulator/handheld-iso-build`'s subiquity `identity:` block has no
+  `emulator/gamepad-iso-build`'s subiquity `identity:` block has no
   equivalent `groups:` key, so the real-hardware install path never got
   the same treatment. Added a `late-commands` step there
   (`usermod -aG render,video,input`) to close that gap, and corrected
   `data/examples/autologin.conf`'s comment, which had flatly (and now
   provably incorrectly) asserted group membership was unnecessary.
-* **Defense in depth**: `ubuntu-handheld-session.in` now waits (bounded at
+* **Defense in depth**: `gamepad-session.in` now waits (bounded at
   2s, polling every 100ms, opening each `/dev/dri/renderD*` node
   read-write via a plain shell `<>` redirection - no extra tooling needed)
   for a render node to actually be usable before launching the compositor
-  at all. Same shape of fix as the pre-existing 300ms udev-ACL delay
-  `shell/hh-gamepad.c` already applies before opening a freshly-hotplugged
-  controller node (§3.3) - just for a device class nothing previously
-  waited for. Should rarely matter once the group-membership fix is in
+  at all. Same shape of udev-ACL race as the controller hotplug delay
+  described in §3.3, just for a device class nothing previously waited
+  for. Should rarely matter once the group-membership fix is in
   place, but is cheap insurance against whatever *other* startup race
   might exist on hardware not yet tested against.
 
@@ -656,11 +672,11 @@ Fixed by removing it (and four sibling snaps with the same "GNOME
 desktop integration nothing here uses" shape -
 `desktop-security-center`, `firmware-updater`, `snap-store`,
 `prompting-client`) via a new first-boot oneshot systemd unit,
-`data/ubuntu-handheld-remove-unwanted-snaps.service` +
-`.sh`, mirroring the existing `ubuntu-handheld-install-snaps.service`
+`data/gamepad-remove-unwanted-snaps.service` +
+`.sh`, mirroring the existing `gamepad-install-snaps.service`
 pattern exactly (`After=`/`Wants=snapd.seeded.service`,
 `Before=graphical.target`). Not a build-time seed.yaml edit, for the same
-reason `ubuntu-handheld-install-snaps.sh` already documents: this image is
+reason `gamepad-install-snaps.sh` already documents: this image is
 snap-*preseeded* (state.json computed once by `snap-preseed` and
 "unfrozen" on first real boot, seed.yaml never reprocessed), so only a
 real running snapd on the target's own first boot can remove them
@@ -705,7 +721,7 @@ keyboard to authenticate, which this device has none of by design.
 Both found and the device recovered via `ssh player@192.168.1.236`
 (temporary passwordless sudo already in place from an earlier session -
 see the Bluetooth debugging entries): `echo default >
-~/.local/state/ubuntu-handheld-shell/display-layout` then `sudo
+~/.local/state/gamepad-shell/display-layout` then `sudo
 systemctl restart gdm.service`.
 
 Fixed by reverting the scale-125/175/200 layouts and the picker entries
@@ -753,17 +769,17 @@ broke, left for deliberate follow-up rather than unilaterally removed.
       that need real frame callbacks)
 - [x] `zwp_virtual_keyboard_manager_v1` binds and a keymap uploads without
       warnings under the real compositor
-- [x] `ubuntu-handheld-shell` and `ubuntu-handheld-emulator` build as separate
+- [x] `gamepad-shell` and `gamepad-emulator` build as separate
       binary packages; `lintian` clean on both (`no-manual-page` only)
-- [x] Emulator image built end to end (`handheld-emu-build-image`), booted,
-      updated in place (`handheld-emu-update --deb`), autologin into the
+- [x] Emulator image built end to end (`gamepad-emu-build-image`), booted,
+      updated in place (`gamepad-emu-update --deb`), autologin into the
       handheld session confirmed via SSH + journalctl on each of three
       successive updates
 - [x] Compositor negotiates the correct **1920x1200** panel resolution in
       the real emulator, not just nested/headless dev testing (see §4.6 —
       this needed a real fix, it was not already working)
 - [x] Xbox controller detected and passed through to the guest
-      (`virtio-input-host-pci`); `handheld-emu` logged
+      (`virtio-input-host-pci`); `gamepad-emu` logged
       "passing through controller: Controller"
 - [x] Steam snap installs in the emulator; the `steam_steam.desktop`
       override is confirmed to shadow snapd's own copy (checked with
@@ -780,7 +796,7 @@ broke, left for deliberate follow-up rather than unilaterally removed.
       this way (§4.9, §4.10) that code review alone had missed
 - [x] A Display layout choice persists across a real session restart: it
       showed up as the previously-picked `compact` layout (`display-current
-      compact`) after multiple independent `handheld-emu-update` session
+      compact`) after multiple independent `gamepad-emu-update` session
       restarts, not just immediately after being set
 - [x] Settings > Bluetooth loads and degrades correctly with no crash and no
       warnings when `bluetoothd` cannot start at all (confirmed directly:
@@ -788,9 +804,9 @@ broke, left for deliberate follow-up rather than unilaterally removed.
       `ConditionPathIsDirectory=/sys/class/bluetooth` is never met, since
       QEMU passes through no Bluetooth adapter here)
 - [x] `dpkg-buildpackage`/`lintian` clean with the Bluetooth page and
-      `hh-bluetooth-manager.c` added — no new build dependency was needed
+      `bluetooth_manager.rs` added — no new build dependency was needed
       (BlueZ has no client library the way NetworkManager has libnm; this
-      is plain `GDBusObjectManager`/`GDBusProxy`)
+      is plain `gio::DBusObjectManagerClient`/`gio::DBusProxy`)
 - [x] Real GPU rendering confirmed working on real hardware after the
       §4.11 render-node/group-membership fix: `GL renderer: AMD Radeon
       860M Graphics (radeonsi, krackan1, ACO, ...)` in `journalctl` after a
@@ -802,9 +818,9 @@ broke, left for deliberate follow-up rather than unilaterally removed.
 
 ### Remaining
 
-- [ ] Rebuild a real ISO with `handheld-iso-build` end to end (autoinstall,
+- [ ] Rebuild a real ISO with `gamepad-iso-build` end to end (autoinstall,
       `render`/`video`/`input` group membership, the new
-      `ubuntu-handheld-remove-unwanted-snaps.service`) and confirm a truly
+      `gamepad-remove-unwanted-snaps.service`) and confirm a truly
       *fresh* install boots straight to the launcher in a couple of
       seconds, GPU-accelerated, no crash-looping snaps - §4.11/§4.12 were
       both diagnosed and fixed against an *already-installed* laptop
@@ -825,7 +841,7 @@ broke, left for deliberate follow-up rather than unilaterally removed.
       link (scan, connect open, connect PSK, forget, DHCP, static IPv4) —
       the libnm calls compile against the real headers but have not been
       run against a live NetworkManager
-- [ ] Confirm `data/50-ubuntu-handheld-settings.rules` actually suppresses
+- [ ] Confirm `data/50-gamepad-settings.rules` actually suppresses
       the polkit prompt for `timedate1` and
       `NetworkManager.settings.modify.system` (needs `pkaction`/a real
       polkitd, not exercised)
@@ -839,7 +855,7 @@ broke, left for deliberate follow-up rather than unilaterally removed.
 - [ ] Pair and use an Xbox One controller, a PS5 (DualSense) controller and
       a Steam Controller over Bluetooth on real hardware — §3.3's claim
       that all three Just Work is by code review of how the kernel drivers
-      and `hh-gamepad.c` interact, not by testing any of the three over
+      and `gamepad.rs` interact, not by testing any of the three over
       Bluetooth (none was attached to the dev environment this was built in)
 
 ---

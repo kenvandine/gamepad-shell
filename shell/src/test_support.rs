@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - shared test-only XDG environment setup
+// Gamepad Shell - shared test-only XDG environment setup
 //
 // `cargo test` runs test functions concurrently within one process by
 // default. Several modules' tests (app_catalog, toplevels, ...) need a
@@ -28,7 +28,7 @@ pub struct XdgPaths {
 pub fn xdg_paths() -> &'static XdgPaths {
     static INIT: OnceLock<XdgPaths> = OnceLock::new();
     INIT.get_or_init(|| {
-        let root = std::env::temp_dir().join(format!("hh-shell-rs-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("gp-shell-rs-test-{}", std::process::id()));
         let config_home = root.join("config-home");
         let config_dirs = root.join("config-dirs");
         let data_home = root.join("data-home");
@@ -41,9 +41,9 @@ pub fn xdg_paths() -> &'static XdgPaths {
         std::env::set_var("XDG_DATA_DIRS", fixtures.join("desktop-data"));
 
         XdgPaths {
-            user_apps_list: config_home.join("ubuntu-handheld-shell/apps.list"),
-            system_apps_list: config_dirs.join("ubuntu-handheld-shell/apps.list"),
-            usage_ini: data_home.join("ubuntu-handheld-shell/usage.ini"),
+            user_apps_list: config_home.join("gamepad-shell/apps.list"),
+            system_apps_list: config_dirs.join("gamepad-shell/apps.list"),
+            usage_ini: data_home.join("gamepad-shell/usage.ini"),
         }
     })
 }

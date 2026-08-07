@@ -1,12 +1,12 @@
-// Ubuntu Handheld Shell - compositor control channel
+// Gamepad Shell - compositor control channel
 //
 // Connects to the compositor's control socket and emits a command for
 // each line it sends. The compositor forwards global shortcuts this way,
 // because a fullscreen game holds keyboard focus and the shell would
 // never see them. Connecting is asynchronous (a background thread) and
 // retried; the shell stays usable via the controller even if the socket
-// never appears. Byte-identical wire protocol to shell/hh-ipc.c: one
-// command per line, newline-terminated, both directions.
+// never appears. One command per line, newline-terminated, both
+// directions.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -42,17 +42,17 @@ impl IpcHandle {
     }
 }
 
-/// The compositor exports `$UBUNTU_HANDHELD_SOCKET`; the fallback keeps
+/// The compositor exports `$GAMEPAD_SOCKET`; the fallback keeps
 /// the shell runnable by hand against a known display for debugging.
 fn control_socket_path() -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("UBUNTU_HANDHELD_SOCKET") {
+    if let Ok(path) = std::env::var("GAMEPAD_SOCKET") {
         if !path.is_empty() {
             return Some(PathBuf::from(path));
         }
     }
 
     let display = std::env::var("WAYLAND_DISPLAY").ok()?;
-    Some(glib::user_runtime_dir().join(format!("ubuntu-handheld-shell-{display}.sock")))
+    Some(glib::user_runtime_dir().join(format!("gamepad-shell-{display}.sock")))
 }
 
 /// Starts the connection thread and returns a handle to send commands
@@ -67,7 +67,7 @@ pub fn spawn() -> (IpcHandle, Receiver<String>) {
         Some(path) => {
             let connected_clone = connected.clone();
             std::thread::Builder::new()
-                .name("hh-ipc".into())
+                .name("gp-ipc".into())
                 .spawn(move || run(path, event_tx, send_rx, connected_clone))
                 .expect("failed to spawn ipc thread");
         }
@@ -90,7 +90,7 @@ pub fn spawn_at(path: PathBuf) -> (IpcHandle, Receiver<String>) {
 
     let connected_clone = connected.clone();
     std::thread::Builder::new()
-        .name("hh-ipc".into())
+        .name("gp-ipc".into())
         .spawn(move || run(path, event_tx, send_rx, connected_clone))
         .expect("failed to spawn ipc thread");
 
@@ -206,7 +206,7 @@ mod tests {
     }
 
     fn temp_socket_path(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("hh-ipc-rs-test-{}-{name}.sock", std::process::id()))
+        std::env::temp_dir().join(format!("gp-ipc-rs-test-{}-{name}.sock", std::process::id()))
     }
 
     #[test]

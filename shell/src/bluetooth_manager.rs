@@ -1,15 +1,15 @@
-// Ubuntu Handheld Shell - Bluetooth control (pairing, connecting, forgetting)
+// Gamepad Shell - Bluetooth control (pairing, connecting, forgetting)
 //
-// Direct port of shell/hh-bluetooth-manager.c. Talks to `bluetoothd` over
-// its `org.bluez` D-Bus API with a `gio::DBusObjectManagerClient` - there
-// is no client library for Bluetooth the way libnm exists for
-// NetworkManager (and see network_manager.rs for why that one was not
-// used anyway), so this is plain gio, the same style hh-status.c already
-// uses for its simpler system-bus proxies.
+// Talks to `bluetoothd` over its `org.bluez` D-Bus API with a
+// `gio::DBusObjectManagerClient` - there is no client library for
+// Bluetooth the way libnm exists for NetworkManager (and see
+// network_manager.rs for why that one was not used anyway), so this is
+// plain gio, the same style status_client.rs uses for its simpler
+// system-bus proxies.
 //
 // A thin client only: powering the radio on, making it connectable, and
 // registering the system's Bluetooth pairing agent are all owned by the
-// standalone ubuntu-handheld-btinputd daemon (see btinputd/ and the
+// standalone gamepad-btinputd daemon (see btinputd/ and the
 // bluetooth-feature memory), so they happen independently of whether this
 // shell process is even running. This client assumes that daemon is
 // already doing its job.
@@ -37,7 +37,7 @@ const AUTOPAIR_SCAN_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 
 // --------------------------------------------------------------- pure logic
 
-/// Direct port of device_is_unpaired_controller(). BlueZ derives `icon`
+/// BlueZ derives `icon`
 /// from the device's Bluetooth class of device: any Peripheral-major-class
 /// device whose minor class is Joystick or Gamepad gets "input-gaming" -
 /// the same signal a real Bluetooth settings panel uses to group
@@ -50,17 +50,16 @@ pub fn device_is_unpaired_controller(paired: bool, icon: Option<&str>) -> bool {
 pub enum BluetoothEvent {
     /// Something in the object tree changed - device add/remove/property
     /// change. The handler is expected to just re-read current state
-    /// rather than track a diff, same as hh_bluetooth_manager's ::changed.
+    /// rather than track a diff.
     Changed,
     /// A requested operation (pair, connect, forget) failed; carries a
     /// human-readable message for the page to show as feedback.
     Error(String),
     /// An autopair scan's bounded timeout fired with nothing found - the
     /// caller should call `stop_autopair_scan()`. A dedicated event
-    /// rather than folded into `Changed` because the C version's
-    /// equivalent (on_autopair_timeout()) calls autopair_scan_stop()
-    /// directly; a glib timeout closure here cannot borrow `&self` to do
-    /// the same (see start_autopair_scan()'s doc comment).
+    /// rather than folded into `Changed` because a glib timeout closure
+    /// here cannot borrow `&self` to call it directly (see
+    /// start_autopair_scan()'s doc comment).
     AutopairTimedOut,
 }
 
@@ -78,8 +77,7 @@ fn device_proxy(iface: gio::DBusInterface) -> Option<gio::DBusProxy> {
 
 /// Live handle to `bluetoothd`. `is_available()` is `false` (rather than
 /// this whole type being `Option`-wrapped) when it is not reachable on the
-/// system bus, matching hh_bluetooth_manager_is_available()'s "the page
-/// shows this rather than treats it as an error" framing.
+/// system bus, so the page shows that rather than treating it as an error.
 pub struct BluetoothManagerClient {
     objects: Option<gio::DBusObjectManagerClient>,
     adapter_path: RefCell<Option<String>>,
@@ -139,8 +137,7 @@ impl BluetoothManagerClient {
 
     /// The raw `org.bluez` object tree (for the Bluetooth page to
     /// enumerate `org.bluez.Device1` objects directly rather than this
-    /// wrapper duplicating a device list - matches
-    /// hh_bluetooth_manager_get_objects()'s doc comment).
+    /// wrapper duplicating a device list.
     pub fn objects(&self) -> Option<&gio::DBusObjectManagerClient> {
         self.objects.as_ref()
     }
@@ -213,7 +210,7 @@ impl BluetoothManagerClient {
 
     /// Pairs, marks the device Trusted (so it reconnects on its own next
     /// time it powers on, without needing to be re-paired) and connects
-    /// it - direct port of hh_bluetooth_manager_pair().
+    /// it.
     pub fn pair(&self, device_path: &str) {
         let Some(device) = self.device_proxy(device_path) else { return };
 
@@ -288,7 +285,7 @@ impl BluetoothManagerClient {
     /// nothing short of a scan will ever find it. Starts discovery; the
     /// caller must call `check_autopair()` on every `BluetoothEvent::Changed`
     /// (see that method's doc comment for why this is the caller's job
-    /// here rather than wired to our own signal, as in the C version).
+    /// here rather than wired to our own signal).
     pub fn start_autopair_scan(&self) {
         if self.autopairing.get() || !self.is_available() || self.adapter_path.borrow().is_none() {
             return;
@@ -325,11 +322,10 @@ impl BluetoothManagerClient {
     /// Runs on every `BluetoothEvent::Changed` the caller sees while a
     /// scan is active - i.e. every device add/remove/property change
     /// bluetoothd reports, which is exactly when a newly-visible
-    /// controller would show up. A direct port of
-    /// on_autopair_scan_changed(), just called explicitly by the consumer
-    /// instead of self-connected to our own signal: this client no longer
-    /// emits a real GObject signal (see the module doc comment), so there
-    /// is nothing to connect to itself.
+    /// controller would show up. Called explicitly by the consumer
+    /// rather than self-connected to a signal: this client emits events
+    /// through a plain channel (see the module doc comment), not a
+    /// GObject signal, so there is nothing to connect to itself.
     pub fn check_autopair(&self) {
         if !self.autopairing.get() {
             return;
@@ -359,7 +355,6 @@ impl BluetoothManagerClient {
     }
 }
 
-/// Direct port of find_adapter_path().
 fn find_adapter_path(objects: &gio::DBusObjectManagerClient) -> Option<String> {
     objects.objects().into_iter().find(|object| gio::prelude::DBusObjectExt::interface(object, BLUEZ_ADAPTER_IFACE).is_some()).map(|object| object.object_path().to_string())
 }

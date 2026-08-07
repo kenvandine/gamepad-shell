@@ -1,11 +1,11 @@
 [Unit]
-Description=Ubuntu Handheld Bluetooth controller reconnect daemon
+Description=Gamepad Bluetooth controller reconnect daemon
 After=dbus.service bluetooth.service
 Wants=bluetooth.service
 
 [Service]
 Type=simple
-ExecStart=/usr/libexec/ubuntu-handheld-btinputd
+ExecStart=/usr/libexec/gamepad-btinputd
 Restart=always
 RestartSec=2
 # DynamicUser=yes was tried first but breaks the system D-Bus connection
@@ -13,9 +13,9 @@ RestartSec=2
 # read from socket" - before even logging a policy rejection), confirmed
 # by isolating it from every other hardening directive below, all of
 # which work fine with a static user. A dedicated system user/group
-# (created via debian/ubuntu-handheld-btinputd.sysusers) instead.
-User=ubuntu-handheld-btinputd
-Group=ubuntu-handheld-btinputd
+# (created via debian/gamepad-btinputd.sysusers) instead.
+User=gamepad-btinputd
+Group=gamepad-btinputd
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

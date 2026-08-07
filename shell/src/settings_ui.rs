@@ -1,19 +1,17 @@
-// Ubuntu Handheld Shell - integrated Settings page (GTK widget)
+// Gamepad Shell - integrated Settings page (GTK widget)
 //
-// Direct port of shell/hh-settings.c: a sidebar of categories plus a
-// content pane, laid out and navigated the same way as the rest of the
-// shell - focus is GTK focus, moved with `child_focus()` so the horizontal
-// sidebar/content split gives left/right for free, and the sidebar
-// buttons are picked up by main.rs's existing focus-highlight mechanism
-// (the "settings-row" CSS class).
+// A sidebar of categories plus a content pane, laid out and navigated the
+// same way as the rest of the shell - focus is GTK focus, moved with
+// `child_focus()` so the horizontal sidebar/content split gives
+// left/right for free, and the sidebar buttons are picked up by main.rs's
+// existing focus-highlight mechanism (the "settings-row" CSS class).
 //
 // Wires together the five settings pages built by the sibling
 // settings_*_ui modules and routes gamepad input to whichever one is
 // showing - including forwarding to that page's own embedded OSK, via the
 // small `NetworkOskHandle`/`TimeOskHandle` types those two pages return
 // (see their module doc comments for why a page-owned OSK cannot just be
-// looked up generically the way the C version's `hh-settings-osk` object
-// data does).
+// looked up generically).
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -23,14 +21,14 @@ use std::rc::Rc;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
-use hh_shell::gamepad::PadButton;
-use hh_shell::ipc::IpcHandle;
+use gp_shell::gamepad::PadButton;
+use gp_shell::ipc::IpcHandle;
 
-use hh_shell::settings_display_ui::DisplayPageState;
-use hh_shell::settings_network_ui::NetworkOskHandle;
-use hh_shell::settings_perf_ui::PerfPageState;
-use hh_shell::settings_time_ui::TimeOskHandle;
-use hh_shell::{
+use gp_shell::settings_display_ui::DisplayPageState;
+use gp_shell::settings_network_ui::NetworkOskHandle;
+use gp_shell::settings_perf_ui::PerfPageState;
+use gp_shell::settings_time_ui::TimeOskHandle;
+use gp_shell::{
     settings_about_ui, settings_bluetooth_ui, settings_display_ui, settings_network_ui, settings_perf_ui, settings_time_ui,
 };
 
@@ -119,8 +117,7 @@ pub struct SettingsPageState {
 }
 
 /// What the caller (main.rs) should do after routing a button through
-/// this page - mirrors hh_settings_handle_button() emitting its "closed"
-/// signal, which main.c connects straight to hide_overlay().
+/// this page - `RequestClose` tells main.rs to hide the overlay.
 #[derive(PartialEq, Eq)]
 pub enum SettingsAction {
     Handled,
@@ -133,7 +130,7 @@ pub fn widget(state: &Rc<SettingsPageState>) -> gtk::Widget {
 
 /// Explicit fan-out to the Display and Performance pages' IPC handling -
 /// see settings_display_ui.rs's module doc comment for why this cannot
-/// just be an independent signal subscription the way the C version's is.
+/// just be an independent signal subscription.
 pub fn handle_ipc_command(state: &Rc<SettingsPageState>, command: &str) {
     settings_display_ui::handle_ipc_command(&state.display, command);
     settings_perf_ui::handle_ipc_command(&state.perf, command);
@@ -148,13 +145,11 @@ fn current_category_index(state: &Rc<SettingsPageState>) -> usize {
     CATEGORIES.iter().position(|category| Some(category.name) == visible.as_deref()).unwrap_or(0)
 }
 
-/// Direct port of hh_settings_focus_default().
 pub fn focus_default(state: &Rc<SettingsPageState>) {
     select_category(state, 0);
     state.category_buttons[0].grab_focus();
 }
 
-/// Direct port of hh_settings_handle_button().
 pub fn handle_button(state: &Rc<SettingsPageState>, root_window: &gtk::Window, button: PadButton) -> SettingsAction {
     let osk = state.page_osks[current_category_index(state)].clone();
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# Ubuntu Handheld Shell - session entry point
+# Gamepad Shell - session entry point
 #
 # Started by GDM (or by an autologin configuration on a shipping device).
 # Everything here is either a Mir server option or an environment variable
@@ -21,10 +21,10 @@ SYSCONFDIR="@SYSCONFDIR@"
 # that check - work under this session too. It also gives xdg-desktop-portal
 # a working fallback (/usr/share/xdg-desktop-portal/gnome-portals.conf,
 # shipped by xdg-desktop-portal-gnome) if this package's own
-# ubuntu-handheld-portals.conf ever isn't found for some reason.
+# gamepad-portals.conf ever isn't found for some reason.
 XDG_SESSION_TYPE=wayland
-XDG_CURRENT_DESKTOP=ubuntu-handheld:GNOME
-XDG_SESSION_DESKTOP=ubuntu-handheld
+XDG_CURRENT_DESKTOP=gamepad:GNOME
+XDG_SESSION_DESKTOP=gamepad
 export XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP
 
 # Toolkits are told to prefer Wayland but keep an X11 fallback, because a lot
@@ -50,13 +50,13 @@ export XDG_DATA_DIRS
 # we must not modify host-owned dconf databases, CSS files, or D-Bus
 # activation environment — the compositor's setenv() calls are sufficient
 # to propagate GTK_CSD and similar variables to child processes.
-# UBUNTU_HANDHELD_SHELL_BINARY is set by tools/run-nested.sh. We also
+# GAMEPAD_SHELL_BINARY is set by tools/run-nested.sh. We also
 # honour an explicit override for CI or other automated environments.
 _in_nested_session=false
-if [ -n "${UBUNTU_HANDHELD_SHELL_BINARY:-}" ]; then
+if [ -n "${GAMEPAD_SHELL_BINARY:-}" ]; then
     _in_nested_session=true
 fi
-if [ "${UHS_IN_NESTED_SESSION:-}" = "1" ]; then
+if [ "${GAMEPAD_IN_NESTED_SESSION:-}" = "1" ]; then
     _in_nested_session=true
 fi
 
@@ -95,10 +95,10 @@ if [ "$_in_nested_session" = false ]; then
         conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/${gtk_ver}"
         mkdir -p "${conf_dir}"
         css_file="${conf_dir}/gtk.css"
-        if [ ! -f "${css_file}" ] || ! grep -q "Ubuntu Handheld Shell window controls override" "${css_file}" 2>/dev/null; then
+        if [ ! -f "${css_file}" ] || ! grep -q "Gamepad Shell window controls override" "${css_file}" 2>/dev/null; then
             cat << 'EOF' >> "${css_file}"
 
-/* Ubuntu Handheld Shell window controls override */
+/* Gamepad Shell window controls override */
 windowcontrols,
 windowcontrols button,
 windowcontrols > button,
@@ -165,18 +165,18 @@ export MIR_SERVER_IDLE_TIMEOUT
 # A layout picked from the in-shell Settings > Display page, if any. This is
 # a plain default, not an override: an explicit MIR_SERVER_DISPLAY_LAYOUT
 # from session.conf below still wins, the same as it always has.
-STATE_DISPLAY_LAYOUT="${XDG_STATE_HOME:-$HOME/.local/state}/ubuntu-handheld-shell/display-layout"
+STATE_DISPLAY_LAYOUT="${XDG_STATE_HOME:-$HOME/.local/state}/gamepad-shell/display-layout"
 if [ -z "${MIR_SERVER_DISPLAY_LAYOUT:-}" ] && [ -r "${STATE_DISPLAY_LAYOUT}" ]; then
     MIR_SERVER_DISPLAY_LAYOUT="$(cat "${STATE_DISPLAY_LAYOUT}")"
     export MIR_SERVER_DISPLAY_LAYOUT
 fi
 
 # Site-wide overrides for an OEM image.
-if [ -r "${SYSCONFDIR}/ubuntu-handheld-shell/session.conf" ]; then
-    . "${SYSCONFDIR}/ubuntu-handheld-shell/session.conf"
+if [ -r "${SYSCONFDIR}/gamepad-shell/session.conf" ]; then
+    . "${SYSCONFDIR}/gamepad-shell/session.conf"
 fi
 
-COMPOSITOR="${BINDIR}/ubuntu-handheld-compositor"
+COMPOSITOR="${BINDIR}/gamepad-compositor"
 
 # GDM does not guarantee the seat's /dev/dri/renderD* ACL is already applied
 # by the moment a brand-new session's first process starts. If the
@@ -185,10 +185,9 @@ COMPOSITOR="${BINDIR}/ubuntu-handheld-compositor"
 # never retries once running. Confirmed on real hardware: the ACL was
 # genuinely in place moments later, but the already-running compositor had
 # no way to know that, and nothing about "everything is laggy" looks like a
-# permissions error. Same shape of problem as the 300ms udev-ACL delay
-# shell/hh-gamepad.c already applies before opening a freshly-hotplugged
-# controller node, just for a different device class that nothing
-# previously waited for. Bounded at 2s so a genuinely GPU-less or
+# permissions error. Same shape of udev-ACL race this shell has hit
+# before with hotplugged controller nodes, just for a device class
+# nothing previously waited for. Bounded at 2s so a genuinely GPU-less or
 # permission-misconfigured system does not hang session start forever - it
 # just starts in software rendering the way it always has.
 n=0

@@ -1,5 +1,5 @@
 /*
- * Ubuntu Handheld Shell - visual style
+ * Gamepad Shell - visual style
  *
  * Ubuntu 26.04 "Resolute Raccoon" palette. Sizes are tuned for a handheld
  * panel held at arm's length, so everything is a step or two larger than a
@@ -633,7 +633,7 @@ button.bt-forget-button:focus {
 
 /* Solid by default, not just on hover/focus like a plain settings row -
  * this only ever appears once there is a real pending change to apply
- * (see update_apply_button() in hh-settings-display.c), so it should read
+ * (see update_apply_button() in settings_display_ui.rs), so it should read
  * as the obvious next action rather than blend in with the picker above it. */
 button.settings-apply-button {
   padding: 14px 20px;

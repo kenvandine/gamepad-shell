@@ -1,20 +1,20 @@
-// Ubuntu Handheld Shell - single-widget harness for visual regression tests
+// Gamepad Shell - single-widget harness for visual regression tests
 //
-// Rust port of tests/visual/hh-visual-harness.c. Builds exactly one
-// Settings sub-page (or the OSK) via its real constructor, loads the
-// shell's real style.css the same way main.rs's load_style() does, and
-// presents it in a plain top-level window. Meant to run as a client of
-// the nested compositor started by tests/visual/capture.py (see
-// run-nested.sh) - HandheldWindowManager forces every app window
-// fullscreen, so this fills the captured frame exactly like a real app
-// would, with no cropping logic needed on the capture side.
+// Builds exactly one Settings sub-page (or the OSK) via its real
+// constructor, loads the shell's real style.css the same way main.rs's
+// load_style() does, and presents it in a plain top-level window. Meant
+// to run as a client of the nested compositor started by
+// tests/visual/capture.py (see run-nested.sh) - the compositor's
+// gp::WindowManager forces every app window fullscreen, so this fills
+// the captured frame exactly like a real app would, with no cropping
+// logic needed on the capture side.
 //
 // Not the shell binary itself, so the compositor does not grant it
 // layer-shell/foreign-toplevel/etc (those are gated to
-// $UBUNTU_HANDHELD_SHELL_BINARY only) - a plain xdg_toplevel is exactly
+// $GAMEPAD_SHELL_BINARY only) - a plain xdg_toplevel is exactly
 // what is wanted here anyway.
 //
-// Usage: hh-visual-harness --page=about|network|display|bluetooth|time|performance|osk
+// Usage: gp-visual-harness --page=about|network|display|bluetooth|time|performance|osk
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -26,7 +26,7 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 use libadwaita as adw;
 
-use hh_shell::{
+use gp_shell::{
     ipc, osk, settings_about_ui, settings_bluetooth_ui, settings_display_ui, settings_network_ui, settings_perf_ui, settings_time_ui,
     CHANNEL_POLL,
 };
@@ -45,7 +45,7 @@ fn load_style() {
 fn main() {
     let page = std::env::args().find_map(|arg| arg.strip_prefix("--page=").map(str::to_string));
     let Some(page) = page else {
-        eprintln!("usage: hh-visual-harness --page=about|network|display|bluetooth|time|osk");
+        eprintln!("usage: gp-visual-harness --page=about|network|display|bluetooth|time|osk");
         std::process::exit(2);
     };
 
@@ -96,8 +96,9 @@ fn main() {
         }
     };
 
-    // hh-settings-display.c requests "display-list" on its content box's
-    // "map" signal, and IpcHandle::send() silently drops anything sent
+    // The real display settings page requests "display-list" on its
+    // content box's "map" signal, and IpcHandle::send() silently drops
+    // anything sent
     // before the control socket connects - fine in real use, where the
     // connection has already had plenty of time by the time a user
     // navigates to this page, but this harness maps the window right

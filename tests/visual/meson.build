@@ -27,18 +27,18 @@ elif not cargo.found()
   message('cargo not found; visual regression tests are skipped')
 else
   # See shell/src/bin/visual_harness.rs's doc comment - Rust port of the
-  # former hh-visual-harness.c, built via Cargo like the dbus tier's probes
+  # former gp-visual-harness.c, built via Cargo like the dbus tier's probes
   # rather than compiled here directly against the (now largely deleted)
   # C settings/manager sources.
-  hh_visual_harness = custom_target('cargo-hh-visual-harness',
-    output: 'hh-visual-harness',
-    command: [cargo_build_bin, shell_cargo_manifest, cargo_target_dir, 'hh-visual-harness', '@OUTPUT@'],
+  gp_visual_harness = custom_target('cargo-gp-visual-harness',
+    output: 'gp-visual-harness',
+    command: [cargo_build_bin, shell_cargo_manifest, cargo_target_dir, 'gp-visual-harness', '@OUTPUT@'],
     build_always_stale: true,
   )
 
   test('visual-regression', python3,
-    args: [files('run-visual-tests.py'), hh_visual_harness.full_path()],
-    depends: [hh_visual_harness, hh_shot],
+    args: [files('run-visual-tests.py'), gp_visual_harness.full_path()],
+    depends: [gp_visual_harness, gp_shot],
     suite: 'visual',
     timeout: 300,
   )

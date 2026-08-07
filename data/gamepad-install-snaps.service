@@ -1,5 +1,5 @@
 [Unit]
-Description=Install snaps bundled with this Ubuntu Handheld image
+Description=Install snaps bundled with this Gamepad image
 After=snapd.seeded.service
 Wants=snapd.seeded.service
 # The shell's own app grid loads icons like /snap/steam/current/.../steam.png
@@ -12,12 +12,12 @@ Wants=snapd.seeded.service
 # only, in practice, since the loop below is a fast no-op once everything is
 # already installed.
 Before=graphical.target
-ConditionPathIsDirectory=/var/lib/ubuntu-handheld-shell/snaps
+ConditionPathIsDirectory=/var/lib/gamepad-shell/snaps
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/share/ubuntu-handheld-shell/ubuntu-handheld-install-snaps.sh
+ExecStart=/usr/share/gamepad-shell/gamepad-install-snaps.sh
 
 [Install]
 WantedBy=multi-user.target

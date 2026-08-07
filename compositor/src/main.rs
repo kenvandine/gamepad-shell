@@ -2,5 +2,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 fn main() {
-    println!("ubuntu-handheld-compositor (rust, not yet implemented)");
+    println!("gamepad-compositor (rust, not yet implemented)");
 }

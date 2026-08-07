@@ -9,12 +9,12 @@ QEMU's boot-time framebuffer size — it defaults to the native 1920x1200 but
 also ships a lighter 1280x800 layout for games that need the GPU headroom
 more than the native resolution. Select it by setting
 `MIR_SERVER_DISPLAY_LAYOUT=performance` in the guest's
-`/etc/ubuntu-handheld-shell/session.conf` and restarting the session; see
-`handheld-emu --help` for what `--resolution`/`--performance` change
+`/etc/gamepad-shell/session.conf` and restarting the session; see
+`gamepad-emu --help` for what `--resolution`/`--performance` change
 instead (the QEMU window, not the compositor).
 
 The image runs **Ubuntu 26.04 desktop** with an `ubuntu` user configured to
-log in automatically to the Ubuntu Handheld session. The shell is installed
+log in automatically to the Gamepad session. The shell is installed
 from a locally built `.deb`, so the emulator exercises the same packaging a
 shipping device would use.
 
@@ -28,19 +28,19 @@ handhelds use.
 ## Create the image
 
 ```sh
-./emulator/handheld-emu-build-image
+./emulator/gamepad-emu-build-image
 ```
 
 This will:
 
-1. build `ubuntu-handheld-shell_*.deb` from this source tree,
+1. build `gamepad-shell_*.deb` from this source tree,
 2. download the Ubuntu 26.04 cloud image (cached in the state directory),
 3. generate a cloud-init seed carrying the `.deb` and the autologin config,
 4. boot once, headless, to install `ubuntu-desktop` and the shell, then power
    off by itself.
 
 The first boot downloads a full desktop, so expect it to take a while.
-Progress goes to `~/.local/share/ubuntu-handheld-emu/provision.log`.
+Progress goes to `~/.local/share/gamepad-emu/provision.log`.
 
 Useful options:
 
@@ -55,7 +55,7 @@ Useful options:
 ## Run it
 
 ```sh
-./emulator/handheld-emu
+./emulator/gamepad-emu
 ```
 
 Add `--fullscreen` to fill your monitor, or `--snapshot` for a throwaway run
@@ -64,7 +64,7 @@ that discards disk writes on exit.
 The guest is reachable over ssh:
 
 ```sh
-ssh -i ~/.local/share/ubuntu-handheld-emu/id_ed25519 -p 2222 ubuntu@localhost
+ssh -i ~/.local/share/gamepad-emu/id_ed25519 -p 2222 ubuntu@localhost
 ```
 
 ## Push a new build into it
@@ -72,7 +72,7 @@ ssh -i ~/.local/share/ubuntu-handheld-emu/id_ed25519 -p 2222 ubuntu@localhost
 With the emulator running:
 
 ```sh
-./emulator/handheld-emu-update
+./emulator/gamepad-emu-update
 ```
 
 This rebuilds the `.deb`, installs it in the guest and restarts the session,
@@ -104,7 +104,7 @@ A USB controller can alternatively be passed at the USB level, which some
 anti-cheat-style setups prefer:
 
 ```sh
-./emulator/handheld-emu -- -device usb-host,vendorid=0x045e,productid=0x028e
+./emulator/gamepad-emu -- -device usb-host,vendorid=0x045e,productid=0x028e
 ```
 
 ## Controls in the guest
@@ -124,7 +124,7 @@ anti-cheat-style setups prefer:
 
 ## State
 
-Everything lives in `~/.local/share/ubuntu-handheld-emu/`:
+Everything lives in `~/.local/share/gamepad-emu/`:
 
 | File | Purpose |
 | --- | --- |

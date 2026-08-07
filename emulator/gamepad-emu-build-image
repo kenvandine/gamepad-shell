@@ -1,9 +1,9 @@
 #!/bin/bash
 #
-# Ubuntu Handheld Shell - build the emulator VM image
+# Gamepad Shell - build the emulator VM image
 #
 # Produces a qcow2 image running Ubuntu 26.04 desktop with an "ubuntu" user
-# that logs in automatically to the Ubuntu Handheld session. The shell is
+# that logs in automatically to the Gamepad session. The shell is
 # installed from a locally built .deb, so the emulator always tests the
 # packaging that a device would actually ship.
 #
@@ -14,15 +14,15 @@ set -euo pipefail
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Installed, handheld-emu-common.sh lives out of bindir in its own package
+# Installed, gamepad-emu-common.sh lives out of bindir in its own package
 # data directory (it is not a command in its own right); uninstalled, it is
 # a sibling in this same checkout.
-if [ -r "$SELF_DIR/handheld-emu-common.sh" ]; then
-    COMMON="$SELF_DIR/handheld-emu-common.sh"
+if [ -r "$SELF_DIR/gamepad-emu-common.sh" ]; then
+    COMMON="$SELF_DIR/gamepad-emu-common.sh"
 else
-    COMMON="/usr/share/ubuntu-handheld-emulator/handheld-emu-common.sh"
+    COMMON="/usr/share/gamepad-emulator/gamepad-emu-common.sh"
 fi
-# shellcheck source=handheld-emu-common.sh
+# shellcheck source=gamepad-emu-common.sh
 . "$COMMON"
 
 DESKTOP_PACKAGE="ubuntu-desktop-minimal"
@@ -34,11 +34,11 @@ DEVELOPER_DEBUG=0
 
 usage() {
     cat <<EOF
-Usage: handheld-emu-build-image [OPTIONS]
+Usage: gamepad-emu-build-image [OPTIONS]
 
-Creates ~/.local/share/ubuntu-handheld-emu/handheld.qcow2: an Ubuntu
+Creates ~/.local/share/gamepad-emu/handheld.qcow2: an Ubuntu
 ${EMU_RELEASE_VERSION} minimal VM that autologs the "ubuntu" user into the
-Ubuntu Handheld session, with ubuntu-handheld-shell installed as a .deb.
+Gamepad session, with gamepad-shell installed as a .deb.
 
 Options:
   --force               Rebuild even if an image already exists.
@@ -91,7 +91,7 @@ done
 [ -n "$GENISO" ] || die "need genisoimage or xorriso. Install with: sudo apt install genisoimage"
 
 if [ -e "$EMU_DISK" ] && [ "$FORCE" -eq 0 ]; then
-    die "$EMU_DISK already exists. Use --force to rebuild, or handheld-emu-update to refresh the shell."
+    die "$EMU_DISK already exists. Use --force to rebuild, or gamepad-emu-update to refresh the shell."
 fi
 
 # --------------------------------------------------------------- the .deb
@@ -117,7 +117,7 @@ log "using package $(basename "$DEB")"
 
 if [ ! -f "$EMU_KEY" ]; then
     log "generating an ssh key for the emulator"
-    ssh-keygen -t ed25519 -N "" -C "ubuntu-handheld-emu" -f "$EMU_KEY" >/dev/null
+    ssh-keygen -t ed25519 -N "" -C "gamepad-emu" -f "$EMU_KEY" >/dev/null
 fi
 PUBKEY="$(cat "${EMU_KEY}.pub")"
 
@@ -141,13 +141,16 @@ qemu-img resize "$EMU_DISK" "$EMU_DISK_SIZE" >/dev/null
 
 SEED_DIR="$WORK/seed"
 mkdir -p "$SEED_DIR"
-cp -f "$DEB" "$SEED_DIR/ubuntu-handheld-shell.deb"
+cp -f "$DEB" "$SEED_DIR/gamepad-shell.deb"
 
-SETTINGS_DIR="$(dirname "$SOURCE_DIR")/ubuntu-handheld-settings"
-if [ -f "$SETTINGS_DIR/debian/control" ]; then
-    log "building local ubuntu-handheld-settings from $SETTINGS_DIR"
-    SETTINGS_DEB="$(build_deb "$SETTINGS_DIR" "$WORK" "ubuntu-handheld-settings")"
-    cp -f "$SETTINGS_DEB" "$SEED_DIR/ubuntu-handheld-settings.deb"
+# gamepad-settings is a binary package built from this same source tree
+# (debian/control), so the build_deb call above already produced it as a
+# sibling of $DEB - no separate build needed.
+if [ -n "$SOURCE_DIR" ]; then
+    SETTINGS_DEB="$(ls -t "$(dirname "$SOURCE_DIR")"/gamepad-settings_*.deb 2>/dev/null | head -n1 || true)"
+    if [ -n "$SETTINGS_DEB" ]; then
+        cp -f "$SETTINGS_DEB" "$SEED_DIR/gamepad-settings.deb"
+    fi
 fi
 
 DESKTOP_PKG_SPEC=""
@@ -155,7 +158,7 @@ if [ -n "$DESKTOP_PACKAGE" ]; then
     DESKTOP_PKG_SPEC="  - ${DESKTOP_PACKAGE}"
 fi
 
-# --developer-debug adds a "Ubuntu Debug" GRUB entry (see handheld-iso-build
+# --developer-debug adds a "Ubuntu Debug" GRUB entry (see gamepad-iso-build
 # for the matching, more heavily-commented version of this same mechanism).
 # The emulator already always has its own SSH access via EMU_KEY, so this
 # only affects the GRUB entry, not sshd.
@@ -184,13 +187,13 @@ if [ "$DEVELOPER_DEBUG" -eq 1 ]; then
       	insmod part_gpt
       	insmod ext2
       	search --no-floppy --fs-uuid --set=root ${root_uuid}
-      	linux ${vmlinuz} root=UUID=${root_uuid} ro quiet splash ubuntu-handheld-debug
+      	linux ${vmlinuz} root=UUID=${root_uuid} ro quiet splash gamepad-debug
       	initrd ${initrd}
       }
       GRUBENTRY
       fi
 
-  - path: /usr/local/sbin/handheld-enable-debug-grub.sh
+  - path: /usr/local/sbin/gamepad-enable-debug-grub.sh
     permissions: '0755'
     content: |
       #!/bin/sh
@@ -204,13 +207,13 @@ if [ "$DEVELOPER_DEBUG" -eq 1 ]; then
 BLOCK
 )"
     DEVDEBUG_RUNCMD="$(cat <<'BLOCK'
-  - [ /usr/local/sbin/handheld-enable-debug-grub.sh ]
+  - [ /usr/local/sbin/gamepad-enable-debug-grub.sh ]
 BLOCK
 )"
 fi
 
 cat > "$SEED_DIR/meta-data" <<EOF
-instance-id: ubuntu-handheld-emu
+instance-id: gamepad-emu
 local-hostname: handheld
 EOF
 
@@ -239,7 +242,7 @@ ssh_pwauth: true
 apt:
   sources:
     ppa_gaming:
-      source: "ppa:ken-vandine/gaming"
+      source: "ppa:ken-vandine/gamepad"
 
 package_update: true
 package_upgrade: false
@@ -250,7 +253,7 @@ ${DESKTOP_PKG_SPEC}
   - xwayland
   - snapd
   - accountsservice
-  - ubuntu-handheld-settings
+  - gamepad-settings
   - network-manager
   - upower
   - pipewire
@@ -269,7 +272,7 @@ write_files:
       [daemon]
       AutomaticLoginEnable=true
       AutomaticLogin=${EMU_GUEST_USER}
-      DefaultSession=ubuntu-handheld
+      DefaultSession=gamepad
       WaylandEnable=true
 
       [security]
@@ -286,12 +289,12 @@ write_files:
     permissions: '0600'
     content: |
       [User]
-      Session=ubuntu-handheld
+      Session=gamepad
       SessionType=wayland
       SystemAccount=false
 
   # A curated list that shows something useful on a fresh minimal image.
-  - path: /etc/xdg/ubuntu-handheld-shell/apps.list
+  - path: /etc/xdg/gamepad-shell/apps.list
     permissions: '0644'
     content: |
       # Emulator default library. Edit and the launcher reloads on the fly.
@@ -320,7 +323,7 @@ write_files:
       MimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;
       PrefersNonDefaultGPU=true
 
-  - path: /etc/ubuntu-handheld-shell/session.conf
+  - path: /etc/gamepad-shell/session.conf
     permissions: '0644'
     content: |
       # The default (software) cursor already shows up correctly on stick
@@ -341,14 +344,14 @@ runcmd:
   # xdg-desktop-portal-gnome and -gtk (pulled in by the desktop meta-package's
   # own Recommends above) both hang waiting for GNOME-shell/mutter-specific
   # D-Bus interfaces that don't exist under this Mir-based compositor - see
-  # handheld-iso-build for the fuller explanation. xdg-desktop-portal-wlr
-  # (pulled in as ubuntu-handheld-shell.deb's own Depends, just installed
+  # gamepad-iso-build for the fuller explanation. xdg-desktop-portal-wlr
+  # (pulled in as gamepad-shell.deb's own Depends, just installed
   # above) is the correct backend for a generic wlr-protocol compositor.
   - [ sh, -c, "apt-get remove -y xdg-desktop-portal-gnome xdg-desktop-portal-gtk || true" ]
   # gnome-control-center comes along with the desktop meta-package too, and
   # nothing launches it anymore - Settings is now built into the shell
-  # itself (the gear icon in the top bar) - see shell/hh-settings.c. It is
-  # deliberately *not* removed from the image, though: confirmed directly
+  # itself (the gear icon in the top bar, see shell/src/settings_ui.rs).
+  # It is deliberately *not* removed from the image, though: confirmed directly
   # that `apt-get remove gnome-control-center` cascades all the way to
   # removing gdm3 itself (gnome-shell-ubuntu-extensions, which GDM's own
   # greeter session depends on, itself Depends: gnome-control-center), which
@@ -368,7 +371,7 @@ runcmd:
   - [ systemctl, set-default, graphical.target ]
   - [ systemctl, enable, gdm3 ]
   # Prove the session is registered before we declare the image good.
-  - [ sh, -c, "test -f /usr/share/wayland-sessions/ubuntu-handheld.desktop" ]
+  - [ sh, -c, "test -f /usr/share/wayland-sessions/gamepad.desktop" ]
   - [ sh, -c, "echo UHS-PROVISION-OK > /dev/console" ]
 ${DEVDEBUG_RUNCMD}
 power_state:
@@ -379,8 +382,10 @@ power_state:
 EOF
 
 log "building cloud-init seed"
+SEED_DEBS=("$SEED_DIR/gamepad-shell.deb")
+[ -f "$SEED_DIR/gamepad-settings.deb" ] && SEED_DEBS+=("$SEED_DIR/gamepad-settings.deb")
 "$GENISO" -quiet -output "$EMU_SEED" -volid cidata -joliet -rock \
-    "$SEED_DIR/user-data" "$SEED_DIR/meta-data" "$SEED_DIR/ubuntu-handheld-shell.deb"
+    "$SEED_DIR/user-data" "$SEED_DIR/meta-data" "${SEED_DEBS[@]}"
 
 # ----------------------------------------------------------- provisioning
 
@@ -409,4 +414,4 @@ if ! grep -q "UHS-PROVISION-OK" "$EMU_LOG"; then
 fi
 
 log "image ready: $EMU_DISK"
-log "start it with: handheld-emu"
+log "start it with: gamepad-emu"

@@ -1,11 +1,11 @@
 /*
- * Ubuntu Handheld Shell - Mir based compositor for gaming handhelds
+ * Gamepad Shell - Mir based compositor for gaming handhelds
  *
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "frame_timing.h"
-#include "handheld_window_manager.h"
+#include "window_manager.h"
 #include "shell_ipc.h"
 #include "timing_renderer.h"
 
@@ -72,7 +72,7 @@ auto is_our_shell(miral::Application const& app, std::string const& shell_binary
 /// Formats a frame-timing snapshot as the single space-separated
 /// key=value line the "perf-report" IPC command sends back - see that
 /// command's doc comment in main() for the reasoning.
-auto format_stats(uhs::FrameTimingStats const& stats) -> std::string
+auto format_stats(gp::FrameTimingStats const& stats) -> std::string
 {
     std::ostringstream out;
     out.precision(2);
@@ -90,7 +90,7 @@ auto format_stats(uhs::FrameTimingStats const& stats) -> std::string
 /// <count>,<count>,..." - comma-joined so a single split on whitespace
 /// still separates the header fields from the (variable-length) bucket
 /// list cleanly.
-auto format_histogram(uhs::FrameTimingHistogram const& histogram) -> std::string
+auto format_histogram(gp::FrameTimingHistogram const& histogram) -> std::string
 {
     std::ostringstream out;
     out.precision(2);
@@ -116,14 +116,14 @@ int main(int argc, char const* argv[])
     miral::MirRunner runner{argc, argv};
 
     miral::ExternalClientLauncher external_client;
-    uhs::ShellIpc ipc{runner};
+    gp::ShellIpc ipc{runner};
     miral::DisplayConfiguration display_config{runner};
 
     // Always capturing, regardless of whether anything is asking for the
     // data right now - see frame_timing.h's doc comment for the
     // thread-safety/overhead reasoning, and TimingRenderer for where
     // record_frame() actually gets called from.
-    uhs::FrameTimingRecorder frame_timing;
+    gp::FrameTimingRecorder frame_timing;
 
     miral::CustomRenderer const custom_renderer{
         [&frame_timing](
@@ -137,7 +137,7 @@ int main(int argc, char const* argv[])
             // headers but not actually exported from libmirplatform on
             // this build (a link error, checked).
             auto inner = std::make_unique<mir::renderer::gl::Renderer>(std::move(gl_provider), std::move(output_surface));
-            return std::make_unique<uhs::TimingRenderer>(std::move(inner), frame_timing);
+            return std::make_unique<gp::TimingRenderer>(std::move(inner), frame_timing);
         }};
 
     // miral::DisplayConfiguration has no getter for the active layout, only
@@ -148,8 +148,8 @@ int main(int argc, char const* argv[])
     if (auto const env_layout = getenv("MIR_SERVER_DISPLAY_LAYOUT"))
         current_layout = env_layout;
 
-    std::string shell_binary = UHS_SHELL_BINARY;
-    if (auto const override_path = getenv("UBUNTU_HANDHELD_SHELL_BINARY"))
+    std::string shell_binary = GAMEPAD_SHELL_BINARY;
+    if (auto const override_path = getenv("GAMEPAD_SHELL_BINARY"))
         shell_binary = override_path;
 
     // Only the shell may drive the surface stack or enumerate other clients'
@@ -177,12 +177,12 @@ int main(int argc, char const* argv[])
 
     // MirAL owns the policy for the lifetime of the server; this observer lets
     // the IPC callback reach it without taking ownership.
-    uhs::HandheldWindowManager* window_manager = nullptr;
+    gp::WindowManager* window_manager = nullptr;
 
     miral::SetWindowManagementPolicy const set_policy{
         [&](miral::WindowManagerTools const& tools) -> std::unique_ptr<miral::WindowManagementPolicy>
         {
-            auto policy = std::make_unique<uhs::HandheldWindowManager>(tools, ipc);
+            auto policy = std::make_unique<gp::WindowManager>(tools, ipc);
             window_manager = policy.get();
             return policy;
         }};
@@ -229,15 +229,15 @@ int main(int argc, char const* argv[])
         // rather than pushed every frame, so there is no per-frame IPC
         // cost either. Polled periodically by the Settings > Performance
         // page and the corner HUD while either is visible; also usable
-        // ad hoc, e.g. `nc -U $UBUNTU_HANDHELD_SOCKET`.
+        // ad hoc, e.g. `nc -U $GAMEPAD_SOCKET`.
         if (command == "perf-report")
         {
-            ipc.send(format_stats(uhs::compute_stats(frame_timing.snapshot())));
+            ipc.send(format_stats(gp::compute_stats(frame_timing.snapshot())));
             return;
         }
         if (command == "perf-histogram")
         {
-            ipc.send(format_histogram(uhs::compute_histogram(frame_timing.snapshot(), 1.0, 50)));
+            ipc.send(format_histogram(gp::compute_histogram(frame_timing.snapshot(), 1.0, 50)));
             return;
         }
         if (command == "perf-capture-status")
@@ -263,8 +263,8 @@ int main(int argc, char const* argv[])
     // connects, for scripted nested testing (see tests/visual/capture.py)
     // where synthetic input via XTest proved unreliable in a sandboxed X11
     // nesting environment - this sidesteps input injection entirely. Not
-    // documented outside the test suite, same as UBUNTU_HANDHELD_NO_SHELL
-    // and UBUNTU_HANDHELD_DEBUG_KEYS above.
+    // documented outside the test suite, same as GAMEPAD_NO_SHELL
+    // and GAMEPAD_DEBUG_KEYS above.
     std::thread test_command_thread;
 
     runner.add_start_callback([&]
@@ -283,7 +283,7 @@ int main(int argc, char const* argv[])
         // Inherited by the shell and by every app it launches, which is what
         // makes toolkits pick Wayland, Yaru and Ubuntu Sans without extra config.
         setenv("XDG_SESSION_TYPE", "wayland", 1);
-        setenv("XDG_CURRENT_DESKTOP", "ubuntu-handheld", 1);
+        setenv("XDG_CURRENT_DESKTOP", "gamepad", 1);
         setenv("GDK_BACKEND", "wayland", 1);
         setenv("QT_QPA_PLATFORM", "wayland;xcb", 1);
         setenv("SDL_VIDEODRIVER", "wayland,x11", 1);
@@ -292,20 +292,20 @@ int main(int argc, char const* argv[])
         setenv("GTK_CSD", "0", 1);
         setenv("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1", 1);
 
-        if (getenv("UBUNTU_HANDHELD_NO_SHELL"))
+        if (getenv("GAMEPAD_NO_SHELL"))
         {
-            std::cerr << "handheld: UBUNTU_HANDHELD_NO_SHELL set, not launching " << shell_binary << '\n';
+            std::cerr << "handheld: GAMEPAD_NO_SHELL set, not launching " << shell_binary << '\n';
             return;
         }
 
         if (external_client.launch(std::vector<std::string>{shell_binary}) < 0)
             std::cerr << "handheld: failed to launch shell: " << shell_binary << '\n';
 
-        if (auto const test_command = getenv("UBUNTU_HANDHELD_TEST_COMMAND"))
+        if (auto const test_command = getenv("GAMEPAD_TEST_COMMAND"))
         {
             std::string const command = test_command;
             int delay_ms = 2000;
-            if (auto const delay_env = getenv("UBUNTU_HANDHELD_TEST_COMMAND_DELAY_MS"))
+            if (auto const delay_env = getenv("GAMEPAD_TEST_COMMAND_DELAY_MS"))
                 delay_ms = std::atoi(delay_env);
 
             test_command_thread = std::thread([&ipc, command, delay_ms]

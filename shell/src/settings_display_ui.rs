@@ -1,27 +1,25 @@
-// Ubuntu Handheld Shell - Settings: Display page (GTK widget)
+// Gamepad Shell - Settings: Display page (GTK widget)
 //
-// Direct port of shell/hh-settings-display.c: lists the named display
-// layouts the compositor's own display-config file offers (see
-// hh_shell::settings_display for the label/description/persisted-choice
-// logic) and applies a choice via a "display-select" control-socket
-// message plus a reboot - see the display-layout-decision memory for why a
-// reboot, not just a restart, is required for a layout change to actually
-// take effect on real hardware.
+// Lists the named display layouts the compositor's own display-config
+// file offers (see gp_shell::settings_display for the
+// label/description/persisted-choice logic) and applies a choice via a
+// "display-select" control-socket message plus a reboot - see the
+// display-layout-decision memory for why a reboot, not just a restart,
+// is required for a layout change to actually take effect on real
+// hardware.
 //
 // Unlike every other settings page, this one's data does not come from a
 // D-Bus client of its own - it comes from the compositor, over the same
-// `hh_shell::ipc` control-socket connection everything else in this
-// process already shares. In the C version, hh-settings-display.c
-// subscribes directly to `HhIpc`'s "command" GObject signal, which
-// supports any number of independent listeners. The Rust `ipc::spawn()`
-// hands back exactly one `mpsc::Receiver<String>`, already fully consumed
-// by main.rs's `wire_channels`/`handle_ipc_command` - so this module
-// cannot subscribe a second time the way the C version does. Instead,
-// `build_display_settings_page()` returns its `Rc<DisplayPageState>`
-// alongside the widget; main.rs stores it and forwards any
-// "display-layouts "/"display-current "-prefixed command it sees to
-// `handle_ipc_command()` below, replicating "every listener sees every
-// command" through explicit fan-out rather than a broadcast channel.
+// `gp_shell::ipc` control-socket connection everything else in this
+// process already shares. `ipc::spawn()` hands back exactly one
+// `mpsc::Receiver<String>`, already fully consumed by main.rs's
+// `wire_channels`/`handle_ipc_command`, so this module cannot subscribe
+// a second time. Instead, `build_display_settings_page()` returns its
+// `Rc<DisplayPageState>` alongside the widget; main.rs stores it and
+// forwards any "display-layouts "/"display-current "-prefixed command it
+// sees to `handle_ipc_command()` below, replicating "every listener sees
+// every command" through explicit fan-out rather than a broadcast
+// channel.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -32,8 +30,8 @@ use std::rc::Rc;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
-use hh_shell::ipc::IpcHandle;
-use hh_shell::settings_display::{layout_description, layout_label, persist_choice};
+use gp_shell::ipc::IpcHandle;
+use gp_shell::settings_display::{layout_description, layout_label, persist_choice};
 
 pub struct DisplayPageState {
     ipc: IpcHandle,
@@ -48,8 +46,8 @@ pub struct DisplayPageState {
     selected_layout: RefCell<Option<String>>,
 }
 
-/// Direct port of update_selection_marker(): the selected choice if one is
-/// pending, otherwise whatever the compositor last reported as current.
+/// The selected choice if one is pending, otherwise whatever the
+/// compositor last reported as current.
 fn update_selection_marker(state: &Rc<DisplayPageState>) {
     let marker = state.selected_layout.borrow().clone().or_else(|| state.current_layout.borrow().clone());
 
@@ -62,17 +60,16 @@ fn update_selection_marker(state: &Rc<DisplayPageState>) {
     }
 }
 
-/// Direct port of update_apply_button(): only visible once a choice
-/// differs from what is actually running.
+/// Only visible once a choice differs from what is actually running.
 fn update_apply_button(state: &Rc<DisplayPageState>) {
     let selected = state.selected_layout.borrow().clone();
     let current = state.current_layout.borrow().clone();
     state.apply_button.set_visible(selected.is_some() && selected != current);
 }
 
-/// Direct port of on_option_clicked(): sends the choice to the compositor,
-/// persists it for next boot, and updates the UI optimistically rather
-/// than waiting on a "display-current" round trip.
+/// Sends the choice to the compositor, persists it for next boot, and
+/// updates the UI optimistically rather than waiting on a
+/// "display-current" round trip.
 fn on_option_clicked(state: &Rc<DisplayPageState>, name: &str) {
     state.ipc.send(format!("display-select {name}"));
     if let Err(error) = persist_choice(name) {
@@ -83,13 +80,12 @@ fn on_option_clicked(state: &Rc<DisplayPageState>, name: &str) {
     update_apply_button(state);
 }
 
-/// Direct port of on_apply_clicked(): reboots via logind, falling back to
-/// a `systemctl reboot` subprocess only if the system bus itself is
-/// unreachable. No confirmation dialog - deliberate, matching the C
-/// version's comment: this button is only visible after a choice has
-/// already been made, so the confirmation already happened at that click.
+/// Reboots via logind, falling back to a `systemctl reboot` subprocess
+/// only if the system bus itself is unreachable. No confirmation dialog -
+/// deliberate: this button is only visible after a choice has already
+/// been made, so the confirmation already happened at that click.
 fn on_apply_clicked() {
-    hh_shell::power::reboot();
+    gp_shell::power::reboot();
 }
 
 fn build_option_row(state: &Rc<DisplayPageState>, name: &str) -> gtk::Widget {
@@ -124,7 +120,6 @@ fn build_option_row(state: &Rc<DisplayPageState>, name: &str) -> gtk::Widget {
     button.into()
 }
 
-/// Direct port of rebuild_options().
 fn rebuild_options(state: &Rc<DisplayPageState>, names: &[String]) {
     while let Some(child) = state.option_list.first_child() {
         state.option_list.remove(&child);
@@ -148,9 +143,9 @@ fn rebuild_options(state: &Rc<DisplayPageState>, names: &[String]) {
     update_apply_button(state);
 }
 
-/// Direct port of on_ipc_command(): dispatches the two message prefixes
-/// this page cares about. See the module doc comment for why main.rs calls
-/// this explicitly rather than this module subscribing on its own.
+/// Dispatches the two message prefixes this page cares about. See the
+/// module doc comment for why main.rs calls this explicitly rather than
+/// this module subscribing on its own.
 pub fn handle_ipc_command(state: &Rc<DisplayPageState>, command: &str) {
     if let Some(rest) = command.strip_prefix("display-layouts ") {
         let names: Vec<String> = rest.split(',').map(str::to_string).collect();
@@ -213,9 +208,8 @@ pub fn build_display_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<DisplayPa
 
     state.apply_button.connect_clicked(|_| on_apply_clicked());
 
-    // Direct port of on_page_mapped(): re-queries every time the page is
-    // shown, same reasoning as the Network/Bluetooth pages' own
-    // re-query-on-map.
+    // Re-queries every time the page is shown, same reasoning as the
+    // Network/Bluetooth pages' own re-query-on-map.
     {
         let state = state.clone();
         root.connect_map(move |_| state.ipc.send("display-list"));

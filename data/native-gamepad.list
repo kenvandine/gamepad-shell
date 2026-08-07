@@ -1,4 +1,4 @@
-# Ubuntu Handheld Shell - applications with native gamepad support
+# Gamepad Shell - applications with native gamepad support
 #
 # One freedesktop desktop-file ID per line. The ".desktop" suffix is
 # optional. Blank lines and lines starting with "#" are ignored.

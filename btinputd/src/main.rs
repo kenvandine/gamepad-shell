@@ -1,9 +1,9 @@
-// Ubuntu Handheld Shell - Bluetooth controller reconnect daemon
+// Gamepad Shell - Bluetooth controller reconnect daemon
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! ubuntu-handheld-btinputd - keeps Bluetooth game controller reconnection
+//! gamepad-btinputd - keeps Bluetooth game controller reconnection
 //! bulletproof, independent of whether the GTK shell is even running.
 //!
 //! This device is a gaming console whose only input, in the worst case, is
@@ -52,7 +52,7 @@ fn init_logging() {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
-    tracing::info!("ubuntu-handheld-btinputd starting");
+    tracing::info!("gamepad-btinputd starting");
 
     let conn = zbus::Connection::system().await?;
 

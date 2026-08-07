@@ -319,6 +319,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gamepad-btinputd"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "tokio",
+ "tokio-stream",
+ "tracing",
+ "tracing-journald",
+ "tracing-subscriber",
+ "zbus",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -843,19 +856,6 @@ dependencies = [
  "tracing",
  "tracing-core",
  "tracing-log",
-]
-
-[[package]]
-name = "ubuntu-handheld-btinputd"
-version = "0.1.0"
-dependencies = [
- "thiserror",
- "tokio",
- "tokio-stream",
- "tracing",
- "tracing-journald",
- "tracing-subscriber",
- "zbus",
 ]
 
 [[package]]

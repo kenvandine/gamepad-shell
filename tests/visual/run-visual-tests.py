@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ubuntu Handheld Shell - meson entry point for the visual regression suite.
+"""Gamepad Shell - meson entry point for the visual regression suite.
 
 Runs capture.py then compare.py against the harness binary meson built.
 See capture.py/compare.py for the actual logic; this just chains them the
@@ -18,7 +18,7 @@ HERE = os.path.dirname(__file__)
 
 def main():
     if len(sys.argv) != 2:
-        print(f"usage: {sys.argv[0]} <path-to-hh-visual-harness>", file=sys.stderr)
+        print(f"usage: {sys.argv[0]} <path-to-gp-visual-harness>", file=sys.stderr)
         return 2
 
     harness_path = sys.argv[1]

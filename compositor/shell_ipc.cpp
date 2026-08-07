@@ -1,5 +1,5 @@
 /*
- * Ubuntu Handheld Shell - compositor <-> shell control channel
+ * Gamepad Shell - compositor <-> shell control channel
  *
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -28,7 +28,7 @@ auto runtime_dir() -> std::string
 }
 }
 
-struct uhs::ShellIpc::Self
+struct gp::ShellIpc::Self
 {
     explicit Self(miral::MirRunner& runner) : runner{runner} {}
 
@@ -47,29 +47,29 @@ struct uhs::ShellIpc::Self
     void drop_shell();
 };
 
-uhs::ShellIpc::ShellIpc(miral::MirRunner& runner) :
+gp::ShellIpc::ShellIpc(miral::MirRunner& runner) :
     self{std::make_unique<Self>(runner)}
 {
 }
 
-uhs::ShellIpc::~ShellIpc()
+gp::ShellIpc::~ShellIpc()
 {
     stop();
 }
 
-auto uhs::ShellIpc::socket_path() const -> std::string const&
+auto gp::ShellIpc::socket_path() const -> std::string const&
 {
     return self->path;
 }
 
-void uhs::ShellIpc::set_command_handler(CommandHandler handler)
+void gp::ShellIpc::set_command_handler(CommandHandler handler)
 {
     self->on_command = std::move(handler);
 }
 
-bool uhs::ShellIpc::start(std::string const& wayland_display)
+bool gp::ShellIpc::start(std::string const& wayland_display)
 {
-    self->path = runtime_dir() + "/ubuntu-handheld-shell-" + wayland_display + ".sock";
+    self->path = runtime_dir() + "/gamepad-shell-" + wayland_display + ".sock";
 
     // A stale socket from a crashed session would make bind() fail.
     ::unlink(self->path.c_str());
@@ -109,11 +109,11 @@ bool uhs::ShellIpc::start(std::string const& wayland_display)
     self->listen_handle = self->runner.register_fd_handler(
         mir::Fd{fd}, [this](int) { self->accept_shell(); });
 
-    setenv("UBUNTU_HANDHELD_SOCKET", self->path.c_str(), 1);
+    setenv("GAMEPAD_SOCKET", self->path.c_str(), 1);
     return true;
 }
 
-void uhs::ShellIpc::stop()
+void gp::ShellIpc::stop()
 {
     self->client_handle.reset();
     self->listen_handle.reset();
@@ -126,7 +126,7 @@ void uhs::ShellIpc::stop()
     }
 }
 
-void uhs::ShellIpc::Self::accept_shell()
+void gp::ShellIpc::Self::accept_shell()
 {
     auto const fd = ::accept4(listen_fd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
     if (fd < 0)
@@ -141,14 +141,14 @@ void uhs::ShellIpc::Self::accept_shell()
     client_handle = runner.register_fd_handler(mir::Fd{fd}, [this](int) { read_from_shell(); });
 }
 
-void uhs::ShellIpc::Self::drop_shell()
+void gp::ShellIpc::Self::drop_shell()
 {
     client_handle.reset();
     client_fd = -1;
     inbox.clear();
 }
 
-void uhs::ShellIpc::Self::read_from_shell()
+void gp::ShellIpc::Self::read_from_shell()
 {
     char buffer[512];
     for (;;)
@@ -180,7 +180,7 @@ void uhs::ShellIpc::Self::read_from_shell()
     }
 }
 
-void uhs::ShellIpc::send(std::string const& message)
+void gp::ShellIpc::send(std::string const& message)
 {
     if (self->client_fd < 0)
         return;

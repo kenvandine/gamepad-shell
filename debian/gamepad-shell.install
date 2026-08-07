@@ -1,0 +1,12 @@
+usr/bin/gamepad-compositor
+usr/bin/gamepad-record
+usr/bin/gamepad-shell
+usr/bin/gamepad-session
+usr/share/wayland-sessions/
+usr/share/gamepad-shell/
+usr/share/glib-2.0/schemas/com.ubuntu.Gamepad.gschema.xml
+usr/share/xdg-desktop-portal/
+usr/lib/systemd/system/gamepad-install-snaps.service
+usr/lib/systemd/system/gamepad-remove-unwanted-snaps.service
+etc/xdg/gamepad-compositor.display
+usr/share/polkit-1/rules.d/

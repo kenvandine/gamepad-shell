@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Ubuntu Handheld Shell - D-Bus integration tests for hh-status.c.
+"""Gamepad Shell - D-Bus integration tests for gp_shell::status_client.
 
-Runs the real hh-status.c (compiled into tests/dbus/hh-status-probe.c, see
-that file) against mock org.freedesktop.UPower / org.freedesktop.NetworkManager
-services on a private system bus, verifying the exact bus names, object
-paths, and interfaces hh-status.c targets, in addition to the
-compute_battery_display()/compute_network_display() logic already covered
-directly (no D-Bus needed) by tests/unit/test-hh-status-display.c.
+Runs the real gp_shell::status_client (via the shell/src/bin/status_probe.rs
+probe, built as gp-status-probe) against mock org.freedesktop.UPower /
+org.freedesktop.NetworkManager services on a private system bus,
+verifying the exact bus names, object paths, and interfaces it targets,
+in addition to the compute_battery_display()/compute_network_display()
+logic already covered directly (no D-Bus needed) by status.rs's own
+`#[test]`s.
 
 Requires python3-dbusmock (apt install python3-dbusmock) - skipped by
 tests/dbus/meson.build otherwise, see that file.
@@ -35,12 +36,12 @@ NM_STATE_CONNECTED_GLOBAL = 70
 
 
 def run_probe():
-    probe = os.environ["HH_STATUS_PROBE"]
+    probe = os.environ["GP_STATUS_PROBE"]
     result = subprocess.run([probe], capture_output=True, text=True, timeout=20, check=True)
     return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
 
 
-class TestHhStatusDBus(DBusTestCase):
+class TestGpStatusDBus(DBusTestCase):
     @classmethod
     def setUpClass(cls):
         cls.start_system_bus()
@@ -108,12 +109,12 @@ class TestHhStatusDBus(DBusTestCase):
 
     def test_network_offline_without_a_service(self):
         # No NetworkManager mock spawned at all. Pinning actual behavior
-        # here, which is easy to get backwards: G_DBUS_PROXY_FLAGS_DO_NOT_
-        # AUTO_START still lets g_dbus_proxy_new_for_bus_sync() succeed
-        # against a name with no current owner (it just won't activate
-        # one) - self->network_manager ends up non-NULL with no cached
-        # properties, so update_network() takes the "have a proxy" branch:
-        # the icon stays visible, showing "offline" rather than hidden
+        # here, which is easy to get backwards: DO_NOT_AUTO_START still
+        # lets proxy construction succeed against a name with no current
+        # owner (it just won't activate one) - the client's
+        # `network_manager` proxy ends up `Some` with no cached
+        # properties, so `network()` takes the "have a proxy" branch: the
+        # icon stays visible, showing "offline" rather than hidden
         # outright. Compare test_battery_hidden_when_not_present, which
         # hides via a *present-but-not-a-battery* proxy instead - neither
         # test actually exercises proxy construction itself failing.

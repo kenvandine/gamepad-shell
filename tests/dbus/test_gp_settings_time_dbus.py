@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Ubuntu Handheld Shell - D-Bus integration tests for hh-settings-time.c.
+"""Gamepad Shell - D-Bus integration tests for gp_shell::timedate_manager.
 
-Runs the real hh-settings-time.c (compiled into
-tests/dbus/hh-settings-time-probe.c, see that file) against dbusmock's
-official "timedated" template on a private system bus - the exact bus
-name, object path, and interface hh-settings-time.c targets, with real
-SetTimezone/SetNTP/SetTime methods that mutate the mock's own properties,
-so a click can be verified through a real PropertiesChanged round trip
-rather than just a recorded call.
+Runs the real gp_shell::timedate_manager (via the
+shell/src/bin/settings_time_probe.rs probe, built as
+gp-settings-time-probe) against dbusmock's official "timedated" template
+on a private system bus - the exact bus name, object path, and interface
+it targets, with real SetTimezone/SetNTP/SetTime methods that mutate the
+mock's own properties, so a click can be verified through a real
+PropertiesChanged round trip rather than just a recorded call.
 
 Requires python3-dbusmock (apt install python3-dbusmock) - skipped by
 tests/dbus/meson.build otherwise, see that file.
@@ -22,7 +22,7 @@ import unittest
 
 from dbusmock import DBusTestCase
 
-PROBE_KEY = "HH_SETTINGS_TIME_PROBE"
+PROBE_KEY = "GP_SETTINGS_TIME_PROBE"
 
 
 def run_probe(*args):
@@ -31,7 +31,7 @@ def run_probe(*args):
     return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
 
 
-class TestHhSettingsTimeDBus(DBusTestCase):
+class TestGpSettingsTimeDBus(DBusTestCase):
     @classmethod
     def setUpClass(cls):
         cls.start_system_bus()
@@ -47,11 +47,11 @@ class TestHhSettingsTimeDBus(DBusTestCase):
         )
 
     def test_no_service_still_constructs_but_shows_unavailable_status(self):
-        # Pinning actual behavior: G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START_AT_
-        # CONSTRUCTION (see hh_settings_time_new()'s comment on why it is
-        # deliberately not plain DO_NOT_AUTO_START) still lets proxy
-        # construction succeed even with no timedate1 on the bus at all -
-        # self->timedate ends up non-NULL, so the page does *not* show the
+        # Pinning actual behavior: DO_NOT_AUTO_START_AT_CONSTRUCTION (see
+        # TimedateManagerClient::new()'s comment on why it is deliberately
+        # not plain DO_NOT_AUTO_START) still lets proxy construction
+        # succeed even with no timedate1 on the bus at all - the client's
+        # proxy ends up `Some`, so the page does *not* show the
         # degraded/insensitive "timedated is not available" state; that
         # only happens if construction itself errors (e.g. a bus
         # connection failure), which a missing *service* is not.
@@ -82,13 +82,12 @@ class TestHhSettingsTimeDBus(DBusTestCase):
         self.assertEqual(status["manual_box_visible"], "true")
 
     def test_clicking_ntp_button_round_trips_through_setntp(self):
-        # NTP starts on; the real on_ntp_clicked() -> SetNTP(!ntp_enabled)
-        # call flips it to off, which the mock template's own SetNTP
-        # implementation applies as a real property change - and
-        # hh-settings-time.c's "g-properties-changed" handler reacts to
-        # that by calling refresh_state() again. This is a genuine round
-        # trip through the mock, not just an assertion that a method was
-        # called.
+        # NTP starts on; click-ntp calls SetNTP(!ntp_enabled), which the
+        # mock template's own SetNTP implementation applies as a real
+        # property change - and the client's own g-properties-changed
+        # handling reacts to that by re-reading state. This is a genuine
+        # round trip through the mock, not just an assertion that a
+        # method was called.
         self.spawn_timedated(Timezone="Europe/London", NTP=True)
 
         status = run_probe("click-ntp")

@@ -1,9 +1,9 @@
 [package]
-name = "ubuntu-handheld-compositor"
+name = "gamepad-compositor"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "ubuntu-handheld-compositor"
+name = "gamepad-compositor"
 path = "src/main.rs"

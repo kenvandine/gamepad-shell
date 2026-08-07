@@ -1,17 +1,17 @@
 /*
- * Ubuntu Handheld Shell - render()-timestamping renderer wrapper
+ * Gamepad Shell - render()-timestamping renderer wrapper
  *
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-#ifndef UHS_TIMING_RENDERER_H
-#define UHS_TIMING_RENDERER_H
+#ifndef GAMEPAD_TIMING_RENDERER_H
+#define GAMEPAD_TIMING_RENDERER_H
 
 #include <mir/renderer/renderer.h>
 
 #include <memory>
 
-namespace uhs
+namespace gp
 {
 class FrameTimingRecorder;
 
@@ -45,4 +45,4 @@ private:
 };
 }
 
-#endif // UHS_TIMING_RENDERER_H
+#endif // GAMEPAD_TIMING_RENDERER_H

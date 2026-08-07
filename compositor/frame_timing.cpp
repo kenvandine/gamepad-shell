@@ -1,5 +1,5 @@
 /*
- * Ubuntu Handheld Shell - always-on frame-time capture
+ * Gamepad Shell - always-on frame-time capture
  *
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -8,12 +8,12 @@
 
 #include <algorithm>
 
-uhs::FrameTimingRecorder::FrameTimingRecorder(std::size_t capacity) :
+gp::FrameTimingRecorder::FrameTimingRecorder(std::size_t capacity) :
     samples_ms(capacity), capacity{capacity}
 {
 }
 
-void uhs::FrameTimingRecorder::record_frame()
+void gp::FrameTimingRecorder::record_frame()
 {
     // Relaxed: this flag only ever gates whether we bother touching the
     // buffer at all, so no other memory needs to be ordered around it -
@@ -39,7 +39,7 @@ void uhs::FrameTimingRecorder::record_frame()
     have_last_frame_time = true;
 }
 
-void uhs::FrameTimingRecorder::set_enabled(bool new_enabled)
+void gp::FrameTimingRecorder::set_enabled(bool new_enabled)
 {
     bool const was_enabled = enabled.exchange(new_enabled);
 
@@ -53,12 +53,12 @@ void uhs::FrameTimingRecorder::set_enabled(bool new_enabled)
     }
 }
 
-auto uhs::FrameTimingRecorder::is_enabled() const -> bool
+auto gp::FrameTimingRecorder::is_enabled() const -> bool
 {
     return enabled.load(std::memory_order_relaxed);
 }
 
-auto uhs::FrameTimingRecorder::snapshot() const -> std::vector<double>
+auto gp::FrameTimingRecorder::snapshot() const -> std::vector<double>
 {
     std::lock_guard<std::mutex> const lock{mutex};
 
@@ -81,7 +81,7 @@ auto uhs::FrameTimingRecorder::snapshot() const -> std::vector<double>
     return result;
 }
 
-auto uhs::compute_stats(std::vector<double> samples_ms) -> FrameTimingStats
+auto gp::compute_stats(std::vector<double> samples_ms) -> FrameTimingStats
 {
     FrameTimingStats stats;
     stats.count = samples_ms.size();
@@ -110,7 +110,7 @@ auto uhs::compute_stats(std::vector<double> samples_ms) -> FrameTimingStats
     return stats;
 }
 
-auto uhs::compute_histogram(std::vector<double> const& samples_ms, double bucket_width_ms, std::size_t bucket_count)
+auto gp::compute_histogram(std::vector<double> const& samples_ms, double bucket_width_ms, std::size_t bucket_count)
     -> FrameTimingHistogram
 {
     FrameTimingHistogram histogram;

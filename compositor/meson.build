@@ -8,19 +8,19 @@ miral_dep = dependency('miral', version: '>= 5.0')
 mirplatform_dep = dependency('mirplatform')
 glm_dep = dependency('glm')
 
-executable('ubuntu-handheld-compositor',
+executable('gamepad-compositor',
   files(
     'main.cpp',
     'frame_timing.cpp',
-    'handheld_window_manager.cpp',
+    'window_manager.cpp',
     'shell_ipc.cpp',
     'shell_ipc_framing.cpp',
     'timing_renderer.cpp',
   ),
   dependencies: [miral_dep, mirplatform_dep, glm_dep],
   cpp_args: [
-    '-DUHS_VERSION="' + meson.project_version() + '"',
-    '-DUHS_SHELL_BINARY="' + prefix / bindir / 'ubuntu-handheld-shell' + '"',
+    '-DGAMEPAD_VERSION="' + meson.project_version() + '"',
+    '-DGAMEPAD_SHELL_BINARY="' + prefix / bindir / 'gamepad-shell' + '"',
   ],
   install: true,
 )

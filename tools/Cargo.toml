@@ -1,16 +1,16 @@
 [package]
-name = "ubuntu-handheld-tools"
+name = "gamepad-tools"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "hh-shot"
-path = "src/bin/hh-shot.rs"
+name = "gp-shot"
+path = "src/bin/gp-shot.rs"
 
 [[bin]]
-name = "ubuntu-handheld-record"
-path = "src/bin/hh-record.rs"
+name = "gamepad-record"
+path = "src/bin/gp-record.rs"
 
 [dependencies]
 wayland-client = "0.31"

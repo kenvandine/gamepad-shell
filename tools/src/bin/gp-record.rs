@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - record the screen of a running handheld session
+// Gamepad Shell - record the screen of a running handheld session
 //
 // A wlr-screencopy client that grabs frames continuously and pipes them
 // into ffmpeg to encode an MP4, so a demo can be captured on the device
@@ -7,21 +7,20 @@
 // nothing to forward). The compositor does not offer the capture
 // protocol by default; start it with
 //
-//   ubuntu-handheld-compositor --add-wayland-extensions=zwlr_screencopy_manager_v1
+//   gamepad-compositor --add-wayland-extensions=zwlr_screencopy_manager_v1
 //
 // (already the case on a real device - see compositor/main.cpp, which
 // enables it unconditionally; only the nested dev/test invocation needs
 // the flag spelled out).
 //
-// Direct port of tools/hh-record.c. Installed on the device as
-// ubuntu-handheld-record (see debian/rules); the source stays hh-record.rs
-// to match this tree's hh-* convention for source files regardless of what
-// the built binary ends up named.
+// Installed on the device as gamepad-record (see debian/rules); the
+// source stays gp-record.rs, this tree's convention for dev-tool source
+// files regardless of what the built binary ends up named.
 //
 // Typical use over ssh, where WAYLAND_DISPLAY is not already in the
 // environment the way it would be in a real graphical login:
 //
-//   ssh player@handheld 'ubuntu-handheld-record -d 20 demo.mp4'
+//   ssh player@handheld 'gamepad-record -d 20 demo.mp4'
 //   scp player@handheld:demo.mp4 .
 //
 // Works equally with a plain `ssh host 'command'` (no pty, no real
@@ -203,7 +202,7 @@ delegate_noop!(Recorder: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Recorder: ignore wl_buffer::WlBuffer);
 delegate_noop!(Recorder: ignore zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1);
 
-/// `ssh host 'ubuntu-handheld-record ...'` (no -t) gives the remote
+/// `ssh host 'gamepad-record ...'` (no -t) gives the remote
 /// process no controlling terminal at all, so a local Ctrl-C never
 /// becomes a SIGINT on this end the way it would in a real login shell -
 /// it just kills the ssh client and returns the local prompt, while this
@@ -268,7 +267,7 @@ fn dispatch_until_frame_done(event_queue: &mut EventQueue<Recorder>, rec: &mut R
 
 /// Wayland shm formats are little-endian packed; ffmpeg's rawvideo demuxer
 /// wants a plain pixel-format name. No byte shuffling needed here (unlike
-/// hh-shot.rs, which converts to RGBA for the `image` crate) - ffmpeg
+/// gp-shot.rs, which converts to RGBA for the `image` crate) - ffmpeg
 /// understands both native layouts directly.
 fn ffmpeg_pix_fmt(format: wl_shm::Format) -> Option<&'static str> {
     match format {

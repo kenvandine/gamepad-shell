@@ -1,4 +1,4 @@
-// Ubuntu Handheld Shell - performance HUD (layer-shell overlay)
+// Gamepad Shell - performance HUD (layer-shell overlay)
 //
 // A small, always-available corner overlay showing live FPS and a compact
 // frame-time histogram, drawn over whatever is running - the same idea as
@@ -30,8 +30,8 @@ use gtk::prelude::*;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
 
-use hh_shell::ipc::IpcHandle;
-use hh_shell::settings_perf_ui::{self, Corner, Histogram};
+use gp_shell::ipc::IpcHandle;
+use gp_shell::settings_perf_ui::{self, Corner, Histogram};
 
 const HUD_POLL: Duration = Duration::from_millis(500);
 const HUD_MARGIN: i32 = 24;
@@ -66,7 +66,7 @@ pub struct Hud {
     histogram_area: gtk::DrawingArea,
     histogram: RefCell<Option<Histogram>>,
     poll_source: RefCell<Option<glib::SourceId>>,
-    /// `None` when com.ubuntu.HandheldShell's schema is not installed -
+    /// `None` when com.ubuntu.Gamepad's schema is not installed -
     /// see build()'s doc comment. Kept alive for the process lifetime so
     /// its "changed::hud-corner" subscription (wired in build()) keeps
     /// firing.
@@ -126,7 +126,7 @@ pub fn toggle(hud: &Rc<Hud>) {
 pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
     let window = gtk::Window::new();
     window.init_layer_shell();
-    window.set_namespace(Some("ubuntu-handheld-shell-hud"));
+    window.set_namespace(Some("gamepad-shell-hud"));
     window.set_layer(Layer::Overlay);
     // Never takes keyboard focus - a game keeps typing/input exactly as
     // before while this is showing, the same reasoning as the OSK window
@@ -142,8 +142,8 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
     // startup cannot risk. None means "always top-left, no live updates",
     // not a crash.
     let settings = gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup("com.ubuntu.HandheldShell", true))
-        .map(|_| gio::Settings::new("com.ubuntu.HandheldShell"));
+        .and_then(|source| source.lookup("com.ubuntu.Gamepad", true))
+        .map(|_| gio::Settings::new("com.ubuntu.Gamepad"));
     let corner = settings.as_ref().map(|s| Corner::from_nick(&s.string("hud-corner"))).unwrap_or(Corner::TopLeft);
     apply_corner(&window, corner);
 

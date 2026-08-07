@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ubuntu Handheld Shell - visual regression: compare against baselines.
+"""Gamepad Shell - visual regression: compare against baselines.
 
 Diffs tests/visual/actual/<name>.png against tests/visual/baselines/<name>.png
 for every baseline present, writes a tests/visual/diff/<name>.png heatmap

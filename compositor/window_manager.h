@@ -1,11 +1,11 @@
 /*
- * Ubuntu Handheld Shell - window management policy
+ * Gamepad Shell - window management policy
  *
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-#ifndef UHS_HANDHELD_WINDOW_MANAGER_H
-#define UHS_HANDHELD_WINDOW_MANAGER_H
+#ifndef GAMEPAD_WINDOW_MANAGER_H
+#define GAMEPAD_WINDOW_MANAGER_H
 
 #include <miral/minimal_window_manager.h>
 #include <miral/window_manager_tools.h>
@@ -14,7 +14,7 @@
 
 typedef struct MirEvent MirEvent;
 
-namespace uhs
+namespace gp
 {
 class ShellIpc;
 
@@ -27,10 +27,10 @@ class ShellIpc;
  * on top. Dialogs and menus are left floating and centred so that things
  * like file pickers still work.
  */
-class HandheldWindowManager : public miral::MinimalWindowManager
+class WindowManager : public miral::MinimalWindowManager
 {
 public:
-    HandheldWindowManager(miral::WindowManagerTools const& tools, ShellIpc& ipc);
+    WindowManager(miral::WindowManagerTools const& tools, ShellIpc& ipc);
 
     auto place_new_window(
         miral::ApplicationInfo const& app_info,
@@ -79,4 +79,4 @@ private:
 };
 }
 
-#endif // UHS_HANDHELD_WINDOW_MANAGER_H
+#endif // GAMEPAD_WINDOW_MANAGER_H

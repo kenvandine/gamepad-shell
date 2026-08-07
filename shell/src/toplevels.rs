@@ -1,9 +1,8 @@
-// Ubuntu Handheld Shell - running application tracking
+// Gamepad Shell - running application tracking
 //
 // Wraps zwlr_foreign_toplevel_management_v1, which is how the shell learns
 // what is running without being the compositor. The compositor only offers
-// this protocol to the shell binary itself. Direct port of
-// shell/hh-toplevels.c.
+// this protocol to the shell binary itself.
 //
 // The live client (`ToplevelClient`) borrows GDK's own Wayland connection
 // rather than opening a second one: `gdk4_wayland::WaylandDisplay::wl_display()`
@@ -246,8 +245,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for ToplevelState {
 
 /// Live handle to the compositor's running-application list. Only the
 /// shell's own compositor offers this protocol, so `new()` returns `None`
-/// both off-Wayland and when running nested/standalone without it - see
-/// `hh_toplevel_manager_new()`'s doc comment.
+/// both off-Wayland and when running nested/standalone without it.
 pub struct ToplevelClient {
     /// Kept alive so the reconstructed connection (and the shared backend
     /// it wraps) outlives `event_queue`; requests are flushed through it
@@ -277,7 +275,7 @@ impl ToplevelClient {
 
         // Two round trips: the first delivers the globals, the second
         // delivers the toplevels the manager announces as soon as it is
-        // bound - same reasoning as hh_toplevel_manager_new().
+        // bound.
         if event_queue.roundtrip(&mut state).is_err() {
             return None;
         }

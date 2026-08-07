@@ -1,4 +1,4 @@
-# Ubuntu Handheld Shell - curated application list
+# Gamepad Shell - curated application list
 #
 # One freedesktop desktop-file ID per line. The ".desktop" suffix is
 # optional. Blank lines and lines starting with "#" are ignored.
@@ -7,9 +7,9 @@
 # single list can be shipped across SKUs with different software loads.
 #
 # Lookup order, most specific wins:
-#   ~/.config/ubuntu-handheld-shell/apps.list
-#   /etc/xdg/ubuntu-handheld-shell/apps.list      <- put OEM images here
-#   /usr/share/ubuntu-handheld-shell/apps.list    <- this file
+#   ~/.config/gamepad-shell/apps.list
+#   /etc/xdg/gamepad-shell/apps.list      <- put OEM images here
+#   /usr/share/gamepad-shell/apps.list    <- this file
 #
 # The list is re-read automatically when it changes on disk.
 #

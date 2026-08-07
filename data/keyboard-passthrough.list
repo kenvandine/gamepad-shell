@@ -1,4 +1,4 @@
-# Ubuntu Handheld Shell - applications with native gamepad support
+# Gamepad Shell - applications with native gamepad support
 #
 # See native-gamepad.list for details.
 # Applications listed here handle raw gamepad input natively and do not want

@@ -1,7 +1,8 @@
 # Tier 1: wire-protocol contract tests. These drive real production code
 # (not reimplementations) through the actual socket / framing it uses in
-# production, so the same tests apply unchanged once either side is
-# rewritten in Rust.
+# production, so the same tests would apply unchanged if the compositor
+# side (still C++) were ever rewritten too - the shell side already was,
+# see below.
 
 test('shell-ipc-framing',
   executable('test-shell-ipc-framing',
@@ -15,7 +16,6 @@ test('shell-ipc-framing',
   suite: 'protocol',
 )
 
-# hh-ipc.c's Rust port (shell/src/ipc.rs) has the same five tests,
-# byte-identical wire format, mirrored 1:1 - see `cargo test --lib ipc::`
-# in shell/. hh-ipc.c itself is gone; tests/visual's harness is Rust too
-# now (see tests/visual/meson.build).
+# shell/src/ipc.rs has the same five tests, byte-identical wire format,
+# mirrored 1:1 - see `cargo test --lib ipc::` in shell/. tests/visual's
+# harness is Rust too (see tests/visual/meson.build).

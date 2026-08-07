@@ -1,5 +1,5 @@
 /*
- * Ubuntu Handheld Shell - tests for the compositor-side IPC framing
+ * Gamepad Shell - tests for the compositor-side IPC framing
  *
  * Copyright (C) 2026 Canonical Ltd.
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -8,7 +8,7 @@
 
 #include <glib.h>
 
-using uhs::extract_commands;
+using gp::extract_commands;
 
 static void
 test_single_command (void)
