@@ -118,11 +118,15 @@ struct ShellState {
     toplevels: RefCell<Option<ToplevelClient>>,
     apps_running: Cell<bool>,
     /// App id -> PID of the process this shell itself launched it as,
-    /// pruned as toplevels close - see launch_app()/prune_launch_pids()/
-    /// force_close_toplevel(). Only apps launched this way can be
-    /// force-killed; anything already running when the shell started
-    /// (there shouldn't be any, but) is simply asked nicely and left
-    /// alone if it ignores that.
+    /// pruned as toplevels close - see prune_launch_pids()/
+    /// force_close_toplevel(). Only launch_steam_game_in_gamepadui()
+    /// still populates this (it execs Steam directly, so it has a real
+    /// pid); launch_app()'s normal path goes through
+    /// io.snapcraft.PrivilegedDesktopLauncher over D-Bus instead (see its
+    /// own doc comment), which is fire-and-forget with no pid available,
+    /// so apps launched that way get no force-kill backup - only the
+    /// polite toplevel close() request, same as anything already running
+    /// when the shell started.
     launch_pids: RefCell<HashMap<String, nix::unistd::Pid>>,
     /// Outbound sends (display-select, etc.) land with the settings pages
     /// that need them (tasks 26-28); kept here now so those additions do
@@ -1529,11 +1533,20 @@ fn find_running_toplevel(state: &Rc<ShellState>, id: &str) -> Option<u64> {
     found.map(|toplevel| toplevel.id)
 }
 
-/// Subset of launch_app(): uses plain `AppInfo::launch()` rather than
-/// `g_desktop_app_info_launch_uris_as_manager()`, so it does not yet track
-/// the launched PID or show the "Starting..." banner - both depend on
-/// knowing when the launched app's window actually maps, which the
-/// protocol does not tell us (only that *some* toplevel appeared).
+/// Launches the app grid's `id` entry, or switches to it if already
+/// running. Under a confined snap (`$SNAP` set - see snap/snapcraft.yaml)
+/// this goes through open_desktop_entry() (see its own doc comment for
+/// why), except for the Steam-gamepadui special case below, which still
+/// execs directly. On classic, gamepad-shell itself is the unconfined
+/// `.deb` build (see Phase 2 of PLAN.md) with no nested-snap-confine
+/// restriction to work around, so it keeps exec'ing directly there - that
+/// also matters because open_desktop_entry() can only resolve entries
+/// snapd itself manages under /var/lib/snapd/desktop/applications/, and
+/// classic's catalog can include plain native (non-snap) apps that have
+/// no such entry at all. Neither path tracks a "Starting..." banner -
+/// that would depend on knowing when the launched app's window actually
+/// maps, which the toplevel protocol does not tell us (only that *some*
+/// toplevel appeared).
 fn launch_app(state: &Rc<ShellState>, id: &str) {
     // Selecting something already open should switch to it, not start a
     // second copy: on a handheld there is no visible window list to notice.
@@ -1565,45 +1578,93 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
         }
     }
 
-    let context = gtk::prelude::WidgetExt::display(&state.overlay_window).app_launch_context();
-
-    // New session (and process group) per launch: a force-kill later can
-    // take out the whole tree with killpg() instead of just the
-    // immediate child.
-    let user_setup: Box<dyn FnOnce()> = Box::new(|| {
-        let _ = nix::unistd::setsid();
-    });
-
-    let mut launched_pid: Option<glib::Pid> = None;
-    let mut pid_callback = |_: &gio_unix::DesktopAppInfo, pid: glib::Pid| {
-        launched_pid = Some(pid);
-    };
-
-    let result = info.launch_uris_as_manager_with_fds(
-        &[],
-        Some(&context),
-        glib::SpawnFlags::SEARCH_PATH,
-        Some(user_setup),
-        Some(&mut pid_callback),
-        None::<std::fs::File>,
-        None::<std::fs::File>,
-        None::<std::fs::File>,
-    );
-
-    if let Err(error) = result {
+    if std::env::var_os("SNAP").is_some() {
+        if let Err(error) = open_desktop_entry(id) {
+            tracing::warn!(%error, id, "cannot launch app");
+            return;
+        }
+    } else if let Err(error) = launch_app_direct(&info) {
         tracing::warn!(%error, id, "cannot launch app");
         return;
     }
 
-    // Only apps launched this way (which is every app on the grid - see
-    // build_app_card()) get a tracked PID, which is what lets
-    // force_close_toplevel() escalate to killpg() later.
-    if let Some(pid) = launched_pid {
-        state.launch_pids.borrow_mut().insert(id.to_string(), nix::unistd::Pid::from_raw(pid.0));
-    }
-
     state.catalog.borrow_mut().note_launch(id);
     hide_overlay(state);
+}
+
+/// Classic-only direct exec, restored to how this whole function used to
+/// work before open_desktop_entry() - see launch_app()'s doc comment for
+/// why confined snaps can't use this path.
+fn launch_app_direct(info: &gio_unix::DesktopAppInfo) -> Result<(), glib::Error> {
+    info.launch_uris_as_manager_with_fds(
+        &[],
+        gio::AppLaunchContext::NONE,
+        glib::SpawnFlags::SEARCH_PATH,
+        Some(Box::new(|| {
+            let _ = nix::unistd::setsid();
+        }) as Box<dyn FnOnce()>),
+        None,
+        None::<std::fs::File>,
+        None::<std::fs::File>,
+        None::<std::fs::File>,
+    )
+}
+
+/// Launches a snap's desktop entry through snapd's userd rather than
+/// exec'ing it directly - a strictly-confined snap cannot fork/exec
+/// another snap's binary itself: snap-confine refuses with "snap-confine
+/// has elevated permissions and is not confined but should be. Refusing
+/// to continue to avoid permission escalation attacks.", confirmed on a
+/// real boot trying to launch gnome-2048 that way. `OpenDesktopEntry` is
+/// the same D-Bus method the Snap Store and other launcher snaps use to
+/// nested-launch other snaps in production: it resolves `desktop_file_id`
+/// (exactly the GDesktopAppInfo id string - see app_catalog.rs) under
+/// /var/lib/snapd/desktop/applications/ and spawns via `systemd-run
+/// --user --collect --`, sidestepping snap-confine's refusal entirely by
+/// delegating to the user's own systemd manager instead of forking
+/// directly. That also means it's fire-and-forget - no pid comes back,
+/// see launch_pids' doc comment on ShellState - and that any environment
+/// a launched app needs (WAYLAND_DISPLAY, etc.) must already be in the
+/// user manager's own default environment, not just this process's; see
+/// data/gamepad-session.in's `systemctl --user set-environment` call.
+/// Requires the `desktop-launch` plug (see snap/snapcraft.yaml) connected
+/// under strict confinement - gamepad-shell is devmode for now, so this
+/// already works unconfined regardless of that connection.
+fn open_desktop_entry(desktop_file_id: &str) -> Result<(), glib::Error> {
+    let connection = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)?;
+    connection.call_sync(
+        Some("io.snapcraft.Launcher"),
+        "/io/snapcraft/PrivilegedDesktopLauncher",
+        "io.snapcraft.PrivilegedDesktopLauncher",
+        "OpenDesktopEntry",
+        Some(&(desktop_file_id,).to_variant()),
+        None,
+        gio::DBusCallFlags::NONE,
+        -1,
+        gio::Cancellable::NONE,
+    )?;
+    Ok(())
+}
+
+/// WAYLAND_DISPLAY/XDG_RUNTIME_DIR for a directly-exec'd client to actually
+/// reach this compositor - only launch_steam_game_in_gamepadui() still
+/// execs directly (see its own doc comment for why OpenDesktopEntry can't
+/// be used there); launch_app() itself no longer needs this, see its own
+/// comment. XDG_RUNTIME_DIR is our own already-corrected value (see
+/// data/gamepad-session.in's comment on why it must be the real
+/// /run/user/<uid>, not a private or per-snap-namespaced one).
+/// WAYLAND_DISPLAY must be an *absolute* path here, not just Mir's default
+/// socket name "wayland-0" - snapd's `wayland` interface grants AppArmor
+/// access to the literal real /run/user/<uid>/wayland-<n> path (see
+/// gamepad-session.in's comment), but does nothing to make it reachable
+/// via a plain relative name once XDG_RUNTIME_DIR itself has been
+/// overridden away from that real directory (as it is here, to our own
+/// value) - confirmed on a real boot: a relative "wayland-0" left the
+/// client unable to find the socket at all.
+fn gamepad_client_env() -> [(String, String); 2] {
+    let runtime_dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
+    let wayland_display = format!("{runtime_dir}/wayland-0");
+    [("WAYLAND_DISPLAY".to_string(), wayland_display), ("XDG_RUNTIME_DIR".to_string(), runtime_dir)]
 }
 
 /// Absolute path the Steam snap installs its launcher at - same binary
@@ -1638,6 +1699,9 @@ fn launch_steam_game_in_gamepadui(state: &Rc<ShellState>, id: &str, uri: &str) {
 
     let mut command = std::process::Command::new(STEAM_SNAP_BIN);
     command.arg("-gamepadui").arg(uri).env("SteamDeck", "1");
+    for (key, value) in gamepad_client_env() {
+        command.env(key, value);
+    }
     // Safety: the closure only calls the async-signal-safe setsid(2) - see
     // new_session_child_setup()'s identical use in launch_app() above.
     unsafe {
@@ -1661,13 +1725,21 @@ fn launch_steam_game_in_gamepadui(state: &Rc<ShellState>, id: &str, uri: &str) {
 }
 
 /// Compile-time default; see app_catalog.rs's identical constant. Where
-/// data/meson.build installs style.css.
+/// data/meson.build installs style.css. Same packaging-relocation problem
+/// as GAMEPAD_SHELL_BINARY/GAMEPAD_FALLBACK_WALLPAPER above: wrong inside
+/// a snap's mount namespace (confirmed on a real boot - the CARGO_MANIFEST_DIR
+/// fallback below isn't just unused there, it's actively wrong too, since
+/// it bakes in the *build machine's* temp directory).
 const PKGDATADIR: &str = "/usr/share/gamepad-shell";
 
 /// Installed path first, falling back to the source tree so `cargo run`/
 /// run-nested.sh keep working without an install step.
 fn style_css_path() -> std::path::PathBuf {
-    let installed = std::path::PathBuf::from(PKGDATADIR).join("style.css");
+    let pkgdatadir = match std::env::var_os("GAMEPAD_PKGDATADIR") {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => std::path::PathBuf::from(PKGDATADIR),
+    };
+    let installed = pkgdatadir.join("style.css");
     if installed.exists() {
         return installed;
     }
@@ -1708,7 +1780,15 @@ fn resolve_wallpaper_path() -> Option<std::path::PathBuf> {
         }
     }
 
-    let fallback = std::path::PathBuf::from(FALLBACK_WALLPAPER);
+    // Packaging can't always land the wallpaper at FALLBACK_WALLPAPER's
+    // absolute path - e.g. a snap has no /usr/share/backgrounds of its own,
+    // Ubuntu Core's base doesn't ship ubuntu-wallpapers, and confinement
+    // wouldn't let this process read the host's copy anyway. Same override
+    // pattern as GAMEPAD_SHELL_BINARY in compositor/main.cpp.
+    let fallback = match std::env::var_os("GAMEPAD_FALLBACK_WALLPAPER") {
+        Some(path) => std::path::PathBuf::from(path),
+        None => std::path::PathBuf::from(FALLBACK_WALLPAPER),
+    };
     fallback.exists().then_some(fallback)
 }
 

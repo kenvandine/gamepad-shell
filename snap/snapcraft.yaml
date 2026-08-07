@@ -1,0 +1,478 @@
+name: gamepad-shell
+title: Gamepad Shell
+base: core26
+version: '0.1.0'
+summary: Controller-driven gaming shell for handheld devices
+description: |
+  A Wayland desktop shell built on the Mir compositor, driven entirely by
+  game controller input, styled with the Ubuntu 26.04 "Resolute Raccoon"
+  Yaru theme. On Ubuntu Core this snap *is* the device's UI: the
+  gamepad-shell app runs as the seat0 session in place of a display
+  manager, and the btinputd app keeps a paired Bluetooth controller
+  reconnecting reliably in the background, independent of whether the
+  compositor is running.
+license: GPL-3.0-or-later
+source-code: https://github.com/kenvandine/gamepad-shell
+issues: https://github.com/kenvandine/gamepad-shell/issues
+website: https://github.com/kenvandine/gamepad-shell
+contact: https://github.com/kenvandine/gamepad-shell/issues
+
+grade: stable
+# Was devmode through the M1/M2 bring-up milestones (see PLAN.md's Phase 1
+# bring-up order) while confirming the compositor+shell work inside the
+# snap sandbox at all, then as the non-root snap_daemon user. Now strict,
+# following the empirical AppArmor-denial pass that milestone was for -
+# requires the patched snapd from kenvandine/snapd's desktop-launch-core
+# branch (ImplicitOnCore on desktop-launch) sideloaded on the target,
+# confirmed working on a real boot before this flip.
+confinement: strict
+
+platforms:
+  amd64:
+
+# snapd hardcodes `User=root` in the systemd unit it generates for every
+# *system*-scope daemon app - there is no snapcraft.yaml key that changes
+# that, so a system-scope app instead starts as root and immediately
+# re-execs itself via setpriv (btinputd's command is snap/local/
+# gamepad-btinputd-launch, a wrapper that does exactly this - it only
+# needs bluez D-Bus access, no session/audio dependency, so it stays on
+# the generic snap_daemon shared user). system-usernames:
+# {snap_daemon: shared} is what makes that setuid/setgid/chown legal
+# under strict confinement for btinputd.
+#
+# gamepad-shell itself used to do the same thing, dropping to a
+# GAMEPAD_SHELL_USER account (default "player") instead of snap_daemon,
+# since it needs to share a real login session with the pipewire snap for
+# audio (pipewire's own daemon-scope: user backing service puts its
+# socket under that account's own /run/user/<uid>, mode 0700 - no
+# interface grant bridges a plain Unix permission wall between two
+# different uids). That setuid() call is illegal under strict
+# confinement for any account outside snapd's fixed blessed
+# system-usernames list, though: confirmed on a real boot ("setpriv:
+# setresuid failed: Operation not permitted") and in snapd's own source
+# (interfaces/seccomp/backend.go/template.go: the generated seccomp
+# filter only permits setuid/setresuid to whichever specific names are
+# listed under system-usernames:, substituted in verbatim - "player" can
+# never be one of those, it's a real system-user-assertion account, a
+# completely different mechanism). AppArmor's side of this (the
+# `capability setuid,` grant) is unconditional given system-usernames'
+# mere presence, as noted below for btinputd, but that turned out not to
+# be the actual gate - seccomp's argument-filtered syscall policy is.
+#
+# So gamepad-shell now runs daemon-scope: user instead (see its `apps:`
+# entry below) - the same model pipewire's own snap already uses: snapd
+# launches it natively inside whichever real user's own systemd --user
+# manager, no root or setuid involved at any point, sidestepping the
+# whole problem. Needs experimental.user-daemons (see pc-gamepad-
+# gadget's gadget.yaml defaults:) and `loginctl enable-linger` on the
+# target account (see pc-gamepad-gadget's install-device hook and
+# gamepad-model's injected gamepad-connect.service).
+system-usernames:
+  snap_daemon: shared
+
+# gamepad-shell IS the compositor - other snapped games/apps need to plug
+# `wayland` (and `x11`, via the Xwayland gamepad-compositor spawns) to
+# reach it as clients, the same way ubuntu-frame/mir-kiosk provide these
+# slots themselves rather than relying on the snapd-implicit ones (which
+# only exist when some *other* snap or the host provides a compositor -
+# on a Core device with no desktop environment, nothing else would).
+slots:
+  wayland:
+    interface: wayland
+  x11:
+    interface: x11
+
+# personal-files, not home: the `home` interface categorically excludes
+# every hidden top-level directory (checked its AppArmor rules directly
+# in snapd - even with the read: all attribute, the exclusion pattern is
+# identical) with no exception for .local, so it can never grant access
+# to $HOME/.local/share/applications, where Steam writes per-game
+# desktop shortcuts for installed (non-snap) games - confirmed needed so
+# app_catalog.rs's directory scan can pick those up for the launcher.
+# personal-files lets a plug declare specific $HOME-relative paths
+# instead, sidestepping that blanket exclusion. Already implicitOnCore
+# in stock snapd (no fork needed), but still deny-auto-connection: true
+# like everything else here - manual connect only.
+plugs:
+  steam-shortcuts:
+    interface: personal-files
+    read:
+      - $HOME/.local/share/applications
+
+apps:
+  gamepad-shell:
+    command: usr/bin/gamepad-session
+    daemon: simple
+    daemon-scope: user
+    restart-condition: on-failure
+    environment:
+      # gamepad-session.in already treats a set GAMEPAD_SHELL_BINARY as
+      # "nested/non-desktop invocation" and skips the dconf/gsettings and
+      # per-user ~/.config/gtk-*.0/gtk.css mutations it otherwise does for
+      # a GDM-launched session - exactly the behaviour we want under
+      # confinement, where a dconf/session-bus stack can't be assumed. It
+      # also happens to be the real fix needed anyway: the compositor is
+      # compiled with GAMEPAD_SHELL_BINARY="/usr/bin/gamepad-shell", which
+      # does not exist inside the snap's mount namespace.
+      GAMEPAD_SHELL_BINARY: $SNAP/usr/bin/gamepad-shell
+      # See the wallpaper part below and shell/src/main.rs's
+      # resolve_wallpaper_path() - FALLBACK_WALLPAPER's compiled-in
+      # /usr/share/backgrounds path is the host's, not this snap's.
+      GAMEPAD_FALLBACK_WALLPAPER: $SNAP/usr/share/backgrounds/ubuntu-wallpaper-d.png
+      # com.ubuntu.Gamepad's schema is staged at $SNAP/usr/share/glib-2.0,
+      # not a path GIO's GSettingsSchemaSource scans by default. Override
+      # (not just prepend to) snapd's own default XDG_DATA_DIRS rather
+      # than append $SNAP/usr/share in front of it - that default
+      # includes the real host's /usr/share and /usr/local/share, which
+      # app_catalog.rs's directory scan (walking every dir in
+      # XDG_DATA_DIRS for .desktop files) then tries to read, denied
+      # under strict confinement (confirmed on a real boot: "AppArmor
+      # DENIED ... name=/usr/share/applications/"). Nothing there is
+      # reachable or needed anyway on Core - every real snapped app's
+      # desktop files live under /var/lib/snapd/desktop/applications
+      # instead (already granted by the desktop-launch plug's own
+      # AppArmor rule). $HOME/.local/share is different: Steam writes
+      # per-game desktop shortcuts for installed (non-snap) games there
+      # (a real user-data path, not a host-system one), so it needs to
+      # stay - covered by the steam-shortcuts (personal-files) plug
+      # above, which is the only thing that can actually grant read
+      # access to it (a hidden path - the home interface excludes those
+      # unconditionally, see the plugs: comment above).
+      XDG_DATA_DIRS: $SNAP/usr/share:/var/lib/snapd/desktop:$HOME/.local/share
+      # libmirplatform.so has /usr/lib/x86_64-linux-gnu/mir/server-platform
+      # (the host's path) compiled in as its default dlopen() search dir
+      # for the DRM/KMS/GBM/evdev backend plugins mir-graphics-drivers-
+      # desktop stages below - wrong inside the snap's mount namespace,
+      # confirmed on a real boot (Mir's own error: "Failed to load
+      # libraries from path: /usr/lib/x86_64-linux-gnu/mir/server-platform
+      # ... No such file or directory"). MIR_SERVER_PLATFORM_PATH is Mir's
+      # own override for exactly this - found via `strings
+      # libmirplatform.so` (options::platform_path / "platform-path"),
+      # same MIR_SERVER_<option> convention data/examples/session.conf
+      # documents.
+      MIR_SERVER_PLATFORM_PATH: $SNAP/usr/lib/x86_64-linux-gnu/mir/server-platform
+      # Same "compiled-in host path" problem, one layer below Mir: on
+      # real hardware (confirmed on an AMD GPU, amdgpu/atomic-kms), Mesa
+      # never even reached the real DRI driver - GLVND's EGL vendor
+      # dispatch looks for vendor JSON at
+      # /usr/share/glvnd/egl_vendor.d/*.json (not found -> EGL initializes
+      # with no real platform, which is what actually produced the
+      # earlier-looking-unrelated "EGL platform supports neither
+      # EGL_KHR_platform_gbm nor EGL_MESA_platform_gbm" error - it was
+      # never about GBM support at all, just that no real EGL vendor
+      # ever loaded), then separately libGL's classic DRI loader and
+      # libgbm's own backend loader each have their own hardcoded
+      # /usr/lib/x86_64-linux-gnu/{dri,gbm} search paths. All three
+      # staged correctly inside the snap already (mir-graphics-drivers-
+      # desktop); found the override names via `strings
+      # libgbm.so.1`/vendor JSON docs, verified live via `snap run
+      # --shell` on real hardware before adding here.
+      __EGL_VENDOR_LIBRARY_DIRS: $SNAP/usr/share/glvnd/egl_vendor.d
+      LIBGL_DRIVERS_PATH: $SNAP/usr/lib/x86_64-linux-gnu/dri
+      GBM_BACKENDS_PATH: $SNAP/usr/lib/x86_64-linux-gnu/gbm
+      # Mir's default --xwayland-path is the host's /usr/bin/Xwayland;
+      # xwayland is now staged (see the compositor part below) at the
+      # usual snapcraft-meson install layout path instead.
+      MIR_SERVER_XWAYLAND_PATH: $SNAP/usr/bin/Xwayland
+      # Same host-path problem again, this time hitting the GTK4 shell
+      # client rather than the compositor - confirmed live on real
+      # hardware: fontconfig ("Cannot load default config file"),
+      # libxkbcommon ("Failed to add any default include path: system
+      # path /usr/share/X11/xkb" - breaks all keyboard input, not just a
+      # cosmetic log line), and libinput ("failed to find data files")
+      # all default to host paths their snapped copies can't see even
+      # though the actual data is staged fine. fontconfig-config/
+      # xkb-data/libinput-bin staged below.
+      FONTCONFIG_PATH: $SNAP/etc/fonts
+      XKB_CONFIG_ROOT: $SNAP/usr/share/X11/xkb
+      LIBINPUT_QUIRKS_DIR: $SNAP/usr/share/libinput
+      # Mir/MirAL saves the chosen display layout to
+      # $XDG_CONFIG_HOME/gamepad-compositor.display, which defaults to
+      # the real $HOME/.config - the `home` interface does NOT cover
+      # this even if plugged: its base declaration explicitly denies
+      # `read: all` (hidden dotfiles/dirs like .config are excluded from
+      # its default grant), confirmed on a real boot ("AppArmor DENIED
+      # ... name=/home/player/.config/gamepad-compositor.display").
+      # Redirect to $SNAP_USER_COMMON instead - always accessible with
+      # no interface needed, and persists across snap refreshes (unlike
+      # $SNAP_USER_DATA, which is per-revision) matching a saved display
+      # preference's expected lifetime.
+      XDG_CONFIG_HOME: $SNAP_USER_COMMON
+      # Same problem, same fix, for the cache side rather than config:
+      # Mesa's shader cache defaults to $XDG_CACHE_HOME/mesa_shader_cache
+      # (falling back to the real, hidden $HOME/.cache), confirmed
+      # denied the same way ("AppArmor DENIED ...
+      # name=/home/player/.cache/mesa_shader_cache/index").
+      XDG_CACHE_HOME: $SNAP_USER_COMMON/.cache
+      # See the gdk-pixbuf-loaders-cache part - the default loaders.cache
+      # gdk-pixbuf falls back to when this is unset is also a host path.
+      GDK_PIXBUF_MODULE_FILE: $SNAP/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache
+      # data/main.rs's style_css_path()/app_catalog.rs's find_curated_list()/
+      # native_gamepad.rs's find_data_list() all fall back to a compile-time
+      # PKGDATADIR="/usr/share/gamepad-shell" - same host-path problem.
+      GAMEPAD_PKGDATADIR: $SNAP/usr/share/gamepad-shell
+      # gtk4-layer-shell works by intercepting libwayland-client calls,
+      # which only takes effect if it's loaded before libwayland-client
+      # - confirmed live on real hardware: without this, the overlay
+      # layer (launcher/top bar) never appeared even though the
+      # background layer (wallpaper) did, and the shell's own log was
+      # full of "GtkWindow is not a layer surface... Failed to
+      # initialize layer surface, GTK4 Layer Shell may have been linked
+      # after libwayland" - LD_PRELOAD is gtk4-layer-shell upstream's
+      # own documented non-recompile fix for exactly this
+      # (github.com/wmww/gtk4-layer-shell/blob/main/linking.md).
+      LD_PRELOAD: $SNAP/usr/lib/x86_64-linux-gnu/libgtk4-layer-shell.so.0
+    plugs:
+      - audio-playback
+      - audio-record
+      - opengl
+      - joystick
+      - raw-usb
+      - login-session-control
+      - hardware-observe
+      - upower-observe
+      - network-manager
+      - bluez
+      - mount-observe
+      - shutdown
+      - desktop-launch
+      # Settings > Time (timedate_manager.rs talks to
+      # org.freedesktop.timedate1 directly) - SetTimezone/ListTimezones
+      # need timezone-control, SetNTP needs timeserver-control, SetTime
+      # needs time-control; each grants only its own subset of
+      # timedate1's D-Bus surface, not covered by any of the plugs above.
+      - timezone-control
+      - timeserver-control
+      - time-control
+      - steam-shortcuts
+      # Mir's own peer-identification (logged as "Successfully resolved
+      # app id from snap") reads a connecting Wayland client's AppArmor
+      # label via ptrace on /proc/<pid>/attr/current - denied under
+      # strict confinement with no dedicated interface for it (checked:
+      # neither the `mir` nor `wayland` interfaces grant it). This is the
+      # narrowest thing in snapd that covers it: `ptrace (read)` is a
+      # small part of what it grants (checked its AppArmor rules), the
+      # rest (broad /proc read access) unused here but unavoidable since
+      # this interface doesn't grant a narrower subset.
+      - system-observe
+      # force_close_toplevel()'s killpg() escalation targets processes
+      # under a DIFFERENT AppArmor label once they've exec'd into another
+      # snap (e.g. Steam, launched via direct exec - see
+      # launch_steam_game_in_gamepadui()'s own doc comment for why that
+      # one path still execs directly instead of going through
+      # OpenDesktopEntry) - AppArmor does not mediate signals across
+      # confinement labels without this (checked snapd's own comment on
+      # why CAP_KILL is deliberately omitted from the base privilege-drop
+      # template, in interfaces/apparmor/template.go).
+      - process-control
+    slots:
+      - wayland
+      - x11
+  btinputd:
+    command: bin/gamepad-btinputd-launch
+    daemon: simple
+    restart-condition: on-failure
+    plugs:
+      - bluez
+
+parts:
+  # Builds gamepad-compositor (C++/MirAL) and installs every data/ file
+  # meson.build owns (session script, .desktop, gschema, polkit rules,
+  # display config, xdg-desktop-portal config) - the same
+  # `meson setup --prefix=/usr --sysconfdir=/etc` + `ninja install`
+  # sequence debian/rules' override_dh_auto_configure/build/install use,
+  # so the installed tree layout (usr/bin, usr/share, etc/xdg, ...) lands
+  # exactly the same way inside $CRAFT_PART_INSTALL as it does in the .deb.
+  #
+  # NOTE: meson.build's top-level subdir('tests') also configures the
+  # test suite (tests/protocol, tests/dbus, tests/visual); it isn't
+  # excluded here (no meson option exists to do so - see meson_options.txt
+  # absence), so `ninja` also builds those test binaries. They add build
+  # time but are not staged/primed into the snap by anything below.
+  compositor:
+    plugin: meson
+    source: .
+    meson-parameters:
+      - --prefix=/usr
+      - --sysconfdir=/etc
+    build-packages:
+      - build-essential
+      - meson
+      - ninja-build
+      - pkgconf
+      - libmiral-dev
+      - libmirplatform-dev
+      - libglib2.0-dev
+      - libglib2.0-bin
+      - libglm-dev
+      - libwayland-dev
+      - libxkbcommon-dev
+    stage-packages:
+      - mir-graphics-drivers-desktop
+      - fonts-ubuntu
+      - yaru-theme-gtk
+      - yaru-theme-icon
+      # Mir spawns Xwayland for X11 app support (README: "a lot of
+      # games still only speak X11") at a compile-time default path
+      # (--xwayland-path /usr/bin/Xwayland) - wrong inside the snap and
+      # not staged at all until now. See gamepad-shell:environment's
+      # MIR_SERVER_XWAYLAND_PATH below for the matching override.
+      - xwayland
+      # Runtime counterparts of the -dev build-packages above, plus
+      # everything else the library linter (`snapcraft pack`'s output)
+      # flagged gamepad-compositor as dynamically linking against but not
+      # finding staged anywhere - see M1's bring-up log.
+      - libmiral7
+      - libmirserver66
+      - libboost-iostreams1.90.0
+      - liblttng-ust-common1t64
+      - liblttng-ust1t64
+      - libnuma1
+      - libxcb-composite0
+      - libxcb-res0
+      - libyaml-cpp0.8
+      - libxcursor1
+      - libxfixes3
+
+  # The Rust binaries are deliberately NOT built by meson (see
+  # meson.build's comment on shell/ and tools/gp-shot/gamepad-record) -
+  # debian/rules' override_dh_auto_build/install cargo-builds and
+  # installs them by hand, and this part reproduces exactly that: same
+  # three `cargo build --release --manifest-path ...` invocations, same
+  # target/release output paths (shell/ and tools/ are workspace members
+  # so their output lands in the repo-root target/; btinputd/ is
+  # deliberately excluded from the workspace and keeps its own
+  # btinputd/target/), same install destinations.
+  rust-bins:
+    plugin: nil
+    source: .
+    build-packages:
+      - cargo
+      - rustc
+      - libgtk-4-dev
+      - libadwaita-1-dev
+      - libgtk4-layer-shell-dev
+      - libnm-dev
+      - libudev-dev
+      - libupower-glib-dev
+      - gsettings-desktop-schemas-dev
+      - libwayland-dev
+      - libxkbcommon-dev
+    # Runtime counterparts of the -dev build-packages above, plus the rest
+    # of the library linter's findings for gamepad-shell (GTK4/libadwaita
+    # pull in gstreamer, curl, ldap, appstream and friends transitively -
+    # not obvious from this crate's own Cargo.toml, but real dynamic-link
+    # dependencies all the same. See M1's bring-up log.)
+    stage-packages:
+      - libgl1
+      - libglx0
+      - liblerc4
+      - libxdamage1
+      - libxi6
+      - libxinerama1
+      - libxrandr2
+      - libadwaita-1-0
+      - libappstream5
+      - libavahi-client3
+      - libavahi-common3
+      - libcairo-script-interpreter2
+      - libcolord2
+      - libcups2t64
+      - libcurl3t64-gnutls
+      - libdeflate0
+      - libfyaml0
+      - libgraphene-1.0-0
+      - libgstreamer-plugins-base1.0-0
+      - libgstreamer1.0-0
+      - libgstreamer-gl1.0-0
+      - libgstreamer-plugins-extra1.0-0
+      - libgtk-4-1
+      - libgtk4-layer-shell0
+      - libharfbuzz-subset0
+      - libjbig0
+      - libjpeg-turbo8
+      - libldap2
+      - libnghttp2-14
+      - liborc-0.4-0t64
+      - libpsl5t64
+      - librtmp1
+      - libsasl2-2
+      - libssh2-1t64
+      - libstemmer0d
+      - libtiff6
+      - libvulkan1
+      - libwayland-cursor0
+      - libwebp7
+      - libxmlb2
+      # Data (not library) dependencies the shell needs at runtime -
+      # see gamepad-shell:environment's FONTCONFIG_PATH/XKB_CONFIG_ROOT/
+      # LIBINPUT_QUIRKS_DIR for why these need staging plus an env var
+      # override, not just staging.
+      - fontconfig-config
+      - xkb-data
+      - libinput-bin
+      # Yaru's icon theme ships SVGs (confirmed: $SNAP/usr/share/icons/
+      # Yaru/**/*.svg are all present), but librsvg2-2 (already staged
+      # transitively) is only the rendering engine - the gdk-pixbuf
+      # loader *plugin* that bridges it to GTK's image loading is a
+      # separate package. Without it, every icon in the shell is
+      # broken - confirmed live on real hardware.
+      - librsvg2-common
+    override-build: |
+      cargo build --release --manifest-path btinputd/Cargo.toml
+      cargo build --release --manifest-path shell/Cargo.toml --bin gamepad-shell
+      cargo build --release --manifest-path tools/Cargo.toml --bin gamepad-record
+      install -D -m0755 btinputd/target/release/gamepad-btinputd \
+          "$CRAFT_PART_INSTALL/usr/libexec/gamepad-btinputd"
+      install -D -m0755 target/release/gamepad-shell \
+          "$CRAFT_PART_INSTALL/usr/bin/gamepad-shell"
+      install -D -m0755 target/release/gamepad-record \
+          "$CRAFT_PART_INSTALL/usr/bin/gamepad-record"
+
+  # gdk-pixbuf's loaders.cache (from libgdk-pixbuf2.0-common, staged
+  # transitively) is normally (re)generated by a dpkg trigger every time
+  # a loader package installs - stage-packages just unpacks .debs, no
+  # triggers ever run, so the cache stage-packages ships is both stale
+  # (missing librsvg2-common's SVG loader entry entirely) and wrong (its
+  # existing entries are host absolute paths, unreachable under
+  # confinement - same "compiled-in host path" problem as everywhere
+  # else in this file, just baked into a data file instead of a
+  # binary). `after: [rust-bins]` so every loader from every part is
+  # already in $CRAFT_PRIME to scan. Paths are written using the
+  # `current` symlink snapd always keeps pointing at whichever revision
+  # is active, not $SNAP (a shell-only env var - meaningless inside a
+  # data file gdk-pixbuf parses literally) and not this build's own
+  # revision number (which won't match the installed one).
+  gdk-pixbuf-loaders-cache:
+    plugin: nil
+    after: [rust-bins]
+    override-prime: |
+      craftctl default
+      "$CRAFT_PRIME/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders" \
+          "$CRAFT_PRIME"/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders/*.so \
+        | sed "s|$CRAFT_PRIME|/snap/gamepad-shell/current|g" \
+        > "$CRAFT_PRIME/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+
+  # apps.btinputd's command - see snap/local/gamepad-btinputd-launch's own
+  # comment for why this wrapper exists (snap-only; the classic .deb needs
+  # no equivalent).
+  btinputd-launch:
+    plugin: dump
+    source: snap/local
+    organize:
+      gamepad-btinputd-launch: bin/gamepad-btinputd-launch
+    stage:
+      - bin/gamepad-btinputd-launch
+
+  # gamepad-shell:environment's GAMEPAD_FALLBACK_WALLPAPER points here.
+  # ubuntu-wallpapers is a Depends: of the classic .deb (debian/control)
+  # but Ubuntu Core's base doesn't carry it, and strict confinement
+  # wouldn't let this snap read the host's copy even if it did - so it
+  # has to be staged inside the snap itself. Only the one file
+  # resolve_wallpaper_path()'s fallback checks is needed.
+  wallpaper:
+    plugin: nil
+    stage-packages:
+      - ubuntu-wallpapers
+    prime:
+      - usr/share/backgrounds/ubuntu-wallpaper-d.png

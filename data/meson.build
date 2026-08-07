@@ -54,6 +54,17 @@ install_data(
   install_dir: '/usr/lib/systemd/system',
 )
 
+# GDM-free launch path for a device with no display manager - see this
+# unit's own comment. Templated (not install_data like the unit above)
+# because it needs @BINDIR@, the same as gamepad-session/gamepad.desktop.
+configure_file(
+  input: 'gamepad-shell@.service.in',
+  output: 'gamepad-shell@.service',
+  configuration: conf,
+  install: true,
+  install_dir: '/usr/lib/systemd/system',
+)
+
 install_data(
   'gamepad-portals.conf',
   install_dir: datadir / 'xdg-desktop-portal',

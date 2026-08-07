@@ -1,0 +1,45 @@
+#  Gamepad Shell - GDM-free launch path
+#
+#  An alternative to the GDM Wayland session (data/gamepad.desktop.in) for
+#  a device that ships with no display manager at all. Enable for a fixed
+#  account with:
+#
+#    systemctl enable --now gamepad-shell@player.service
+#
+#  That account needs no special setup beyond what autologin.conf's own
+#  comment already documents for GDM (member of "render" and "video" -
+#  logind's dynamic uaccess ACLs apply regardless of how the session was
+#  started, but static group membership avoids the same DRI-ACL race
+#  PLAN.md §4.11 documents). PAMName=login is what this unit borrows from
+#  getty@.service to get a real logind seat/session - a bare systemd
+#  service has none - so this only works as a hand-written unit; it is
+#  NOT expressible as a snapd daemon app (see snap/snapcraft.yaml's
+#  comment on system-usernames for why Core's launch path is different).
+#
+#  Copyright (C) 2026 Canonical Ltd.
+#  SPDX-License-Identifier: GPL-3.0-or-later
+
+[Unit]
+Description=Gamepad Shell session (%i)
+Documentation=https://github.com/kenvandine/gamepad-shell
+Conflicts=getty@tty1.service
+After=systemd-user-sessions.service getty@tty1.service systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=simple
+ExecStart=@BINDIR@/gamepad-session
+User=%i
+Group=%i
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+WorkingDirectory=~
+Environment=GAMEPAD_SHELL_NO_GDM=1
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=graphical.target

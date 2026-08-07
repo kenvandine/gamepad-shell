@@ -137,6 +137,32 @@ correctly wired result - it runs exactly this sequence via `debian/rules`.
 dpkg-buildpackage -us -uc -b
 ```
 
+### Launching on a Device
+
+GDM is not a hard dependency - `gamepad-shell` supports two ways to reach
+the compositor session, both driven by the same `gamepad-session` script:
+
+* **GDM session** (the default the `.deb` targets): the shell appears as
+  "Gamepad" in GDM's session picker (`gamepad.desktop`); combine with
+  `examples/autologin.conf` for a shipping device that boots straight to
+  the shell with no login screen.
+* **No display manager**: for an image that ships without GDM at all
+  (e.g. a minimal/server base), enable the templated systemd unit for a
+  specific local account instead:
+
+  ```bash
+  sudo systemctl enable --now gamepad-shell@player.service
+  ```
+
+  This borrows `PAMName=login` from `getty@.service` to get the account a
+  real logind seat/session, the same thing GDM would otherwise provide -
+  see `data/gamepad-shell@.service.in`'s own comment. A Core/snap build
+  (`snap/snapcraft.yaml`) also runs without a display manager, but can't
+  use this same unit (a snapd-managed daemon's systemd unit isn't
+  hand-writable, so it has no `PAMName=`); it reaches `gamepad-session`
+  through snapd's own daemon mechanism instead, relying on Mir's logind
+  D-Bus session registration rather than PAM - see that file's comments.
+
 ---
 
 ## Running and Development

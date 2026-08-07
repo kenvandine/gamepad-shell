@@ -11,9 +11,24 @@
 // loudly, it would just hang forever with the Settings page looking
 // unresponsive.
 //
-// Scoped to the active local session (seat0, not a remote one) - the same
-// scope polkit's own "allow_active" already means for actions that ship
-// with a friendlier default than these two happen to have.
+// Scoped to the active local session (seat0, not a remote one) on classic -
+// the same scope polkit's own "allow_active" already means for actions
+// that ship with a friendlier default than these two happen to have.
+//
+// On Core there is no session to be active *in*: gamepad-shell runs as a
+// bare snapd system-service daemon (system.slice, not a logind session
+// scope), and the `login-session-control` interface it plugs only grants
+// ActivateSession/GetSession/etc on an *existing* session - not creating
+// one - so subject.active/subject.local never resolve true there at all
+// (confirmed on a real boot: Mir itself logs "Not using logind for
+// session management: Seat has no active session" and falls back to
+// plain group-membership device access instead). subject.user is
+// resolved from the process's real uid regardless of session state, so
+// it still works there - matching by account name is the same trust
+// boundary this rule already relies on for the classic case anyway (any
+// process active in that seat's session is trusted equally today), just
+// expressed the way that makes sense for a single-user appliance with no
+// separate admin account on either launch path.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -25,7 +40,9 @@ polkit.addRule(function(action, subject) {
         "org.freedesktop.timedate1.set-ntp"
     ];
 
-    if (subject.active && subject.local &&
+    var trusted = (subject.active && subject.local) || subject.user == "player";
+
+    if (trusted &&
         (timedateActions.indexOf(action.id) !== -1 ||
          action.id == "org.freedesktop.NetworkManager.settings.modify.system")) {
         return polkit.Result.YES;
