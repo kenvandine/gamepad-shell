@@ -143,11 +143,14 @@ SEED_DIR="$WORK/seed"
 mkdir -p "$SEED_DIR"
 cp -f "$DEB" "$SEED_DIR/gamepad-shell.deb"
 
-SETTINGS_DIR="$(dirname "$SOURCE_DIR")/gamepad-settings"
-if [ -f "$SETTINGS_DIR/debian/control" ]; then
-    log "building local gamepad-settings from $SETTINGS_DIR"
-    SETTINGS_DEB="$(build_deb "$SETTINGS_DIR" "$WORK" "gamepad-settings")"
-    cp -f "$SETTINGS_DEB" "$SEED_DIR/gamepad-settings.deb"
+# gamepad-settings is a binary package built from this same source tree
+# (debian/control), so the build_deb call above already produced it as a
+# sibling of $DEB - no separate build needed.
+if [ -n "$SOURCE_DIR" ]; then
+    SETTINGS_DEB="$(ls -t "$(dirname "$SOURCE_DIR")"/gamepad-settings_*.deb 2>/dev/null | head -n1 || true)"
+    if [ -n "$SETTINGS_DEB" ]; then
+        cp -f "$SETTINGS_DEB" "$SEED_DIR/gamepad-settings.deb"
+    fi
 fi
 
 DESKTOP_PKG_SPEC=""
@@ -379,8 +382,10 @@ power_state:
 EOF
 
 log "building cloud-init seed"
+SEED_DEBS=("$SEED_DIR/gamepad-shell.deb")
+[ -f "$SEED_DIR/gamepad-settings.deb" ] && SEED_DEBS+=("$SEED_DIR/gamepad-settings.deb")
 "$GENISO" -quiet -output "$EMU_SEED" -volid cidata -joliet -rock \
-    "$SEED_DIR/user-data" "$SEED_DIR/meta-data" "$SEED_DIR/gamepad-shell.deb"
+    "$SEED_DIR/user-data" "$SEED_DIR/meta-data" "${SEED_DEBS[@]}"
 
 # ----------------------------------------------------------- provisioning
 

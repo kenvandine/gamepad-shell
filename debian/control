@@ -33,6 +33,7 @@ Depends: fonts-ubuntu,
          ${shlibs:Depends}
 Recommends: bluez,
             ffmpeg,
+            gamepad-settings,
             network-manager,
             polkitd,
             upower,
@@ -91,3 +92,16 @@ Description: QEMU emulator for testing gamepad-shell
   it, and refresh it with a freshly built package. Building the package
   requires dpkg-dev and a copy of the gamepad-shell source, or a
   prebuilt one can be supplied directly.
+
+Package: gamepad-settings
+Architecture: all
+Depends: ${misc:Depends}
+Description: gaming-optimized gsettings defaults for gamepad-shell
+ GSettings overrides tuned for a controller-driven handheld session: a
+ dark GTK theme (glare reduction and OLED battery savings), no window
+ titlebar buttons or click actions, and the shell's own launcher sort
+ order and app-visibility defaults.
+ .
+ Pure configuration, no code; packaged separately from gamepad-shell so a
+ site that wants different defaults can remove or replace it without
+ touching the shell itself.

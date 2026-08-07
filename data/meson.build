@@ -64,6 +64,18 @@ install_data(
   install_dir: datadir / 'glib-2.0/schemas',
 )
 
+# Gaming-optimized gsettings defaults (dark theme, no titlebar buttons,
+# curated launcher sort order) - packaged separately as gamepad-settings
+# (debian/gamepad-settings.install) since it is pure config, not code, but
+# built from this same source tree since it is only useful with the shell.
+# The `:gamepad` per-desktop override sections apply only when
+# XDG_CURRENT_DESKTOP contains "gamepad" (see data/gamepad-session.in),
+# resolved by GSettings at lookup time, not glib-compile-schemas time.
+install_data(
+  '20_gamepad-settings.gschema.override',
+  install_dir: datadir / 'glib-2.0/schemas',
+)
+
 install_data(
   'examples/autologin.conf',
   'examples/session.conf',

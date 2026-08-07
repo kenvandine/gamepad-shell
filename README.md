@@ -132,7 +132,8 @@ correctly wired result - it runs exactly this sequence via `debian/rules`.
 ### Building Debian Package
 
 ```bash
-# Build the binary .deb package
+# Build the binary .deb packages: gamepad-shell, gamepad-btinputd,
+# gamepad-emulator, gamepad-settings
 dpkg-buildpackage -us -uc -b
 ```
 

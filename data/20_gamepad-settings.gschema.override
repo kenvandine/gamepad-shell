@@ -1,0 +1,37 @@
+# Gamepad / Gaming Console defaults
+# These overrides apply to all users on handheld devices
+
+# GTK3/GTK4 prefer dark style and 12h clock
+[org.gnome.desktop.interface]
+gtk-theme = 'Yaru-dark'
+icon-theme = 'Yaru-dark'
+color-scheme = 'prefer-dark'
+clock-format = '12h'
+
+[org.gnome.desktop.interface:gamepad]
+gtk-theme = 'Yaru-dark'
+icon-theme = 'Yaru-dark'
+cursor-theme = 'Yaru'
+font-name = 'Ubuntu Sans 11'
+monospace-font-name = 'Ubuntu Sans Mono 11'
+document-font-name = 'Sans 11'
+font-antialiasing = 'rgba'
+color-scheme = 'prefer-dark'
+
+# Gamepad Shell launcher defaults
+[com.ubuntu.Gamepad]
+sort-order='curated'
+show-all-apps=false
+
+# Window manager preferences: drop titlebar button controls and titlebar click actions
+[org.gnome.desktop.wm.preferences]
+button-layout = ''
+action-double-click-titlebar = 'none'
+action-middle-click-titlebar = 'none'
+action-right-click-titlebar = 'none'
+
+[org.gnome.desktop.wm.preferences:gamepad]
+button-layout = ''
+action-double-click-titlebar = 'none'
+action-middle-click-titlebar = 'none'
+action-right-click-titlebar = 'none'

@@ -40,7 +40,6 @@ GUEST_PASSWORD="player"
 FORCE=0
 DEB_OVERRIDE=""
 SOURCE_DIR=""
-SETTINGS_DIR=""
 ISO_PATH=""
 CONTINUE_ON_CONFIRM_FAIL=0
 UPDATE_AUTOINSTALL=""
@@ -61,7 +60,6 @@ Options:
   --minimal             Install ubuntu-desktop-minimal (default).
   --deb PATH            Use this .deb instead of building one.
   --source-dir PATH     Source tree to build the .deb from.
-  --settings-dir PATH   gamepad-settings source tree.
   --iso PATH            Path to Ubuntu Desktop ISO (default: ~/Downloads/ubuntu-26.04-desktop-amd64.iso).
   --user USERNAME       Username for the installed system (default: player).
   --password PASSWORD   Password for the user (default: player).
@@ -95,7 +93,6 @@ while [ $# -gt 0 ]; do
         --minimal)                  DESKTOP_PACKAGE="ubuntu-desktop-minimal"; shift ;;
         --deb)                      [ $# -ge 2 ] || die "--deb requires a path"; DEB_OVERRIDE="$2"; shift 2 ;;
         --source-dir)               [ $# -ge 2 ] || die "--source-dir requires a path"; SOURCE_DIR="$2"; shift 2 ;;
-        --settings-dir)             [ $# -ge 2 ] || die "--settings-dir requires a path"; SETTINGS_DIR="$2"; shift 2 ;;
         --iso)                      [ $# -ge 2 ] || die "--iso requires a path"; ISO_PATH="$2"; shift 2 ;;
         --user)                     [ $# -ge 2 ] || die "--user requires a username"; GUEST_USER="$2"; shift 2 ;;
         --password)                 [ $# -ge 2 ] || die "--password requires a password"; GUEST_PASSWORD="$2"; shift 2 ;;
@@ -175,17 +172,15 @@ if [ -n "$COMPOSITOR_DEB" ] && [ -f "$COMPOSITOR_DEB" ]; then
     log "using compositor package $(basename "$COMPOSITOR_DEB")"
 fi
 
-# Build gamepad-settings from local source (or use --settings-dir override)
-SETTINGS_DEB=""
-SETTINGS_SEARCH_DIR="${SETTINGS_DIR:-$SELF_DIR/../gamepad-settings}"
-if [ -f "$SETTINGS_SEARCH_DIR/debian/control" ]; then
-    SETTINGS_DIR="$SETTINGS_SEARCH_DIR"
-    log "building gamepad-settings from $SETTINGS_DIR"
-    SETTINGS_DEB="$(build_deb "$SETTINGS_DIR" "$WORK" "gamepad-settings")"
+# gamepad-settings is a binary package built from this same source tree
+# (debian/control), so the build_deb call above already produced it as a
+# sibling of $DEB, the same way COMPOSITOR_DEB is found above - no separate
+# build needed.
+SETTINGS_DEB="$(ls -t "$(dirname "${SOURCE_DIR:-$SELF_DIR/..}")"/gamepad-settings_*.deb 2>/dev/null | head -n1 || true)"
+if [ -n "$SETTINGS_DEB" ]; then
     cp -f "$SETTINGS_DEB" "$WORK/gamepad-settings.deb"
+    SETTINGS_DEB="$WORK/gamepad-settings.deb"
     log "using settings package $(basename "$SETTINGS_DEB")"
-elif [ -n "$SETTINGS_DIR" ]; then
-    die "no debian/control found in $SETTINGS_DIR"
 fi
 
 # No local checkout to build from - fall back to downloading the published
@@ -200,7 +195,7 @@ fi
 # this same livefs-edit invocation - confirmed by hitting exactly that
 # KeyError the first time this was tried.
 if [ -z "$SETTINGS_DEB" ]; then
-    log "no local gamepad-settings checkout found; downloading from apt instead"
+    log "no local gamepad-settings build found (e.g. --deb was used); downloading from apt instead"
     # apt-get download resolves against this host's own cached package
     # indexes, not what is actually published on the PPA right now - without
     # this, a host that has not run `apt update` since the last PPA upload

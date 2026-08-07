@@ -9,5 +9,8 @@ gamepad-shell (0.1.0) resolute; urgency=medium
     - GDM session, GSettings schema and OEM autologin example.
     - QEMU emulator matching a Steam Deck panel, with Xbox controller
       passthrough.
+    - gamepad-settings: gaming-optimized gsettings defaults (dark theme,
+      no titlebar buttons), merged in from the formerly separate
+      ubuntu-handheld-settings source package.
 
  -- Ken VanDine <ken.vandine@canonical.com>  Wed, 29 Jul 2026 12:00:00 -0400

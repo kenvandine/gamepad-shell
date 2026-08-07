@@ -381,9 +381,20 @@ Wallpaper resolution: `com.ubuntu.Gamepad wallpaper-uri` →
 
 ### 3.6 Packaging (`debian/`)
 
-Single binary package, `dh` + meson buildsystem, native source format.
-Depends on `mir-graphics-drivers-desktop`, Yaru, `ubuntu-wallpapers`,
-`fonts-ubuntu`.
+One source package, `dh` + meson buildsystem, native source format,
+producing four binary packages:
+
+* `gamepad-shell` — the shell and compositor. Depends on
+  `mir-graphics-drivers-desktop`, Yaru, `ubuntu-wallpapers`, `fonts-ubuntu`,
+  and `gamepad-btinputd`; Recommends `gamepad-settings`.
+* `gamepad-btinputd` — the Bluetooth reconnect daemon (`btinputd/`).
+* `gamepad-settings` — gaming-optimized gsettings defaults
+  (`data/20_gamepad-settings.gschema.override`), merged in from the
+  formerly separate ubuntu-handheld-settings source package - it is pure
+  config with no code of its own, kept as its own binary package (rather
+  than folded into `gamepad-shell`) so a site can remove or replace it
+  independently.
+* `gamepad-emulator` — the QEMU dev-emulator scripts (`emulator/`).
 
 ### 3.7 Development tools (`tools/`)
 
@@ -391,7 +402,7 @@ Depends on `mir-graphics-drivers-desktop`, Yaru, `ubuntu-wallpapers`,
   `RESOLUTION=WxH`) inside an existing desktop using Mir's X11 platform (the
   only platform that takes an exact output size), against in-tree data
   files. Nothing needs installing.
-* `gp-shot.c` — a minimal `zwlr_screencopy_v1` client that writes a PNG.
+* `gp-shot.rs` — a minimal `zwlr_screencopy_v1` client that writes a PNG.
   Screenshotting a Mir session is otherwise surprisingly hard: the host
   compositor's screenshot API is blocked, and rootless XWayland's root window
   is black. Not installed.
