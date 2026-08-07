@@ -4,11 +4,19 @@
 #   cargo vendor-filterer --platform x86_64-unknown-linux-gnu \
 #     --platform aarch64-unknown-linux-gnu --sync btinputd/Cargo.toml vendor
 #
-# After regenerating, delete every vendored Cargo.toml.orig and its entry
-# in the crate's .cargo-checksum.json "files" map: Launchpad's source
-# packaging strips *.orig backup-pattern files from the uploaded source,
-# and a checksum entry pointing at a file that's no longer there makes
-# cargo's vendor integrity check fail for that crate.
+# After regenerating, delete any vendored file that matches
+# dpkg-source's default tar-ignore list (see `dpkg-source --help`, e.g.
+# *.orig, *.a, *.la, *.o, *.so, .mailmap, .gitattributes, .gitmodules,
+# VCS metadata dirs, ...) along with its entry in that crate's
+# .cargo-checksum.json "files" map. Launchpad's source packaging step
+# strips those from the uploaded source tree unconditionally - even
+# though they're tracked in this git repo - and a checksum entry
+# pointing at a file that's no longer there makes cargo's vendor
+# integrity check fail for that crate. A one-liner to re-check after
+# regenerating:
+#   find vendor \( -name '*.orig' -o -name '*.a' -o -name '*.la' -o \
+#     -name '*.o' -o -name '*.so' -o -name '.mailmap' -o \
+#     -name '.gitattributes' -o -name '.gitmodules' \) 2>/dev/null
 [source.crates-io]
 replace-with = "vendored-sources"
 
