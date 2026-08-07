@@ -3,6 +3,13 @@
 
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 
+# PPA/Launchpad builders have no network access. All Cargo dependencies
+# are vendored into vendor/ and .cargo/config.toml points cargo at it, but
+# force offline mode too so a build fails fast and loudly (instead of
+# silently reaching for the network) if vendor/ ever falls out of sync
+# with a Cargo.lock.
+export CARGO_NET_OFFLINE = true
+
 # The Rust binaries (btinputd, shell, gamepad-record) are built
 # release-profile with `strip = true` (Cargo.toml) - they carry no debug
 # sections for dh_dwz/dh_strip to split off in the first place (hence its
