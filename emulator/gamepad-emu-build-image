@@ -30,6 +30,7 @@ GUEST_PASSWORD="ubuntu"
 FORCE=0
 DEB_OVERRIDE=""
 SOURCE_DIR=""
+PULL_FROM_PPA=0
 DEVELOPER_DEBUG=0
 
 usage() {
@@ -46,6 +47,9 @@ Options:
   --minimal             Install ubuntu-desktop-minimal (default).
   --deb PATH            Use this .deb instead of building one.
   --source-dir PATH     Source tree to build the .deb from.
+  --ppa                 Install gamepad-shell from ppa:ken-vandine/gamepad
+                        instead of building or copying a local package.
+                        Mutually exclusive with --deb/--source-dir.
   --password PASSWORD   Password for the ubuntu user (default: ubuntu).
   --disk-size SIZE      Virtual disk size (default: ${EMU_DISK_SIZE}).
   --developer-debug     Add a "Ubuntu Debug" GRUB menu entry (5s timeout
@@ -68,6 +72,7 @@ while [ $# -gt 0 ]; do
         --minimal)     DESKTOP_PACKAGE="ubuntu-desktop-minimal"; shift ;;
         --deb)         DEB_OVERRIDE="$2"; shift 2 ;;
         --source-dir)  SOURCE_DIR="$2"; shift 2 ;;
+        --ppa)         PULL_FROM_PPA=1; shift ;;
         --password)    GUEST_PASSWORD="$2"; shift 2 ;;
         --disk-size)   EMU_DISK_SIZE="$2"; shift 2 ;;
         --developer-debug) DEVELOPER_DEBUG=1; shift ;;
@@ -75,6 +80,10 @@ while [ $# -gt 0 ]; do
         *)             die "unknown option: $1 (try --help)" ;;
     esac
 done
+
+if [ "$PULL_FROM_PPA" -eq 1 ] && { [ -n "$DEB_OVERRIDE" ] || [ -n "$SOURCE_DIR" ]; }; then
+    die "--ppa is mutually exclusive with --deb/--source-dir"
+fi
 
 require_tool "$QEMU" qemu-system-x86
 require_tool qemu-img qemu-utils
@@ -99,7 +108,9 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-if [ -n "$DEB_OVERRIDE" ]; then
+if [ "$PULL_FROM_PPA" -eq 1 ]; then
+    log "gamepad-shell will be installed from ppa:ken-vandine/gamepad, not a local build"
+elif [ -n "$DEB_OVERRIDE" ]; then
     [ -f "$DEB_OVERRIDE" ] || die "no such file: $DEB_OVERRIDE"
     cp -f "$DEB_OVERRIDE" "$WORK/"
     DEB="$WORK/$(basename "$DEB_OVERRIDE")"
@@ -111,7 +122,7 @@ else
     DEB="$(build_deb "$SOURCE_DIR" "$WORK")"
 fi
 
-log "using package $(basename "$DEB")"
+[ "$PULL_FROM_PPA" -eq 1 ] || log "using package $(basename "$DEB")"
 
 # ------------------------------------------------------------- ssh access
 
@@ -141,21 +152,50 @@ qemu-img resize "$EMU_DISK" "$EMU_DISK_SIZE" >/dev/null
 
 SEED_DIR="$WORK/seed"
 mkdir -p "$SEED_DIR"
-cp -f "$DEB" "$SEED_DIR/gamepad-shell.deb"
 
-# gamepad-settings is a binary package built from this same source tree
-# (debian/control), so the build_deb call above already produced it as a
-# sibling of $DEB - no separate build needed.
-if [ -n "$SOURCE_DIR" ]; then
-    SETTINGS_DEB="$(ls -t "$(dirname "$SOURCE_DIR")"/gamepad-settings_*.deb 2>/dev/null | head -n1 || true)"
-    if [ -n "$SETTINGS_DEB" ]; then
-        cp -f "$SETTINGS_DEB" "$SEED_DIR/gamepad-settings.deb"
+if [ "$PULL_FROM_PPA" -ne 1 ]; then
+    cp -f "$DEB" "$SEED_DIR/gamepad-shell.deb"
+
+    # gamepad-settings is a binary package built from this same source tree
+    # (debian/control), so the build_deb call above already produced it as a
+    # sibling of $DEB - no separate build needed.
+    if [ -n "$SOURCE_DIR" ]; then
+        SETTINGS_DEB="$(ls -t "$(dirname "$SOURCE_DIR")"/gamepad-settings_*.deb 2>/dev/null | head -n1 || true)"
+        if [ -n "$SETTINGS_DEB" ]; then
+            cp -f "$SETTINGS_DEB" "$SEED_DIR/gamepad-settings.deb"
+        fi
     fi
 fi
 
 DESKTOP_PKG_SPEC=""
 if [ -n "$DESKTOP_PACKAGE" ]; then
     DESKTOP_PKG_SPEC="  - ${DESKTOP_PACKAGE}"
+fi
+
+# In --ppa mode gamepad-shell has nothing to sideload from the cidata seed
+# (see SEED_DEB_RUNCMD below), so it's installed the same way
+# gamepad-settings already always is: as a plain apt package, resolved
+# against the ppa:ken-vandine/gamepad source configured below. Pulls in
+# gamepad-btinputd automatically via gamepad-shell's own Depends.
+PPA_SHELL_PKG_SPEC=""
+if [ "$PULL_FROM_PPA" -eq 1 ]; then
+    PPA_SHELL_PKG_SPEC="  - gamepad-shell"
+fi
+
+# Non-PPA mode: the .deb(s) ride along on the cloud-init seed volume and are
+# installed directly, since they may not be published anywhere yet. PPA
+# mode has nothing on the seed to install this way - gamepad-shell (and
+# gamepad-settings, always) come from the packages: list above instead.
+if [ "$PULL_FROM_PPA" -eq 1 ]; then
+    SEED_DEB_RUNCMD=""
+else
+    SEED_DEB_RUNCMD="$(cat <<'BLOCK'
+  - [ mkdir, -p, /mnt/seed ]
+  - [ sh, -c, "mount -o ro /dev/disk/by-label/cidata /mnt/seed" ]
+  - [ sh, -c, "apt-get install -y --no-install-recommends /mnt/seed/*.deb" ]
+  - [ umount, /mnt/seed ]
+BLOCK
+)"
 fi
 
 # --developer-debug adds a "Ubuntu Debug" GRUB entry (see gamepad-iso-build
@@ -249,11 +289,13 @@ package_upgrade: false
 
 packages:
 ${DESKTOP_PKG_SPEC}
+${PPA_SHELL_PKG_SPEC}
   - gdm3
   - xwayland
   - snapd
   - accountsservice
   - gamepad-settings
+  - gnome-2048
   - network-manager
   - upower
   - pipewire
@@ -334,19 +376,16 @@ write_files:
 ${DEVDEBUG_WRITE_FILES}
 runcmd:
   - [ systemctl, stop, apt-daily.service, apt-daily.timer, apt-daily-upgrade.service, apt-daily-upgrade.timer, unattended-upgrades.service ]
-  # The .debs ride along on the cloud-init seed volume.
-  - [ mkdir, -p, /mnt/seed ]
-  - [ sh, -c, "mount -o ro /dev/disk/by-label/cidata /mnt/seed" ]
   - [ sh, -c, "while fuser /var/lib/dpkg/lock* /var/lib/apt/lists/lock >/dev/null 2>&1; do sleep 1; done" ]
   - [ dpkg, --configure, -a ]
   - [ sh, -c, "apt-get update" ]
-  - [ sh, -c, "apt-get install -y --no-install-recommends /mnt/seed/*.deb gnome-2048" ]
+${SEED_DEB_RUNCMD}
   # xdg-desktop-portal-gnome and -gtk (pulled in by the desktop meta-package's
   # own Recommends above) both hang waiting for GNOME-shell/mutter-specific
   # D-Bus interfaces that don't exist under this Mir-based compositor - see
   # gamepad-iso-build for the fuller explanation. xdg-desktop-portal-wlr
-  # (pulled in as gamepad-shell.deb's own Depends, just installed
-  # above) is the correct backend for a generic wlr-protocol compositor.
+  # (pulled in as gamepad-shell's own Depends, one way or the other) is the
+  # correct backend for a generic wlr-protocol compositor.
   - [ sh, -c, "apt-get remove -y xdg-desktop-portal-gnome xdg-desktop-portal-gtk || true" ]
   # gnome-control-center comes along with the desktop meta-package too, and
   # nothing launches it anymore - Settings is now built into the shell
@@ -363,7 +402,6 @@ runcmd:
   # hardware probing for a crash-kernel reservation (not reproduced in this
   # VM, but removed here too for consistency with the ISO image).
   - [ sh, -c, "apt-get remove -y kdump-tools || true" ]
-  - [ umount, /mnt/seed ]
   # snapd is installed and needs to finish seeding before it will install anything.
   - [ snap, wait, system, seed.loaded ]
   - [ snap, install, steam ]
@@ -372,7 +410,7 @@ runcmd:
   - [ systemctl, enable, gdm3 ]
   # Prove the session is registered before we declare the image good.
   - [ sh, -c, "test -f /usr/share/wayland-sessions/gamepad.desktop" ]
-  - [ sh, -c, "echo UHS-PROVISION-OK > /dev/console" ]
+  - [ sh, -c, "echo GAMEPAD-PROVISION-OK > /dev/console" ]
 ${DEVDEBUG_RUNCMD}
 power_state:
   mode: poweroff
@@ -407,7 +445,7 @@ log "this downloads a lot and takes a while; following along in $EMU_LOG"
     -serial "file:$EMU_LOG" \
     -no-reboot
 
-if ! grep -q "UHS-PROVISION-OK" "$EMU_LOG"; then
+if ! grep -q "GAMEPAD-PROVISION-OK" "$EMU_LOG"; then
     warn "provisioning did not report success; check $EMU_LOG"
     warn "the image may still be usable, but the shell might not be installed"
     exit 1
