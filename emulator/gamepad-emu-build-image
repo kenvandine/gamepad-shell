@@ -242,7 +242,7 @@ ssh_pwauth: true
 apt:
   sources:
     ppa_gaming:
-      source: "ppa:ken-vandine/gaming"
+      source: "ppa:ken-vandine/gamepad"
 
 package_update: true
 package_upgrade: false

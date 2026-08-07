@@ -76,7 +76,7 @@ Options:
   -h, --help            Show this help.
 
 The ISO is built by modifying the Ubuntu Desktop installer with livefs-edit:
-  - Injects the ken-vandine/gaming PPA
+  - Injects the ken-vandine/gamepad PPA
   - Adds gamepad-shell and dependencies to the live image pool
   - Embeds an autoinstall.yaml that configures everything non-interactively
   - Triggers autoinstall on boot with kernel cmdline arguments
@@ -202,7 +202,7 @@ if [ -z "$SETTINGS_DEB" ]; then
     # silently ships a stale version with no error of any kind.
     sudo apt-get update || die "apt-get update failed on this host"
     ( cd "$WORK" && apt-get download gamepad-settings ) \
-        || die "could not download gamepad-settings (is ppa:ken-vandine/gaming enabled on this host?)"
+        || die "could not download gamepad-settings (is ppa:ken-vandine/gamepad enabled on this host?)"
     SETTINGS_DEB="$(ls "$WORK"/gamepad-settings_*.deb | head -n1)"
     cp -f "$SETTINGS_DEB" "$WORK/gamepad-settings.deb"
 fi
@@ -374,9 +374,9 @@ EOF
 # general ubuntu-archive-keyring used above. Getting this wrong doesn't fail
 # the install (this file isn't used until after reboot, for online updates)
 # but breaks apt update with an unverifiable-signature error.
-cat > /target/etc/apt/sources.list.d/ppa-ken-vandine-gaming.sources <<'EOF'
+cat > /target/etc/apt/sources.list.d/ppa-ken-vandine-gamepad.sources <<'EOF'
 Types: deb
-URIs: https://ppa.launchpadcontent.net/ken-vandine/gaming/ubuntu/
+URIs: https://ppa.launchpadcontent.net/ken-vandine/gamepad/ubuntu/
 Suites: resolute
 Components: main
 Signed-By: -----BEGIN PGP PUBLIC KEY BLOCK-----
@@ -754,7 +754,7 @@ snap download gaming-graphics-core24 --channel=kisak-fresh/stable --basename=gam
 LIVEFS_ARGS=(
     "$LIVEFS_ISO"
     "$ISO_FILE"
-    --add-apt-repository "ppa:ken-vandine/gaming"
+    --add-apt-repository "ppa:ken-vandine/gamepad"
     --add-packages-to-pool mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64 gnome-2048 steam-devices xdg-desktop-portal-wlr $DEVDEBUG_APT_PACKAGES
     --python "$DISABLE_NETWORK_APT_PYTHON"
     --add-autoinstall-config "$WORK/autoinstall.yaml"
