@@ -21,3 +21,12 @@ debian/*.debhelper
 tests/visual/actual/
 tests/visual/diff/
 __pycache__/
+
+# The rules above match this project's own build artifacts, but some of
+# them (target/, build/, *.a) also happen to match legitimate source
+# paths inside vendored crates (e.g. vendor/cc/src/target/,
+# vendor/thiserror/build/, vendor/system-deps/.../libteststatic.a).
+# vendor/ is never a build output, so unignore it wholesale rather than
+# maintaining a per-crate exception list that regenerating vendor/ would
+# keep breaking.
+!vendor/**
