@@ -155,7 +155,7 @@ if [ -n "$DESKTOP_PACKAGE" ]; then
     DESKTOP_PKG_SPEC="  - ${DESKTOP_PACKAGE}"
 fi
 
-# --developer-debug adds a "Ubuntu Debug" GRUB entry (see handheld-iso-build
+# --developer-debug adds a "Ubuntu Debug" GRUB entry (see gamepad-iso-build
 # for the matching, more heavily-commented version of this same mechanism).
 # The emulator already always has its own SSH access via EMU_KEY, so this
 # only affects the GRUB entry, not sshd.
@@ -190,7 +190,7 @@ if [ "$DEVELOPER_DEBUG" -eq 1 ]; then
       GRUBENTRY
       fi
 
-  - path: /usr/local/sbin/handheld-enable-debug-grub.sh
+  - path: /usr/local/sbin/gamepad-enable-debug-grub.sh
     permissions: '0755'
     content: |
       #!/bin/sh
@@ -204,7 +204,7 @@ if [ "$DEVELOPER_DEBUG" -eq 1 ]; then
 BLOCK
 )"
     DEVDEBUG_RUNCMD="$(cat <<'BLOCK'
-  - [ /usr/local/sbin/handheld-enable-debug-grub.sh ]
+  - [ /usr/local/sbin/gamepad-enable-debug-grub.sh ]
 BLOCK
 )"
 fi
@@ -341,7 +341,7 @@ runcmd:
   # xdg-desktop-portal-gnome and -gtk (pulled in by the desktop meta-package's
   # own Recommends above) both hang waiting for GNOME-shell/mutter-specific
   # D-Bus interfaces that don't exist under this Mir-based compositor - see
-  # handheld-iso-build for the fuller explanation. xdg-desktop-portal-wlr
+  # gamepad-iso-build for the fuller explanation. xdg-desktop-portal-wlr
   # (pulled in as gamepad-shell.deb's own Depends, just installed
   # above) is the correct backend for a generic wlr-protocol compositor.
   - [ sh, -c, "apt-get remove -y xdg-desktop-portal-gnome xdg-desktop-portal-gtk || true" ]

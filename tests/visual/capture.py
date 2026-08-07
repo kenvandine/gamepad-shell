@@ -17,7 +17,7 @@ and captures each view with tools/gp-shot:
     tests/visual/gp-visual-harness run as the sole client instead, built
     with --page=NAME.
 
-HandheldWindowManager forces every client window fullscreen, so whichever
+gp::WindowManager forces every client window fullscreen, so whichever
 client is on screen fills the captured frame exactly - no window-specific
 cropping needed.
 

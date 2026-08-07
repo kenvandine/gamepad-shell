@@ -511,7 +511,7 @@ accepted by `apt-get remove -y … || true`.
 Fixed by not removing the package at all: leaving `gnome-control-center`
 installed-but-unused is harmless (a few MB), losing GDM is not. The `||
 true`-wrapped removal in both `gamepad-emu-build-image` and
-`handheld-iso-build` was deleted outright rather than guarded further —
+`gamepad-iso-build` was deleted outright rather than guarded further —
 there is no flag that means "remove X but not anything X's own reverse
 dependents need", because such a system would be broken by definition.
 
@@ -611,7 +611,7 @@ Fixed at two layers:
   a dynamically-applied device ACL. `emulator/gamepad-emu-build-image`'s
   cloud-init `users:` list already put its guest user in `render`/`video`/
   `input` (which is exactly why this was never seen in the emulator);
-  `emulator/handheld-iso-build`'s subiquity `identity:` block has no
+  `emulator/gamepad-iso-build`'s subiquity `identity:` block has no
   equivalent `groups:` key, so the real-hardware install path never got
   the same treatment. Added a `late-commands` step there
   (`usermod -aG render,video,input`) to close that gap, and corrected
@@ -807,7 +807,7 @@ broke, left for deliberate follow-up rather than unilaterally removed.
 
 ### Remaining
 
-- [ ] Rebuild a real ISO with `handheld-iso-build` end to end (autoinstall,
+- [ ] Rebuild a real ISO with `gamepad-iso-build` end to end (autoinstall,
       `render`/`video`/`input` group membership, the new
       `gamepad-remove-unwanted-snaps.service`) and confirm a truly
       *fresh* install boots straight to the launcher in a couple of

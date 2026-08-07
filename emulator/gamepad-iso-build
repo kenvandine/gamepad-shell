@@ -48,7 +48,7 @@ DEVELOPER_DEBUG=0
 
 usage() {
     cat <<EOF
-Usage: handheld-iso-build [OPTIONS]
+Usage: gamepad-iso-build [OPTIONS]
 
 Creates an installable ISO image of Ubuntu ${ISO_RELEASE_VERSION} with the
 Gamepad experience pre-configured. The resulting ISO installs
