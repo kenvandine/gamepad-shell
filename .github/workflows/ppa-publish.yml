@@ -50,10 +50,10 @@ jobs:
       - name: Configure dput
         run: |
           cat > ~/.dput.cf <<EOF
-          [ken-vandine-gaming]
+          [ken-vandine-gamepad]
           fqdn = upload.ppa.launchpad.net
           method = ftp
-          incoming = ~ken-vandine/ubuntu/gaming/
+          incoming = ~ken-vandine/ubuntu/gamepad/
           login = anonymous
           allow_unsigned_uploads = 0
           passive_ftp = True
@@ -67,8 +67,8 @@ jobs:
           base_version=$(dpkg-parsechangelog -S Version)
           dch --newversion "${base_version}+${REVISION}" \
             --distribution resolute --force-distribution \
-            -m "Publish to ken-vandine/gaming PPA."
+            -m "Publish to ken-vandine/gamepad PPA."
 
           debuild -S -k"$KEYID"
 
-          dput ken-vandine-gaming ../*_source.changes
+          dput ken-vandine-gamepad ../*_source.changes
