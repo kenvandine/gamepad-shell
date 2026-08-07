@@ -92,7 +92,7 @@ sudo apt install \
   libmiral-dev \
   libgtk-4-dev \
   libadwaita-1-dev \
-  libgtk4-layer-shell-dev \
+  libgtk-layer-shell-dev \
   libwayland-dev \
   libudev-dev \
   libupower-glib-dev \
