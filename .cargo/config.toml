@@ -1,0 +1,13 @@
+# Makes cargo builds work fully offline, from the vendor/ directory
+# committed alongside this file. Required for PPA/Launchpad builders,
+# which have no network access during the build. Regenerate vendor/ with:
+#   cargo vendor-filterer --platform x86_64-unknown-linux-gnu \
+#     --platform aarch64-unknown-linux-gnu --sync btinputd/Cargo.toml vendor
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+
+[net]
+offline = true
