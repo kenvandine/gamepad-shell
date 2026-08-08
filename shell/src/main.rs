@@ -1067,6 +1067,17 @@ fn hide_overlay(state: &Rc<ShellState>) {
         show_overlay(state, View::Home);
         return;
     }
+    hide_overlay_unconditional(state);
+}
+
+/// Same as `hide_overlay()` but skips its "nothing is running, don't
+/// leave the screen blank" guard. Launch call sites need this: right
+/// after starting a new app, `apps_running` is still whatever it was
+/// *before* the launch (the toplevel hasn't been created yet - it only
+/// flips via the compositor's own toplevel events, see wire_channels()),
+/// so on a first-ever launch `hide_overlay()`'s guard would fire and put
+/// the overlay right back up over the app that's about to appear.
+fn hide_overlay_unconditional(state: &Rc<ShellState>) {
     if !state.overlay_visible.get() {
         return;
     }
@@ -1589,7 +1600,7 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
     }
 
     state.catalog.borrow_mut().note_launch(id);
-    hide_overlay(state);
+    hide_overlay_unconditional(state);
 }
 
 /// Classic-only direct exec, restored to how this whole function used to
@@ -1721,7 +1732,7 @@ fn launch_steam_game_in_gamepadui(state: &Rc<ShellState>, id: &str, uri: &str) {
 
     state.launch_pids.borrow_mut().insert(id.to_string(), nix::unistd::Pid::from_raw(child.id() as i32));
     state.catalog.borrow_mut().note_launch(id);
-    hide_overlay(state);
+    hide_overlay_unconditional(state);
 }
 
 /// Compile-time default; see app_catalog.rs's identical constant. Where
