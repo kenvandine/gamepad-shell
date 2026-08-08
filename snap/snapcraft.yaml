@@ -81,6 +81,23 @@ slots:
     interface: wayland
   x11:
     interface: x11
+  # gamepad-shell (the GTK4 client, not the compositor) claims this
+  # well-known name on the session bus for its own settings/control IPC
+  # (com.ubuntu.Gamepad.gschema.xml, staged below). Under devmode this
+  # was silently allowed (complain-mode logs, never enforced) - only
+  # surfaced as a real, fatal problem once strict confinement actually
+  # started enforcing AppArmor: confirmed on a real boot, gamepad-shell
+  # crashed immediately with "Failed to register: ...AccessDenied: An
+  # AppArmor policy prevents this sender from sending this message...
+  # member=RequestName", which is exactly what's missing without this
+  # slot. The dbus interface's PermanentSlot AppArmor rule (checked in
+  # snapd's own source) grants the bind just from being declared here -
+  # no snap connect needed, this isn't a plug/slot pairing between two
+  # different snaps.
+  dbus-gamepad:
+    interface: dbus
+    bus: session
+    name: com.ubuntu.Gamepad
 
 # personal-files, not home: the `home` interface categorically excludes
 # every hidden top-level directory (checked its AppArmor rules directly
@@ -268,6 +285,7 @@ apps:
     slots:
       - wayland
       - x11
+      - dbus-gamepad
   btinputd:
     command: bin/gamepad-btinputd-launch
     daemon: simple
