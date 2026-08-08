@@ -298,6 +298,24 @@ while [ "$n" -lt 20 ]; do
     [ "$n" -lt 20 ] && sleep 0.1
 done
 
+# MirAL's built-in --display-config handling errors out hard on a
+# present-but-empty file ("ERROR: in display configuration file: ...:
+# unrecognized content") instead of treating it like a missing one and
+# falling back to defaults - confirmed on a real boot: gamepad-
+# compositor crash-looped forever on a 0-byte
+# $XDG_CONFIG_HOME/gamepad-compositor.display, which a first-ever
+# startup can leave behind if it never gets far enough to write a real
+# one before exiting (this project's own XDG_CONFIG_HOME override
+# points this at $SNAP_USER_COMMON - see snap/snapcraft.yaml's comment
+# on why - but the same empty-file trap applies to the classic $HOME/
+# .config location this falls back to otherwise). Clear a zero-byte
+# file so Mir treats it as absent instead of malformed; a real one populated
+# after the first clean run doesn't hit this path again.
+display_config="${XDG_CONFIG_HOME:-$HOME/.config}/gamepad-compositor.display"
+if [ -f "$display_config" ] && [ ! -s "$display_config" ]; then
+    rm -f "$display_config"
+fi
+
 # GDM normally provides a session bus, but a bare `startx`-style launch or a
 # minimal image may not; the shell needs one for GSettings and app launching.
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
