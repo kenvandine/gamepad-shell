@@ -20,8 +20,22 @@
 
 namespace
 {
+// Deliberately not just $XDG_RUNTIME_DIR: gamepad-session.in overrides
+// it back to the bare /run/user/<uid> (unremapped) for other reasons
+// (the Wayland socket itself needs to live at a predictable absolute
+// path other apps can find - see gamepad_client_env()'s doc comment in
+// shell/src/main.rs), but a strictly confined snap's default AppArmor
+// grant only covers /run/user/<uid>/snap.<name>/** unconditionally, not
+// the bare directory itself - confirmed on a real boot the control
+// socket's bind() failed there with EACCES ("Permission denied") once
+// its path stopped being broken for an unrelated reason (see start()'s
+// own comment). Building the snap-namespaced path directly sidesteps
+// needing a new interface connection just for this internal,
+// same-snap-on-both-ends IPC socket.
 auto runtime_dir() -> std::string
 {
+    if (auto const snap_name = getenv("SNAP_INSTANCE_NAME"))
+        return "/run/user/" + std::to_string(getuid()) + "/snap." + snap_name;
     if (auto const dir = getenv("XDG_RUNTIME_DIR"))
         return dir;
     return "/tmp";
@@ -69,7 +83,22 @@ void gp::ShellIpc::set_command_handler(CommandHandler handler)
 
 bool gp::ShellIpc::start(std::string const& wayland_display)
 {
-    self->path = runtime_dir() + "/gamepad-shell-" + wayland_display + ".sock";
+    // wayland_display is usually a bare socket name (e.g. "wayland-0",
+    // Mir's own default), but miral::MirRunner::wayland_display() echoes
+    // back whatever WAYLAND_DISPLAY already was if it was pre-set before
+    // Mir started - which our own provisioning scripts now do, pushing
+    // an *absolute* WAYLAND_DISPLAY to the systemd --user manager's
+    // default environment so every unit inherits it (including the
+    // compositor's own, not just launched clients, which is what
+    // actually need it absolute - see gamepad_client_env()'s doc
+    // comment). Confirmed on a real boot this broke the control socket
+    // entirely: "cannot bind /run/user/1000/gamepad-shell-/run/user/
+    // 1000/wayland-0.sock: No such file or directory" (the absolute path
+    // landing in the middle of our own derived filename). Only the
+    // basename ever makes sense here.
+    auto const slash = wayland_display.find_last_of('/');
+    auto const display_name = (slash == std::string::npos) ? wayland_display : wayland_display.substr(slash + 1);
+    self->path = runtime_dir() + "/gamepad-shell-" + display_name + ".sock";
 
     // A stale socket from a crashed session would make bind() fail.
     ::unlink(self->path.c_str());

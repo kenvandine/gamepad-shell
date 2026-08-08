@@ -413,6 +413,21 @@ fn main() -> glib::ExitCode {
 
 // -------------------------------------------------------------- interaction
 
+/// Updates apps_running, and - if the last app just closed on its own
+/// rather than via an explicit hide_overlay()/button-press call (see
+/// that function's own `!apps_running` guard for the other half of this
+/// same problem) - shows Home so the user isn't left staring at nothing.
+/// Confirmed on a real boot this gap was real: quitting Steam from its
+/// own UI left the screen blank with no visible way back (Guide still
+/// worked, it just wasn't obvious that was the fix, and looked like the
+/// shell itself had crashed).
+fn set_apps_running(state: &Rc<ShellState>, running: bool) {
+    let was_running = state.apps_running.replace(running);
+    if was_running && !running && !state.overlay_visible.get() {
+        show_overlay(state, View::Home);
+    }
+}
+
 /// Polls the ipc/gamepad background threads' channels on the GTK main
 /// loop. Both crates hand back a plain `std::sync::mpsc::Receiver` (they
 /// have no GLib dependency of their own), so bridging them onto the main
@@ -439,7 +454,7 @@ fn wire_channels(
         let changed = state.toplevels.borrow_mut().as_mut().is_some_and(ToplevelClient::dispatch);
         if changed {
             let running = state.toplevels.borrow().as_ref().is_some_and(|client| client.items().next().is_some());
-            state.apps_running.set(running);
+            set_apps_running(&state, running);
             prune_launch_pids(&state);
             update_running_badges(&state);
         }
@@ -460,7 +475,7 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
         "switcher-prev" => step_switcher(state, -1),
         "switcher-commit" => activate_switcher_selection(state),
         "apps-present" => state.apps_running.set(true),
-        "apps-empty" => state.apps_running.set(false),
+        "apps-empty" => set_apps_running(state, false),
         "quit-request" => {
             if let Some(app) = state.overlay_window.application() {
                 app.quit();
