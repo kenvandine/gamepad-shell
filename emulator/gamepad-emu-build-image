@@ -295,7 +295,6 @@ ${PPA_SHELL_PKG_SPEC}
   - snapd
   - accountsservice
   - gamepad-settings
-  - gnome-2048
   - network-manager
   - upower
   - pipewire

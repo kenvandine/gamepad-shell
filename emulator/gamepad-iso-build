@@ -798,7 +798,7 @@ LIVEFS_ARGS=(
     "$LIVEFS_ISO"
     "$ISO_FILE"
     --add-apt-repository "ppa:ken-vandine/gamepad"
-    --add-packages-to-pool mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64 gnome-2048 steam-devices xdg-desktop-portal-wlr $DEVDEBUG_APT_PACKAGES
+    --add-packages-to-pool mir-graphics-drivers-desktop libgtk4-layer-shell0 libmiral7 libmircore2t64 steam-devices xdg-desktop-portal-wlr $DEVDEBUG_APT_PACKAGES
     --python "$DISABLE_NETWORK_APT_PYTHON"
     --add-autoinstall-config "$WORK/autoinstall.yaml"
     --add-cmdline-arg "autoinstall"
