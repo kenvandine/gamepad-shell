@@ -99,6 +99,37 @@ slots:
     bus: session
     name: com.ubuntu.Gamepad
 
+# Xwayland hardcodes /usr/share/X11/xkb as its XKB data directory (found
+# by strace - "-xkbdir" exists as a real Xwayland flag, but Mir's own
+# exec_xwayland() never passes it, and there's no env var override:
+# grepped the binary itself, it has zero references to XKB_CONFIG_ROOT).
+# /usr/share/X11/xkb doesn't exist in core26's own /usr/share (only
+# staged inside this snap via xkb-data below) - confirmed on a real
+# boot this makes Xwayland fail "XKB: Failed to compile keymap" /
+# "Failed to activate virtual core keyboard: 2" and exit(1) cleanly (no
+# crash, no AppArmor denial - just a plain ENOENT nothing else in this
+# project's tooling had caught before finally getting a real strace).
+# Binds our staged copy onto the exact path Xwayland looks at, no code
+# changes needed - but the bind source is xkeyboard-config-2, not
+# X11/xkb itself: xkb-data's own package layout ships the real files
+# at usr/share/xkeyboard-config-2/ and makes usr/share/X11/xkb a
+# symlink to it (confirmed inside the built snap's prime dir) - snap
+# pack's layout check requires the bind source to be a real directory,
+# a symlink doesn't satisfy it ("must exist and be a directory").
+#
+# Fixing the data path revealed Xwayland also shells out to the
+# external /usr/bin/xkbcomp binary (not just libxkbcommon) to actually
+# compile the keymap - confirmed on a real boot: "sh: 1: /usr/bin/
+# xkbcomp: not found" once the data-path ENOENT was gone. xkbcomp comes
+# from x11-xkb-utils (see the compositor part's stage-packages below);
+# same deal, needs a layout since Xwayland execs the hardcoded absolute
+# path, not something $PATH-searchable from $SNAP/usr/bin.
+layout:
+  /usr/share/X11/xkb:
+    bind: $SNAP/usr/share/xkeyboard-config-2
+  /usr/bin/xkbcomp:
+    bind-file: $SNAP/usr/bin/xkbcomp
+
 # personal-files, not home: the `home` interface categorically excludes
 # every hidden top-level directory (checked its AppArmor rules directly
 # in snapd - even with the read: all attribute, the exclusion pattern is
@@ -429,6 +460,10 @@ parts:
       - fontconfig-config
       - xkb-data
       - libinput-bin
+      # Xwayland shells out to /usr/bin/xkbcomp to compile keymaps - see
+      # the top-level layout:'s comment for how this and xkb-data above
+      # get bridged to the plain (non-$SNAP) paths Xwayland hardcodes.
+      - x11-xkb-utils
       # Yaru's icon theme ships SVGs (confirmed: $SNAP/usr/share/icons/
       # Yaru/**/*.svg are all present), but librsvg2-2 (already staged
       # transitively) is only the rendering engine - the gdk-pixbuf
