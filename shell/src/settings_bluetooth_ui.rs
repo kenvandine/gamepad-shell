@@ -126,6 +126,7 @@ fn press_osk_key(state: &Rc<BluetoothPageState>, kind: osk::KeyKind, ch: char) {
             }
         }
         osk::KeyKind::Space => osk_insert(state, " "),
+        osk::KeyKind::Close => hide_osk(state),
         osk::KeyKind::Char => {
             let typed = if state.osk_shift_active.get() { ch.to_ascii_uppercase() } else { ch };
             osk_insert(state, &typed.to_string());

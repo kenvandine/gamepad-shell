@@ -1122,6 +1122,7 @@ fn press_osk_key(state: &Rc<ShellState>, kind: osk::KeyKind, ch: char) {
                 vkbd.send_space();
             }
         }
+        osk::KeyKind::Close => hide_osk(state),
         osk::KeyKind::Char => {
             let typed = if state.osk_shift_active.get() { ch.to_ascii_uppercase() } else { ch };
             if let Some(vkbd) = &state.vkbd {

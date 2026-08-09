@@ -14,6 +14,10 @@ pub enum KeyKind {
     Backspace,
     Enter,
     Space,
+    /// Dismisses the keyboard without typing anything - the on-grid
+    /// equivalent of the B-button hint every OSK already shows, for
+    /// whoever is driving it by pointer/touch rather than a controller.
+    Close,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -84,6 +88,7 @@ pub const ROW_SPACE: &[KeySpec] = &[
     key(".", '.'),
     KeySpec { label: "Space", kind: KeyKind::Space, ch: '\0' },
     KeySpec { label: "Enter", kind: KeyKind::Enter, ch: '\0' },
+    KeySpec { label: "Hide", kind: KeyKind::Close, ch: '\0' },
 ];
 
 pub const ALL_ROWS: &[&[KeySpec]] = &[ROW_DIGITS, ROW_QWERTY, ROW_HOME, ROW_BOTTOM, ROW_SPACE];
@@ -147,6 +152,7 @@ mod tests {
         backspaces: u32,
         enters: u32,
         spaces: u32,
+        closes: u32,
     }
 
     fn count() -> Counts {
@@ -156,6 +162,7 @@ mod tests {
             backspaces: 0,
             enters: 0,
             spaces: 0,
+            closes: 0,
         };
 
         for row in ALL_ROWS {
@@ -169,6 +176,7 @@ mod tests {
                     KeyKind::Backspace => counts.backspaces += 1,
                     KeyKind::Enter => counts.enters += 1,
                     KeyKind::Space => counts.spaces += 1,
+                    KeyKind::Close => counts.closes += 1,
                 }
             }
         }
@@ -199,5 +207,6 @@ mod tests {
         assert_eq!(counts.backspaces, 1);
         assert_eq!(counts.enters, 1);
         assert_eq!(counts.spaces, 1);
+        assert_eq!(counts.closes, 1);
     }
 }
