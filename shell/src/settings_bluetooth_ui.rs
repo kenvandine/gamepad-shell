@@ -6,6 +6,7 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gio::prelude::*;
@@ -13,13 +14,127 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 
 use gp_shell::bluetooth_manager::BluetoothManagerClient;
+use gp_shell::osk::{self, build_osk_grid};
 use gp_shell::CHANNEL_POLL;
 
 struct BluetoothPageState {
     bt: BluetoothManagerClient,
     status_label: gtk::Label,
     power_button: gtk::Button,
+    filter_entry: gtk::Entry,
     device_list: gtk::Box,
+    /// The last-seen device rows, unfiltered - `device_list`'s rows are
+    /// rebuilt from this each time `filter_entry` changes, the same
+    /// throwaway-and-rebuild approach as the Time/Network pages' filters.
+    latest_rows: RefCell<Vec<(String, gio::DBusProxy)>>,
+
+    osk_widget: gtk::Widget,
+    osk_first_key: gtk::Widget,
+    osk_shift_button: gtk::Button,
+    osk_shift_active: Cell<bool>,
+    osk_local_entry: RefCell<Option<gtk::Editable>>,
+}
+
+/// Handle for the shared settings gamepad router (settings_ui.rs) to drive
+/// this page's embedded OSK - see settings_network_ui.rs's identical
+/// `NetworkOskHandle` for the full reasoning. This page's OSK only ever
+/// targets `filter_entry`, unlike Network/Time's multi-field pages, but
+/// the shape is kept the same for the router to treat all three
+/// uniformly.
+#[derive(Clone)]
+pub struct BluetoothOskHandle(Rc<BluetoothPageState>);
+
+impl BluetoothOskHandle {
+    pub fn widget(&self) -> gtk::Widget {
+        self.0.osk_widget.clone()
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.0.osk_widget.is_visible()
+    }
+
+    pub fn reset(&self) {
+        set_osk_shift(&self.0, false);
+        self.0.osk_first_key.grab_focus();
+    }
+
+    pub fn hide(&self) {
+        hide_osk(&self.0);
+    }
+
+    pub fn backspace(&self) {
+        osk_backspace(&self.0);
+    }
+
+    pub fn toggle_shift(&self) {
+        set_osk_shift(&self.0, !self.0.osk_shift_active.get());
+    }
+
+    pub fn show_for_editable(&self, entry: gtk::Editable) {
+        set_osk_entry(&self.0, Some(entry));
+        self.reset();
+        self.0.osk_widget.set_visible(true);
+    }
+}
+
+// --------------------------------------------------------------- osk
+
+fn hide_osk(state: &Rc<BluetoothPageState>) {
+    state.osk_widget.set_visible(false);
+    set_osk_entry(state, None);
+}
+
+fn set_osk_entry(state: &Rc<BluetoothPageState>, entry: Option<gtk::Editable>) {
+    *state.osk_local_entry.borrow_mut() = entry;
+}
+
+fn set_osk_shift(state: &Rc<BluetoothPageState>, active: bool) {
+    state.osk_shift_active.set(active);
+    if active {
+        state.osk_shift_button.add_css_class("active");
+    } else {
+        state.osk_shift_button.remove_css_class("active");
+    }
+}
+
+fn osk_backspace(state: &Rc<BluetoothPageState>) {
+    let borrowed = state.osk_local_entry.borrow();
+    let Some(entry) = borrowed.as_ref() else { return };
+    let pos = entry.position();
+    if pos > 0 {
+        entry.delete_text(pos - 1, pos);
+    }
+}
+
+fn osk_insert(state: &Rc<BluetoothPageState>, text: &str) {
+    let borrowed = state.osk_local_entry.borrow();
+    let Some(entry) = borrowed.as_ref() else { return };
+    let mut pos = entry.position();
+    entry.insert_text(text, &mut pos);
+    entry.set_position(pos);
+}
+
+/// This page's OSK never has a vkbd of its own, same as
+/// settings_network_ui.rs's.
+fn press_osk_key(state: &Rc<BluetoothPageState>, kind: osk::KeyKind, ch: char) {
+    match kind {
+        osk::KeyKind::Shift => set_osk_shift(state, !state.osk_shift_active.get()),
+        osk::KeyKind::Backspace => osk_backspace(state),
+        osk::KeyKind::Enter => {
+            if let Some(entry) = state.osk_local_entry.borrow().as_ref() {
+                entry.activate();
+            }
+        }
+        osk::KeyKind::Space => osk_insert(state, " "),
+        osk::KeyKind::Char => {
+            let typed = if state.osk_shift_active.get() { ch.to_ascii_uppercase() } else { ch };
+            osk_insert(state, &typed.to_string());
+
+            if state.osk_shift_active.get() {
+                set_osk_shift(state, false);
+            }
+        }
+    }
 }
 
 /// BlueZ's own Alias property already falls back to the address when a
@@ -111,11 +226,36 @@ fn build_device_row(state: &Rc<BluetoothPageState>, path: &str, device: &gio::DB
     wrapper.into()
 }
 
-fn rebuild_devices(state: &Rc<BluetoothPageState>) {
+fn apply_bt_filter(state: &Rc<BluetoothPageState>) {
     while let Some(child) = state.device_list.first_child() {
         state.device_list.remove(&child);
     }
 
+    let rows = state.latest_rows.borrow();
+    if rows.is_empty() {
+        let label = gtk::Label::new(Some("No devices found yet."));
+        label.add_css_class("settings-status-label");
+        state.device_list.append(&label);
+        return;
+    }
+
+    let filter = state.filter_entry.text().to_lowercase();
+    let matches: Vec<&(String, gio::DBusProxy)> =
+        rows.iter().filter(|(_, device)| filter.is_empty() || device_label(device).to_lowercase().contains(&filter)).collect();
+
+    if matches.is_empty() {
+        let label = gtk::Label::new(Some("No devices match."));
+        label.add_css_class("settings-status-label");
+        state.device_list.append(&label);
+        return;
+    }
+
+    for (path, device) in matches {
+        state.device_list.append(&build_device_row(state, path, device));
+    }
+}
+
+fn rebuild_devices(state: &Rc<BluetoothPageState>) {
     let Some(objects) = state.bt.objects() else { return };
 
     let mut rows: Vec<(String, gio::DBusProxy)> = objects
@@ -134,16 +274,8 @@ fn rebuild_devices(state: &Rc<BluetoothPageState>) {
         rank_a.cmp(&rank_b).then_with(|| device_label(a).cmp(&device_label(b)))
     });
 
-    if rows.is_empty() {
-        let label = gtk::Label::new(Some("No devices found yet."));
-        label.add_css_class("settings-status-label");
-        state.device_list.append(&label);
-        return;
-    }
-
-    for (path, device) in &rows {
-        state.device_list.append(&build_device_row(state, path, device));
-    }
+    *state.latest_rows.borrow_mut() = rows;
+    apply_bt_filter(state);
 }
 
 fn refresh_power_button(state: &Rc<BluetoothPageState>) {
@@ -156,7 +288,7 @@ fn refresh_power_button(state: &Rc<BluetoothPageState>) {
     }
 }
 
-pub fn build_bluetooth_settings_page() -> gtk::Widget {
+pub fn build_bluetooth_settings_page() -> (gtk::Widget, BluetoothOskHandle) {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.add_css_class("bluetooth-page");
 
@@ -177,6 +309,11 @@ pub fn build_bluetooth_settings_page() -> gtk::Widget {
     power_button.set_sensitive(bt.is_available());
     content.append(&power_button);
 
+    let filter_entry = gtk::Entry::new();
+    filter_entry.set_placeholder_text(Some("Type to filter devices\u{2026}"));
+    filter_entry.add_css_class("settings-entry");
+    content.append(&filter_entry);
+
     let device_list = gtk::Box::new(gtk::Orientation::Vertical, 8);
     content.append(&device_list);
 
@@ -186,12 +323,39 @@ pub fn build_bluetooth_settings_page() -> gtk::Widget {
     scroller.set_vexpand(true);
     root.append(&scroller);
 
-    let state = Rc::new(BluetoothPageState { bt, status_label, power_button, device_list });
+    let (osk_root, osk_first_key, osk_shift_button, osk_key_buttons) = build_osk_grid();
+    osk_root.set_visible(false);
+    root.append(&osk_root);
+
+    let state = Rc::new(BluetoothPageState {
+        bt,
+        status_label,
+        power_button,
+        filter_entry,
+        device_list,
+        latest_rows: RefCell::new(Vec::new()),
+        osk_widget: osk_root,
+        osk_first_key,
+        osk_shift_button,
+        osk_shift_active: Cell::new(false),
+        osk_local_entry: RefCell::new(None),
+    });
+
+    for (button, kind, ch) in osk_key_buttons {
+        let state = state.clone();
+        button.connect_clicked(move |_| press_osk_key(&state, kind, ch));
+    }
 
     {
         let power_button = state.power_button.clone();
         let state = state.clone();
         power_button.connect_clicked(move |_| state.bt.set_powered(!state.bt.powered()));
+    }
+
+    {
+        let filter_entry = state.filter_entry.clone();
+        let state = state.clone();
+        filter_entry.connect_changed(move |_| apply_bt_filter(&state));
     }
 
     {
@@ -240,5 +404,6 @@ pub fn build_bluetooth_settings_page() -> gtk::Widget {
         rebuild_devices(&state);
     }
 
-    root.into()
+    let osk_handle = BluetoothOskHandle(state);
+    (root.into(), osk_handle)
 }

@@ -52,3 +52,4 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
 xkbcommon = { version = "0.9.0", features = ["wayland", "memmap2"] }
 memmap2 = "0.9"
+soup3 = "0.9"

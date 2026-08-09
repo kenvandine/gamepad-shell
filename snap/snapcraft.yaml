@@ -252,6 +252,19 @@ apps:
       # denied the same way ("AppArmor DENIED ...
       # name=/home/player/.cache/mesa_shader_cache/index").
       XDG_CACHE_HOME: $SNAP_USER_COMMON/.cache
+      # Same problem, same fix, one more time, for state: both
+      # settings_display.rs's persist_choice() (the saved display layout)
+      # and timedate_manager.rs's timezone-set-manually marker
+      # (geoip_manager's network auto-guess opt-out) go through
+      # glib::user_state_dir(), which falls back to the real, hidden
+      # $HOME/.local/state when this is unset - confirmed on a real boot
+      # that this app (unlike an interactively `snap run` session app)
+      # sees the bare, unredirected $HOME (daemon-scope: user launches it
+      # through a systemd --user unit, not the normal interactive-session
+      # snap-run path that redirects $HOME on its own), so nothing here
+      # gets an automatic per-snap $HOME the way it might elsewhere -
+      # every one of these XDG_* overrides is required, not defensive.
+      XDG_STATE_HOME: $SNAP_USER_COMMON/.local/state
       # See the gdk-pixbuf-loaders-cache part - the default loaders.cache
       # gdk-pixbuf falls back to when this is unset is also a host path.
       GDK_PIXBUF_MODULE_FILE: $SNAP/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache
@@ -259,6 +272,14 @@ apps:
       # native_gamepad.rs's find_data_list() all fall back to a compile-time
       # PKGDATADIR="/usr/share/gamepad-shell" - same host-path problem.
       GAMEPAD_PKGDATADIR: $SNAP/usr/share/gamepad-shell
+      # geoip_manager.rs's soup3 HTTPS client needs a GIO TLS backend to
+      # do TLS at all; glib-networking provides it as a loadable GIO
+      # module (libgiognutls.so), found by scanning a compiled-in host
+      # path (/usr/lib/x86_64-linux-gnu/gio/modules) - same "host path
+      # baked into the binary" problem as every other override in this
+      # environment: block, fixed the same way, via GIO's own documented
+      # extra-search-path env var.
+      GIO_EXTRA_MODULES: $SNAP/usr/lib/x86_64-linux-gnu/gio/modules
       # gtk4-layer-shell works by intercepting libwayland-client calls,
       # which only takes effect if it's loaded before libwayland-client
       # - confirmed live on real hardware: without this, the overlay
@@ -313,6 +334,14 @@ apps:
       # why CAP_KILL is deliberately omitted from the base privilege-drop
       # template, in interfaces/apparmor/template.go).
       - process-control
+      # geoip_manager.rs's one-shot startup HTTPS GET to
+      # geoip.ubuntu.com (timezone auto-detect when nobody has picked one
+      # manually yet) needs plain outbound network access - none of the
+      # plugs above cover it (network-manager is NM's own control D-Bus,
+      # not a data-plane grant). Auto-connects under strict confinement
+      # like network-bind does, so no snap connect step is needed on the
+      # target.
+      - network
     slots:
       - wayland
       - x11
@@ -405,6 +434,8 @@ parts:
       - libudev-dev
       - libupower-glib-dev
       - gsettings-desktop-schemas-dev
+      # soup3-sys (geoip_manager.rs's HTTPS client) links against these.
+      - libsoup-3.0-dev
       - libwayland-dev
       - libxkbcommon-dev
     # Runtime counterparts of the -dev build-packages above, plus the rest
@@ -471,6 +502,13 @@ parts:
       # separate package. Without it, every icon in the shell is
       # broken - confirmed live on real hardware.
       - librsvg2-common
+      # geoip_manager.rs's HTTPS client (see soup3-sys build-package
+      # above for the linker side). glib-networking is libsoup's actual
+      # TLS backend (see gamepad-shell:environment's GIO_EXTRA_MODULES) -
+      # staged explicitly rather than relying on stage-packages pulling
+      # it in transitively, matching this list's existing style.
+      - libsoup-3.0-0
+      - glib-networking
     override-build: |
       cargo build --release --manifest-path btinputd/Cargo.toml
       cargo build --release --manifest-path shell/Cargo.toml --bin gamepad-shell
@@ -505,6 +543,33 @@ parts:
           "$CRAFT_PRIME"/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders/*.so \
         | sed "s|$CRAFT_PRIME|/snap/gamepad-shell/current|g" \
         > "$CRAFT_PRIME/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+
+  # meson.build's gnome.post_install(glib_compile_schemas: true) silently
+  # no-ops under snapcraft's meson plugin - confirmed in the build log:
+  # "Skipping custom install script because DESTDIR is set". This is
+  # meson's own documented, deliberate behavior for glib_compile_schemas
+  # specifically (compiling from a partial staged tree could miss
+  # cross-schema references), not a bug - it expects the packaging
+  # system to compile schemas itself afterwards. On a .deb install,
+  # libglib2.0-0's own dpkg trigger does exactly that automatically; a
+  # snap has no trigger equivalent (same root cause, same fix shape, as
+  # gdk-pixbuf-loaders-cache below). Without this, every
+  # com.ubuntu.Gamepad key (wallpaper-uri, hud-corner, clock-format,
+  # timezone-set-manually, ...) - and every org.gnome.desktop.* key
+  # gsettings-desktop-schemas stages transitively - silently reads back
+  # its schema default forever: confirmed on a real boot, `gsettings get`
+  # inside the snap's own confinement reporting "No schemas installed"
+  # even though the .gschema.xml files are all staged correctly.
+  # `after: [compositor, rust-bins]` so every schema-providing part
+  # (compositor's own gschema plus gsettings-desktop-schemas, staged
+  # transitively via rust-bins' libadwaita/gtk4 dependencies) has already
+  # landed in $CRAFT_PRIME before compiling.
+  gsettings-schemas-cache:
+    plugin: nil
+    after: [compositor, rust-bins]
+    override-prime: |
+      craftctl default
+      glib-compile-schemas "$CRAFT_PRIME/usr/share/glib-2.0/schemas"
 
   # apps.btinputd's command - see snap/local/gamepad-btinputd-launch's own
   # comment for why this wrapper exists (snap-only; the classic .deb needs

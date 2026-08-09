@@ -193,13 +193,13 @@ button.power-option-button:focus {
  * gaining focus reads as the tile growing. GTK4 CSS has no transform, so
  * margin and shadow do the work. */
 button.app-card {
-  margin: 10px;
-  padding: 22px 14px 18px 14px;
-  border-radius: 20px;
+  margin: 14px;
+  padding: 36px 24px 28px 24px;
+  border-radius: 28px;
   border: 2px solid alpha(#FFFFFF, 0.10);
   background-image: none;
   background-color: alpha(#1B0D16, 0.58);
-  box-shadow: 0 2px 10px alpha(#000000, 0.35);
+  box-shadow: 0 4px 16px alpha(#000000, 0.35);
   color: @shell_fg;
   transition: margin 140ms ease-out,
               background-color 140ms ease-out,
@@ -215,17 +215,17 @@ button.app-card:hover {
 button.app-card.selected,
 button.app-card:focus,
 button.app-card:focus:hover {
-  margin: 2px;
-  padding: 30px 22px 26px 22px;
+  margin: 4px;
+  padding: 46px 34px 38px 34px;
   background-color: alpha(#3A1A28, 0.88);
   border-color: @ubuntu_orange;
-  box-shadow: 0 0 0 3px alpha(@ubuntu_orange, 0.35),
-              0 14px 34px alpha(#000000, 0.55);
+  box-shadow: 0 0 0 4px alpha(@ubuntu_orange, 0.35),
+              0 20px 46px alpha(#000000, 0.55);
   outline: none;
 }
 
 button.app-card .app-name {
-  font-size: 15px;
+  font-size: 20px;
   font-weight: 600;
   color: @shell_fg;
 }
@@ -235,10 +235,10 @@ button.app-card:focus .app-name {
   color: #FFFFFF;
 }
 
-.app-icon-frame {
-  min-width: 88px;
-  min-height: 88px;
-}
+/* .app-icon-frame's size (and button.app-card's width) are set directly
+ * on the widgets in main.rs's build_app_card(), scaled from the panel's
+ * height by compute_tile_metrics() - not fixed pixel values here, since
+ * this needs to track the actual panel rather than one baked-in size. */
 
 /* A quiet marker, not a badge that competes with the app icon. */
 .running-badge {
@@ -510,8 +510,19 @@ button.settings-row:focus image {
   padding: 40px 60px;
 }
 
+/* Same card language as button.settings-option-row on the sibling pages -
+ * plain unbordered rows here read as a different, plainer page rather
+ * than a fixed row in the same Settings stack. */
+.about-card {
+  padding: 4px 28px;
+  border-radius: 20px;
+  border: 2px solid alpha(#FFFFFF, 0.10);
+  background-color: alpha(#1B0D16, 0.58);
+  box-shadow: 0 2px 10px alpha(#000000, 0.35);
+}
+
 .about-row {
-  padding: 16px 4px;
+  padding: 20px 0;
   border-bottom: 1px solid alpha(#FFFFFF, 0.08);
 }
 
@@ -523,7 +534,7 @@ button.settings-row:focus image {
 
 .about-row-value {
   font-size: 15px;
-  font-weight: 500;
+  font-weight: 600;
   color: @shell_fg;
 }
 

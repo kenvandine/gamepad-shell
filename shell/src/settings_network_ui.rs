@@ -33,7 +33,12 @@ struct NetworkPageState {
     status_label: gtk::Label,
 
     wifi_stack: gtk::Stack,
+    wifi_filter_entry: gtk::Entry,
     wifi_list: gtk::Box,
+    /// The last scan's access points, unfiltered - `wifi_list`'s rows are
+    /// rebuilt from this each time `wifi_filter_entry` changes, the same
+    /// throwaway-and-rebuild approach as the Time page's timezone filter.
+    latest_access_points: RefCell<Vec<AccessPointInfo>>,
     wifi_connect_title: gtk::Label,
     wifi_password_entry: gtk::PasswordEntry,
     /// Which AP `wifi_stack`'s "connect" page targets - path + raw SSID
@@ -224,28 +229,49 @@ fn build_ap_row(state: &Rc<NetworkPageState>, ap: &AccessPointInfo) -> gtk::Butt
     button
 }
 
-fn rebuild_wifi_list(state: &Rc<NetworkPageState>, snapshot: &NetworkSnapshot) {
+fn apply_wifi_filter(state: &Rc<NetworkPageState>) {
     while let Some(child) = state.wifi_list.first_child() {
         state.wifi_list.remove(&child);
     }
 
-    if !snapshot.wifi_available {
-        let label = gtk::Label::new(Some("No Wi-Fi adapter found."));
-        label.add_css_class("settings-status-label");
-        state.wifi_list.append(&label);
-        return;
-    }
-
-    if snapshot.access_points.is_empty() {
+    let access_points = state.latest_access_points.borrow();
+    if access_points.is_empty() {
         let label = gtk::Label::new(Some("No networks found nearby."));
         label.add_css_class("settings-status-label");
         state.wifi_list.append(&label);
         return;
     }
 
-    for ap in &snapshot.access_points {
+    let filter = state.wifi_filter_entry.text().to_lowercase();
+    let matches: Vec<&AccessPointInfo> = access_points.iter().filter(|ap| filter.is_empty() || ap.ssid.to_lowercase().contains(&filter)).collect();
+
+    if matches.is_empty() {
+        let label = gtk::Label::new(Some("No networks match."));
+        label.add_css_class("settings-status-label");
+        state.wifi_list.append(&label);
+        return;
+    }
+
+    for ap in matches {
         state.wifi_list.append(&build_ap_row(state, ap));
     }
+}
+
+fn rebuild_wifi_list(state: &Rc<NetworkPageState>, snapshot: &NetworkSnapshot) {
+    state.wifi_filter_entry.set_sensitive(snapshot.wifi_available);
+
+    if !snapshot.wifi_available {
+        while let Some(child) = state.wifi_list.first_child() {
+            state.wifi_list.remove(&child);
+        }
+        let label = gtk::Label::new(Some("No Wi-Fi adapter found."));
+        label.add_css_class("settings-status-label");
+        state.wifi_list.append(&label);
+        return;
+    }
+
+    *state.latest_access_points.borrow_mut() = snapshot.access_points.clone();
+    apply_wifi_filter(state);
 }
 
 // --------------------------------------------------------------- Ethernet
@@ -293,10 +319,15 @@ fn build_section_label(text: &str) -> gtk::Widget {
     label.into()
 }
 
-fn build_wifi_page(state_slot: &RefCell<Option<Rc<NetworkPageState>>>) -> (gtk::Widget, gtk::Box, gtk::Label, gtk::PasswordEntry) {
+fn build_wifi_page(state_slot: &RefCell<Option<Rc<NetworkPageState>>>) -> (gtk::Widget, gtk::Entry, gtk::Box, gtk::Label, gtk::PasswordEntry) {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 10);
     let connect_page = gtk::Box::new(gtk::Orientation::Vertical, 14);
     let connect_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+
+    let wifi_filter_entry = gtk::Entry::new();
+    wifi_filter_entry.set_placeholder_text(Some("Type to filter networks\u{2026}"));
+    wifi_filter_entry.add_css_class("settings-entry");
+    page.append(&wifi_filter_entry);
 
     let wifi_list = gtk::Box::new(gtk::Orientation::Vertical, 8);
     page.append(&wifi_list);
@@ -341,7 +372,7 @@ fn build_wifi_page(state_slot: &RefCell<Option<Rc<NetworkPageState>>>) -> (gtk::
     wifi_stack.add_named(&page, Some("list"));
     wifi_stack.add_named(&connect_page, Some("connect"));
 
-    (wifi_stack.into(), wifi_list, wifi_connect_title, wifi_password_entry)
+    (wifi_stack.into(), wifi_filter_entry, wifi_list, wifi_connect_title, wifi_password_entry)
 }
 
 struct EthernetSection {
@@ -460,7 +491,7 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 24);
     content.append(&build_section_label("Wi-Fi"));
-    let (wifi_stack, wifi_list, wifi_connect_title, wifi_password_entry) = build_wifi_page(&state_slot);
+    let (wifi_stack, wifi_filter_entry, wifi_list, wifi_connect_title, wifi_password_entry) = build_wifi_page(&state_slot);
     content.append(&wifi_stack);
     content.append(&build_section_label("Ethernet"));
     let ethernet = build_ethernet_section(&state_slot);
@@ -482,7 +513,9 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
         nm: RefCell::new(nm),
         status_label,
         wifi_stack: wifi_stack.downcast::<gtk::Stack>().expect("wifi_stack is a Stack"),
+        wifi_filter_entry,
         wifi_list,
+        latest_access_points: RefCell::new(Vec::new()),
         wifi_connect_title,
         wifi_password_entry,
         pending_ap: RefCell::new(None),
@@ -505,6 +538,12 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
     for (button, kind, ch) in osk_key_buttons {
         let state = state.clone();
         button.connect_clicked(move |_| press_osk_key(&state, kind, ch));
+    }
+
+    {
+        let wifi_filter_entry = state.wifi_filter_entry.clone();
+        let state = state.clone();
+        wifi_filter_entry.connect_changed(move |_| apply_wifi_filter(&state));
     }
 
     {

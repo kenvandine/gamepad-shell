@@ -36,8 +36,8 @@ fn build_row(label_text: &str, value_text: &str) -> gtk::Box {
 }
 
 pub fn build_about_settings_page() -> gtk::Widget {
-    let page = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    page.add_css_class("about-page");
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    page.add_css_class("about-card");
 
     page.append(&build_row("Device", &system_info::device_model()));
     page.append(&build_row("Operating System", &system_info::os_pretty_name()));

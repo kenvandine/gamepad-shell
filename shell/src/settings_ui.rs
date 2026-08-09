@@ -24,6 +24,7 @@ use gtk::prelude::*;
 use gp_shell::gamepad::PadButton;
 use gp_shell::ipc::IpcHandle;
 
+use gp_shell::settings_bluetooth_ui::BluetoothOskHandle;
 use gp_shell::settings_display_ui::DisplayPageState;
 use gp_shell::settings_network_ui::NetworkOskHandle;
 use gp_shell::settings_perf_ui::PerfPageState;
@@ -48,11 +49,12 @@ const CATEGORIES: &[Category] = &[
 ];
 
 /// A page's embedded OSK, if it has one - see the module doc comment.
-/// `None` covers About/Bluetooth/Display, which have no text fields.
+/// `None` covers About/Display, which have no text fields.
 #[derive(Clone)]
 enum PageOsk {
     None,
     Network(NetworkOskHandle),
+    Bluetooth(BluetoothOskHandle),
     Time(TimeOskHandle),
 }
 
@@ -61,6 +63,7 @@ impl PageOsk {
         match self {
             PageOsk::None => None,
             PageOsk::Network(handle) => Some(handle.widget()),
+            PageOsk::Bluetooth(handle) => Some(handle.widget()),
             PageOsk::Time(handle) => Some(handle.widget()),
         }
     }
@@ -69,6 +72,7 @@ impl PageOsk {
         match self {
             PageOsk::None => false,
             PageOsk::Network(handle) => handle.is_visible(),
+            PageOsk::Bluetooth(handle) => handle.is_visible(),
             PageOsk::Time(handle) => handle.is_visible(),
         }
     }
@@ -77,6 +81,7 @@ impl PageOsk {
         match self {
             PageOsk::None => {}
             PageOsk::Network(handle) => handle.hide(),
+            PageOsk::Bluetooth(handle) => handle.hide(),
             PageOsk::Time(handle) => handle.hide(),
         }
     }
@@ -85,6 +90,7 @@ impl PageOsk {
         match self {
             PageOsk::None => {}
             PageOsk::Network(handle) => handle.backspace(),
+            PageOsk::Bluetooth(handle) => handle.backspace(),
             PageOsk::Time(handle) => handle.backspace(),
         }
     }
@@ -93,6 +99,7 @@ impl PageOsk {
         match self {
             PageOsk::None => {}
             PageOsk::Network(handle) => handle.toggle_shift(),
+            PageOsk::Bluetooth(handle) => handle.toggle_shift(),
             PageOsk::Time(handle) => handle.toggle_shift(),
         }
     }
@@ -101,6 +108,7 @@ impl PageOsk {
         match self {
             PageOsk::None => {}
             PageOsk::Network(handle) => handle.show_for_editable(entry),
+            PageOsk::Bluetooth(handle) => handle.show_for_editable(entry),
             PageOsk::Time(handle) => handle.show_for_editable(entry),
         }
     }
@@ -273,7 +281,7 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     let (network_page, network_osk) = settings_network_ui::build_network_settings_page();
     content.add_named(&network_page, Some("network"));
 
-    let bluetooth_page = settings_bluetooth_ui::build_bluetooth_settings_page();
+    let (bluetooth_page, bluetooth_osk) = settings_bluetooth_ui::build_bluetooth_settings_page();
     content.add_named(&bluetooth_page, Some("bluetooth"));
 
     let (display_page, display_state) = settings_display_ui::build_display_settings_page(ipc.clone());
@@ -288,7 +296,7 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     let page_osks = vec![
         PageOsk::None, // about
         PageOsk::Network(network_osk),
-        PageOsk::None, // bluetooth
+        PageOsk::Bluetooth(bluetooth_osk),
         PageOsk::None, // display
         PageOsk::Time(time_osk),
         PageOsk::None, // performance

@@ -25,6 +25,7 @@ pub struct StatusWidgets {
     battery_label: gtk::Label,
     clock_label: gtk::Label,
     interface_settings: Option<gio::Settings>,
+    gamepad_settings: Option<gio::Settings>,
 }
 
 fn make_icon(icon_name: &str) -> gtk::Image {
@@ -33,24 +34,45 @@ fn make_icon(icon_name: &str) -> gtk::Image {
     icon
 }
 
-fn update_clock(clock_label: &gtk::Label, interface_settings: Option<&gio::Settings>) {
-    let twelve_hour = interface_settings.is_some_and(|settings| settings.string("clock-format") == "12h");
+/// The gamepad schema's own `clock-format` (settable from Settings > Time,
+/// and the only option at all on Ubuntu Core - see that key's doc comment
+/// in the schema) wins when set; otherwise falls back to the desktop's
+/// org.gnome.desktop.interface, and then to 24-hour.
+fn twelve_hour_preference(interface_settings: Option<&gio::Settings>, gamepad_settings: Option<&gio::Settings>) -> bool {
+    match gamepad_settings.map(|settings| settings.string("clock-format")) {
+        Some(format) if format == "12h" => return true,
+        Some(format) if format == "24h" => return false,
+        _ => {}
+    }
 
+    interface_settings.is_some_and(|settings| settings.string("clock-format") == "12h")
+}
+
+fn update_clock(clock_label: &gtk::Label, interface_settings: Option<&gio::Settings>, gamepad_settings: Option<&gio::Settings>) {
+    let twelve_hour = twelve_hour_preference(interface_settings, gamepad_settings);
     clock_label.set_text(&clock_text(chrono::Local::now(), twelve_hour));
 }
 
 /// Aligns to the top of the minute, then ticks once a minute, so the
 /// display is never more than a second behind the real time.
-fn start_clock(clock_label: gtk::Label, interface_settings: Option<gio::Settings>) {
+fn start_clock(clock_label: gtk::Label, interface_settings: Option<gio::Settings>, gamepad_settings: Option<gio::Settings>) {
     use chrono::Timelike;
 
-    update_clock(&clock_label, interface_settings.as_ref());
+    update_clock(&clock_label, interface_settings.as_ref(), gamepad_settings.as_ref());
+
+    if let Some(settings) = &gamepad_settings {
+        let clock_label = clock_label.clone();
+        let interface_settings = interface_settings.clone();
+        settings.connect_changed(Some("clock-format"), move |settings, _| {
+            update_clock(&clock_label, interface_settings.as_ref(), Some(settings));
+        });
+    }
 
     let seconds_to_next_minute = 60 - chrono::Local::now().second();
     glib::source::timeout_add_seconds_local_once(seconds_to_next_minute, move || {
-        update_clock(&clock_label, interface_settings.as_ref());
+        update_clock(&clock_label, interface_settings.as_ref(), gamepad_settings.as_ref());
         glib::source::timeout_add_seconds_local(60, move || {
-            update_clock(&clock_label, interface_settings.as_ref());
+            update_clock(&clock_label, interface_settings.as_ref(), gamepad_settings.as_ref());
             glib::ControlFlow::Continue
         });
     });
@@ -116,10 +138,16 @@ pub fn build_status_widget() -> StatusWidgets {
     root.append(&clock_label);
 
     // Present on any Ubuntu install, but the shell must still start on a
-    // minimal image where gsettings-desktop-schemas is absent.
+    // minimal image where gsettings-desktop-schemas is absent - Ubuntu
+    // Core, notably, which is exactly when gamepad_settings' own
+    // clock-format below becomes the only way to ever get a 12-hour clock.
     let interface_settings = gio::SettingsSchemaSource::default()
         .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
         .map(|_| gio::Settings::new("org.gnome.desktop.interface"));
+
+    let gamepad_settings = gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup("com.ubuntu.Gamepad", true))
+        .map(|_| gio::Settings::new("com.ubuntu.Gamepad"));
 
     StatusWidgets {
         widget: root.into(),
@@ -130,6 +158,7 @@ pub fn build_status_widget() -> StatusWidgets {
         battery_label,
         clock_label,
         interface_settings,
+        gamepad_settings,
     }
 }
 
@@ -144,7 +173,7 @@ pub fn start(widgets: StatusWidgets) {
     update_battery(&widgets, &client);
     update_network(&widgets, &client);
     update_bluetooth(&widgets, &client);
-    start_clock(widgets.clock_label.clone(), widgets.interface_settings.clone());
+    start_clock(widgets.clock_label.clone(), widgets.interface_settings.clone(), widgets.gamepad_settings.clone());
 
     glib::source::timeout_add_local(CHANNEL_POLL, move || {
         if client.poll() {
