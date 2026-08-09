@@ -5,7 +5,10 @@
 // visible (started/stopped on map/unmap, same pattern as
 // settings_perf_ui.rs's histogram refresh - see that module's doc
 // comment for why polling stops off-screen), followed by a grid of
-// static device/OS tiles. No D-Bus client, no gamepad-specific wiring
+// static device/OS tiles plus two live Wi-Fi/Ethernet tiles backed by
+// gp_shell::network_manager (its own NetworkManagerClient, running for
+// the page's whole lifetime rather than map/unmap-gated - see
+// refresh_network()'s call site for why). No gamepad-specific wiring
 // beyond what the shared settings router (settings_ui.rs) provides for
 // free via plain widget focus - none of this page's widgets are
 // focusable, matching the old read-only row list it replaces.
@@ -21,7 +24,9 @@ use std::time::Duration;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
+use gp_shell::network_manager::{DeviceState, NetworkManagerClient, NetworkSnapshot};
 use gp_shell::system_info;
+use gp_shell::CHANNEL_POLL;
 
 const SHELL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -157,7 +162,10 @@ fn build_live_tile(title: &str, subtitle: &str, color: (f64, f64, f64)) -> (gtk:
     (tile.into(), LiveTile { chart, percent_label, subtitle_label, history })
 }
 
-fn build_info_tile(label_text: &str, value_text: &str) -> gtk::Widget {
+/// Returns the value `Label` alongside the tile widget so callers that
+/// need to update it live (network state) can - callers that don't
+/// (static device/OS info) just ignore it.
+fn build_info_tile(label_text: &str, value_text: &str) -> (gtk::Widget, gtk::Label) {
     let tile = gtk::Box::new(gtk::Orientation::Vertical, 6);
     tile.add_css_class("about-tile");
 
@@ -175,7 +183,43 @@ fn build_info_tile(label_text: &str, value_text: &str) -> gtk::Widget {
     tile.append(&label);
     tile.append(&value);
 
-    tile.into()
+    (tile.into(), value)
+}
+
+/// "SSID/Connected" on its own line when there's no address yet
+/// (connecting, or NetworkManager hasn't populated Ip4Config), otherwise
+/// paired with it on a second line - matches `build_info_tile`'s two-line
+/// value label.
+fn network_value_text(headline: &str, ip: Option<&str>) -> String {
+    match ip {
+        Some(ip) => format!("{headline}\n{ip}"),
+        None => headline.to_string(),
+    }
+}
+
+fn wifi_status_text(snapshot: &NetworkSnapshot) -> String {
+    if !snapshot.wifi_available {
+        return "No Wi-Fi adapter".to_string();
+    }
+    match snapshot.wifi_state {
+        Some(DeviceState::Activated) => {
+            let headline = snapshot.wifi_ssid.clone().unwrap_or_else(|| "Connected".to_string());
+            network_value_text(&headline, snapshot.wifi_ip.as_deref())
+        }
+        Some(DeviceState::Connecting) => "Connecting\u{2026}".to_string(),
+        _ => "Not connected".to_string(),
+    }
+}
+
+fn ethernet_status_text(snapshot: &NetworkSnapshot) -> String {
+    if !snapshot.ethernet_available {
+        return "No wired adapter".to_string();
+    }
+    match snapshot.ethernet_state {
+        Some(DeviceState::Activated) => network_value_text("Connected", snapshot.ethernet_ip.as_deref()),
+        Some(DeviceState::Connecting) => "Connecting\u{2026}".to_string(),
+        _ => "Cable unplugged".to_string(),
+    }
 }
 
 struct AboutPageState {
@@ -187,6 +231,15 @@ struct AboutPageState {
     /// see connect_unmap below.
     prev_cpu_ticks: Cell<Option<system_info::CpuTicks>>,
     refresh_source: RefCell<Option<glib::SourceId>>,
+    nm: RefCell<NetworkManagerClient>,
+    wifi_value: gtk::Label,
+    ethernet_value: gtk::Label,
+}
+
+fn refresh_network(state: &Rc<AboutPageState>) {
+    let snapshot = state.nm.borrow_mut().refresh();
+    state.wifi_value.set_text(&wifi_status_text(&snapshot));
+    state.ethernet_value.set_text(&ethernet_status_text(&snapshot));
 }
 
 fn refresh(state: &Rc<AboutPageState>) {
@@ -207,6 +260,14 @@ fn refresh(state: &Rc<AboutPageState>) {
     }
 
     push_sample(&state.gpu, system_info::gpu_usage_percent());
+
+    // Ethernet's carrier/IP are read straight from the kernel (see
+    // ethernet_link_state()'s doc comment) rather than from
+    // NetworkManager, which never signals a "PropertiesChanged" for
+    // them on this platform - piggybacking on this page's existing 1s
+    // tick, rather than only the NM-signal-driven drain below, is what
+    // notices a cable being plugged in while the page is actually open.
+    refresh_network(state);
 }
 
 pub fn build_about_settings_page() -> gtk::Widget {
@@ -242,7 +303,8 @@ pub fn build_about_settings_page() -> gtk::Widget {
         ("Storage", system_info::storage_summary()),
         ("Shell Version", SHELL_VERSION.to_string()),
     ] {
-        info_grid.append(&build_info_tile(label, &value));
+        let (widget, _value_label) = build_info_tile(label, &value);
+        info_grid.append(&widget);
         // FlowBox wraps each child in a focusable FlowBoxChild by default
         // (that's how it supports arrow-key navigation between cells) -
         // these tiles are inert text, so undo that rather than leave a
@@ -252,7 +314,21 @@ pub fn build_about_settings_page() -> gtk::Widget {
             wrapper.set_focusable(false);
         }
     }
+
+    let (wifi_widget, wifi_value) = build_info_tile("Wi-Fi", "");
+    info_grid.append(&wifi_widget);
+    if let Some(wrapper) = info_grid.last_child() {
+        wrapper.set_focusable(false);
+    }
+    let (ethernet_widget, ethernet_value) = build_info_tile("Wired Network", "");
+    info_grid.append(&ethernet_widget);
+    if let Some(wrapper) = info_grid.last_child() {
+        wrapper.set_focusable(false);
+    }
+
     page.append(&info_grid);
+
+    let (nm, nm_changed_rx) = NetworkManagerClient::new();
 
     let state = Rc::new(AboutPageState {
         cpu: cpu_tile,
@@ -260,7 +336,28 @@ pub fn build_about_settings_page() -> gtk::Widget {
         ram: ram_tile,
         prev_cpu_ticks: Cell::new(None),
         refresh_source: RefCell::new(None),
+        nm: RefCell::new(nm),
+        wifi_value,
+        ethernet_value,
     });
+
+    refresh_network(&state);
+
+    // Kept running for the page's whole lifetime (not map/unmap-gated
+    // like the CPU/GPU/RAM timer above) - idle unless NetworkManager
+    // actually reports a device/AP change, so there is no off-screen
+    // cost to avoid, and it means the tiles are already current
+    // whenever this page is shown next, matching
+    // settings_network_ui.rs's own NetworkManagerClient wiring.
+    {
+        let state = state.clone();
+        glib::source::timeout_add_local(CHANNEL_POLL, move || {
+            while nm_changed_rx.try_recv().is_ok() {
+                refresh_network(&state);
+            }
+            glib::ControlFlow::Continue
+        });
+    }
 
     // Re-sample on every map (opening the page, or coming back to it) and
     // start a repeating refresh while it stays visible - stopped on

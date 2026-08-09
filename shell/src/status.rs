@@ -6,12 +6,11 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::network_manager::strength_icon_name;
+
 /// org.freedesktop.UPower.Device.State
 const UPOWER_STATE_CHARGING: u32 = 1;
 const UPOWER_STATE_FULLY_CHARGED: u32 = 4;
-
-/// org.freedesktop.NetworkManager.State
-const NM_STATE_CONNECTED_GLOBAL: u32 = 70;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BatteryDisplay {
@@ -78,26 +77,21 @@ pub struct NetworkDisplay {
     pub icon_name: &'static str,
 }
 
-/// `state`, `connection_type` are NetworkManager's root object's .State
-/// and .PrimaryConnectionType properties. Always visible when there is a
-/// NetworkManager proxy at all - see the real proxy wiring, added later.
-pub fn compute_network_display(state: Option<u32>, connection_type: Option<&str>) -> NetworkDisplay {
-    let nm_state = state.unwrap_or(0);
-
-    let icon_name = match (nm_state >= NM_STATE_CONNECTED_GLOBAL, connection_type) {
-        (true, Some(connection_type)) if connection_type.starts_with("802-11-wireless") => {
-            "network-wireless-signal-excellent-symbolic"
-        }
-        (true, Some(connection_type)) if connection_type.starts_with("802-3-ethernet") => {
-            "network-wired-symbolic"
-        }
-        (true, Some(connection_type))
-            if connection_type.starts_with("gsm") || connection_type.starts_with("cdma") =>
-        {
-            "network-cellular-signal-excellent-symbolic"
-        }
-        (true, Some(_)) => "network-transmit-receive-symbolic",
-        _ => "network-offline-symbolic",
+/// Wi-Fi wins whenever it is actually connected, even alongside a live
+/// Ethernet link - Ethernet only gets the icon when Wi-Fi is not
+/// connected, and the disconnected Wi-Fi glyph is the fallback for "no
+/// network at all", never shown while either is up.
+/// `wifi_connected`/`ethernet_connected` are each device's
+/// `NetworkManager.Device.State == NM_DEVICE_STATE_ACTIVATED` (see
+/// `network_manager::DeviceState`); `wifi_strength` is the active access
+/// point's `Strength`, ignored unless `wifi_connected`.
+pub fn compute_network_display(wifi_connected: bool, wifi_strength: Option<u8>, ethernet_connected: bool) -> NetworkDisplay {
+    let icon_name = if wifi_connected {
+        strength_icon_name(wifi_strength.unwrap_or(0))
+    } else if ethernet_connected {
+        "network-wired-symbolic"
+    } else {
+        "network-wireless-signal-none-symbolic"
     };
 
     NetworkDisplay { icon_name }
@@ -118,7 +112,6 @@ mod tests {
     use super::*;
 
     const UPOWER_STATE_DISCHARGING: u32 = 2;
-    const NM_STATE_CONNECTED_LOCAL: u32 = 50;
 
     #[test]
     fn battery_no_properties_is_hidden() {
@@ -194,40 +187,29 @@ mod tests {
     }
 
     #[test]
-    fn network_no_properties_is_offline() {
-        assert_eq!(compute_network_display(None, None).icon_name, "network-offline-symbolic");
+    fn network_nothing_connected_is_disconnected_wifi() {
+        assert_eq!(compute_network_display(false, None, false).icon_name, "network-wireless-signal-none-symbolic");
     }
 
     #[test]
-    fn network_connected_without_type_is_offline() {
-        assert_eq!(
-            compute_network_display(Some(NM_STATE_CONNECTED_GLOBAL), None).icon_name,
-            "network-offline-symbolic"
-        );
+    fn network_ethernet_only_is_wired_icon() {
+        assert_eq!(compute_network_display(false, None, true).icon_name, "network-wired-symbolic");
     }
 
     #[test]
-    fn network_below_global_threshold_is_offline() {
-        assert_eq!(
-            compute_network_display(Some(NM_STATE_CONNECTED_LOCAL), Some("802-11-wireless")).icon_name,
-            "network-offline-symbolic"
-        );
+    fn network_wifi_only_uses_strength_icon() {
+        assert_eq!(compute_network_display(true, Some(90), false).icon_name, "network-wireless-signal-excellent-symbolic");
+        assert_eq!(compute_network_display(true, Some(10), false).icon_name, "network-wireless-signal-weak-symbolic");
     }
 
     #[test]
-    fn network_connection_type_icons() {
-        let cases: &[(&str, &str)] = &[
-            ("802-11-wireless", "network-wireless-signal-excellent-symbolic"),
-            ("802-3-ethernet", "network-wired-symbolic"),
-            ("gsm", "network-cellular-signal-excellent-symbolic"),
-            ("cdma", "network-cellular-signal-excellent-symbolic"),
-            ("some-future-bearer", "network-transmit-receive-symbolic"),
-        ];
+    fn network_both_connected_prefers_wifi_icon() {
+        assert_eq!(compute_network_display(true, Some(90), true).icon_name, "network-wireless-signal-excellent-symbolic");
+    }
 
-        for &(connection_type, icon) in cases {
-            let display = compute_network_display(Some(NM_STATE_CONNECTED_GLOBAL), Some(connection_type));
-            assert_eq!(display.icon_name, icon, "type {connection_type}");
-        }
+    #[test]
+    fn network_wifi_connected_without_strength_reading_is_weak() {
+        assert_eq!(compute_network_display(true, None, false).icon_name, "network-wireless-signal-weak-symbolic");
     }
 
     #[test]

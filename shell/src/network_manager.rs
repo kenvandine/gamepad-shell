@@ -17,10 +17,12 @@ const NM_AP_IFACE: &str = "org.freedesktop.NetworkManager.AccessPoint";
 const NM_SETTINGS_PATH: &str = "/org/freedesktop/NetworkManager/Settings";
 const NM_SETTINGS_IFACE: &str = "org.freedesktop.NetworkManager.Settings";
 const NM_SETTINGS_CONNECTION_IFACE: &str = "org.freedesktop.NetworkManager.Settings.Connection";
+const NM_IP4_CONFIG_IFACE: &str = "org.freedesktop.NetworkManager.IP4Config";
 
 const NM_DEVICE_TYPE_ETHERNET: u32 = 1;
 const NM_DEVICE_TYPE_WIFI: u32 = 2;
 
+const NM_DEVICE_STATE_UNMANAGED: u32 = 10;
 const NM_DEVICE_STATE_UNAVAILABLE: u32 = 20;
 const NM_DEVICE_STATE_DISCONNECTED: u32 = 30;
 const NM_DEVICE_STATE_ACTIVATED: u32 = 100;
@@ -32,9 +34,12 @@ const NM_802_11_AP_FLAGS_PRIVACY: u32 = 0x1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceState {
     Activated,
-    /// Covers both UNAVAILABLE (no cable/adapter off) and DISCONNECTED
-    /// (cable unplugged) - rebuild_ethernet() shows the same "Cable
-    /// unplugged" text for both, so there is nothing a caller would do
+    /// Covers UNMANAGED (no netplan/NM config claims this interface - the
+    /// steady state for, e.g., a wired port with no netplan ethernet
+    /// stanza under the NetworkManager renderer, not a transient one),
+    /// UNAVAILABLE (no cable/adapter off), and DISCONNECTED (cable
+    /// unplugged) - rebuild_ethernet() shows the same "Cable unplugged"
+    /// text for all three, so there is nothing a caller would do
     /// differently between them.
     Unavailable,
     Connecting,
@@ -43,7 +48,7 @@ pub enum DeviceState {
 pub fn device_state_from_wire(raw: u32) -> DeviceState {
     match raw {
         NM_DEVICE_STATE_ACTIVATED => DeviceState::Activated,
-        NM_DEVICE_STATE_UNAVAILABLE | NM_DEVICE_STATE_DISCONNECTED => DeviceState::Unavailable,
+        NM_DEVICE_STATE_UNMANAGED | NM_DEVICE_STATE_UNAVAILABLE | NM_DEVICE_STATE_DISCONNECTED => DeviceState::Unavailable,
         _ => DeviceState::Connecting,
     }
 }
@@ -119,9 +124,22 @@ pub struct AccessPointInfo {
 #[derive(Default)]
 pub struct NetworkSnapshot {
     pub wifi_available: bool,
+    pub wifi_state: Option<DeviceState>,
+    /// SSID of the currently-active access point, if any - a copy of
+    /// whichever `access_points` entry has `active == true`, kept
+    /// separately so callers that only care about "what am I connected
+    /// to" (About page, top-bar icon) don't need to scan the list.
+    pub wifi_ssid: Option<String>,
+    pub wifi_strength: Option<u8>,
+    /// Numeric IPv4 address, from the device's NetworkManager IP4Config -
+    /// `None` when not activated (mirrors `find_ip_addresses()` in
+    /// network_info.rs, but scoped to one interface rather than every
+    /// up interface at once).
+    pub wifi_ip: Option<String>,
     pub access_points: Vec<AccessPointInfo>,
     pub ethernet_available: bool,
     pub ethernet_state: Option<DeviceState>,
+    pub ethernet_ip: Option<String>,
 }
 
 // -------------------------------------------------------------- live client
@@ -147,6 +165,48 @@ fn get_object_path(proxy: &gio::DBusProxy, name: &str) -> Option<String> {
 
 fn get_bytes(proxy: &gio::DBusProxy, name: &str) -> Vec<u8> {
     proxy.cached_property(name).map(|v| v.data_as_bytes().to_vec()).unwrap_or_default()
+}
+
+fn get_string(proxy: &gio::DBusProxy, name: &str) -> Option<String> {
+    proxy.cached_property(name).and_then(|v| v.get::<String>())
+}
+
+/// Ubuntu Core's default netplan config renders the wired interface
+/// through systemd-networkd, not NetworkManager (Wi-Fi is the one NM
+/// actually manages there) - so a wired Device sits at
+/// NM_DEVICE_STATE_UNMANAGED *permanently* on that platform, even with a
+/// live cable and a real DHCP lease already handed out, and its
+/// Ip4Config is never populated. Confirmed against a real device: `ip
+/// addr` already showed a working DHCP lease while NM's own Device.State
+/// stayed at 10 (unmanaged). So Ethernet connectivity is read straight
+/// from the kernel instead of trusted from NM: an IPv4 address from
+/// `getifaddrs()` means genuinely connected; failing that, the sysfs
+/// carrier file distinguishes "cable in, still negotiating" from "no
+/// cable" - Wi-Fi, still NM-managed here, keeps using
+/// `device_state_from_wire()`/Ip4Config as before.
+fn ethernet_link_state(interface: &str) -> (DeviceState, Option<String>) {
+    if let Some(ip) = interface_ipv4_address(interface) {
+        return (DeviceState::Activated, Some(ip));
+    }
+    let has_carrier = std::fs::read_to_string(format!("/sys/class/net/{interface}/carrier")).is_ok_and(|raw| raw.trim() == "1");
+    (if has_carrier { DeviceState::Connecting } else { DeviceState::Unavailable }, None)
+}
+
+fn interface_ipv4_address(interface: &str) -> Option<String> {
+    let addrs = nix::ifaddrs::getifaddrs().ok()?;
+    addrs.filter(|addr| addr.interface_name == interface).find_map(|addr| addr.address.as_ref().and_then(|a| a.as_sockaddr_in()).map(|sin| sin.ip().to_string()))
+}
+
+/// First IPv4 address NetworkManager has configured on `device`'s
+/// IP4Config, or `None` if the device has none (not activated, IPv4
+/// disabled, etc.) - "AddressData" is the modern `aa{sv}` property (an
+/// array of `{"address": s, "prefix": u}` dicts), same one
+/// `apply_ethernet_ip4()` writes back when setting a static address.
+fn device_ip4_address(connection: &gio::DBusConnection, device: &gio::DBusProxy) -> Option<String> {
+    let config_path = get_object_path(device, "Ip4Config")?;
+    let config = new_proxy_sync(connection, &config_path, NM_IP4_CONFIG_IFACE)?;
+    let address_data = config.cached_property("AddressData").and_then(|v| v.get::<Vec<HashMap<String, glib::Variant>>>())?;
+    address_data.first()?.get("address")?.get::<String>()
 }
 
 fn new_proxy_sync(connection: &gio::DBusConnection, path: &str, iface: &str) -> Option<gio::DBusProxy> {
@@ -252,6 +312,8 @@ impl NetworkManagerClient {
         if let Some((path, device)) = wifi_device {
             snapshot.wifi_available = true;
             self.watch(device.clone());
+            snapshot.wifi_state = get_u32(&device, "State").map(device_state_from_wire);
+            snapshot.wifi_ip = device_ip4_address(&connection, &device);
 
             let Some(wireless) = new_proxy_sync(&connection, &path, NM_WIRELESS_IFACE) else {
                 return snapshot;
@@ -280,12 +342,20 @@ impl NetworkManagerClient {
             }
 
             snapshot.access_points = dedupe_and_sort_access_points(snapshot.access_points);
+            if let Some(active) = snapshot.access_points.iter().find(|ap| ap.active) {
+                snapshot.wifi_ssid = Some(active.ssid.clone());
+                snapshot.wifi_strength = Some(active.strength);
+            }
         }
 
         if let Some((_, device)) = ethernet_device {
             snapshot.ethernet_available = true;
             self.watch(device.clone());
-            snapshot.ethernet_state = get_u32(&device, "State").map(device_state_from_wire);
+            if let Some(interface) = get_string(&device, "Interface") {
+                let (state, ip) = ethernet_link_state(&interface);
+                snapshot.ethernet_state = Some(state);
+                snapshot.ethernet_ip = ip;
+            }
         }
 
         snapshot
@@ -504,6 +574,7 @@ mod tests {
     #[test]
     fn device_state_mapping() {
         assert_eq!(device_state_from_wire(100), DeviceState::Activated);
+        assert_eq!(device_state_from_wire(10), DeviceState::Unavailable);
         assert_eq!(device_state_from_wire(20), DeviceState::Unavailable);
         assert_eq!(device_state_from_wire(30), DeviceState::Unavailable);
         assert_eq!(device_state_from_wire(40), DeviceState::Connecting);

@@ -1,35 +1,37 @@
 // Gamepad Shell - status area live data (battery, network, bluetooth)
 //
-// Thin UPower and NetworkManager proxies (the same lighter-weight "just
-// read the root/device properties" style network_manager.rs uses), plus
-// a second, independent BluetoothManagerClient, deliberately not shared
-// with Settings > Bluetooth's own instance.
+// A thin UPower proxy (the same lighter-weight "just read the device
+// properties" style network_manager.rs uses), the full
+// `NetworkManagerClient` (needed for per-device Wi-Fi/Ethernet state -
+// see compute_network_display()'s doc comment for why the root object's
+// PrimaryConnectionType alone is not enough), and a second, independent
+// BluetoothManagerClient, deliberately not shared with Settings >
+// Bluetooth's own instance.
 //
 // Unlike this codebase's other live clients, `poll()` drains every
-// upstream channel (UPower/NM property changes, Bluetooth object-tree
-// changes) internally rather than handing the caller a `Receiver` to
-// drain itself - three sources feeding one "did anything change" boolean
-// reads more simply as a single method than as three receivers the
-// caller has to remember to drain every tick.
+// upstream channel (UPower property changes, NetworkManager device/AP
+// changes, Bluetooth object-tree changes) internally rather than handing
+// the caller a `Receiver` to drain itself - three sources feeding one
+// "did anything change" boolean reads more simply as a single method
+// than as three receivers the caller has to remember to drain every
+// tick.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::cell::RefCell;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 
 use gio::prelude::*;
 
 use crate::bluetooth_manager::{BluetoothEvent, BluetoothManagerClient};
+use crate::network_manager::{DeviceState, NetworkManagerClient, NetworkSnapshot};
 use crate::status::{compute_battery_display, compute_network_display, BatteryDisplay, NetworkDisplay};
 
 const UPOWER_BUS_NAME: &str = "org.freedesktop.UPower";
 const UPOWER_IFACE: &str = "org.freedesktop.UPower.Device";
 const UPOWER_DISPLAY_DEVICE_PATH: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
 const UPOWER_BATTERY_BAT0_PATH: &str = "/org/freedesktop/UPower/devices/battery_BAT0";
-
-const NM_BUS_NAME: &str = "org.freedesktop.NetworkManager";
-const NM_PATH: &str = "/org/freedesktop/NetworkManager";
-const NM_IFACE: &str = "org.freedesktop.NetworkManager";
 
 const BLUEZ_DEVICE_IFACE: &str = "org.bluez.Device1";
 
@@ -63,16 +65,18 @@ fn get_f64(proxy: &gio::DBusProxy, name: &str) -> Option<f64> {
     proxy.cached_property(name).and_then(|v| v.get::<f64>())
 }
 
-fn get_string(proxy: &gio::DBusProxy, name: &str) -> Option<String> {
-    proxy.cached_property(name).and_then(|v| v.get::<String>())
-}
-
 pub struct StatusClient {
     upower: Option<gio::DBusProxy>,
-    network_manager: Option<gio::DBusProxy>,
+    changed_rx: Receiver<()>,
+    nm: RefCell<NetworkManagerClient>,
+    nm_rx: Receiver<()>,
+    /// Re-populated only when `nm_rx` actually fires (see `poll()`), not
+    /// on every call - `NetworkManagerClient::refresh()` re-enumerates
+    /// every device and access point, real D-Bus work worth skipping on
+    /// battery/bluetooth-only ticks.
+    nm_snapshot: RefCell<NetworkSnapshot>,
     bluetooth: BluetoothManagerClient,
     bluetooth_rx: Receiver<BluetoothEvent>,
-    changed_rx: Receiver<()>,
 }
 
 impl StatusClient {
@@ -86,12 +90,12 @@ impl StatusClient {
         let upower = connection.as_ref().and_then(|connection| find_upower_device(connection));
         watch(&upower, &changed_tx);
 
-        let network_manager = connection.as_ref().and_then(|connection| new_proxy_sync(connection, NM_BUS_NAME, NM_PATH, NM_IFACE));
-        watch(&network_manager, &changed_tx);
+        let (mut nm, nm_rx) = NetworkManagerClient::new();
+        let nm_snapshot = nm.refresh();
 
         let (bluetooth, bluetooth_rx) = BluetoothManagerClient::new();
 
-        Self { upower, network_manager, bluetooth, bluetooth_rx, changed_rx }
+        Self { upower, changed_rx, nm: RefCell::new(nm), nm_rx, nm_snapshot: RefCell::new(nm_snapshot), bluetooth, bluetooth_rx }
     }
 
     /// Drains every pending change notification; `true` means the caller
@@ -101,6 +105,14 @@ impl StatusClient {
     pub fn poll(&self) -> bool {
         let mut changed = false;
         while self.changed_rx.try_recv().is_ok() {
+            changed = true;
+        }
+        let mut nm_changed = false;
+        while self.nm_rx.try_recv().is_ok() {
+            nm_changed = true;
+        }
+        if nm_changed {
+            *self.nm_snapshot.borrow_mut() = self.nm.borrow_mut().refresh();
             changed = true;
         }
         while self.bluetooth_rx.try_recv().is_ok() {
@@ -116,15 +128,14 @@ impl StatusClient {
     }
 
     pub fn network_available(&self) -> bool {
-        self.network_manager.is_some()
+        self.nm.borrow().is_available()
     }
 
     pub fn network(&self) -> NetworkDisplay {
-        let Some(network_manager) = &self.network_manager else {
-            return compute_network_display(None, None);
-        };
-
-        compute_network_display(get_u32(network_manager, "State"), get_string(network_manager, "PrimaryConnectionType").as_deref())
+        let snapshot = self.nm_snapshot.borrow();
+        let wifi_connected = snapshot.wifi_state == Some(DeviceState::Activated);
+        let ethernet_connected = snapshot.ethernet_state == Some(DeviceState::Activated);
+        compute_network_display(wifi_connected, snapshot.wifi_strength, ethernet_connected)
     }
 
     pub fn bluetooth_connected(&self) -> bool {
