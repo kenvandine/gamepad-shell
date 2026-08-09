@@ -285,7 +285,17 @@ button.volume-step-button:focus:hover {
 
 /* The card fills its cell; the margin is what shrinks it when unfocused, so
  * gaining focus reads as the tile growing. GTK4 CSS has no transform, so
- * margin and shadow do the work. */
+ * margin and shadow do the work. margin and padding here are deliberately
+ * chosen so margin+padding (the card's total footprint, what the grid
+ * actually lays out around) is identical in both states - 14+14+36+28=92
+ * vertical either way - so the card's allocated cell never has to resize,
+ * only what's painted inside it. That only holds if both ease in lockstep:
+ * padding must stay in `transition:` alongside margin, or it snaps to its
+ * new value the instant focus moves while margin is still easing, briefly
+ * blowing the footprint out to their combined start+end sizes - which
+ * (this being a homogeneous FlowBox - see main.rs's build_app_grid())
+ * resizes every card in the row together and shoves whatever is below the
+ * grid down for the duration of the glitch. */
 button.app-card {
   margin: 14px;
   padding: 36px 24px 28px 24px;
@@ -296,6 +306,7 @@ button.app-card {
   box-shadow: 0 4px 16px alpha(#000000, 0.35);
   color: @shell_fg;
   transition: margin 140ms ease-out,
+              padding 140ms ease-out,
               background-color 140ms ease-out,
               border-color 140ms ease-out,
               box-shadow 140ms ease-out;
@@ -564,10 +575,12 @@ button.osk-key-wide {
   padding: 28px 44px 6px 44px;
 }
 
-/* Same card language as button.app-card (see the app-grid section above),
- * scaled down for a row of six rather than a handful of launch icons -
- * margin shrinks on focus loss the same way, so gaining focus reads as
- * the tile growing. */
+/* Same card language as button.app-card (see the app-grid section above,
+ * including why padding must stay in `transition:` alongside margin -
+ * same footprint-preserving trade-off, 6+6+18+18=48 vertical either way,
+ * and this row is a homogeneous FlowBox too), scaled down for a row of
+ * six rather than a handful of launch icons - margin shrinks on focus
+ * loss the same way, so gaining focus reads as the tile growing. */
 button.settings-tile {
   min-width: 118px;
   margin: 6px;
@@ -579,6 +592,7 @@ button.settings-tile {
   box-shadow: 0 2px 10px alpha(#000000, 0.35);
   color: @shell_fg_dim;
   transition: margin 140ms ease-out,
+              padding 140ms ease-out,
               background-color 140ms ease-out,
               border-color 140ms ease-out,
               box-shadow 140ms ease-out,
@@ -735,7 +749,11 @@ button.settings-choice-tile {
   background-color: alpha(#1B0D16, 0.58);
   box-shadow: 0 2px 10px alpha(#000000, 0.35);
   color: @shell_fg;
+  /* padding must ease alongside margin, same footprint-preserving
+   * reasoning as button.app-card above - this grid is homogeneous too
+   * (see settings_display_ui.rs). */
   transition: margin 140ms ease-out,
+              padding 140ms ease-out,
               background-color 140ms ease-out,
               border-color 140ms ease-out,
               box-shadow 140ms ease-out;
