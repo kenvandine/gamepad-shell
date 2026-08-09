@@ -198,9 +198,22 @@ button.power-option-button {
               box-shadow 140ms ease-out;
 }
 
-button.power-option-button:hover,
+/* Plain :hover kept separate from .selected/:focus below (matching
+ * button.app-card/.settings-tile/.settings-choice-tile) - grouped
+ * together, a stale pointer left sitting over a button from earlier
+ * mouse/touch use would show it as "selected" even while gamepad focus,
+ * tracked independently by wire_focus_highlight(), is on a different
+ * button entirely. Confirmed live: with no real pointer device moving,
+ * :hover can get stuck on whatever widget the pointer's last real
+ * position happens to land on, regardless of keyboard/gamepad focus. */
+button.power-option-button:hover {
+  background-color: alpha(#2A1522, 0.72);
+  border-color: alpha(#FFFFFF, 0.22);
+}
+
 button.power-option-button.selected,
-button.power-option-button:focus {
+button.power-option-button:focus,
+button.power-option-button:focus:hover {
   background-color: alpha(@ubuntu_orange, 0.35);
   border-color: @ubuntu_orange;
   box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.4);
@@ -229,9 +242,16 @@ button.volume-step-button {
               box-shadow 140ms ease-out;
 }
 
-button.volume-step-button:hover,
+/* See button.power-option-button's :hover comment just above - same
+ * stuck-pointer bug, same fix. */
+button.volume-step-button:hover {
+  background-color: alpha(#2A1522, 0.72);
+  border-color: alpha(#FFFFFF, 0.22);
+}
+
 button.volume-step-button.selected,
-button.volume-step-button:focus {
+button.volume-step-button:focus,
+button.volume-step-button:focus:hover {
   background-color: alpha(@ubuntu_orange, 0.35);
   border-color: @ubuntu_orange;
   box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.4);
