@@ -159,6 +159,19 @@ fn current_category_index(state: &Rc<SettingsPageState>) -> usize {
     CATEGORIES.iter().position(|category| Some(category.name) == visible.as_deref()).unwrap_or(0)
 }
 
+/// Same helper as main.rs's own same_widget() - `gtk::Widget` doesn't
+/// implement `PartialEq` itself (only via `==` on the concrete subclass
+/// types, which `Option<gtk::Widget>` values here aren't), so pointer
+/// identity is compared through `Widget::eq`'s underlying `GObject`
+/// comparison by hand instead.
+fn same_widget(a: Option<&gtk::Widget>, b: Option<&gtk::Widget>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 pub fn focus_default(state: &Rc<SettingsPageState>) {
     select_category(state, 0);
     state.category_buttons[0].grab_focus();
@@ -207,9 +220,32 @@ pub fn handle_button(state: &Rc<SettingsPageState>, root_window: &gtk::Window, b
     match button {
         PadButton::Up => {
             state.root.child_focus(gtk::DirectionType::Up);
+            // Same fix as PadButton::Down below, mirrored: GtkFlowBox's
+            // own child_focus() appears to report success for a
+            // direction it can't actually move in - a single-row tile
+            // row has no row above to go to - rather than returning
+            // false and letting state.root (the outer vertical box)
+            // hand focus to the previous child itself. Detect the no-op
+            // and finish the move by hand.
+            if same_widget(focus.as_ref(), gtk::prelude::GtkWindowExt::focus(root_window).as_ref())
+                && focus.as_ref().is_some_and(|widget| widget.is_ancestor(&state.content))
+            {
+                state.category_buttons[current_category_index(state)].grab_focus();
+            }
         }
         PadButton::Down => {
             state.root.child_focus(gtk::DirectionType::Down);
+            // GtkFlowBox's own child_focus() quirk (see PadButton::Up):
+            // Down from a category tile never reached the content pane
+            // on its own, stranding the gamepad with no way to reach the
+            // page below the tile row at all. TabForward (rather than
+            // another child_focus(Down)) is the idiom for "focus the
+            // first focusable descendant of a container that currently
+            // has none focused."
+            let on_a_tile = state.category_buttons.iter().any(|button| same_widget(focus.as_ref(), Some(button.upcast_ref())));
+            if on_a_tile && same_widget(focus.as_ref(), gtk::prelude::GtkWindowExt::focus(root_window).as_ref()) {
+                state.content.child_focus(gtk::DirectionType::TabForward);
+            }
         }
         PadButton::Left => {
             state.root.child_focus(gtk::DirectionType::Left);
