@@ -51,7 +51,13 @@ const CATEGORIES: &[Category] = &[
     Category { name: "bluetooth", label: "Bluetooth", icon: "bluetooth-active-symbolic" },
     Category { name: "display", label: "Display", icon: "video-display-symbolic" },
     Category { name: "time", label: "Time", icon: "preferences-system-time-symbolic" },
-    Category { name: "performance", label: "Performance", icon: "speedometer-symbolic" },
+    // Not speedometer-symbolic: that's Yaru/breeze-specific, absent from
+    // Adwaita - confirmed broken (missing-image glyph) live on the
+    // actual device, where the active icon theme falls back to Adwaita
+    // for anything Yaru doesn't itself provide. power-profile-
+    // performance-symbolic is a real freedesktop/GNOME icon name, so it
+    // resolves regardless of which theme ends up active.
+    Category { name: "performance", label: "Performance", icon: "power-profile-performance-symbolic" },
 ];
 
 /// A page's embedded OSK, if it has one - see the module doc comment.
@@ -220,17 +226,36 @@ pub fn handle_button(state: &Rc<SettingsPageState>, root_window: &gtk::Window, b
     match button {
         PadButton::Up => {
             state.root.child_focus(gtk::DirectionType::Up);
-            // Same fix as PadButton::Down below, mirrored: GtkFlowBox's
-            // own child_focus() appears to report success for a
-            // direction it can't actually move in - a single-row tile
-            // row has no row above to go to - rather than returning
-            // false and letting state.root (the outer vertical box)
-            // hand focus to the previous child itself. Detect the no-op
-            // and finish the move by hand.
-            if same_widget(focus.as_ref(), gtk::prelude::GtkWindowExt::focus(root_window).as_ref())
-                && focus.as_ref().is_some_and(|widget| widget.is_ancestor(&state.content))
-            {
-                state.category_buttons[current_category_index(state)].grab_focus();
+            // Two distinct bugs live here, both confirmed with a real
+            // gamepad-injected nested session:
+            //
+            // 1. From the content pane's first focusable row, the call
+            //    above is a no-op - GtkFlowBox's own child_focus()
+            //    appears to report success for a direction it can't
+            //    actually move in (a single-row tile row has no row
+            //    above to go to), rather than returning false and
+            //    letting state.root (the outer vertical box) hand focus
+            //    to the previous child itself.
+            // 2. Even when it's NOT a no-op (Up from some other row
+            //    inside content correctly exits content), state.root
+            //    hands focus to state.tile_row with no memory of which
+            //    tile was actually selected - GtkBox's generic "entering
+            //    this container backward for the first time" default
+            //    lands on the flowbox's tab-order edge (the last tile),
+            //    not the current category.
+            //
+            // Both are fixed the same way: whenever Up leaves us
+            // anywhere in the tile row other than the current category's
+            // own tile, correct it by hand.
+            let after = gtk::prelude::GtkWindowExt::focus(root_window);
+            let current = &state.category_buttons[current_category_index(state)];
+            let on_wrong_tile = state
+                .category_buttons
+                .iter()
+                .any(|button| same_widget(after.as_ref(), Some(button.upcast_ref())) && !same_widget(after.as_ref(), Some(current.upcast_ref())));
+            let stuck = same_widget(focus.as_ref(), after.as_ref()) && focus.as_ref().is_some_and(|widget| widget.is_ancestor(&state.content));
+            if stuck || on_wrong_tile {
+                current.grab_focus();
             }
         }
         PadButton::Down => {
