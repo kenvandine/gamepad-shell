@@ -131,9 +131,27 @@ pub fn parse_gpu_driver(uevent: &str) -> Option<String> {
     uevent.lines().find_map(|line| line.strip_prefix("DRIVER=").map(str::to_string))
 }
 
+/// `/sys/class/drm/cardN`'s `device/` directory for whichever `N` is the
+/// real GPU - DRM card numbers come from a global minor-number counter
+/// shared by every DRM driver that has ever probed, not a per-boot index
+/// starting at 0, so "card0" is not guaranteed to exist even with exactly
+/// one GPU (confirmed on real hardware with only a "card1"). Filters out
+/// the connector entries sysfs lists alongside the card directories
+/// (e.g. "card1-eDP-1"), and picks the lowest surviving card number.
+fn primary_gpu_device_dir() -> Option<std::path::PathBuf> {
+    let mut cards: Vec<String> = std::fs::read_dir("/sys/class/drm")
+        .ok()?
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.strip_prefix("card").is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit())))
+        .collect();
+    cards.sort();
+    cards.into_iter().map(|name| std::path::Path::new("/sys/class/drm").join(name).join("device")).next()
+}
+
 pub fn gpu_driver() -> String {
-    std::fs::read_to_string("/sys/class/drm/card0/device/uevent")
-        .ok()
+    primary_gpu_device_dir()
+        .and_then(|dir| std::fs::read_to_string(dir.join("uevent")).ok())
         .and_then(|c| parse_gpu_driver(&c))
         .unwrap_or_else(|| UNKNOWN.to_string())
 }
@@ -202,7 +220,8 @@ pub fn memory_usage() -> Option<MemoryUsage> {
 /// equivalent file, so this returns `None` on anything but an amdgpu
 /// card, same as [`gpu_driver`]'s "Unknown" fallback for the model name.
 pub fn gpu_usage_percent() -> Option<f64> {
-    read_trimmed("/sys/class/drm/card0/device/gpu_busy_percent").and_then(|s| s.parse::<f64>().ok())
+    let dir = primary_gpu_device_dir()?;
+    read_trimmed(dir.join("gpu_busy_percent").to_str()?).and_then(|s| s.parse::<f64>().ok())
 }
 
 #[cfg(test)]
