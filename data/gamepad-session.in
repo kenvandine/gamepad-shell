@@ -14,6 +14,30 @@ set -eu
 BINDIR="@BINDIR@"
 SYSCONFDIR="@SYSCONFDIR@"
 
+# Never runs as root: under GDM (classic) or gamepad-shell@.service
+# (classic, no display manager) it's a real login account throughout; on
+# Core the gamepad-shell snap app is daemon-scope: user (see its
+# snapcraft.yaml comment for why - strict confinement's seccomp policy
+# has no legal path for a system-scope daemon to setuid() to a real
+# system-user-assertion account), so snapd launches it natively inside
+# that account's own systemd --user manager, no root or setuid involved
+# at any point. Unlike the root-then-setpriv pattern this used to be,
+# there is nothing left here to grant supplementary groups (render,
+# video, input) dynamically at launch either - the target account needs
+# them ahead of time now, the same way classic's autologin.conf already
+# documents; see pc-gamepad-gadget's install-device hook and
+# gamepad-model's injected gamepad-connect.service for where that's done
+# on Core.
+#
+# HOME should already be correct from whichever of the above launched
+# this, but recompute unconditionally from the passwd database rather
+# than trust it - cheap, and this project has been burned before by a
+# launch path's environment being subtly wrong in ways nothing but a
+# real boot surfaced (see the XDG_RUNTIME_DIR fallback below for a
+# concrete example of that same class of bug).
+HOME="$(getent passwd "$(id -un)" | cut -d: -f6)"
+export HOME
+
 # GNOME is appended as a second, colon-separated desktop identity (same
 # pattern as stock Ubuntu's own XDG_CURRENT_DESKTOP=ubuntu:GNOME) so that
 # GNOME apps which hard-check XDG_CURRENT_DESKTOP for "GNOME" - e.g. Files,
@@ -46,14 +70,24 @@ export GTK_THEME XCURSOR_THEME
 XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:/var/lib/snapd/desktop"
 export XDG_DATA_DIRS
 
-# Detect if we are running nested in a host desktop session. When nested,
-# we must not modify host-owned dconf databases, CSS files, or D-Bus
-# activation environment — the compositor's setenv() calls are sufficient
-# to propagate GTK_CSD and similar variables to child processes.
-# GAMEPAD_SHELL_BINARY is set by tools/run-nested.sh. We also
+# Detect if we are running nested in a host desktop session, or otherwise
+# outside a GDM-managed login (a snap daemon, or the no-GDM
+# gamepad-shell@.service unit). In all these cases we must not modify
+# host/system-owned dconf databases, CSS files, or D-Bus activation
+# environment — the compositor's setenv() calls are sufficient to
+# propagate GTK_CSD and similar variables to child processes, and there is
+# no guarantee a dconf/session-bus stack is even present to write to.
+# GAMEPAD_SHELL_BINARY is set by tools/run-nested.sh, and by the
+# gamepad-shell snap (see snap/snapcraft.yaml) to repoint the compositor's
+# compiled-in shell path at $SNAP. GAMEPAD_SHELL_NO_GDM is set by
+# data/gamepad-shell@.service, the systemd-only launch path that replaces
+# GDM on a device with no display manager (classic, non-Core). We also
 # honour an explicit override for CI or other automated environments.
 _in_nested_session=false
 if [ -n "${GAMEPAD_SHELL_BINARY:-}" ]; then
+    _in_nested_session=true
+fi
+if [ "${GAMEPAD_SHELL_NO_GDM:-}" = "1" ]; then
     _in_nested_session=true
 fi
 if [ "${GAMEPAD_IN_NESTED_SESSION:-}" = "1" ]; then
@@ -176,7 +210,68 @@ if [ -r "${SYSCONFDIR}/gamepad-shell/session.conf" ]; then
     . "${SYSCONFDIR}/gamepad-shell/session.conf"
 fi
 
-COMPOSITOR="${BINDIR}/gamepad-compositor"
+# BINDIR is a compile-time constant (@BINDIR@, literally /usr/bin) - wrong
+# inside a snap's mount namespace, the same reason GAMEPAD_SHELL_BINARY
+# needs its own override above. $SNAP is always set for a confined
+# process, so prefer it when present instead of adding a snap-specific
+# build of this script.
+if [ -n "${SNAP:-}" ]; then
+    COMPOSITOR="${SNAP}/usr/bin/gamepad-compositor"
+else
+    COMPOSITOR="${BINDIR}/gamepad-compositor"
+fi
+
+# NOT already a real /run/user/<uid> even as a daemon-scope: user app -
+# confirmed on a real boot: snap-confine still remaps XDG_RUNTIME_DIR to
+# the same per-snap-namespaced /run/user/<uid>/snap.<name> a regular
+# system-scope daemon gets (daemon-scope: user only changes which
+# account the process runs as, not this). That per-snap dir is always
+# writable, so a plain "is it writable" check can't detect the problem -
+# override unconditionally instead. Getting this right matters beyond
+# just this process: it's also where snapd's `wayland` interface bridges
+# the compositor's socket to OTHER snaps plugging it (confirmed on a
+# real boot: gamepad-shell was reachable locally but every other snap
+# plugging gamepad-shell:wayland failed with "Cannot open display" until
+# this used /run/user/<uid> instead of a private /tmp dir - other snaps
+# have no way to reach a path under our own /tmp), so getting this wrong
+# is a silent, hard-to-diagnose failure for every OTHER app on the
+# device, not just this one.
+if [ -n "${SNAP:-}" ]; then
+    real_runtime_dir="/run/user/$(id -u)"
+    if [ -d "${real_runtime_dir}" ] && [ -w "${real_runtime_dir}" ]; then
+        XDG_RUNTIME_DIR="${real_runtime_dir}"
+    else
+        XDG_RUNTIME_DIR="/tmp/xdg-runtime-$(id -u)"
+        mkdir -p "${XDG_RUNTIME_DIR}"
+        chmod 0700 "${XDG_RUNTIME_DIR}"
+    fi
+    export XDG_RUNTIME_DIR
+fi
+
+# snapd's `wayland` interface has no mount-namespace bridging (see
+# interfaces/builtin/wayland.go in snapd) - it grants AppArmor access to
+# the literal /run/user/<uid>/wayland-<n> path on both sides, but a
+# strictly-confined *client* snap's own XDG_RUNTIME_DIR is remapped to a
+# private per-snap directory (/run/user/<uid>/snap.<name>) where no
+# socket exists. libwayland only bypasses that XDG_RUNTIME_DIR-relative
+# resolution when WAYLAND_DISPLAY is an absolute path (leading "/") -
+# confirmed on a real boot: a relative "wayland-0" left every plugging
+# snap failing "Cannot open display" even with the wayland interface
+# connected. Apps launched via
+# io.snapcraft.PrivilegedDesktopLauncher.OpenDesktopEntry go through
+# `systemd-run --user`, which uses the user manager's own default
+# environment rather than this script's, so WAYLAND_DISPLAY has to be
+# pushed there instead of just exported here - but doing that from
+# *inside* this process (`systemctl --user set-environment`) is itself
+# blocked under strict confinement (confirmed on a real boot: AppArmor
+# DENIED the exec of /usr/bin/systemctl - no interface plugged here
+# grants it, and none obviously should, since it's a broad host-control
+# tool). Pushed from pc-gamepad-gadget's install-device hook and
+# gamepad-model's injected gamepad-connect.service instead, which run
+# unconfined as root - safe to hardcode the path there rather than
+# compute it here, since daemon-scope: user (see snapcraft.yaml) means
+# this always resolves to the same real /run/user/<uid>/wayland-0 for
+# whichever account is provisioned as the device's player account.
 
 # GDM does not guarantee the seat's /dev/dri/renderD* ACL is already applied
 # by the moment a brand-new session's first process starts. If the
@@ -202,6 +297,24 @@ while [ "$n" -lt 20 ]; do
     n=$((n + 1))
     [ "$n" -lt 20 ] && sleep 0.1
 done
+
+# MirAL's built-in --display-config handling errors out hard on a
+# present-but-empty file ("ERROR: in display configuration file: ...:
+# unrecognized content") instead of treating it like a missing one and
+# falling back to defaults - confirmed on a real boot: gamepad-
+# compositor crash-looped forever on a 0-byte
+# $XDG_CONFIG_HOME/gamepad-compositor.display, which a first-ever
+# startup can leave behind if it never gets far enough to write a real
+# one before exiting (this project's own XDG_CONFIG_HOME override
+# points this at $SNAP_USER_COMMON - see snap/snapcraft.yaml's comment
+# on why - but the same empty-file trap applies to the classic $HOME/
+# .config location this falls back to otherwise). Clear a zero-byte
+# file so Mir treats it as absent instead of malformed; a real one populated
+# after the first clean run doesn't hit this path again.
+display_config="${XDG_CONFIG_HOME:-$HOME/.config}/gamepad-compositor.display"
+if [ -f "$display_config" ] && [ ! -s "$display_config" ]; then
+    rm -f "$display_config"
+fi
 
 # GDM normally provides a session bus, but a bare `startx`-style launch or a
 # minimal image may not; the shell needs one for GSettings and app launching.

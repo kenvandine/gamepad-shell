@@ -26,8 +26,7 @@ net.lutris.Lutris
 com.heroicgameslauncher.hgl
 org.libretro.RetroArch
 io.github.hmlendea.geforcenow-electron
-gnome-2048_gnome-2048
-gnome-2048
+gamepad-2048_gamepad-2048
 org.gnome.TwentyFortyEight
 
 # --- Media -----------------------------------------------------------

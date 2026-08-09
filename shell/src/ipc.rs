@@ -44,6 +44,16 @@ impl IpcHandle {
 
 /// The compositor exports `$GAMEPAD_SOCKET`; the fallback keeps
 /// the shell runnable by hand against a known display for debugging.
+///
+/// The fallback's own directory choice matches shell_ipc.cpp's
+/// runtime_dir() - not $XDG_RUNTIME_DIR (which gamepad-session.in
+/// overrides to the bare, unremapped /run/user/<uid> for other reasons -
+/// see gamepad_client_env()'s doc comment), since a strictly confined
+/// snap's default AppArmor grant only covers the snap-namespaced
+/// /run/user/<uid>/snap.<name>/** unconditionally. WAYLAND_DISPLAY is
+/// also taken as just its basename - confirmed on a real boot it can be
+/// an absolute path (see gamepad_client_env() again), which would
+/// otherwise land in the middle of this fallback's own filename.
 fn control_socket_path() -> Option<PathBuf> {
     if let Ok(path) = std::env::var("GAMEPAD_SOCKET") {
         if !path.is_empty() {
@@ -52,7 +62,12 @@ fn control_socket_path() -> Option<PathBuf> {
     }
 
     let display = std::env::var("WAYLAND_DISPLAY").ok()?;
-    Some(glib::user_runtime_dir().join(format!("gamepad-shell-{display}.sock")))
+    let display_name = display.rsplit('/').next().unwrap_or(&display);
+    let dir = match std::env::var("SNAP_INSTANCE_NAME") {
+        Ok(name) => PathBuf::from(format!("/run/user/{}/snap.{name}", nix::unistd::getuid())),
+        Err(_) => glib::user_runtime_dir(),
+    };
+    Some(dir.join(format!("gamepad-shell-{display_name}.sock")))
 }
 
 /// Starts the connection thread and returns a handle to send commands

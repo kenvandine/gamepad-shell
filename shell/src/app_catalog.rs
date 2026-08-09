@@ -92,7 +92,10 @@ fn find_curated_list() -> Option<PathBuf> {
         }
     }
 
-    let candidate = PathBuf::from(PKGDATADIR).join("apps.list");
+    let pkgdatadir = std::env::var_os("GAMEPAD_PKGDATADIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(PKGDATADIR));
+    let candidate = pkgdatadir.join("apps.list");
     if candidate.exists() {
         return Some(candidate);
     }

@@ -1,0 +1,35 @@
+#!/bin/sh
+#
+# Gamepad Shell - snap-only launch wrapper for gamepad-btinputd
+#
+# Not needed by the classic .deb: data/gamepad-btinputd.service already
+# runs the daemon as a dedicated non-root user via systemd's own User=/
+# Group=. Under snapd, every system-scope daemon app is unconditionally
+# launched as root (snapd's systemd-unit template hardcodes User=root,
+# with no snapcraft.yaml key to override it) - so this wrapper does the
+# same setuid/setgid drop gamepad-session does, before exec-ing the real
+# binary. Requires system-usernames: {snap_daemon: shared} in
+# snapcraft.yaml for the drop to be legal under strict confinement.
+#
+# --clear-groups, not --init-groups: btinputd only talks to bluez over
+# D-Bus (see snapcraft.yaml's plugs: [bluez]), it never touches
+# /dev/input or /dev/dri, so it has no supplementary groups to gain in
+# the first place. --init-groups calls initgroups(), which under strict
+# confinement's seccomp policy issues a setgroups() the generated filter
+# does not permit (interfaces/seccomp/template.go only allows
+# `setgroups 0 -`, i.e. clearing all groups, not populating an arbitrary
+# list) - confirmed on a real boot ("setpriv: initgroups failed:
+# Operation not permitted"). --clear-groups maps directly to that exact
+# allowed setgroups(0, NULL) call.
+#
+# Copyright (C) 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+set -eu
+
+if [ "$(id -u)" -eq 0 ] && command -v setpriv >/dev/null 2>&1; then
+    exec setpriv --reuid=snap_daemon --regid=snap_daemon --clear-groups -- \
+        "$SNAP/usr/libexec/gamepad-btinputd"
+fi
+
+exec "$SNAP/usr/libexec/gamepad-btinputd"

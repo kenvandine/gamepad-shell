@@ -21,6 +21,10 @@ debian/*.debhelper
 tests/visual/actual/
 tests/visual/diff/
 __pycache__/
+*.snap
+parts/
+prime/
+stage/
 
 # The rules above match this project's own build artifacts, but some of
 # them (target/, build/, *.a) also happen to match legitimate source

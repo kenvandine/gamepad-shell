@@ -8,5 +8,6 @@ usr/share/glib-2.0/schemas/com.ubuntu.Gamepad.gschema.xml
 usr/share/xdg-desktop-portal/
 usr/lib/systemd/system/gamepad-install-snaps.service
 usr/lib/systemd/system/gamepad-remove-unwanted-snaps.service
+usr/lib/systemd/system/gamepad-shell@.service
 etc/xdg/gamepad-compositor.display
 usr/share/polkit-1/rules.d/
