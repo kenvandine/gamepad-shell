@@ -465,71 +465,126 @@ button.osk-key-wide {
   color: @shell_fg;
 }
 
-.settings-sidebar {
-  padding: 32px 18px;
-  min-width: 260px;
+.settings-tile-row {
+  background: none;
+  padding: 28px 44px 6px 44px;
 }
 
-button.settings-row {
-  padding: 14px 18px;
-  border-radius: 14px;
-  border: 2px solid transparent;
+/* Same card language as button.app-card (see the app-grid section above),
+ * scaled down for a row of six rather than a handful of launch icons -
+ * margin shrinks on focus loss the same way, so gaining focus reads as
+ * the tile growing. */
+button.settings-tile {
+  min-width: 118px;
+  margin: 6px;
+  padding: 18px 12px;
+  border-radius: 18px;
+  border: 2px solid alpha(#FFFFFF, 0.10);
   background-image: none;
-  background-color: transparent;
+  background-color: alpha(#1B0D16, 0.58);
+  box-shadow: 0 2px 10px alpha(#000000, 0.35);
   color: @shell_fg_dim;
-  font-size: 16px;
-  font-weight: 600;
-  transition: background-color 140ms ease-out,
+  transition: margin 140ms ease-out,
+              background-color 140ms ease-out,
               border-color 140ms ease-out,
+              box-shadow 140ms ease-out,
               color 140ms ease-out;
 }
 
-button.settings-row image {
+button.settings-tile image {
   color: @shell_fg_dim;
 }
 
-button.settings-row:hover {
-  background-color: alpha(#FFFFFF, 0.06);
+button.settings-tile label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+button.settings-tile:hover {
+  background-color: alpha(#2A1522, 0.72);
+  border-color: alpha(#FFFFFF, 0.22);
   color: @shell_fg;
 }
 
-button.settings-row.selected,
-button.settings-row:focus {
-  background-color: alpha(@ubuntu_orange, 0.30);
+button.settings-tile.selected,
+button.settings-tile:focus,
+button.settings-tile:focus:hover {
+  margin: 0px;
+  padding: 24px 18px;
+  background-color: alpha(#3A1A28, 0.88);
   border-color: @ubuntu_orange;
+  box-shadow: 0 0 0 3px alpha(@ubuntu_orange, 0.35),
+              0 14px 34px alpha(#000000, 0.5);
   color: @shell_fg;
   outline: none;
 }
 
-button.settings-row.selected image,
-button.settings-row:focus image {
+button.settings-tile.selected image,
+button.settings-tile:focus image,
+button.settings-tile.selected label,
+button.settings-tile:focus label {
   color: @shell_fg;
 }
 
 .settings-content {
-  padding: 40px 60px;
-}
-
-.about-row {
-  padding: 16px 4px;
-  border-bottom: 1px solid alpha(#FFFFFF, 0.08);
-}
-
-.about-row-label {
-  font-size: 15px;
-  font-weight: 600;
-  color: @shell_fg_dim;
-}
-
-.about-row-value {
-  font-size: 15px;
-  font-weight: 500;
-  color: @shell_fg;
+  padding: 12px 60px 40px 60px;
 }
 
 .settings-status-label {
   font-size: 14px;
   color: @shell_fg_dim;
+}
+
+/* ---------------------------------------------------------- about page */
+
+.about-page {
+  padding: 4px 0 0 0;
+}
+
+.about-live-tile,
+.about-tile {
+  padding: 18px 20px;
+  border-radius: 18px;
+  border: 2px solid alpha(#FFFFFF, 0.10);
+  background-color: alpha(#1B0D16, 0.58);
+  box-shadow: 0 2px 10px alpha(#000000, 0.35);
+}
+
+.about-live-title,
+.about-tile-label {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: @shell_fg_dim;
+}
+
+.about-live-percent {
+  font-size: 22px;
+  font-weight: 700;
+  font-feature-settings: "tnum";
+  color: @shell_fg;
+}
+
+.about-usage-chart {
+  margin-top: 4px;
+  border-radius: 10px;
+  background-color: alpha(#000000, 0.18);
+}
+
+.about-live-subtitle {
+  font-size: 12px;
+  color: @shell_fg_dim;
+}
+
+.about-tile-grid {
+  background: none;
+}
+
+.about-tile-value {
+  font-size: 16px;
+  font-weight: 600;
+  color: @shell_fg;
 }
 
 button.settings-option-row {

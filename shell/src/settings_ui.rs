@@ -1,10 +1,16 @@
 // Gamepad Shell - integrated Settings page (GTK widget)
 //
-// A sidebar of categories plus a content pane, laid out and navigated the
-// same way as the rest of the shell - focus is GTK focus, moved with
-// `child_focus()` so the horizontal sidebar/content split gives
-// left/right for free, and the sidebar buttons are picked up by main.rs's
-// existing focus-highlight mechanism (the "settings-row" CSS class).
+// A row of category tiles - the same launcher-style app-card look as the
+// home page's app grid - above a content pane, laid out and navigated the
+// same way as the rest of the shell: focus is plain GTK focus, moved with
+// `child_focus()`. The root box is vertical (tile row, then content), so
+// up/down moves between the two the same way it already moves within
+// each of them - GtkBox's default focus() delegates left/right into
+// whichever child is currently focused and only steps to the next child
+// on up/down, so no manual transition logic is needed the way
+// main.rs's navigate() needs it for the home page's differently-shaped
+// top bar + grid. Category tiles are picked up by main.rs's existing
+// focus-highlight mechanism (the "settings-tile" CSS class).
 //
 // Wires together the five settings pages built by the sibling
 // settings_*_ui modules and routes gamepad input to whichever one is
@@ -227,43 +233,62 @@ pub fn handle_button(state: &Rc<SettingsPageState>, root_window: &gtk::Window, b
     SettingsAction::Handled
 }
 
-fn build_sidebar(category_buttons: &mut Vec<gtk::Button>) -> gtk::Widget {
-    let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    sidebar.add_css_class("settings-sidebar");
+/// A single row of category tiles - same app-card visual language as the
+/// home page's launcher grid (see main.rs's build_app_card()), just with
+/// an icon-over-label tile instead of an icon-over-name-and-badges one.
+fn build_category_tiles(category_buttons: &mut Vec<gtk::Button>) -> gtk::Widget {
+    let tile_row = gtk::FlowBox::new();
+    tile_row.set_selection_mode(gtk::SelectionMode::None);
+    tile_row.set_homogeneous(true);
+    tile_row.set_min_children_per_line(CATEGORIES.len() as u32);
+    tile_row.set_max_children_per_line(CATEGORIES.len() as u32);
+    tile_row.set_row_spacing(16);
+    tile_row.set_column_spacing(16);
+    tile_row.set_halign(gtk::Align::Center);
+    tile_row.add_css_class("settings-tile-row");
 
     for category in CATEGORIES {
         let button = gtk::Button::new();
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+        let tile = gtk::Box::new(gtk::Orientation::Vertical, 10);
         let icon = gtk::Image::from_icon_name(category.icon);
         let label = gtk::Label::new(Some(category.label));
 
-        icon.set_pixel_size(20);
-        label.set_halign(gtk::Align::Start);
-        row.append(&icon);
-        row.append(&label);
+        icon.set_pixel_size(28);
+        icon.set_halign(gtk::Align::Center);
+        label.set_halign(gtk::Align::Center);
+        tile.append(&icon);
+        tile.append(&label);
 
-        button.set_child(Some(&row));
-        button.add_css_class("settings-row");
-        button.set_halign(gtk::Align::Fill);
+        button.set_child(Some(&tile));
+        button.add_css_class("settings-tile");
 
-        sidebar.append(&button);
+        tile_row.append(&button);
+        // FlowBox wraps each child in its own focusable FlowBoxChild -
+        // the button itself is the intended focus target (it is what
+        // wire_focus_highlight() and handle_button()'s PadButton::A
+        // activation look for), so undo that the same way
+        // main.rs's build_app_grid() does for its cards.
+        if let Some(wrapper) = button.parent() {
+            wrapper.set_focusable(false);
+        }
         category_buttons.push(button);
     }
 
-    sidebar.into()
+    tile_row.into()
 }
 
 pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
-    let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.add_css_class("settings-page");
 
     let mut category_buttons = Vec::new();
-    let sidebar = build_sidebar(&mut category_buttons);
-    root.append(&sidebar);
+    let tile_row = build_category_tiles(&mut category_buttons);
+    root.append(&tile_row);
 
     let content = gtk::Stack::new();
     content.add_css_class("settings-content");
     content.set_hexpand(true);
+    content.set_vexpand(true);
     content.set_transition_type(gtk::StackTransitionType::Crossfade);
     root.append(&content);
 

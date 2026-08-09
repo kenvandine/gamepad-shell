@@ -1534,7 +1534,7 @@ fn wire_focus_highlight(state: &Rc<ShellState>) {
             "settings-button",
             "power-button",
             "power-option-button",
-            "settings-row",
+            "settings-tile",
             "settings-option-row",
             "settings-entry",
         ];

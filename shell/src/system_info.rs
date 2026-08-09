@@ -138,6 +138,73 @@ pub fn gpu_driver() -> String {
         .unwrap_or_else(|| UNKNOWN.to_string())
 }
 
+// ------------------------------------------------------- live usage (About)
+
+/// A cumulative `(total, idle)` jiffy count read from `/proc/stat`'s
+/// leading "cpu" line - meaningless on its own, becomes a usage
+/// percentage only as a delta between two samples (see
+/// [`cpu_usage_percent`]), the same reason `top`/`htop` always show usage
+/// as an average since the last refresh rather than since boot.
+pub type CpuTicks = (u64, u64);
+
+/// Parses the aggregate "cpu  user nice system idle iowait irq softirq
+/// steal guest guest_nice" line - the first line of `/proc/stat`. Column
+/// count varies by kernel version, so this only requires the four
+/// guaranteed fields (through `idle`) and folds `iowait` into idle when
+/// present, matching what `top` calls "idle".
+pub fn parse_proc_stat_ticks(stat: &str) -> Option<CpuTicks> {
+    let line = stat.lines().next()?;
+    let rest = line.strip_prefix("cpu")?.trim_start();
+    let fields: Vec<u64> = rest.split_whitespace().map(|f| f.parse().ok()).collect::<Option<_>>()?;
+    if fields.len() < 4 {
+        return None;
+    }
+
+    let idle = fields[3] + fields.get(4).copied().unwrap_or(0);
+    let total = fields.iter().sum();
+    Some((total, idle))
+}
+
+pub fn cpu_ticks_snapshot() -> Option<CpuTicks> {
+    std::fs::read_to_string("/proc/stat").ok().and_then(|c| parse_proc_stat_ticks(&c))
+}
+
+/// Percentage of CPU time spent non-idle between two [`CpuTicks`]
+/// snapshots. Callers own the sampling interval - this just turns two
+/// cumulative counters into the fraction that changed, same approach
+/// `top`/`htop` use between their own refreshes.
+pub fn cpu_usage_percent(previous: CpuTicks, current: CpuTicks) -> f64 {
+    let total_delta = current.0.saturating_sub(previous.0) as f64;
+    let idle_delta = current.1.saturating_sub(previous.1) as f64;
+    if total_delta <= 0.0 {
+        return 0.0;
+    }
+    ((total_delta - idle_delta) / total_delta * 100.0).clamp(0.0, 100.0)
+}
+
+/// A live memory reading: percentage in use alongside the same
+/// human-readable summary [`memory_summary`] shows, both derived from one
+/// `/proc/meminfo` read - split out so a caller refreshing every second
+/// (the About page's live tile) does not read the file twice per tick.
+pub struct MemoryUsage {
+    pub percent: f64,
+    pub summary: String,
+}
+
+pub fn memory_usage() -> Option<MemoryUsage> {
+    let (total, available) = std::fs::read_to_string("/proc/meminfo").ok().and_then(|c| parse_meminfo_kib(&c))?;
+    let percent = (total - available) as f64 / total as f64 * 100.0;
+    Some(MemoryUsage { percent, summary: format_memory_summary(total, available) })
+}
+
+/// Best-effort GPU load, straight from the `amdgpu` driver's own sysfs
+/// counter - other drivers (i915, virtio_gpu, ...) do not expose an
+/// equivalent file, so this returns `None` on anything but an amdgpu
+/// card, same as [`gpu_driver`]'s "Unknown" fallback for the model name.
+pub fn gpu_usage_percent() -> Option<f64> {
+    read_trimmed("/sys/class/drm/card0/device/gpu_busy_percent").and_then(|s| s.parse::<f64>().ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,5 +268,36 @@ mod tests {
     #[test]
     fn gpu_driver_no_match() {
         assert_eq!(parse_gpu_driver("PCI_CLASS=30000\n"), None);
+    }
+
+    #[test]
+    fn proc_stat_ticks_parsing() {
+        let stat = "cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 50 0 50 400 0 0 0 0 0 0\n";
+        assert_eq!(parse_proc_stat_ticks(stat), Some((1000, 800)));
+    }
+
+    #[test]
+    fn proc_stat_ticks_folds_iowait_into_idle() {
+        let stat = "cpu  100 0 100 800 50 0 0 0 0 0\n";
+        assert_eq!(parse_proc_stat_ticks(stat), Some((1050, 850)));
+    }
+
+    #[test]
+    fn proc_stat_ticks_missing_cpu_line() {
+        assert_eq!(parse_proc_stat_ticks("intr 12345\n"), None);
+    }
+
+    #[test]
+    fn cpu_usage_percent_from_delta() {
+        // 200 total jiffies elapsed, 50 of them idle -> 75% busy.
+        let previous = (1000, 800);
+        let current = (1200, 850);
+        assert_eq!(cpu_usage_percent(previous, current), 75.0);
+    }
+
+    #[test]
+    fn cpu_usage_percent_no_elapsed_time_is_zero() {
+        let sample = (1000, 800);
+        assert_eq!(cpu_usage_percent(sample, sample), 0.0);
     }
 }

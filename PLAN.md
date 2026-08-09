@@ -154,8 +154,8 @@ A pure Cargo crate using GTK4, libadwaita and gtk4-layer-shell via gtk4-rs
 | `status.rs` / `status_client.rs` / `status_ui.rs` | Clock, battery (UPower), network (NetworkManager), Bluetooth — pure formatting, D-Bus client, and GTK widget kept apart |
 | `vkbd.rs` | `zwp_virtual_keyboard_manager_v1` client: xkb keymap upload, char → evdev keycode |
 | `osk.rs` | On-screen keyboard grid: focus navigation, Shift, key press → `vkbd.rs`, or straight into a local `GtkEditable` |
-| `settings_ui.rs` | Settings page: sidebar (About/Network/Display/Time/Performance) + content pane, gamepad router for all of them |
-| `settings_about_ui.rs` / `system_info.rs` | About page UI and its local `/proc`, `/sys`, `/etc/os-release` reads |
+| `settings_ui.rs` | Settings page: category tile row (About/Network/Display/Time/Performance) + content pane, gamepad router for all of them |
+| `settings_about_ui.rs` / `system_info.rs` | About page UI (launcher-style tile grid, live CPU/GPU/RAM usage sparklines) and its local `/proc`, `/sys`, `/etc/os-release` reads |
 | `settings_network_ui.rs` / `network_manager.rs` | Network page UI (Wi-Fi scan/connect/forget, Ethernet DHCP/static) and its `NMClient` (libnm)-backed D-Bus client |
 | `settings_bluetooth_ui.rs` / `bluetooth_manager.rs` | Bluetooth page UI (adapter power, discovery, pair/connect/forget) and its `org.bluez` `DBusObjectManagerClient`/`DBusProxy` wrapper + pairing agent |
 | `settings_display_ui.rs` / `settings_display.rs` | Display page UI and its layout label/persisted-choice logic |
@@ -252,18 +252,24 @@ keyboard focus, i.e. the app underneath.
 #### Settings
 
 A fourth overlay page (`shell/src/settings_ui.rs`), replacing what used to be an
-external `gnome-control-center`/`org.gnome.Settings` launch. Sidebar on the
-left (About / Network / Display / Time, `GtkButton`s styled and
-focus-highlighted the same way as everything else — see Navigation above),
-content pane on the right. D-pad moves between and within both; `A`
-activates whatever is focused; `B` steps back one level at a time (a text
-field's own on-screen keyboard, if one is showing → the sidebar → `closed`,
-which the shell treats exactly like `B` anywhere else: back to the running
-app, or Home if nothing is running).
+external `gnome-control-center`/`org.gnome.Settings` launch. A row of
+category tiles (About / Network / Display / Time / Performance, `GtkButton`s
+styled the same launcher-card way as the home page's app grid and
+focus-highlighted the same way as everything else — see Navigation above)
+sits above the content pane, rather than a sidebar list. D-pad moves
+between and within both; `A` activates whatever is focused; `B` steps back
+one level at a time (a text field's own on-screen keyboard, if one is
+showing → the category tiles → `closed`, which the shell treats exactly
+like `B` anywhere else: back to the running app, or Home if nothing is
+running).
 
-* **About** — read-only local facts (OS, kernel, device model, CPU, memory,
-  storage, GPU driver, shell version), no D-Bus or network dependency, so it
-  always has something to show.
+* **About** — a tile grid, not a row list: three live tiles (CPU/GPU/RAM)
+  each showing a sparkline sampled once a second while the page is visible
+  (`/proc/stat` deltas for CPU, `/proc/meminfo` for RAM, `amdgpu`'s
+  `gpu_busy_percent` sysfs counter for GPU — `None` on any other driver),
+  plus static read-only tiles (OS, kernel, device model, storage, shell
+  version). No D-Bus or network dependency, so it always has something to
+  show.
 * **Network** — Wi-Fi (scan, connect with a PSK, forget) and Ethernet (DHCP
   or static IPv4), via `libnm`'s `NMClient` (`shell/src/network_manager.rs`) — a
   separate connection from `status_client.rs`'s own lightweight, read-only NM
