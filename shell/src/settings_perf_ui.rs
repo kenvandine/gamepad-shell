@@ -305,24 +305,29 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     corner_title.set_halign(gtk::Align::Start);
     root.append(&corner_title);
 
-    let corner_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let corner_row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
     let mut corner_buttons = Vec::new();
     for corner in Corner::ALL {
-        // Mirrors settings_display_ui.rs's build_option_row(): the
-        // checkmark image is always present but transparent
-        // (button.settings-option-row image in style.css) and only the
+        // Same "settings-choice-tile" shape as settings_display_ui.rs's
+        // layout picker - both are small fixed-choice pickers (4 corners,
+        // a handful of curated layouts), not an open-ended list, so both
+        // get the launcher-style tile treatment rather than a plain row.
+        // The checkmark image is always present but transparent
+        // (button.settings-choice-tile image in style.css) and only the
         // "current" class reveals it - a plain label + "current" alone has
         // no visible effect, since the CSS has no border/background rule
         // for that class on this widget type.
         let button = gtk::Button::new();
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let tile = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let label = gtk::Label::new(Some(corner.label()));
         label.set_hexpand(true);
         label.set_halign(gtk::Align::Start);
-        row.append(&label);
-        row.append(&gtk::Image::from_icon_name("object-select-symbolic"));
-        button.set_child(Some(&row));
-        button.add_css_class("settings-option-row");
+        header.append(&label);
+        header.append(&gtk::Image::from_icon_name("object-select-symbolic"));
+        tile.append(&header);
+        button.set_child(Some(&tile));
+        button.add_css_class("settings-choice-tile");
         button.set_hexpand(true);
         corner_row.append(&button);
         corner_buttons.push(button);
