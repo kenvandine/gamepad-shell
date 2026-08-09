@@ -75,7 +75,7 @@ fn main() {
             });
             widget
         }
-        "bluetooth" => settings_bluetooth_ui::build_bluetooth_settings_page(),
+        "bluetooth" => settings_bluetooth_ui::build_bluetooth_settings_page().0,
         "time" => settings_time_ui::build_time_settings_page().0,
         "performance" => {
             let (ipc, events) = ipc::spawn();

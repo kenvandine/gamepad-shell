@@ -1,11 +1,22 @@
 // Gamepad Shell - Settings: About page (GTK widget)
 //
-// Static, read-once page - no D-Bus client, no polling, no
-// gamepad-specific wiring beyond what the shared settings router
-// (settings_ui.rs) provides for free via plain widget focus.
+// A launcher-style tile grid: three live usage tiles (CPU/GPU/RAM) with a
+// scrolling sparkline each, redrawn on a 1s timer while the page is
+// visible (started/stopped on map/unmap, same pattern as
+// settings_perf_ui.rs's histogram refresh - see that module's doc
+// comment for why polling stops off-screen), followed by a grid of
+// static device/OS tiles. No D-Bus client, no gamepad-specific wiring
+// beyond what the shared settings router (settings_ui.rs) provides for
+// free via plain widget focus - none of this page's widgets are
+// focusable, matching the old read-only row list it replaces.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::time::Duration;
 
 use gtk4 as gtk;
 use gtk::prelude::*;
@@ -14,39 +25,269 @@ use gp_shell::system_info;
 
 const SHELL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn build_row(label_text: &str, value_text: &str) -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 24);
+/// Matches settings_perf_ui.rs's REFRESH_INTERVAL - a full second is
+/// plenty for a glanceable usage gauge, not a real-time profiler.
+const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Samples kept per chart - 40s of history at REFRESH_INTERVAL, wide
+/// enough to show a trend without the sparkline going stale-looking flat
+/// on a card this small.
+const HISTORY_LEN: usize = 40;
+
+const CPU_COLOR: (f64, f64, f64) = (0.914, 0.329, 0.125); // @ubuntu_orange
+const GPU_COLOR: (f64, f64, f64) = (0.35, 0.62, 0.60); // matches the perf histogram's teal
+const RAM_COLOR: (f64, f64, f64) = (0.56, 0.47, 0.85);
+
+/// One live usage tile's widgets plus the sample history its chart draws
+/// from. `history` is its own `Rc` (rather than living on the page-level
+/// state) purely so `build_live_tile` can hand a clone straight to the
+/// `DrawingArea`'s draw closure before the page state - which owns
+/// several of these - exists yet.
+struct LiveTile {
+    chart: gtk::DrawingArea,
+    percent_label: gtk::Label,
+    subtitle_label: gtk::Label,
+    history: Rc<RefCell<VecDeque<f64>>>,
+}
+
+/// Appends a new reading (or none, e.g. no amdgpu sysfs counter on this
+/// GPU) and redraws. Percentages are shown rounded to whole numbers - a
+/// glanceable gauge, not a precise instrument.
+fn push_sample(tile: &LiveTile, value: Option<f64>) {
+    match value {
+        Some(percent) => {
+            let mut history = tile.history.borrow_mut();
+            if history.len() == HISTORY_LEN {
+                history.pop_front();
+            }
+            history.push_back(percent);
+            tile.percent_label.set_text(&format!("{percent:.0}%"));
+        }
+        None => tile.percent_label.set_text("N/A"),
+    }
+    tile.chart.queue_draw();
+}
+
+/// Filled sparkline of the last [`HISTORY_LEN`] samples, oldest-to-newest
+/// left-to-right - new samples arrive at the right edge and the line
+/// grows outward until it reaches full width, rather than jumping
+/// straight to a full-width chart on the first sample.
+fn draw_usage_chart(ctx: &gtk::cairo::Context, width: i32, height: i32, history: &VecDeque<f64>, color: (f64, f64, f64)) {
+    let width = width as f64;
+    let height = height as f64;
+
+    ctx.set_source_rgba(0.0, 0.0, 0.0, 0.0);
+    let _ = ctx.paint();
+
+    if history.len() < 2 {
+        return;
+    }
+
+    let step = width / (HISTORY_LEN - 1) as f64;
+    let offset = (HISTORY_LEN - history.len()) as f64 * step;
+    let points: Vec<(f64, f64)> = history
+        .iter()
+        .enumerate()
+        .map(|(index, &value)| (offset + index as f64 * step, height - (value / 100.0).clamp(0.0, 1.0) * height))
+        .collect();
+    let (first_x, first_y) = points[0];
+    let (last_x, _) = points[points.len() - 1];
+
+    let (r, g, b) = color;
+
+    ctx.set_source_rgba(r, g, b, 0.22);
+    ctx.move_to(first_x, height);
+    ctx.line_to(first_x, first_y);
+    for &(x, y) in &points[1..] {
+        ctx.line_to(x, y);
+    }
+    ctx.line_to(last_x, height);
+    ctx.close_path();
+    let _ = ctx.fill();
+
+    ctx.set_source_rgba(r, g, b, 0.95);
+    ctx.set_line_width(2.0);
+    ctx.move_to(first_x, first_y);
+    for &(x, y) in &points[1..] {
+        ctx.line_to(x, y);
+    }
+    let _ = ctx.stroke();
+}
+
+fn build_live_tile(title: &str, subtitle: &str, color: (f64, f64, f64)) -> (gtk::Widget, LiveTile) {
+    let tile = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    tile.add_css_class("about-live-tile");
+
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let title_label = gtk::Label::new(Some(title));
+    title_label.add_css_class("about-live-title");
+    title_label.set_halign(gtk::Align::Start);
+    title_label.set_hexpand(true);
+
+    let percent_label = gtk::Label::new(Some("--"));
+    percent_label.add_css_class("about-live-percent");
+    percent_label.set_halign(gtk::Align::End);
+
+    header.append(&title_label);
+    header.append(&percent_label);
+    tile.append(&header);
+
+    let chart = gtk::DrawingArea::new();
+    chart.set_content_width(160);
+    chart.set_content_height(56);
+    chart.set_hexpand(true);
+    chart.add_css_class("about-usage-chart");
+    tile.append(&chart);
+
+    let subtitle_label = gtk::Label::new(Some(subtitle));
+    subtitle_label.add_css_class("about-live-subtitle");
+    subtitle_label.set_halign(gtk::Align::Start);
+    subtitle_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    tile.append(&subtitle_label);
+
+    let history = Rc::new(RefCell::new(VecDeque::with_capacity(HISTORY_LEN)));
+
+    {
+        let history = history.clone();
+        chart.set_draw_func(move |_area, ctx, width, height| {
+            draw_usage_chart(ctx, width, height, &history.borrow(), color);
+        });
+    }
+
+    (tile.into(), LiveTile { chart, percent_label, subtitle_label, history })
+}
+
+fn build_info_tile(label_text: &str, value_text: &str) -> gtk::Widget {
+    let tile = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    tile.add_css_class("about-tile");
+
     let label = gtk::Label::new(Some(label_text));
-    let value = gtk::Label::new(Some(value_text));
-
-    row.add_css_class("about-row");
-    label.add_css_class("about-row-label");
-    value.add_css_class("about-row-value");
-
+    label.add_css_class("about-tile-label");
     label.set_halign(gtk::Align::Start);
-    value.set_halign(gtk::Align::End);
-    label.set_hexpand(true);
-    value.set_selectable(false);
+
+    let value = gtk::Label::new(Some(value_text));
+    value.add_css_class("about-tile-value");
+    value.set_halign(gtk::Align::Start);
+    value.set_wrap(true);
+    value.set_lines(2);
     value.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
-    row.append(&label);
-    row.append(&value);
+    tile.append(&label);
+    tile.append(&value);
 
-    row
+    tile.into()
+}
+
+struct AboutPageState {
+    cpu: LiveTile,
+    gpu: LiveTile,
+    ram: LiveTile,
+    /// `None` right after (re)mapping, so the first tick post-map never
+    /// computes a delta across however long the page was last hidden -
+    /// see connect_unmap below.
+    prev_cpu_ticks: Cell<Option<system_info::CpuTicks>>,
+    refresh_source: RefCell<Option<glib::SourceId>>,
+}
+
+fn refresh(state: &Rc<AboutPageState>) {
+    let current_ticks = system_info::cpu_ticks_snapshot();
+    let cpu_percent = match (state.prev_cpu_ticks.get(), current_ticks) {
+        (Some(previous), Some(current)) => Some(system_info::cpu_usage_percent(previous, current)),
+        _ => None,
+    };
+    state.prev_cpu_ticks.set(current_ticks);
+    push_sample(&state.cpu, cpu_percent);
+
+    match system_info::memory_usage() {
+        Some(memory) => {
+            push_sample(&state.ram, Some(memory.percent));
+            state.ram.subtitle_label.set_text(&memory.summary);
+        }
+        None => push_sample(&state.ram, None),
+    }
+
+    push_sample(&state.gpu, system_info::gpu_usage_percent());
 }
 
 pub fn build_about_settings_page() -> gtk::Widget {
-    let page = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 24);
     page.add_css_class("about-page");
 
-    page.append(&build_row("Device", &system_info::device_model()));
-    page.append(&build_row("Operating System", &system_info::os_pretty_name()));
-    page.append(&build_row("Kernel", &system_info::kernel_version()));
-    page.append(&build_row("Processor", &system_info::cpu_model()));
-    page.append(&build_row("Memory", &system_info::memory_summary()));
-    page.append(&build_row("Storage", &system_info::storage_summary()));
-    page.append(&build_row("Graphics", &system_info::gpu_driver()));
-    page.append(&build_row("Shell Version", SHELL_VERSION));
+    let live_row = gtk::Box::new(gtk::Orientation::Horizontal, 18);
+    live_row.set_homogeneous(true);
+    live_row.add_css_class("about-live-row");
+
+    let (cpu_widget, cpu_tile) = build_live_tile("CPU", &system_info::cpu_model(), CPU_COLOR);
+    let (gpu_widget, gpu_tile) = build_live_tile("GPU", &system_info::gpu_driver(), GPU_COLOR);
+    let (ram_widget, ram_tile) = build_live_tile("Memory", &system_info::memory_summary(), RAM_COLOR);
+
+    live_row.append(&cpu_widget);
+    live_row.append(&gpu_widget);
+    live_row.append(&ram_widget);
+    page.append(&live_row);
+
+    let info_grid = gtk::FlowBox::new();
+    info_grid.set_selection_mode(gtk::SelectionMode::None);
+    info_grid.set_homogeneous(true);
+    info_grid.set_row_spacing(14);
+    info_grid.set_column_spacing(14);
+    info_grid.set_min_children_per_line(1);
+    info_grid.set_max_children_per_line(3);
+    info_grid.add_css_class("about-tile-grid");
+
+    for (label, value) in [
+        ("Device", system_info::device_model()),
+        ("Operating System", system_info::os_pretty_name()),
+        ("Kernel", system_info::kernel_version()),
+        ("Storage", system_info::storage_summary()),
+        ("Shell Version", SHELL_VERSION.to_string()),
+    ] {
+        info_grid.append(&build_info_tile(label, &value));
+        // FlowBox wraps each child in a focusable FlowBoxChild by default
+        // (that's how it supports arrow-key navigation between cells) -
+        // these tiles are inert text, so undo that rather than leave a
+        // stray, do-nothing focus stop in a page that otherwise has none,
+        // matching main.rs's build_app_grid() for the same reason.
+        if let Some(wrapper) = info_grid.last_child() {
+            wrapper.set_focusable(false);
+        }
+    }
+    page.append(&info_grid);
+
+    let state = Rc::new(AboutPageState {
+        cpu: cpu_tile,
+        gpu: gpu_tile,
+        ram: ram_tile,
+        prev_cpu_ticks: Cell::new(None),
+        refresh_source: RefCell::new(None),
+    });
+
+    // Re-sample on every map (opening the page, or coming back to it) and
+    // start a repeating refresh while it stays visible - stopped on
+    // unmap so this page does not keep sampling /proc for nobody to see,
+    // matching settings_perf_ui.rs's own map/unmap-gated timer.
+    {
+        let state = state.clone();
+        page.connect_map(move |_| {
+            refresh(&state);
+
+            let timer_state = state.clone();
+            let source = glib::source::timeout_add_local(REFRESH_INTERVAL, move || {
+                refresh(&timer_state);
+                glib::ControlFlow::Continue
+            });
+            *state.refresh_source.borrow_mut() = Some(source);
+        });
+    }
+    {
+        let state = state.clone();
+        page.connect_unmap(move |_| {
+            if let Some(source) = state.refresh_source.borrow_mut().take() {
+                source.remove();
+            }
+            state.prev_cpu_ticks.set(None);
+        });
+    }
 
     page.into()
 }

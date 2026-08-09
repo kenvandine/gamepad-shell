@@ -1,10 +1,16 @@
 // Gamepad Shell - integrated Settings page (GTK widget)
 //
-// A sidebar of categories plus a content pane, laid out and navigated the
-// same way as the rest of the shell - focus is GTK focus, moved with
-// `child_focus()` so the horizontal sidebar/content split gives
-// left/right for free, and the sidebar buttons are picked up by main.rs's
-// existing focus-highlight mechanism (the "settings-row" CSS class).
+// A row of category tiles - the same launcher-style app-card look as the
+// home page's app grid - above a content pane, laid out and navigated the
+// same way as the rest of the shell: focus is plain GTK focus, moved with
+// `child_focus()`. The root box is vertical (tile row, then content), so
+// up/down moves between the two the same way it already moves within
+// each of them - GtkBox's default focus() delegates left/right into
+// whichever child is currently focused and only steps to the next child
+// on up/down, so no manual transition logic is needed the way
+// main.rs's navigate() needs it for the home page's differently-shaped
+// top bar + grid. Category tiles are picked up by main.rs's existing
+// focus-highlight mechanism (the "settings-tile" CSS class).
 //
 // Wires together the five settings pages built by the sibling
 // settings_*_ui modules and routes gamepad input to whichever one is
@@ -24,6 +30,7 @@ use gtk::prelude::*;
 use gp_shell::gamepad::PadButton;
 use gp_shell::ipc::IpcHandle;
 
+use gp_shell::settings_bluetooth_ui::BluetoothOskHandle;
 use gp_shell::settings_display_ui::DisplayPageState;
 use gp_shell::settings_network_ui::NetworkOskHandle;
 use gp_shell::settings_perf_ui::PerfPageState;
@@ -44,15 +51,22 @@ const CATEGORIES: &[Category] = &[
     Category { name: "bluetooth", label: "Bluetooth", icon: "bluetooth-active-symbolic" },
     Category { name: "display", label: "Display", icon: "video-display-symbolic" },
     Category { name: "time", label: "Time", icon: "preferences-system-time-symbolic" },
-    Category { name: "performance", label: "Performance", icon: "speedometer-symbolic" },
+    // Not speedometer-symbolic: that's Yaru/breeze-specific, absent from
+    // Adwaita - confirmed broken (missing-image glyph) live on the
+    // actual device, where the active icon theme falls back to Adwaita
+    // for anything Yaru doesn't itself provide. power-profile-
+    // performance-symbolic is a real freedesktop/GNOME icon name, so it
+    // resolves regardless of which theme ends up active.
+    Category { name: "performance", label: "Performance", icon: "power-profile-performance-symbolic" },
 ];
 
 /// A page's embedded OSK, if it has one - see the module doc comment.
-/// `None` covers About/Bluetooth/Display, which have no text fields.
+/// `None` covers About/Display, which have no text fields.
 #[derive(Clone)]
 enum PageOsk {
     None,
     Network(NetworkOskHandle),
+    Bluetooth(BluetoothOskHandle),
     Time(TimeOskHandle),
 }
 
@@ -61,6 +75,7 @@ impl PageOsk {
         match self {
             PageOsk::None => None,
             PageOsk::Network(handle) => Some(handle.widget()),
+            PageOsk::Bluetooth(handle) => Some(handle.widget()),
             PageOsk::Time(handle) => Some(handle.widget()),
         }
     }
@@ -69,6 +84,7 @@ impl PageOsk {
         match self {
             PageOsk::None => false,
             PageOsk::Network(handle) => handle.is_visible(),
+            PageOsk::Bluetooth(handle) => handle.is_visible(),
             PageOsk::Time(handle) => handle.is_visible(),
         }
     }
@@ -77,6 +93,7 @@ impl PageOsk {
         match self {
             PageOsk::None => {}
             PageOsk::Network(handle) => handle.hide(),
+            PageOsk::Bluetooth(handle) => handle.hide(),
             PageOsk::Time(handle) => handle.hide(),
         }
     }
@@ -85,6 +102,7 @@ impl PageOsk {
         match self {
             PageOsk::None => {}
             PageOsk::Network(handle) => handle.backspace(),
+            PageOsk::Bluetooth(handle) => handle.backspace(),
             PageOsk::Time(handle) => handle.backspace(),
         }
     }
@@ -93,6 +111,7 @@ impl PageOsk {
         match self {
             PageOsk::None => {}
             PageOsk::Network(handle) => handle.toggle_shift(),
+            PageOsk::Bluetooth(handle) => handle.toggle_shift(),
             PageOsk::Time(handle) => handle.toggle_shift(),
         }
     }
@@ -101,6 +120,7 @@ impl PageOsk {
         match self {
             PageOsk::None => {}
             PageOsk::Network(handle) => handle.show_for_editable(entry),
+            PageOsk::Bluetooth(handle) => handle.show_for_editable(entry),
             PageOsk::Time(handle) => handle.show_for_editable(entry),
         }
     }
@@ -143,6 +163,19 @@ fn select_category(state: &Rc<SettingsPageState>, index: usize) {
 fn current_category_index(state: &Rc<SettingsPageState>) -> usize {
     let visible = state.content.visible_child_name();
     CATEGORIES.iter().position(|category| Some(category.name) == visible.as_deref()).unwrap_or(0)
+}
+
+/// Same helper as main.rs's own same_widget() - `gtk::Widget` doesn't
+/// implement `PartialEq` itself (only via `==` on the concrete subclass
+/// types, which `Option<gtk::Widget>` values here aren't), so pointer
+/// identity is compared through `Widget::eq`'s underlying `GObject`
+/// comparison by hand instead.
+fn same_widget(a: Option<&gtk::Widget>, b: Option<&gtk::Widget>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 pub fn focus_default(state: &Rc<SettingsPageState>) {
@@ -193,9 +226,51 @@ pub fn handle_button(state: &Rc<SettingsPageState>, root_window: &gtk::Window, b
     match button {
         PadButton::Up => {
             state.root.child_focus(gtk::DirectionType::Up);
+            // Two distinct bugs live here, both confirmed with a real
+            // gamepad-injected nested session:
+            //
+            // 1. From the content pane's first focusable row, the call
+            //    above is a no-op - GtkFlowBox's own child_focus()
+            //    appears to report success for a direction it can't
+            //    actually move in (a single-row tile row has no row
+            //    above to go to), rather than returning false and
+            //    letting state.root (the outer vertical box) hand focus
+            //    to the previous child itself.
+            // 2. Even when it's NOT a no-op (Up from some other row
+            //    inside content correctly exits content), state.root
+            //    hands focus to state.tile_row with no memory of which
+            //    tile was actually selected - GtkBox's generic "entering
+            //    this container backward for the first time" default
+            //    lands on the flowbox's tab-order edge (the last tile),
+            //    not the current category.
+            //
+            // Both are fixed the same way: whenever Up leaves us
+            // anywhere in the tile row other than the current category's
+            // own tile, correct it by hand.
+            let after = gtk::prelude::GtkWindowExt::focus(root_window);
+            let current = &state.category_buttons[current_category_index(state)];
+            let on_wrong_tile = state
+                .category_buttons
+                .iter()
+                .any(|button| same_widget(after.as_ref(), Some(button.upcast_ref())) && !same_widget(after.as_ref(), Some(current.upcast_ref())));
+            let stuck = same_widget(focus.as_ref(), after.as_ref()) && focus.as_ref().is_some_and(|widget| widget.is_ancestor(&state.content));
+            if stuck || on_wrong_tile {
+                current.grab_focus();
+            }
         }
         PadButton::Down => {
             state.root.child_focus(gtk::DirectionType::Down);
+            // GtkFlowBox's own child_focus() quirk (see PadButton::Up):
+            // Down from a category tile never reached the content pane
+            // on its own, stranding the gamepad with no way to reach the
+            // page below the tile row at all. TabForward (rather than
+            // another child_focus(Down)) is the idiom for "focus the
+            // first focusable descendant of a container that currently
+            // has none focused."
+            let on_a_tile = state.category_buttons.iter().any(|button| same_widget(focus.as_ref(), Some(button.upcast_ref())));
+            if on_a_tile && same_widget(focus.as_ref(), gtk::prelude::GtkWindowExt::focus(root_window).as_ref()) {
+                state.content.child_focus(gtk::DirectionType::TabForward);
+            }
         }
         PadButton::Left => {
             state.root.child_focus(gtk::DirectionType::Left);
@@ -227,43 +302,62 @@ pub fn handle_button(state: &Rc<SettingsPageState>, root_window: &gtk::Window, b
     SettingsAction::Handled
 }
 
-fn build_sidebar(category_buttons: &mut Vec<gtk::Button>) -> gtk::Widget {
-    let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    sidebar.add_css_class("settings-sidebar");
+/// A single row of category tiles - same app-card visual language as the
+/// home page's launcher grid (see main.rs's build_app_card()), just with
+/// an icon-over-label tile instead of an icon-over-name-and-badges one.
+fn build_category_tiles(category_buttons: &mut Vec<gtk::Button>) -> gtk::Widget {
+    let tile_row = gtk::FlowBox::new();
+    tile_row.set_selection_mode(gtk::SelectionMode::None);
+    tile_row.set_homogeneous(true);
+    tile_row.set_min_children_per_line(CATEGORIES.len() as u32);
+    tile_row.set_max_children_per_line(CATEGORIES.len() as u32);
+    tile_row.set_row_spacing(16);
+    tile_row.set_column_spacing(16);
+    tile_row.set_halign(gtk::Align::Center);
+    tile_row.add_css_class("settings-tile-row");
 
     for category in CATEGORIES {
         let button = gtk::Button::new();
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+        let tile = gtk::Box::new(gtk::Orientation::Vertical, 10);
         let icon = gtk::Image::from_icon_name(category.icon);
         let label = gtk::Label::new(Some(category.label));
 
-        icon.set_pixel_size(20);
-        label.set_halign(gtk::Align::Start);
-        row.append(&icon);
-        row.append(&label);
+        icon.set_pixel_size(28);
+        icon.set_halign(gtk::Align::Center);
+        label.set_halign(gtk::Align::Center);
+        tile.append(&icon);
+        tile.append(&label);
 
-        button.set_child(Some(&row));
-        button.add_css_class("settings-row");
-        button.set_halign(gtk::Align::Fill);
+        button.set_child(Some(&tile));
+        button.add_css_class("settings-tile");
 
-        sidebar.append(&button);
+        tile_row.append(&button);
+        // FlowBox wraps each child in its own focusable FlowBoxChild -
+        // the button itself is the intended focus target (it is what
+        // wire_focus_highlight() and handle_button()'s PadButton::A
+        // activation look for), so undo that the same way
+        // main.rs's build_app_grid() does for its cards.
+        if let Some(wrapper) = button.parent() {
+            wrapper.set_focusable(false);
+        }
         category_buttons.push(button);
     }
 
-    sidebar.into()
+    tile_row.into()
 }
 
 pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
-    let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.add_css_class("settings-page");
 
     let mut category_buttons = Vec::new();
-    let sidebar = build_sidebar(&mut category_buttons);
-    root.append(&sidebar);
+    let tile_row = build_category_tiles(&mut category_buttons);
+    root.append(&tile_row);
 
     let content = gtk::Stack::new();
     content.add_css_class("settings-content");
     content.set_hexpand(true);
+    content.set_vexpand(true);
     content.set_transition_type(gtk::StackTransitionType::Crossfade);
     root.append(&content);
 
@@ -273,7 +367,7 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     let (network_page, network_osk) = settings_network_ui::build_network_settings_page();
     content.add_named(&network_page, Some("network"));
 
-    let bluetooth_page = settings_bluetooth_ui::build_bluetooth_settings_page();
+    let (bluetooth_page, bluetooth_osk) = settings_bluetooth_ui::build_bluetooth_settings_page();
     content.add_named(&bluetooth_page, Some("bluetooth"));
 
     let (display_page, display_state) = settings_display_ui::build_display_settings_page(ipc.clone());
@@ -288,7 +382,7 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     let page_osks = vec![
         PageOsk::None, // about
         PageOsk::Network(network_osk),
-        PageOsk::None, // bluetooth
+        PageOsk::Bluetooth(bluetooth_osk),
         PageOsk::None, // display
         PageOsk::Time(time_osk),
         PageOsk::None, // performance

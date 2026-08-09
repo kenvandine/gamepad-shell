@@ -170,6 +170,32 @@ pub fn current_text(tz: Option<&str>, ntp_enabled: bool, ntp_synchronized: bool)
     format!("{} \u{2014} {}", tz.unwrap_or("Unknown timezone"), sync_word)
 }
 
+/// Whether the user has ever explicitly picked a timezone from Settings >
+/// Time - gates geoip_manager's network-based auto-guess (see that
+/// module's doc comment). A plain marker file under
+/// $XDG_STATE_HOME/gamepad-shell rather than a GSettings key: confirmed
+/// on a real boot that dconf cannot initialize under this snap's strict
+/// confinement (AppArmor denies `mkdir` on /run/user/<uid>/dconf, which
+/// is outside the snap's own writable area, so every GSettings *write*
+/// silently fails to persist even though reads still work fine against
+/// the compiled schema defaults). Same directory settings_display.rs's
+/// persist_choice() already uses successfully for the same reason.
+fn manual_timezone_marker_path() -> std::path::PathBuf {
+    glib::user_state_dir().join("gamepad-shell/timezone-set-manually")
+}
+
+pub fn timezone_set_manually() -> bool {
+    manual_timezone_marker_path().exists()
+}
+
+pub fn mark_timezone_set_manually() -> std::io::Result<()> {
+    let path = manual_timezone_marker_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, "")
+}
+
 pub fn ntp_button_label(ntp_enabled: bool) -> &'static str {
     if ntp_enabled { "Network Time: On" } else { "Network Time: Off" }
 }
@@ -206,6 +232,16 @@ mod tests {
     #[test]
     fn current_text_ntp_off() {
         assert_eq!(current_text(Some("Europe/London"), false, false), "Europe/London \u{2014} network time off");
+    }
+
+    #[test]
+    fn timezone_set_manually_round_trip() {
+        let root = std::env::temp_dir().join(format!("gp-timedate-manager-rs-test-{}", std::process::id()));
+        std::env::set_var("XDG_STATE_HOME", &root);
+
+        assert!(!timezone_set_manually());
+        mark_timezone_set_manually().unwrap();
+        assert!(timezone_set_manually());
     }
 
     #[test]

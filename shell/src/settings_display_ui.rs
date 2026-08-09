@@ -38,7 +38,7 @@ pub struct DisplayPageState {
 
     status_label: gtk::Label,
     hint_label: gtk::Widget,
-    option_list: gtk::Box,
+    option_list: gtk::FlowBox,
     apply_button: gtk::Button,
 
     option_rows: RefCell<Vec<(String, gtk::Widget)>>,
@@ -88,30 +88,36 @@ fn on_apply_clicked() {
     gp_shell::power::reboot();
 }
 
+/// A small fixed-choice tile - same shape, and the same
+/// "settings-choice-tile" CSS class, as the Performance page's HUD corner
+/// picker (settings_perf_ui.rs's build_performance_settings_page()),
+/// since both pages are "pick one of a short, known list" pickers rather
+/// than an open-ended scrollable list like Network's Wi-Fi networks or
+/// Bluetooth's paired devices - those stay plain row lists because that
+/// is genuinely what their data is.
 fn build_option_row(state: &Rc<DisplayPageState>, name: &str) -> gtk::Widget {
     let button = gtk::Button::new();
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
-    let labels = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let tile = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
 
     let title = gtk::Label::new(Some(layout_label(name)));
     title.set_halign(gtk::Align::Start);
+    title.set_hexpand(true);
     title.add_css_class("settings-option-title");
-    labels.append(&title);
+    header.append(&title);
+    header.append(&gtk::Image::from_icon_name("object-select-symbolic"));
+    tile.append(&header);
 
     if let Some(description) = layout_description(name) {
         let subtitle = gtk::Label::new(Some(description));
         subtitle.set_halign(gtk::Align::Start);
+        subtitle.set_wrap(true);
         subtitle.add_css_class("settings-option-description");
-        labels.append(&subtitle);
+        tile.append(&subtitle);
     }
 
-    labels.set_hexpand(true);
-    row.append(&labels);
-    row.append(&gtk::Image::from_icon_name("object-select-symbolic"));
-
-    button.set_child(Some(&row));
-    button.add_css_class("settings-option-row");
-    button.set_halign(gtk::Align::Fill);
+    button.set_child(Some(&tile));
+    button.add_css_class("settings-choice-tile");
 
     let click_state = state.clone();
     let click_name = name.to_string();
@@ -125,13 +131,24 @@ fn rebuild_options(state: &Rc<DisplayPageState>, names: &[String]) {
         state.option_list.remove(&child);
     }
 
+    let visible_names: Vec<&String> = names.iter().filter(|name| !name.is_empty()).collect();
+    // Same reasoning as main.rs's rebuild_app_grid(): cap columns to the
+    // real count so a short list centres instead of left-packing into
+    // part of a row sized for more.
+    let columns = (visible_names.len() as i32).clamp(1, 3);
+    state.option_list.set_min_children_per_line(columns as u32);
+    state.option_list.set_max_children_per_line(columns as u32);
+
     let mut rows = Vec::new();
-    for name in names {
-        if name.is_empty() {
-            continue;
-        }
+    for name in visible_names {
         let row = build_option_row(state, name);
         state.option_list.append(&row);
+        // FlowBox wraps each child in its own focusable FlowBoxChild - the
+        // button itself is the intended focus target, so undo that the
+        // same way main.rs's build_app_grid() does for its cards.
+        if let Some(wrapper) = row.parent() {
+            wrapper.set_focusable(false);
+        }
         rows.push((name.clone(), row));
     }
 
@@ -178,7 +195,13 @@ pub fn build_display_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<DisplayPa
     hint_label.set_visible(false);
     content.append(&hint_label);
 
-    let option_list = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    let option_list = gtk::FlowBox::new();
+    option_list.set_selection_mode(gtk::SelectionMode::None);
+    option_list.set_homogeneous(true);
+    option_list.set_row_spacing(14);
+    option_list.set_column_spacing(14);
+    option_list.set_halign(gtk::Align::Center);
+    option_list.add_css_class("settings-choice-grid");
     content.append(&option_list);
 
     // Hidden until the selection actually differs from what is running -

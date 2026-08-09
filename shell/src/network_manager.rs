@@ -72,6 +72,35 @@ pub fn decode_ssid(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// NetworkManager reports one AccessPoint per BSSID, so a single network
+/// with several routers/mesh nodes shows up as several rows with the same
+/// SSID - pure clutter for "find my network" scrolling. Collapses each
+/// non-hidden SSID down to its strongest sighting (or its active one, if
+/// one of its BSSIDs is the connection in use), and sorts the result
+/// connected-first, then strongest signal first, so the network actually
+/// worth tapping is never buried under a long, unordered scan dump.
+/// Hidden networks (empty SSID) are never merged with each other - an
+/// empty SSID does not mean "the same network".
+pub fn dedupe_and_sort_access_points(mut access_points: Vec<AccessPointInfo>) -> Vec<AccessPointInfo> {
+    let mut by_ssid: Vec<AccessPointInfo> = Vec::with_capacity(access_points.len());
+
+    access_points.sort_by(|a, b| b.active.cmp(&a.active).then(b.strength.cmp(&a.strength)));
+
+    'ap: for ap in access_points {
+        if !ap.ssid_bytes.is_empty() {
+            for existing in &by_ssid {
+                if existing.ssid_bytes == ap.ssid_bytes {
+                    continue 'ap;
+                }
+            }
+        }
+        by_ssid.push(ap);
+    }
+
+    by_ssid.sort_by(|a, b| b.active.cmp(&a.active).then(b.strength.cmp(&a.strength)).then_with(|| a.ssid.cmp(&b.ssid)));
+    by_ssid
+}
+
 #[derive(Debug, Clone)]
 pub struct AccessPointInfo {
     /// D-Bus object path - stable for as long as the AP stays in range,
@@ -249,6 +278,8 @@ impl NetworkManagerClient {
                     secured: ap_is_secured(flags, wpa_flags, rsn_flags),
                 });
             }
+
+            snapshot.access_points = dedupe_and_sort_access_points(snapshot.access_points);
         }
 
         if let Some((_, device)) = ethernet_device {
@@ -477,6 +508,45 @@ mod tests {
         assert_eq!(device_state_from_wire(30), DeviceState::Unavailable);
         assert_eq!(device_state_from_wire(40), DeviceState::Connecting);
         assert_eq!(device_state_from_wire(0), DeviceState::Connecting);
+    }
+
+    fn ap(ssid: &str, strength: u8, active: bool) -> AccessPointInfo {
+        AccessPointInfo {
+            path: format!("/ap/{ssid}/{strength}"),
+            ssid: ssid.to_string(),
+            ssid_bytes: ssid.as_bytes().to_vec(),
+            strength,
+            secured: false,
+            active,
+        }
+    }
+
+    #[test]
+    fn dedupe_keeps_strongest_bssid_per_ssid() {
+        let result = dedupe_and_sort_access_points(vec![ap("Home", 40, false), ap("Home", 90, false), ap("Home", 60, false)]);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].strength, 90);
+    }
+
+    #[test]
+    fn dedupe_prefers_active_bssid_even_if_weaker() {
+        let result = dedupe_and_sort_access_points(vec![ap("Home", 95, false), ap("Home", 40, true)]);
+        assert_eq!(result.len(), 1);
+        assert!(result[0].active);
+        assert_eq!(result[0].strength, 40);
+    }
+
+    #[test]
+    fn dedupe_never_merges_hidden_networks() {
+        let result = dedupe_and_sort_access_points(vec![ap("", 40, false), ap("", 90, false)]);
+        assert_eq!(result.len(), 2);
+    }
+
+    #[test]
+    fn sort_is_active_then_strength_then_alphabetical() {
+        let result = dedupe_and_sort_access_points(vec![ap("Zebra", 50, false), ap("Alpha", 50, false), ap("Coffee", 90, false), ap("Office", 30, true)]);
+        let names: Vec<&str> = result.iter().map(|ap| ap.ssid.as_str()).collect();
+        assert_eq!(names, vec!["Office", "Coffee", "Alpha", "Zebra"]);
     }
 
     #[test]

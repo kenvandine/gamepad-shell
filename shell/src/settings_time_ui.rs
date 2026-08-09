@@ -15,6 +15,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use gio::prelude::*;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
@@ -35,9 +36,18 @@ struct TimePageState {
     time_entry: gtk::Entry,
     set_button: gtk::Button,
 
+    clock_format_button: gtk::Button,
+    gamepad_settings: Option<gio::Settings>,
+
     change_tz_button: gtk::Button,
     tz_section: gtk::Widget,
+    tz_filter_entry: gtk::Entry,
     tz_list: gtk::Box,
+    /// Every zone ListTimezones returned, unfiltered - `tz_list`'s rows are
+    /// rebuilt from this each time `tz_filter_entry` changes, since ~400
+    /// buttons is cheap enough to just throw away and rebuild rather than
+    /// track visibility per row.
+    all_timezones: RefCell<Vec<String>>,
 
     osk_widget: gtk::Widget,
     osk_first_key: gtk::Widget,
@@ -164,6 +174,21 @@ fn mark_timezone_selected(state: &Rc<TimePageState>, tz: Option<&str>) {
     }
 }
 
+/// Mirrors status_ui.rs's own fallback (system clock-format, then
+/// 24-hour) for the "current effective format" the button's label shows -
+/// only the explicit "12h"/"24h" states are ever written back, never the
+/// empty "follow system" default, so touching this once always makes the
+/// choice explicit and durable.
+fn twelve_hour_now(state: &Rc<TimePageState>) -> bool {
+    state.gamepad_settings.as_ref().is_some_and(|settings| settings.string("clock-format") == "12h")
+}
+
+fn refresh_clock_format_button(state: &Rc<TimePageState>) {
+    let label = if twelve_hour_now(state) { "Clock: 12-hour" } else { "Clock: 24-hour" };
+    state.clock_format_button.set_label(label);
+    state.clock_format_button.set_sensitive(state.gamepad_settings.is_some());
+}
+
 fn refresh_state(state: &Rc<TimePageState>) {
     let tz = state.timedate.timezone();
     let ntp = state.timedate.ntp_enabled();
@@ -180,19 +205,30 @@ fn refresh_state(state: &Rc<TimePageState>) {
     state.manual_box.set_visible(!ntp);
 }
 
-fn rebuild_timezones(state: &Rc<TimePageState>, zones: &[String]) {
+fn apply_tz_filter(state: &Rc<TimePageState>) {
     while let Some(child) = state.tz_list.first_child() {
         state.tz_list.remove(&child);
     }
 
-    if zones.is_empty() {
+    let all_zones = state.all_timezones.borrow();
+    if all_zones.is_empty() {
         let label = gtk::Label::new(Some("Could not list timezones."));
         label.add_css_class("settings-status-label");
         state.tz_list.append(&label);
         return;
     }
 
-    for name in zones {
+    let filter = state.tz_filter_entry.text().to_lowercase();
+    let matches: Vec<&String> = all_zones.iter().filter(|name| filter.is_empty() || name.to_lowercase().contains(&filter)).collect();
+
+    if matches.is_empty() {
+        let label = gtk::Label::new(Some("No timezones match."));
+        label.add_css_class("settings-status-label");
+        state.tz_list.append(&label);
+        return;
+    }
+
+    for name in matches {
         let button = gtk::Button::with_label(name);
         button.add_css_class("settings-option-row");
         button.set_halign(gtk::Align::Fill);
@@ -211,10 +247,23 @@ fn rebuild_timezones(state: &Rc<TimePageState>, zones: &[String]) {
             mark_timezone_selected(&click_state, Some(&tz_name));
             click_state.tz_section.set_visible(false);
             click_state.timedate.set_timezone(&tz_name);
+
+            // A manual pick permanently opts out of the network-based
+            // auto-guess at startup (see geoip_manager) - otherwise the
+            // next boot would silently overwrite this choice. A marker
+            // file, not a GSettings key - see
+            // timedate_manager::mark_timezone_set_manually()'s doc
+            // comment for why.
+            let _ = timedate_manager::mark_timezone_set_manually();
         });
 
         state.tz_list.append(&button);
     }
+}
+
+fn rebuild_timezones(state: &Rc<TimePageState>, zones: &[String]) {
+    *state.all_timezones.borrow_mut() = zones.to_vec();
+    apply_tz_filter(state);
 }
 
 // ------------------------------------------------------------- building
@@ -251,6 +300,10 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
     ntp_button.add_css_class("settings-option-row");
     content.append(&ntp_button);
 
+    let clock_format_button = gtk::Button::with_label("Clock: 24-hour");
+    clock_format_button.add_css_class("settings-option-row");
+    content.append(&clock_format_button);
+
     let manual_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let date_entry = build_manual_entry("Date, e.g. 2026-07-31");
     let time_entry = build_manual_entry("Time (24h), e.g. 14:30");
@@ -285,6 +338,11 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
     tz_hint.set_halign(gtk::Align::Start);
     tz_section.append(&tz_hint);
 
+    let tz_filter_entry = gtk::Entry::new();
+    tz_filter_entry.set_placeholder_text(Some("Type to filter, e.g. \u{201c}denver\u{201d} or \u{201c}europe\u{201d}\u{2026}"));
+    tz_filter_entry.add_css_class("settings-entry");
+    tz_section.append(&tz_filter_entry);
+
     let tz_list = gtk::Box::new(gtk::Orientation::Vertical, 6);
     tz_section.append(&tz_list);
 
@@ -300,18 +358,26 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
     osk_root.set_visible(false);
     root.append(&osk_root);
 
+    let gamepad_settings = gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup("com.ubuntu.Gamepad", true))
+        .map(|_| gio::Settings::new("com.ubuntu.Gamepad"));
+
     let state = Rc::new(TimePageState {
         timedate,
         status_label,
         current_label,
         ntp_button,
+        clock_format_button,
+        gamepad_settings,
         manual_box: manual_box.into(),
         date_entry,
         time_entry,
         set_button,
         change_tz_button,
         tz_section: tz_section.into(),
+        tz_filter_entry,
         tz_list,
+        all_timezones: RefCell::new(Vec::new()),
         osk_widget: osk_root,
         osk_first_key,
         osk_shift_button,
@@ -330,6 +396,24 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
         ntp_button.connect_clicked(move |_| {
             state.timedate.set_ntp(!state.timedate.ntp_enabled());
         });
+    }
+
+    {
+        let clock_format_button = state.clock_format_button.clone();
+        let state = state.clone();
+        clock_format_button.connect_clicked(move |_| {
+            if let Some(settings) = &state.gamepad_settings {
+                let next = if twelve_hour_now(&state) { "24h" } else { "12h" };
+                let _ = settings.set_string("clock-format", next);
+            }
+            refresh_clock_format_button(&state);
+        });
+    }
+
+    {
+        let tz_filter_entry = state.tz_filter_entry.clone();
+        let state = state.clone();
+        tz_filter_entry.connect_changed(move |_| apply_tz_filter(&state));
     }
 
     {
@@ -385,6 +469,8 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
             glib::ControlFlow::Continue
         });
     }
+
+    refresh_clock_format_button(&state);
 
     if state.timedate.is_available() {
         refresh_state(&state);

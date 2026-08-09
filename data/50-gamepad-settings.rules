@@ -1,15 +1,21 @@
 // Gamepad Shell - polkit rules for the in-shell Settings pages
 //
-// The Time page (SetTime/SetTimezone/SetNTP on org.freedesktop.timedate1)
-// and the Network page's wired static-IP editing
+// The Time page (SetTime/SetTimezone/SetNTP on org.freedesktop.timedate1),
+// the Network page's wired static-IP editing
 // (NetworkManager.settings.modify.system, needed to change a connection
-// profile that is not owned by the calling user) are both `auth_admin` by
-// default upstream - meant to pop an authentication dialog. This session
-// has no polkit authentication agent running to answer one: it is a
-// single-user, controller-only appliance with no login prompt and no
-// concept of a separate admin account, so a prompt here would not fail
-// loudly, it would just hang forever with the Settings page looking
-// unresponsive.
+// profile that is not owned by the calling user), and the top bar's power
+// popover (Reboot/PowerOff on org.freedesktop.login1) are all
+// `auth_admin`-or-`challenge` by default upstream - meant to pop an
+// authentication dialog. This session has no polkit authentication agent
+// running to answer one: it is a single-user, controller-only appliance
+// with no login prompt and no concept of a separate admin account, so a
+// prompt here would not fail loudly, it would just hang forever (Settings)
+// or silently do nothing (the power buttons - power.rs's login1 call is
+// fire-and-forget, so a denied/unanswered challenge just logs a
+// tracing::warn! nobody sees, which is exactly what "Restart and shutdown
+// aren't working" looks like from the outside - confirmed on a real boot:
+// CanReboot/CanPowerOff both report "challenge", and a plain interactive=
+// false Reboot call comes back InteractiveAuthorizationRequired).
 //
 // Scoped to the active local session (seat0, not a remote one) on classic -
 // the same scope polkit's own "allow_active" already means for actions
@@ -34,17 +40,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 polkit.addRule(function(action, subject) {
-    var timedateActions = [
+    var noPromptActions = [
         "org.freedesktop.timedate1.set-time",
         "org.freedesktop.timedate1.set-timezone",
-        "org.freedesktop.timedate1.set-ntp"
+        "org.freedesktop.timedate1.set-ntp",
+        "org.freedesktop.NetworkManager.settings.modify.system",
+        "org.freedesktop.login1.reboot",
+        "org.freedesktop.login1.power-off"
     ];
 
     var trusted = (subject.active && subject.local) || subject.user == "player";
 
-    if (trusted &&
-        (timedateActions.indexOf(action.id) !== -1 ||
-         action.id == "org.freedesktop.NetworkManager.settings.modify.system")) {
+    if (trusted && noPromptActions.indexOf(action.id) !== -1) {
         return polkit.Result.YES;
     }
 });

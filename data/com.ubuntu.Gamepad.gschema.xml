@@ -39,6 +39,23 @@
       </description>
     </key>
 
+    <key name="clock-format" type="s">
+      <choices>
+        <choice value=""/>
+        <choice value="12h"/>
+        <choice value="24h"/>
+      </choices>
+      <default>''</default>
+      <summary>Clock format override</summary>
+      <description>
+        When empty, the shell follows org.gnome.desktop.interface
+        clock-format if that schema is installed, and falls back to 24-hour
+        time otherwise - Ubuntu Core does not ship
+        gsettings-desktop-schemas, so that schema is never present there.
+        Set to '12h' or '24h' to override, from Settings &gt; Time.
+      </description>
+    </key>
+
     <key name="hud-corner" type="s">
       <choices>
         <choice value="top-left"/>

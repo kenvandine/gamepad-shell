@@ -101,6 +101,42 @@ window.shell-overlay {
   color: #F04A32;
 }
 
+/* Same circular icon-button look as settings/power (see that shared
+ * rule below), but no margin-left - it sits inside .status-area's own
+ * spacing (network icon, volume, bluetooth, battery, clock), not
+ * end_box's, so an extra margin here would read as a bigger gap on one
+ * side of it than the others. */
+button.volume-button {
+  padding: 8px;
+  border-radius: 999px;
+  border: 1px solid alpha(#FFFFFF, 0.15);
+  background-image: none;
+  background-color: alpha(#FFFFFF, 0.08);
+  color: @shell_fg;
+  min-width: 38px;
+  min-height: 38px;
+  transition: background-color 140ms ease-out,
+              border-color 140ms ease-out,
+              box-shadow 140ms ease-out;
+}
+
+/* Plain :hover kept separate from .selected/:focus below - see
+ * button.power-option-button's :hover comment for why (same stuck-
+ * pointer bug: this button sits right where the power/volume popovers
+ * open, so it's an easy one for a stale pointer position to land on). */
+button.volume-button:hover {
+  background-color: alpha(#FFFFFF, 0.14);
+}
+
+button.volume-button.selected,
+button.volume-button:focus,
+button.volume-button:focus:hover {
+  background-color: alpha(@ubuntu_orange, 0.35);
+  border-color: @ubuntu_orange;
+  box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.4);
+  outline: none;
+}
+
 .network-info {
   color: @shell_fg_dim;
   font-size: 15px;
@@ -124,21 +160,28 @@ button.power-button {
               box-shadow 140ms ease-out;
 }
 
+/* See button.volume-button's :hover comment just above - same fix. */
 button.settings-button:hover,
+button.power-button:hover {
+  background-color: alpha(#FFFFFF, 0.14);
+}
+
 button.settings-button.selected,
 button.settings-button:focus,
-button.power-button:hover,
+button.settings-button:focus:hover,
 button.power-button.selected,
-button.power-button:focus {
+button.power-button:focus,
+button.power-button:focus:hover {
   background-color: alpha(@ubuntu_orange, 0.35);
   border-color: @ubuntu_orange;
   box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.4);
   outline: none;
 }
 
-/* -------------------------------------------------------- power popover */
+/* --------------------------------------------- power/volume popovers */
 
-popover.power-popover contents {
+popover.power-popover contents,
+popover.volume-popover contents {
   padding: 14px;
   background-color: #262626;
   border: 1px solid alpha(#FFFFFF, 0.18);
@@ -169,9 +212,60 @@ button.power-option-button {
               box-shadow 140ms ease-out;
 }
 
-button.power-option-button:hover,
+/* Plain :hover kept separate from .selected/:focus below (matching
+ * button.app-card/.settings-tile/.settings-choice-tile) - grouped
+ * together, a stale pointer left sitting over a button from earlier
+ * mouse/touch use would show it as "selected" even while gamepad focus,
+ * tracked independently by wire_focus_highlight(), is on a different
+ * button entirely. Confirmed live: with no real pointer device moving,
+ * :hover can get stuck on whatever widget the pointer's last real
+ * position happens to land on, regardless of keyboard/gamepad focus. */
+button.power-option-button:hover {
+  background-color: alpha(#2A1522, 0.72);
+  border-color: alpha(#FFFFFF, 0.22);
+}
+
 button.power-option-button.selected,
-button.power-option-button:focus {
+button.power-option-button:focus,
+button.power-option-button:focus:hover {
+  background-color: alpha(@ubuntu_orange, 0.35);
+  border-color: @ubuntu_orange;
+  box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.4);
+  outline: none;
+}
+
+.volume-popover-level {
+  font-size: 22px;
+  font-weight: 700;
+  font-feature-settings: "tnum";
+  color: @shell_fg;
+  margin: 4px 4px 10px 4px;
+}
+
+button.volume-step-button {
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid alpha(#FFFFFF, 0.12);
+  background-image: none;
+  background-color: alpha(#FFFFFF, 0.06);
+  color: @shell_fg;
+  min-width: 44px;
+  min-height: 44px;
+  transition: background-color 140ms ease-out,
+              border-color 140ms ease-out,
+              box-shadow 140ms ease-out;
+}
+
+/* See button.power-option-button's :hover comment just above - same
+ * stuck-pointer bug, same fix. */
+button.volume-step-button:hover {
+  background-color: alpha(#2A1522, 0.72);
+  border-color: alpha(#FFFFFF, 0.22);
+}
+
+button.volume-step-button.selected,
+button.volume-step-button:focus,
+button.volume-step-button:focus:hover {
   background-color: alpha(@ubuntu_orange, 0.35);
   border-color: @ubuntu_orange;
   box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.4);
@@ -193,13 +287,13 @@ button.power-option-button:focus {
  * gaining focus reads as the tile growing. GTK4 CSS has no transform, so
  * margin and shadow do the work. */
 button.app-card {
-  margin: 10px;
-  padding: 22px 14px 18px 14px;
-  border-radius: 20px;
+  margin: 14px;
+  padding: 36px 24px 28px 24px;
+  border-radius: 28px;
   border: 2px solid alpha(#FFFFFF, 0.10);
   background-image: none;
   background-color: alpha(#1B0D16, 0.58);
-  box-shadow: 0 2px 10px alpha(#000000, 0.35);
+  box-shadow: 0 4px 16px alpha(#000000, 0.35);
   color: @shell_fg;
   transition: margin 140ms ease-out,
               background-color 140ms ease-out,
@@ -215,17 +309,17 @@ button.app-card:hover {
 button.app-card.selected,
 button.app-card:focus,
 button.app-card:focus:hover {
-  margin: 2px;
-  padding: 30px 22px 26px 22px;
+  margin: 4px;
+  padding: 46px 34px 38px 34px;
   background-color: alpha(#3A1A28, 0.88);
   border-color: @ubuntu_orange;
-  box-shadow: 0 0 0 3px alpha(@ubuntu_orange, 0.35),
-              0 14px 34px alpha(#000000, 0.55);
+  box-shadow: 0 0 0 4px alpha(@ubuntu_orange, 0.35),
+              0 20px 46px alpha(#000000, 0.55);
   outline: none;
 }
 
 button.app-card .app-name {
-  font-size: 15px;
+  font-size: 20px;
   font-weight: 600;
   color: @shell_fg;
 }
@@ -235,10 +329,10 @@ button.app-card:focus .app-name {
   color: #FFFFFF;
 }
 
-.app-icon-frame {
-  min-width: 88px;
-  min-height: 88px;
-}
+/* .app-icon-frame's size (and button.app-card's width) are set directly
+ * on the widgets in main.rs's build_app_card(), scaled from the panel's
+ * height by compute_tile_metrics() - not fixed pixel values here, since
+ * this needs to track the actual panel rather than one baked-in size. */
 
 /* A quiet marker, not a badge that competes with the app icon. */
 .running-badge {
@@ -465,71 +559,126 @@ button.osk-key-wide {
   color: @shell_fg;
 }
 
-.settings-sidebar {
-  padding: 32px 18px;
-  min-width: 260px;
+.settings-tile-row {
+  background: none;
+  padding: 28px 44px 6px 44px;
 }
 
-button.settings-row {
-  padding: 14px 18px;
-  border-radius: 14px;
-  border: 2px solid transparent;
+/* Same card language as button.app-card (see the app-grid section above),
+ * scaled down for a row of six rather than a handful of launch icons -
+ * margin shrinks on focus loss the same way, so gaining focus reads as
+ * the tile growing. */
+button.settings-tile {
+  min-width: 118px;
+  margin: 6px;
+  padding: 18px 12px;
+  border-radius: 18px;
+  border: 2px solid alpha(#FFFFFF, 0.10);
   background-image: none;
-  background-color: transparent;
+  background-color: alpha(#1B0D16, 0.58);
+  box-shadow: 0 2px 10px alpha(#000000, 0.35);
   color: @shell_fg_dim;
-  font-size: 16px;
-  font-weight: 600;
-  transition: background-color 140ms ease-out,
+  transition: margin 140ms ease-out,
+              background-color 140ms ease-out,
               border-color 140ms ease-out,
+              box-shadow 140ms ease-out,
               color 140ms ease-out;
 }
 
-button.settings-row image {
+button.settings-tile image {
   color: @shell_fg_dim;
 }
 
-button.settings-row:hover {
-  background-color: alpha(#FFFFFF, 0.06);
+button.settings-tile label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+button.settings-tile:hover {
+  background-color: alpha(#2A1522, 0.72);
+  border-color: alpha(#FFFFFF, 0.22);
   color: @shell_fg;
 }
 
-button.settings-row.selected,
-button.settings-row:focus {
-  background-color: alpha(@ubuntu_orange, 0.30);
+button.settings-tile.selected,
+button.settings-tile:focus,
+button.settings-tile:focus:hover {
+  margin: 0px;
+  padding: 24px 18px;
+  background-color: alpha(#3A1A28, 0.88);
   border-color: @ubuntu_orange;
+  box-shadow: 0 0 0 3px alpha(@ubuntu_orange, 0.35),
+              0 14px 34px alpha(#000000, 0.5);
   color: @shell_fg;
   outline: none;
 }
 
-button.settings-row.selected image,
-button.settings-row:focus image {
+button.settings-tile.selected image,
+button.settings-tile:focus image,
+button.settings-tile.selected label,
+button.settings-tile:focus label {
   color: @shell_fg;
 }
 
 .settings-content {
-  padding: 40px 60px;
-}
-
-.about-row {
-  padding: 16px 4px;
-  border-bottom: 1px solid alpha(#FFFFFF, 0.08);
-}
-
-.about-row-label {
-  font-size: 15px;
-  font-weight: 600;
-  color: @shell_fg_dim;
-}
-
-.about-row-value {
-  font-size: 15px;
-  font-weight: 500;
-  color: @shell_fg;
+  padding: 12px 60px 40px 60px;
 }
 
 .settings-status-label {
   font-size: 14px;
   color: @shell_fg_dim;
+}
+
+/* ---------------------------------------------------------- about page */
+
+.about-page {
+  padding: 4px 0 0 0;
+}
+
+.about-live-tile,
+.about-tile {
+  padding: 18px 20px;
+  border-radius: 18px;
+  border: 2px solid alpha(#FFFFFF, 0.10);
+  background-color: alpha(#1B0D16, 0.58);
+  box-shadow: 0 2px 10px alpha(#000000, 0.35);
+}
+
+.about-live-title,
+.about-tile-label {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: @shell_fg_dim;
+}
+
+.about-live-percent {
+  font-size: 22px;
+  font-weight: 700;
+  font-feature-settings: "tnum";
+  color: @shell_fg;
+}
+
+.about-usage-chart {
+  margin-top: 4px;
+  border-radius: 10px;
+  background-color: alpha(#000000, 0.18);
+}
+
+.about-live-subtitle {
+  font-size: 12px;
+  color: @shell_fg_dim;
+}
+
+.about-tile-grid {
+  background: none;
+}
+
+.about-tile-value {
+  font-size: 16px;
+  font-weight: 600;
+  color: @shell_fg;
 }
 
 button.settings-option-row {
@@ -563,6 +712,64 @@ button.settings-option-row:focus {
   border-color: @ubuntu_orange;
   box-shadow: 0 0 0 3px alpha(@ubuntu_orange, 0.35);
   outline: none;
+}
+
+/* A small fixed-choice picker (Display's layout picker, Performance's HUD
+ * corner picker) - the same launcher-card language as button.app-card /
+ * button.settings-tile, since picking one of a short known set reads more
+ * like tapping a launcher tile than scanning a list. Unlike
+ * button.settings-option-row (used for genuinely open-ended lists - Wi-Fi
+ * networks, paired Bluetooth devices, timezones), this shrinks/grows on
+ * focus the same way app-card and settings-tile do. */
+.settings-choice-grid {
+  background: none;
+}
+
+button.settings-choice-tile {
+  min-width: 140px;
+  margin: 6px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 2px solid alpha(#FFFFFF, 0.10);
+  background-image: none;
+  background-color: alpha(#1B0D16, 0.58);
+  box-shadow: 0 2px 10px alpha(#000000, 0.35);
+  color: @shell_fg;
+  transition: margin 140ms ease-out,
+              background-color 140ms ease-out,
+              border-color 140ms ease-out,
+              box-shadow 140ms ease-out;
+}
+
+button.settings-choice-tile image {
+  color: transparent;
+  -gtk-icon-filter: opacity(0);
+}
+
+button.settings-choice-tile.current image {
+  color: @ubuntu_orange_bright;
+  -gtk-icon-filter: none;
+}
+
+button.settings-choice-tile:hover {
+  background-color: alpha(#2A1522, 0.72);
+  border-color: alpha(#FFFFFF, 0.22);
+}
+
+button.settings-choice-tile.selected,
+button.settings-choice-tile:focus,
+button.settings-choice-tile:focus:hover {
+  margin: 2px;
+  padding: 18px 20px;
+  background-color: alpha(#3A1A28, 0.88);
+  border-color: @ubuntu_orange;
+  box-shadow: 0 0 0 3px alpha(@ubuntu_orange, 0.35),
+              0 14px 34px alpha(#000000, 0.5);
+  outline: none;
+}
+
+button.settings-choice-tile.current .settings-option-description {
+  color: @ubuntu_orange_bright;
 }
 
 .settings-option-title {

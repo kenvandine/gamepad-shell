@@ -26,6 +26,7 @@ extern crate self as gp_shell;
 pub mod app_catalog;
 pub mod bluetooth_manager;
 pub mod gamepad;
+pub mod geoip_manager;
 pub mod ipc;
 pub mod native_gamepad;
 pub mod network_info;
@@ -45,6 +46,7 @@ pub mod system_info;
 pub mod timedate_manager;
 pub mod toplevels;
 pub mod vkbd;
+pub mod volume_manager;
 pub mod vpointer;
 
 /// How often the GTK main loop drains a live client's background-thread

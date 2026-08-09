@@ -38,12 +38,12 @@ use gp_shell::ipc::{self, IpcHandle};
 use gp_shell::native_gamepad;
 use gp_shell::osk;
 use gp_shell::power;
+use gp_shell::timedate_manager::TimedateManagerClient;
 use gp_shell::toplevels::{self, ToplevelClient};
 use gp_shell::vkbd::VkbdClient;
 use gp_shell::vpointer::VpointerClient;
 use gp_shell::CHANNEL_POLL;
 
-const ICON_SIZE: i32 = 88;
 const SWITCH_ICON_SIZE: i32 = 72;
 const FALLBACK_WALLPAPER: &str = "/usr/share/backgrounds/ubuntu-wallpaper-d.png";
 /// How long Guide must be held before it summons the switcher instead of
@@ -69,6 +69,12 @@ struct ShellState {
     overlay_window: gtk::Window,
     stack: gtk::Stack,
     app_grid: gtk::FlowBox,
+    /// Computed once from the panel's height at startup (see
+    /// compute_tile_metrics()) and reused by rebuild_app_grid() so a
+    /// catalog reload sizes new cards the same as the ones built at
+    /// startup - this is a fixed-geometry handheld shell, so the panel
+    /// never actually changes size mid-session.
+    tile_metrics: TileMetrics,
     /// Always built, visibility toggled by `rebuild_app_grid()`.
     empty_state: gtk::Widget,
     grid_scroller: gtk::Widget,
@@ -81,6 +87,8 @@ struct ShellState {
     y_hint_label: gtk::Label,
     settings_button: gtk::Button,
     settings: Rc<settings_ui::SettingsPageState>,
+    volume_button: gtk::Button,
+    volume_popover: gtk::Popover,
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     reboot_button: gtk::Button,
@@ -258,6 +266,7 @@ fn main() -> glib::ExitCode {
     app.connect_activate(|app| {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
         load_style();
+        maybe_autodetect_timezone();
 
         let catalog = AppCatalog::new();
 
@@ -295,12 +304,15 @@ fn main() -> glib::ExitCode {
             overlay_window: overlay.window,
             stack: overlay.stack,
             app_grid: overlay.app_grid,
+            tile_metrics: compute_tile_metrics(height),
             empty_state: overlay.empty_state,
             grid_scroller: overlay.grid_scroller,
             source_label: overlay.source_label,
             y_hint_label: overlay.y_hint_label,
             settings_button: overlay.settings_button,
             settings: overlay.settings,
+            volume_button: overlay.volume_button,
+            volume_popover: overlay.volume_popover,
             power_button: overlay.power_button,
             power_popover: overlay.power_popover,
             reboot_button: overlay.reboot_button,
@@ -382,6 +394,21 @@ fn main() -> glib::ExitCode {
             power_popover.connect_closed(move |_| {
                 if state.overlay_visible.get() {
                     state.power_button.grab_focus();
+                }
+            });
+        }
+
+        // Volume's own toggle-open/toggle-closed click handler is built
+        // in build_top_bar() instead (self-contained there - it never
+        // needs ShellState, unlike this one, which needs
+        // overlay_visible to avoid grabbing focus while the overlay
+        // itself is on its way down).
+        {
+            let volume_popover = state.volume_popover.clone();
+            let state = state.clone();
+            volume_popover.connect_closed(move |_| {
+                if state.overlay_visible.get() {
+                    state.volume_button.grab_focus();
                 }
             });
         }
@@ -608,9 +635,9 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
         PadButton::Right => navigate(state, gtk::DirectionType::Right),
         PadButton::A => activate_focused(state),
         PadButton::B => {
-            if state.power_popover.is_visible() {
-                state.power_popover.popdown();
-                state.power_button.grab_focus();
+            if let Some((popover, button)) = open_top_bar_popover(state) {
+                popover.popdown();
+                button.grab_focus();
             } else {
                 hide_overlay(state);
             }
@@ -707,6 +734,23 @@ fn active_app_owns_guide_tap(state: &Rc<ShellState>) -> bool {
         .is_some_and(|exec| native_gamepad::steam_uri_from_exec(&exec).is_some())
 }
 
+/// Whichever top-bar popover (Volume or Power) is currently open, paired
+/// with the button it should return focus to when it closes - at most
+/// one is ever expected to be open at once, since both only ever open
+/// via a gamepad A-press on their own anchor button, which can only
+/// focus one button at a time. Centralizing this here is what lets
+/// on_pad_button()/navigate()/hide_overlay_unconditional()/
+/// on_overlay_key() each handle "some top-bar popover is open" as a
+/// single case instead of duplicating it per popover.
+fn open_top_bar_popover(state: &Rc<ShellState>) -> Option<(gtk::Popover, gtk::Button)> {
+    for (popover, button) in [(&state.volume_popover, &state.volume_button), (&state.power_popover, &state.power_button)] {
+        if popover.is_visible() {
+            return Some((popover.clone(), button.clone()));
+        }
+    }
+    None
+}
+
 fn same_widget(a: Option<&gtk::Widget>, b: Option<&gtk::Widget>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => a == b,
@@ -727,15 +771,34 @@ fn navigate(state: &Rc<ShellState>, direction: gtk::DirectionType) {
         return;
     }
 
-    if state.power_popover.is_visible() {
-        state.power_popover.child_focus(direction);
+    if let Some((popover, _)) = open_top_bar_popover(state) {
+        popover.child_focus(direction);
         return;
     }
 
     let focus = gtk::prelude::GtkWindowExt::focus(&state.overlay_window);
 
-    if same_widget(focus.as_ref(), Some(state.settings_button.upcast_ref())) {
+    // Left-to-right chain across the whole top bar: Volume, Settings,
+    // Power - matching their visual order (Volume sits in the status
+    // area, to the left of Settings/Power).
+    if same_widget(focus.as_ref(), Some(state.volume_button.upcast_ref())) {
         if direction == gtk::DirectionType::Right {
+            state.settings_button.grab_focus();
+        } else if direction == gtk::DirectionType::Down {
+            focus_first_app(state);
+        }
+        return;
+    }
+
+    if same_widget(focus.as_ref(), Some(state.settings_button.upcast_ref())) {
+        // volume_button can be hidden entirely (see status_ui::update_volume) -
+        // no PipeWire session reachable, most often. Guarded rather than
+        // just calling grab_focus() unconditionally: GTK will not
+        // actually focus a hidden widget, so an unguarded call here
+        // would silently strand focus on the very first Left press.
+        if direction == gtk::DirectionType::Left && state.volume_button.is_visible() {
+            state.volume_button.grab_focus();
+        } else if direction == gtk::DirectionType::Right {
             state.power_button.grab_focus();
         } else if direction == gtk::DirectionType::Down {
             focus_first_app(state);
@@ -805,6 +868,42 @@ fn output_size(window: &gtk::Window) -> (i32, i32) {
         }
         None => (1920, 1200),
     }
+}
+
+/// A launcher card's icon and outer width, in pixels.
+#[derive(Debug, Clone, Copy)]
+struct TileMetrics {
+    icon_size: i32,
+    card_width: i32,
+}
+
+/// Every pixel of button.app-card's rendered height that is *not* the
+/// icon, at rest (unfocused): 14px margin + 36+28px padding + the
+/// card_box's 12px icon-to-label spacing + one line of the 20px
+/// .app-name label (~27px, Pango's line-height over font-size). Backed
+/// out by hand from style.css/build_app_card() rather than measured
+/// live, so it drifts if those change enough to visibly throw off
+/// compute_tile_metrics()'s 1/3-height target - the badges are excluded
+/// since they're hidden (0 allocated height) for most cards.
+const CARD_CHROME_HEIGHT: f64 = 14.0 * 2.0 + 36.0 + 28.0 + 12.0 + 27.0;
+
+/// Never shrink the icon below a legible floor, however small the panel -
+/// this is a starting point, not a real constraint, so a pathological
+/// height should degrade gracefully rather than produce a negative size.
+const MIN_ICON_SIZE: f64 = 48.0;
+
+/// Card art scales with the panel rather than a fixed pixel size, so this
+/// reads as a console dashboard on whatever panel it ships on instead of
+/// looking tiny on a bigger one or cramped on a smaller one. Starting
+/// point: a tile's overall height (icon + label + padding + margin)
+/// lands near a third of the panel height - solved directly for the icon
+/// size that makes that true, rather than an eyeballed icon:card ratio,
+/// so this actually hits the target instead of approximating it.
+fn compute_tile_metrics(display_height: i32) -> TileMetrics {
+    let target_card_height = display_height as f64 / 3.0;
+    let icon_size = (target_card_height - CARD_CHROME_HEIGHT).max(MIN_ICON_SIZE).round() as i32;
+    let card_width = (icon_size as f64 * 1.55).round() as i32;
+    TileMetrics { icon_size, card_width }
 }
 
 fn find_active_toplevel(state: &Rc<ShellState>) -> Option<toplevels::Toplevel> {
@@ -1097,8 +1196,8 @@ fn hide_overlay_unconditional(state: &Rc<ShellState>) {
         return;
     }
 
-    if state.power_popover.is_visible() {
-        state.power_popover.popdown();
+    if let Some((popover, _)) = open_top_bar_popover(state) {
+        popover.popdown();
     }
 
     state.overlay_window.set_keyboard_mode(KeyboardMode::None);
@@ -1125,9 +1224,9 @@ fn on_overlay_key(state: &Rc<ShellState>, keyval: gtk::gdk::Key) -> glib::Propag
 
     match keyval {
         Key::Escape | Key::BackSpace => {
-            if state.power_popover.is_visible() {
-                state.power_popover.popdown();
-                state.power_button.grab_focus();
+            if let Some((popover, button)) = open_top_bar_popover(state) {
+                popover.popdown();
+                button.grab_focus();
             } else {
                 hide_overlay(state);
             }
@@ -1415,13 +1514,15 @@ fn rebuild_app_grid(state: &Rc<ShellState>) {
         // regardless of how many children it actually holds, so a
         // library short of a full row got left-packed into half the row
         // instead of centred - capping both to the real count fixes that
-        // while still wrapping normally past 6 apps.
-        let columns = (apps.len() as i32).clamp(1, 6);
-        state.app_grid.set_min_children_per_line(columns.min(3) as u32);
+        // while still wrapping normally past 4 apps. Same clamp as
+        // build_app_grid()'s initial construction, so a catalog reload
+        // (toggling "show all", etc.) lays out identically to startup.
+        let columns = (apps.len() as i32).clamp(1, 4);
+        state.app_grid.set_min_children_per_line(columns.min(2) as u32);
         state.app_grid.set_max_children_per_line(columns as u32);
 
         for app in apps {
-            let (card, id, running_badge) = build_app_card(&catalog, app);
+            let (card, id, running_badge) = build_app_card(&catalog, app, state.tile_metrics);
             state.app_grid.append(&card);
             // GtkFlowBox wraps each child in a focusable GtkFlowBoxChild,
             // which would otherwise take an extra keynav step of its own
@@ -1534,7 +1635,10 @@ fn wire_focus_highlight(state: &Rc<ShellState>) {
             "settings-button",
             "power-button",
             "power-option-button",
-            "settings-row",
+            "volume-button",
+            "volume-step-button",
+            "settings-tile",
+            "settings-choice-tile",
             "settings-option-row",
             "settings-entry",
         ];
@@ -1872,6 +1976,26 @@ fn build_background_window(app: &adw::Application) {
     window.present();
 }
 
+// ---------------------------------------------------------------- timezone
+
+/// Runs once at every startup, before Settings could possibly have been
+/// opened yet this session - see geoip_manager's module doc comment for
+/// the full picture. Never overrides a manual choice: the marker file
+/// timedate_manager::timezone_set_manually() checks only ever gets
+/// written from settings_time_ui.rs's own picker, never here.
+fn maybe_autodetect_timezone() {
+    if gp_shell::timedate_manager::timezone_set_manually() {
+        return;
+    }
+
+    let (timedate, _events_rx) = TimedateManagerClient::new();
+    if !timedate.is_available() {
+        return;
+    }
+
+    gp_shell::geoip_manager::autodetect_timezone(timedate);
+}
+
 // ------------------------------------------------------------------ hints
 
 fn button_glyph(kind: PadKind, button: PadButton) -> &'static str {
@@ -1948,7 +2072,7 @@ fn build_hint_bar(kind: PadKind, specs: &[(PadButton, &str)]) -> HintBar {
 
 // ---------------------------------------------------------------- app grid
 
-fn build_app_card(catalog: &AppCatalog, app: &App) -> (gtk::Button, String, gtk::Label) {
+fn build_app_card(catalog: &AppCatalog, app: &App, metrics: TileMetrics) -> (gtk::Button, String, gtk::Label) {
     let button = gtk::Button::new();
     let card_box = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let icon_frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -1957,17 +2081,18 @@ fn build_app_card(catalog: &AppCatalog, app: &App) -> (gtk::Button, String, gtk:
         Some(gicon) => gtk::Image::from_gicon(&gicon),
         None => gtk::Image::from_icon_name("application-x-executable"),
     };
-    icon.set_pixel_size(ICON_SIZE);
+    icon.set_pixel_size(metrics.icon_size);
     icon.set_halign(gtk::Align::Center);
 
     icon_frame.add_css_class("app-icon-frame");
     icon_frame.set_halign(gtk::Align::Center);
+    icon_frame.set_size_request(metrics.icon_size, metrics.icon_size);
     icon_frame.append(&icon);
 
     let label = gtk::Label::new(Some(&app.name()));
     label.add_css_class("app-name");
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    label.set_max_width_chars(14);
+    label.set_max_width_chars(18);
     label.set_justify(gtk::Justification::Center);
     label.set_lines(2);
     label.set_wrap(true);
@@ -1989,29 +2114,30 @@ fn build_app_card(catalog: &AppCatalog, app: &App) -> (gtk::Button, String, gtk:
 
     button.set_child(Some(&card_box));
     button.add_css_class("app-card");
+    button.set_size_request(metrics.card_width, -1);
     button.set_tooltip_text(Some(&app.name()));
 
     (button, app.id().to_string(), running_badge)
 }
 
-fn build_app_grid(catalog: &AppCatalog) -> (gtk::Widget, gtk::FlowBox, Vec<(gtk::Button, String, gtk::Label)>) {
+fn build_app_grid(catalog: &AppCatalog, metrics: TileMetrics) -> (gtk::Widget, gtk::FlowBox, Vec<(gtk::Button, String, gtk::Label)>) {
     let apps = catalog.apps();
-    let columns = (apps.len() as i32).clamp(1, 6);
+    let columns = (apps.len() as i32).clamp(1, 4);
 
     let grid = gtk::FlowBox::new();
     grid.set_selection_mode(gtk::SelectionMode::None);
     grid.set_homogeneous(true);
-    grid.set_min_children_per_line(columns.min(3) as u32);
+    grid.set_min_children_per_line(columns.min(2) as u32);
     grid.set_max_children_per_line(columns as u32);
-    grid.set_row_spacing(18);
-    grid.set_column_spacing(18);
+    grid.set_row_spacing(28);
+    grid.set_column_spacing(28);
     grid.add_css_class("app-grid");
     grid.set_halign(gtk::Align::Center);
     grid.set_valign(gtk::Align::Center);
 
     let mut buttons = Vec::with_capacity(apps.len());
     for app in apps {
-        let (card, id, running_badge) = build_app_card(catalog, app);
+        let (card, id, running_badge) = build_app_card(catalog, app, metrics);
         grid.append(&card);
         if let Some(parent) = card.parent() {
             parent.set_focusable(false);
@@ -2034,6 +2160,8 @@ struct TopBar {
     widget: gtk::Widget,
     source_label: gtk::Label,
     settings_button: gtk::Button,
+    volume_button: gtk::Button,
+    volume_popover: gtk::Popover,
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     reboot_button: gtk::Button,
@@ -2052,6 +2180,13 @@ fn build_power_option_button(icon_name: &str, text: &str) -> gtk::Button {
     button.set_child(Some(&row));
     button.add_css_class("power-option-button");
 
+    button
+}
+
+fn build_volume_step_button(icon_name: &str, tooltip: &str) -> gtk::Button {
+    let button = gtk::Button::from_icon_name(icon_name);
+    button.add_css_class("volume-step-button");
+    button.set_tooltip_text(Some(tooltip));
     button
 }
 
@@ -2089,6 +2224,13 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
 
     let status = status_ui::build_status_widget();
     end_box.append(&status.widget);
+    // Grabbed before status_ui::start() consumes `status` by value, same
+    // as `&status.widget` just above - the popover this button opens is
+    // built here rather than in status_ui.rs so every top-bar popover's
+    // construction and gamepad routing lives in one place (see main.rs's
+    // ShellState/on_pad_button, which already special-case the power
+    // popover the same way).
+    let volume_button = status.volume_button.clone();
     status_ui::start(status);
 
     let settings_button = gtk::Button::from_icon_name("emblem-system-symbolic");
@@ -2141,7 +2283,99 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
         });
     }
 
-    TopBar { widget: top_bar.into(), source_label, settings_button, power_button, power_popover, reboot_button }
+    let volume_popover = gtk::Popover::new();
+    volume_popover.add_css_class("volume-popover");
+    volume_popover.set_has_arrow(true);
+    volume_popover.set_parent(&volume_button);
+
+    let volume_popover_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    volume_popover_box.add_css_class("power-popover-box");
+
+    let volume_popover_title = gtk::Label::new(Some("Volume"));
+    volume_popover_title.add_css_class("power-popover-title");
+    volume_popover_title.set_halign(gtk::Align::Start);
+    volume_popover_box.append(&volume_popover_title);
+
+    let volume_label = gtk::Label::new(Some(""));
+    volume_label.add_css_class("volume-popover-level");
+    volume_label.set_halign(gtk::Align::Center);
+    volume_popover_box.append(&volume_label);
+
+    let volume_steps_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    volume_steps_row.set_halign(gtk::Align::Center);
+    let volume_down_button = build_volume_step_button("value-decrease-symbolic", "Volume Down");
+    let volume_mute_button = build_volume_step_button("audio-volume-muted-symbolic", "Mute");
+    let volume_up_button = build_volume_step_button("value-increase-symbolic", "Volume Up");
+    volume_steps_row.append(&volume_down_button);
+    volume_steps_row.append(&volume_mute_button);
+    volume_steps_row.append(&volume_up_button);
+    volume_popover_box.append(&volume_steps_row);
+
+    volume_popover.set_child(Some(&volume_popover_box));
+
+    // Refreshes both the popover's own label and the status bar icon
+    // together - the same current() read backs both, and every action
+    // below (adjust/toggle_mute) already returns the state it produced,
+    // so this is the one place that turns a VolumeState into what's on
+    // screen.
+    fn show_volume_state(volume_label: &gtk::Label, volume_button: &gtk::Button, state: Option<gp_shell::volume_manager::VolumeState>) {
+        let Some(state) = state else {
+            volume_label.set_text("Unavailable");
+            volume_button.set_visible(false);
+            return;
+        };
+        volume_button.set_visible(true);
+        volume_button.set_icon_name(gp_shell::volume_manager::icon_name(&state));
+        volume_label.set_text(&if state.muted { "Muted".to_string() } else { format!("{}%", state.percent) });
+    }
+
+    {
+        let volume_popover = volume_popover.clone();
+        let volume_button_inner = volume_button.clone();
+        let volume_label = volume_label.clone();
+        let volume_down_button = volume_down_button.clone();
+        volume_button.connect_clicked(move |_| {
+            if volume_popover.is_visible() {
+                volume_popover.popdown();
+            } else {
+                show_volume_state(&volume_label, &volume_button_inner, gp_shell::volume_manager::current());
+                volume_popover.popup();
+                volume_down_button.grab_focus();
+            }
+        });
+    }
+    {
+        let volume_label = volume_label.clone();
+        let volume_button = volume_button.clone();
+        volume_down_button.connect_clicked(move |_| {
+            show_volume_state(&volume_label, &volume_button, gp_shell::volume_manager::adjust(-5));
+        });
+    }
+    {
+        let volume_label = volume_label.clone();
+        let volume_button = volume_button.clone();
+        volume_up_button.connect_clicked(move |_| {
+            show_volume_state(&volume_label, &volume_button, gp_shell::volume_manager::adjust(5));
+        });
+    }
+    {
+        let volume_label = volume_label.clone();
+        let volume_button = volume_button.clone();
+        volume_mute_button.connect_clicked(move |_| {
+            show_volume_state(&volume_label, &volume_button, gp_shell::volume_manager::toggle_mute());
+        });
+    }
+
+    TopBar {
+        widget: top_bar.into(),
+        source_label,
+        settings_button,
+        volume_button,
+        volume_popover,
+        power_button,
+        power_popover,
+        reboot_button,
+    }
 }
 
 // -------------------------------------------------------------- home page
@@ -2154,6 +2388,8 @@ struct HomePage {
     source_label: gtk::Label,
     y_hint_label: gtk::Label,
     settings_button: gtk::Button,
+    volume_button: gtk::Button,
+    volume_popover: gtk::Popover,
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     reboot_button: gtk::Button,
@@ -2173,7 +2409,7 @@ fn build_empty_state() -> gtk::Widget {
     empty_state.into()
 }
 
-fn build_home_page(catalog: &AppCatalog) -> HomePage {
+fn build_home_page(catalog: &AppCatalog, metrics: TileMetrics) -> HomePage {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     page.add_css_class("home-page");
 
@@ -2183,7 +2419,7 @@ fn build_home_page(catalog: &AppCatalog) -> HomePage {
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.set_vexpand(true);
 
-    let (grid_scroller, grid, app_buttons) = build_app_grid(catalog);
+    let (grid_scroller, grid, app_buttons) = build_app_grid(catalog, metrics);
     let empty_state = build_empty_state();
 
     // Both always built, so a later rebuild (toggling "show all", etc.)
@@ -2219,6 +2455,8 @@ fn build_home_page(catalog: &AppCatalog) -> HomePage {
         source_label: top_bar.source_label,
         y_hint_label,
         settings_button: top_bar.settings_button,
+        volume_button: top_bar.volume_button,
+        volume_popover: top_bar.volume_popover,
         power_button: top_bar.power_button,
         power_popover: top_bar.power_popover,
         reboot_button: top_bar.reboot_button,
@@ -2237,6 +2475,8 @@ struct OverlayWindow {
     y_hint_label: gtk::Label,
     settings_button: gtk::Button,
     settings: Rc<settings_ui::SettingsPageState>,
+    volume_button: gtk::Button,
+    volume_popover: gtk::Popover,
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     reboot_button: gtk::Button,
@@ -2259,7 +2499,10 @@ fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHa
     }
     window.add_css_class("shell-overlay");
 
-    let home = build_home_page(catalog);
+    let (_, display_height) = output_size(&window);
+    let metrics = compute_tile_metrics(display_height);
+
+    let home = build_home_page(catalog, metrics);
     let switcher = build_switcher_page();
     let settings = settings_ui::build_settings_page(ipc);
 
@@ -2284,6 +2527,8 @@ fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHa
         y_hint_label: home.y_hint_label,
         settings_button: home.settings_button,
         settings,
+        volume_button: home.volume_button,
+        volume_popover: home.volume_popover,
         power_button: home.power_button,
         power_popover: home.power_popover,
         reboot_button: home.reboot_button,
