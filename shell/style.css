@@ -120,9 +120,17 @@ button.volume-button {
               box-shadow 140ms ease-out;
 }
 
-button.volume-button:hover,
+/* Plain :hover kept separate from .selected/:focus below - see
+ * button.power-option-button's :hover comment for why (same stuck-
+ * pointer bug: this button sits right where the power/volume popovers
+ * open, so it's an easy one for a stale pointer position to land on). */
+button.volume-button:hover {
+  background-color: alpha(#FFFFFF, 0.14);
+}
+
 button.volume-button.selected,
-button.volume-button:focus {
+button.volume-button:focus,
+button.volume-button:focus:hover {
   background-color: alpha(@ubuntu_orange, 0.35);
   border-color: @ubuntu_orange;
   box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.4);
@@ -152,12 +160,18 @@ button.power-button {
               box-shadow 140ms ease-out;
 }
 
+/* See button.volume-button's :hover comment just above - same fix. */
 button.settings-button:hover,
+button.power-button:hover {
+  background-color: alpha(#FFFFFF, 0.14);
+}
+
 button.settings-button.selected,
 button.settings-button:focus,
-button.power-button:hover,
+button.settings-button:focus:hover,
 button.power-button.selected,
-button.power-button:focus {
+button.power-button:focus,
+button.power-button:focus:hover {
   background-color: alpha(@ubuntu_orange, 0.35);
   border-color: @ubuntu_orange;
   box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.4);
