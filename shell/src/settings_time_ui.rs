@@ -395,6 +395,12 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
         let state = state.clone();
         ntp_button.connect_clicked(move |_| {
             state.timedate.set_ntp(!state.timedate.ntp_enabled());
+
+            // A manual choice (on or off) permanently opts out of the
+            // startup auto-enable in main.rs's maybe_enable_ntp() - same
+            // "don't silently override what the user picked" reasoning as
+            // mark_timezone_set_manually() above.
+            let _ = timedate_manager::mark_ntp_set_manually();
         });
     }
 

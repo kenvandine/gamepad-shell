@@ -196,6 +196,31 @@ pub fn mark_timezone_set_manually() -> std::io::Result<()> {
     std::fs::write(path, "")
 }
 
+/// Same "has the user ever touched this from Settings" gate as
+/// `timezone_set_manually()`, for Network Time. Nothing in this codebase
+/// or the gadget/model repos actually forces NTP on at image-build or
+/// first-boot time - it has only ever been whatever `systemd-timedated`
+/// itself defaults to (NTP=true when `systemd-timesyncd.service` is
+/// enabled, which it normally is) - so gate an explicit `SetNTP(true)`
+/// the same way as the timezone auto-guess: apply it once at every
+/// startup, but only until the user has ever pressed the Network Time
+/// button in Settings > Time, manually turning it off included.
+fn manual_ntp_marker_path() -> std::path::PathBuf {
+    glib::user_state_dir().join("gamepad-shell/ntp-set-manually")
+}
+
+pub fn ntp_set_manually() -> bool {
+    manual_ntp_marker_path().exists()
+}
+
+pub fn mark_ntp_set_manually() -> std::io::Result<()> {
+    let path = manual_ntp_marker_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, "")
+}
+
 pub fn ntp_button_label(ntp_enabled: bool) -> &'static str {
     if ntp_enabled { "Network Time: On" } else { "Network Time: Off" }
 }
@@ -242,6 +267,16 @@ mod tests {
         assert!(!timezone_set_manually());
         mark_timezone_set_manually().unwrap();
         assert!(timezone_set_manually());
+    }
+
+    #[test]
+    fn ntp_set_manually_round_trip() {
+        let root = std::env::temp_dir().join(format!("gp-timedate-manager-rs-test-ntp-{}", std::process::id()));
+        std::env::set_var("XDG_STATE_HOME", &root);
+
+        assert!(!ntp_set_manually());
+        mark_ntp_set_manually().unwrap();
+        assert!(ntp_set_manually());
     }
 
     #[test]

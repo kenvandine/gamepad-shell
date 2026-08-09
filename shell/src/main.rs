@@ -266,7 +266,19 @@ fn main() -> glib::ExitCode {
     app.connect_activate(|app| {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
         load_style();
-        maybe_autodetect_timezone();
+
+        // Deferred to the next idle main-loop tick rather than run
+        // in-line here: both do synchronous D-Bus setup (bus connect,
+        // proxy construction, possibly systemd-timedated activation) that
+        // otherwise runs before any window in this function has a chance
+        // to actually get composited. Idle priority (weaker than the
+        // frame clock's) is what lets the background/overlay windows
+        // built below get their first real frame out to the compositor
+        // before this runs.
+        glib::source::idle_add_local_once(|| {
+            maybe_autodetect_timezone();
+            maybe_enable_ntp();
+        });
 
         let catalog = AppCatalog::new();
 
@@ -524,6 +536,22 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
     }
 }
 
+/// Pokes the compositor's idle timer without visibly moving the pointer,
+/// by resending its already-tracked position - the exact call
+/// `on_stick_motion()` makes for a real stick push, which is the *only*
+/// path any gamepad input currently has into Mir at all: D-pad/face
+/// buttons are consumed entirely as internal shell navigation (or, for
+/// keyboard-passthrough apps, forwarded through the virtual keyboard, but
+/// only while the overlay is hidden) and never reach Mir's own input
+/// dispatch otherwise. Without this, `MIR_SERVER_IDLE_TIMEOUT`'s blanked
+/// screen could only ever be woken by moving the stick, never by a button
+/// press - see gamepad-session.in's own doc comment on that timeout.
+fn wake_display(state: &Rc<ShellState>) {
+    let Some(vpointer) = &state.vpointer else { return };
+    let (width, height) = output_size(&state.overlay_window);
+    vpointer.send_motion_absolute(state.pointer_x.get(), state.pointer_y.get(), width, height);
+}
+
 /// Subset of on_pad_button(): D-pad/A/B/L1/R1 navigate the Home grid and
 /// switcher, Guide tap-vs-hold toggles Home / summons the switcher, Start
 /// (with no overlay showing) summons the OSK, X closes the selection.
@@ -543,6 +571,10 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
         }
         GamepadEvent::DevicesChanged => return,
     };
+
+    if pressed {
+        wake_display(state);
+    }
 
     if button == PadButton::Guide {
         handle_guide_button(state, pressed);
@@ -1978,9 +2010,11 @@ fn build_background_window(app: &adw::Application) {
 
 // ---------------------------------------------------------------- timezone
 
-/// Runs once at every startup, before Settings could possibly have been
-/// opened yet this session - see geoip_manager's module doc comment for
-/// the full picture. Never overrides a manual choice: the marker file
+/// Runs once at every startup - deferred to the next idle main-loop
+/// iteration (see its call site in connect_activate) so its synchronous
+/// D-Bus setup never delays the very first frame the compositor has to
+/// show - see geoip_manager's module doc comment for the full picture.
+/// Never overrides a manual choice: the marker file
 /// timedate_manager::timezone_set_manually() checks only ever gets
 /// written from settings_time_ui.rs's own picker, never here.
 fn maybe_autodetect_timezone() {
@@ -1994,6 +2028,29 @@ fn maybe_autodetect_timezone() {
     }
 
     gp_shell::geoip_manager::autodetect_timezone(timedate);
+}
+
+/// Network Time's counterpart to `maybe_autodetect_timezone()` above, run
+/// alongside it. Nothing in this project (image build, gadget, or this
+/// shell) has ever explicitly turned NTP on - it has only ever been
+/// whatever `systemd-timedated` itself defaults to - so this makes the
+/// "on by default" behaviour an explicit, verifiable property of the
+/// shell instead of an assumption about the underlying image. Never
+/// overrides a manual choice, including a deliberate "turn it off": see
+/// timedate_manager::ntp_set_manually()'s doc comment.
+fn maybe_enable_ntp() {
+    if gp_shell::timedate_manager::ntp_set_manually() {
+        return;
+    }
+
+    let (timedate, _events_rx) = TimedateManagerClient::new();
+    if !timedate.is_available() {
+        return;
+    }
+
+    if !timedate.ntp_enabled() {
+        timedate.set_ntp(true);
+    }
 }
 
 // ------------------------------------------------------------------ hints

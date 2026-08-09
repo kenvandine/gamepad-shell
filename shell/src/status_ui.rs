@@ -199,20 +199,34 @@ pub fn build_status_widget() -> StatusWidgets {
 /// available immediately (for top-bar layout) but the client's first
 /// `poll()`-worthy read only makes sense once everything is in the
 /// window tree.
+///
+/// `StatusClient::new()` itself is deferred to the next idle main-loop
+/// tick rather than constructed here in-line: it opens a second,
+/// independent `BluetoothManagerClient` (see status_client.rs), whose
+/// `DBusObjectManagerClient::new_sync()` synchronously enumerates BlueZ's
+/// whole object tree - real, observed latency, not a hypothetical one.
+/// Called from build_top_bar(), itself called before any window in
+/// main.rs's connect_activate has actually been composited, that cost
+/// otherwise lands squarely on the gap between the compositor starting
+/// and the shell's first visible frame. The clock has no D-Bus dependency
+/// so it still starts immediately rather than waiting on the same tick.
 pub fn start(widgets: StatusWidgets) {
-    let client = StatusClient::new();
-
-    update_battery(&widgets, &client);
-    update_network(&widgets, &client);
-    update_bluetooth(&widgets, &client);
     start_clock(widgets.clock_label.clone(), widgets.interface_settings.clone(), widgets.gamepad_settings.clone());
 
-    glib::source::timeout_add_local(CHANNEL_POLL, move || {
-        if client.poll() {
-            update_battery(&widgets, &client);
-            update_network(&widgets, &client);
-            update_bluetooth(&widgets, &client);
-        }
-        glib::ControlFlow::Continue
+    glib::source::idle_add_local_once(move || {
+        let client = StatusClient::new();
+
+        update_battery(&widgets, &client);
+        update_network(&widgets, &client);
+        update_bluetooth(&widgets, &client);
+
+        glib::source::timeout_add_local(CHANNEL_POLL, move || {
+            if client.poll() {
+                update_battery(&widgets, &client);
+                update_network(&widgets, &client);
+                update_bluetooth(&widgets, &client);
+            }
+            glib::ControlFlow::Continue
+        });
     });
 }
