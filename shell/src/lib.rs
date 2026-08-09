@@ -46,6 +46,7 @@ pub mod system_info;
 pub mod timedate_manager;
 pub mod toplevels;
 pub mod vkbd;
+pub mod volume_manager;
 pub mod vpointer;
 
 /// How often the GTK main loop drains a live client's background-thread

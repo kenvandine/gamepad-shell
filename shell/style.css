@@ -101,6 +101,34 @@ window.shell-overlay {
   color: #F04A32;
 }
 
+/* Same circular icon-button look as settings/power (see that shared
+ * rule below), but no margin-left - it sits inside .status-area's own
+ * spacing (network icon, volume, bluetooth, battery, clock), not
+ * end_box's, so an extra margin here would read as a bigger gap on one
+ * side of it than the others. */
+button.volume-button {
+  padding: 8px;
+  border-radius: 999px;
+  border: 1px solid alpha(#FFFFFF, 0.15);
+  background-image: none;
+  background-color: alpha(#FFFFFF, 0.08);
+  color: @shell_fg;
+  min-width: 38px;
+  min-height: 38px;
+  transition: background-color 140ms ease-out,
+              border-color 140ms ease-out,
+              box-shadow 140ms ease-out;
+}
+
+button.volume-button:hover,
+button.volume-button.selected,
+button.volume-button:focus {
+  background-color: alpha(@ubuntu_orange, 0.35);
+  border-color: @ubuntu_orange;
+  box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.4);
+  outline: none;
+}
+
 .network-info {
   color: @shell_fg_dim;
   font-size: 15px;
@@ -136,9 +164,10 @@ button.power-button:focus {
   outline: none;
 }
 
-/* -------------------------------------------------------- power popover */
+/* --------------------------------------------- power/volume popovers */
 
-popover.power-popover contents {
+popover.power-popover contents,
+popover.volume-popover contents {
   padding: 14px;
   background-color: #262626;
   border: 1px solid alpha(#FFFFFF, 0.18);
@@ -172,6 +201,37 @@ button.power-option-button {
 button.power-option-button:hover,
 button.power-option-button.selected,
 button.power-option-button:focus {
+  background-color: alpha(@ubuntu_orange, 0.35);
+  border-color: @ubuntu_orange;
+  box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.4);
+  outline: none;
+}
+
+.volume-popover-level {
+  font-size: 22px;
+  font-weight: 700;
+  font-feature-settings: "tnum";
+  color: @shell_fg;
+  margin: 4px 4px 10px 4px;
+}
+
+button.volume-step-button {
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid alpha(#FFFFFF, 0.12);
+  background-image: none;
+  background-color: alpha(#FFFFFF, 0.06);
+  color: @shell_fg;
+  min-width: 44px;
+  min-height: 44px;
+  transition: background-color 140ms ease-out,
+              border-color 140ms ease-out,
+              box-shadow 140ms ease-out;
+}
+
+button.volume-step-button:hover,
+button.volume-step-button.selected,
+button.volume-step-button:focus {
   background-color: alpha(@ubuntu_orange, 0.35);
   border-color: @ubuntu_orange;
   box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.4);

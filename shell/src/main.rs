@@ -87,6 +87,8 @@ struct ShellState {
     y_hint_label: gtk::Label,
     settings_button: gtk::Button,
     settings: Rc<settings_ui::SettingsPageState>,
+    volume_button: gtk::Button,
+    volume_popover: gtk::Popover,
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     reboot_button: gtk::Button,
@@ -309,6 +311,8 @@ fn main() -> glib::ExitCode {
             y_hint_label: overlay.y_hint_label,
             settings_button: overlay.settings_button,
             settings: overlay.settings,
+            volume_button: overlay.volume_button,
+            volume_popover: overlay.volume_popover,
             power_button: overlay.power_button,
             power_popover: overlay.power_popover,
             reboot_button: overlay.reboot_button,
@@ -390,6 +394,21 @@ fn main() -> glib::ExitCode {
             power_popover.connect_closed(move |_| {
                 if state.overlay_visible.get() {
                     state.power_button.grab_focus();
+                }
+            });
+        }
+
+        // Volume's own toggle-open/toggle-closed click handler is built
+        // in build_top_bar() instead (self-contained there - it never
+        // needs ShellState, unlike this one, which needs
+        // overlay_visible to avoid grabbing focus while the overlay
+        // itself is on its way down).
+        {
+            let volume_popover = state.volume_popover.clone();
+            let state = state.clone();
+            volume_popover.connect_closed(move |_| {
+                if state.overlay_visible.get() {
+                    state.volume_button.grab_focus();
                 }
             });
         }
@@ -616,9 +635,9 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
         PadButton::Right => navigate(state, gtk::DirectionType::Right),
         PadButton::A => activate_focused(state),
         PadButton::B => {
-            if state.power_popover.is_visible() {
-                state.power_popover.popdown();
-                state.power_button.grab_focus();
+            if let Some((popover, button)) = open_top_bar_popover(state) {
+                popover.popdown();
+                button.grab_focus();
             } else {
                 hide_overlay(state);
             }
@@ -715,6 +734,23 @@ fn active_app_owns_guide_tap(state: &Rc<ShellState>) -> bool {
         .is_some_and(|exec| native_gamepad::steam_uri_from_exec(&exec).is_some())
 }
 
+/// Whichever top-bar popover (Volume or Power) is currently open, paired
+/// with the button it should return focus to when it closes - at most
+/// one is ever expected to be open at once, since both only ever open
+/// via a gamepad A-press on their own anchor button, which can only
+/// focus one button at a time. Centralizing this here is what lets
+/// on_pad_button()/navigate()/hide_overlay_unconditional()/
+/// on_overlay_key() each handle "some top-bar popover is open" as a
+/// single case instead of duplicating it per popover.
+fn open_top_bar_popover(state: &Rc<ShellState>) -> Option<(gtk::Popover, gtk::Button)> {
+    for (popover, button) in [(&state.volume_popover, &state.volume_button), (&state.power_popover, &state.power_button)] {
+        if popover.is_visible() {
+            return Some((popover.clone(), button.clone()));
+        }
+    }
+    None
+}
+
 fn same_widget(a: Option<&gtk::Widget>, b: Option<&gtk::Widget>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => a == b,
@@ -735,15 +771,34 @@ fn navigate(state: &Rc<ShellState>, direction: gtk::DirectionType) {
         return;
     }
 
-    if state.power_popover.is_visible() {
-        state.power_popover.child_focus(direction);
+    if let Some((popover, _)) = open_top_bar_popover(state) {
+        popover.child_focus(direction);
         return;
     }
 
     let focus = gtk::prelude::GtkWindowExt::focus(&state.overlay_window);
 
-    if same_widget(focus.as_ref(), Some(state.settings_button.upcast_ref())) {
+    // Left-to-right chain across the whole top bar: Volume, Settings,
+    // Power - matching their visual order (Volume sits in the status
+    // area, to the left of Settings/Power).
+    if same_widget(focus.as_ref(), Some(state.volume_button.upcast_ref())) {
         if direction == gtk::DirectionType::Right {
+            state.settings_button.grab_focus();
+        } else if direction == gtk::DirectionType::Down {
+            focus_first_app(state);
+        }
+        return;
+    }
+
+    if same_widget(focus.as_ref(), Some(state.settings_button.upcast_ref())) {
+        // volume_button can be hidden entirely (see status_ui::update_volume) -
+        // no PipeWire session reachable, most often. Guarded rather than
+        // just calling grab_focus() unconditionally: GTK will not
+        // actually focus a hidden widget, so an unguarded call here
+        // would silently strand focus on the very first Left press.
+        if direction == gtk::DirectionType::Left && state.volume_button.is_visible() {
+            state.volume_button.grab_focus();
+        } else if direction == gtk::DirectionType::Right {
             state.power_button.grab_focus();
         } else if direction == gtk::DirectionType::Down {
             focus_first_app(state);
@@ -1141,8 +1196,8 @@ fn hide_overlay_unconditional(state: &Rc<ShellState>) {
         return;
     }
 
-    if state.power_popover.is_visible() {
-        state.power_popover.popdown();
+    if let Some((popover, _)) = open_top_bar_popover(state) {
+        popover.popdown();
     }
 
     state.overlay_window.set_keyboard_mode(KeyboardMode::None);
@@ -1169,9 +1224,9 @@ fn on_overlay_key(state: &Rc<ShellState>, keyval: gtk::gdk::Key) -> glib::Propag
 
     match keyval {
         Key::Escape | Key::BackSpace => {
-            if state.power_popover.is_visible() {
-                state.power_popover.popdown();
-                state.power_button.grab_focus();
+            if let Some((popover, button)) = open_top_bar_popover(state) {
+                popover.popdown();
+                button.grab_focus();
             } else {
                 hide_overlay(state);
             }
@@ -2102,6 +2157,8 @@ struct TopBar {
     widget: gtk::Widget,
     source_label: gtk::Label,
     settings_button: gtk::Button,
+    volume_button: gtk::Button,
+    volume_popover: gtk::Popover,
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     reboot_button: gtk::Button,
@@ -2120,6 +2177,13 @@ fn build_power_option_button(icon_name: &str, text: &str) -> gtk::Button {
     button.set_child(Some(&row));
     button.add_css_class("power-option-button");
 
+    button
+}
+
+fn build_volume_step_button(icon_name: &str, tooltip: &str) -> gtk::Button {
+    let button = gtk::Button::from_icon_name(icon_name);
+    button.add_css_class("volume-step-button");
+    button.set_tooltip_text(Some(tooltip));
     button
 }
 
@@ -2157,6 +2221,13 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
 
     let status = status_ui::build_status_widget();
     end_box.append(&status.widget);
+    // Grabbed before status_ui::start() consumes `status` by value, same
+    // as `&status.widget` just above - the popover this button opens is
+    // built here rather than in status_ui.rs so every top-bar popover's
+    // construction and gamepad routing lives in one place (see main.rs's
+    // ShellState/on_pad_button, which already special-case the power
+    // popover the same way).
+    let volume_button = status.volume_button.clone();
     status_ui::start(status);
 
     let settings_button = gtk::Button::from_icon_name("emblem-system-symbolic");
@@ -2209,7 +2280,99 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
         });
     }
 
-    TopBar { widget: top_bar.into(), source_label, settings_button, power_button, power_popover, reboot_button }
+    let volume_popover = gtk::Popover::new();
+    volume_popover.add_css_class("volume-popover");
+    volume_popover.set_has_arrow(true);
+    volume_popover.set_parent(&volume_button);
+
+    let volume_popover_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    volume_popover_box.add_css_class("power-popover-box");
+
+    let volume_popover_title = gtk::Label::new(Some("Volume"));
+    volume_popover_title.add_css_class("power-popover-title");
+    volume_popover_title.set_halign(gtk::Align::Start);
+    volume_popover_box.append(&volume_popover_title);
+
+    let volume_label = gtk::Label::new(Some(""));
+    volume_label.add_css_class("volume-popover-level");
+    volume_label.set_halign(gtk::Align::Center);
+    volume_popover_box.append(&volume_label);
+
+    let volume_steps_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    volume_steps_row.set_halign(gtk::Align::Center);
+    let volume_down_button = build_volume_step_button("value-decrease-symbolic", "Volume Down");
+    let volume_mute_button = build_volume_step_button("audio-volume-muted-symbolic", "Mute");
+    let volume_up_button = build_volume_step_button("value-increase-symbolic", "Volume Up");
+    volume_steps_row.append(&volume_down_button);
+    volume_steps_row.append(&volume_mute_button);
+    volume_steps_row.append(&volume_up_button);
+    volume_popover_box.append(&volume_steps_row);
+
+    volume_popover.set_child(Some(&volume_popover_box));
+
+    // Refreshes both the popover's own label and the status bar icon
+    // together - the same current() read backs both, and every action
+    // below (adjust/toggle_mute) already returns the state it produced,
+    // so this is the one place that turns a VolumeState into what's on
+    // screen.
+    fn show_volume_state(volume_label: &gtk::Label, volume_button: &gtk::Button, state: Option<gp_shell::volume_manager::VolumeState>) {
+        let Some(state) = state else {
+            volume_label.set_text("Unavailable");
+            volume_button.set_visible(false);
+            return;
+        };
+        volume_button.set_visible(true);
+        volume_button.set_icon_name(gp_shell::volume_manager::icon_name(&state));
+        volume_label.set_text(&if state.muted { "Muted".to_string() } else { format!("{}%", state.percent) });
+    }
+
+    {
+        let volume_popover = volume_popover.clone();
+        let volume_button_inner = volume_button.clone();
+        let volume_label = volume_label.clone();
+        let volume_down_button = volume_down_button.clone();
+        volume_button.connect_clicked(move |_| {
+            if volume_popover.is_visible() {
+                volume_popover.popdown();
+            } else {
+                show_volume_state(&volume_label, &volume_button_inner, gp_shell::volume_manager::current());
+                volume_popover.popup();
+                volume_down_button.grab_focus();
+            }
+        });
+    }
+    {
+        let volume_label = volume_label.clone();
+        let volume_button = volume_button.clone();
+        volume_down_button.connect_clicked(move |_| {
+            show_volume_state(&volume_label, &volume_button, gp_shell::volume_manager::adjust(-5));
+        });
+    }
+    {
+        let volume_label = volume_label.clone();
+        let volume_button = volume_button.clone();
+        volume_up_button.connect_clicked(move |_| {
+            show_volume_state(&volume_label, &volume_button, gp_shell::volume_manager::adjust(5));
+        });
+    }
+    {
+        let volume_label = volume_label.clone();
+        let volume_button = volume_button.clone();
+        volume_mute_button.connect_clicked(move |_| {
+            show_volume_state(&volume_label, &volume_button, gp_shell::volume_manager::toggle_mute());
+        });
+    }
+
+    TopBar {
+        widget: top_bar.into(),
+        source_label,
+        settings_button,
+        volume_button,
+        volume_popover,
+        power_button,
+        power_popover,
+        reboot_button,
+    }
 }
 
 // -------------------------------------------------------------- home page
@@ -2222,6 +2385,8 @@ struct HomePage {
     source_label: gtk::Label,
     y_hint_label: gtk::Label,
     settings_button: gtk::Button,
+    volume_button: gtk::Button,
+    volume_popover: gtk::Popover,
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     reboot_button: gtk::Button,
@@ -2287,6 +2452,8 @@ fn build_home_page(catalog: &AppCatalog, metrics: TileMetrics) -> HomePage {
         source_label: top_bar.source_label,
         y_hint_label,
         settings_button: top_bar.settings_button,
+        volume_button: top_bar.volume_button,
+        volume_popover: top_bar.volume_popover,
         power_button: top_bar.power_button,
         power_popover: top_bar.power_popover,
         reboot_button: top_bar.reboot_button,
@@ -2305,6 +2472,8 @@ struct OverlayWindow {
     y_hint_label: gtk::Label,
     settings_button: gtk::Button,
     settings: Rc<settings_ui::SettingsPageState>,
+    volume_button: gtk::Button,
+    volume_popover: gtk::Popover,
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     reboot_button: gtk::Button,
@@ -2355,6 +2524,8 @@ fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHa
         y_hint_label: home.y_hint_label,
         settings_button: home.settings_button,
         settings,
+        volume_button: home.volume_button,
+        volume_popover: home.volume_popover,
         power_button: home.power_button,
         power_popover: home.power_popover,
         reboot_button: home.reboot_button,

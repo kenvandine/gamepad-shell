@@ -13,12 +13,19 @@ use gtk::prelude::*;
 
 use gp_shell::status::clock_text;
 use gp_shell::status_client::StatusClient;
+use gp_shell::volume_manager;
 
 use crate::CHANNEL_POLL;
 
 pub struct StatusWidgets {
     pub widget: gtk::Widget,
     network_icon: gtk::Image,
+    /// Returned (not kept private like the other icons) so main.rs's
+    /// build_top_bar() can parent the volume popover to it and wire
+    /// gamepad routing the same way it already does for the power
+    /// button - the popover itself is not built here, to keep every
+    /// top-bar popover's construction and routing in one place.
+    pub volume_button: gtk::Button,
     bluetooth_icon: gtk::Image,
     battery_box: gtk::Widget,
     battery_icon: gtk::Image,
@@ -110,12 +117,36 @@ fn update_bluetooth(widgets: &StatusWidgets, client: &StatusClient) {
     widgets.bluetooth_icon.set_visible(client.bluetooth_connected());
 }
 
+/// Reflects the current level/mute state on the button's own icon - the
+/// only other place this ever changes is build_top_bar()'s popover
+/// button handlers, which call this again after every action rather
+/// than duplicating the icon-selection logic. Hides the button entirely
+/// if pactl can't reach a sink at all (no PipeWire session, the socket
+/// this snap expects is not there, etc.) - same "hide instead of
+/// showing a broken control" pattern as update_network()'s unavailable
+/// case.
+pub fn update_volume(volume_button: &gtk::Button) {
+    let Some(state) = volume_manager::current() else {
+        volume_button.set_visible(false);
+        return;
+    };
+    volume_button.set_visible(true);
+    volume_button.set_icon_name(volume_manager::icon_name(&state));
+}
+
 pub fn build_status_widget() -> StatusWidgets {
     let root = gtk::Box::new(gtk::Orientation::Horizontal, 14);
     root.add_css_class("status-area");
 
     let network_icon = make_icon("network-offline-symbolic");
     root.append(&network_icon);
+
+    let volume_button = gtk::Button::from_icon_name("audio-volume-high-symbolic");
+    volume_button.add_css_class("volume-button");
+    volume_button.set_tooltip_text(Some("Volume"));
+    volume_button.set_valign(gtk::Align::Center);
+    root.append(&volume_button);
+    update_volume(&volume_button);
 
     // Hidden by default - shown only once a Bluetooth device is actually
     // Connected (see update_bluetooth()), not just powered/paired, so it
@@ -152,6 +183,7 @@ pub fn build_status_widget() -> StatusWidgets {
     StatusWidgets {
         widget: root.into(),
         network_icon,
+        volume_button,
         bluetooth_icon,
         battery_box: battery_box.into(),
         battery_icon,

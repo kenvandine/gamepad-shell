@@ -41,6 +41,7 @@ Recommends: bluez,
             glib-networking,
             network-manager,
             polkitd,
+            pulseaudio-utils,
             upower,
             xdg-desktop-portal-wlr,
             xwayland

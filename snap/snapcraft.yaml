@@ -509,6 +509,12 @@ parts:
       # it in transitively, matching this list's existing style.
       - libsoup-3.0-0
       - glib-networking
+      # volume_manager.rs's audio control - see that module's own doc
+      # comment for why it shells out to pactl (not wpctl) and which
+      # socket it targets. This snap needs its own copy: the sibling
+      # pipewire snap's own (minimal pipewire-bin/wireplumber-bin) build
+      # does not stage pactl or wpctl at all.
+      - pulseaudio-utils
     override-build: |
       cargo build --release --manifest-path btinputd/Cargo.toml
       cargo build --release --manifest-path shell/Cargo.toml --bin gamepad-shell
