@@ -75,11 +75,56 @@ fn device_proxy(iface: gio::DBusInterface) -> Option<gio::DBusProxy> {
     iface.downcast::<gio::DBusProxy>().ok()
 }
 
+/// Connects to `org.bluez`'s root object manager and wires its
+/// add/remove/property-change signals to `events_tx` - shared by `new()`
+/// and `try_reconnect()`, since both need to do exactly this, just at
+/// different times.
+fn connect_objects(events_tx: &SyncSender<BluetoothEvent>) -> Option<gio::DBusObjectManagerClient> {
+    let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
+        .inspect_err(|error| tracing::debug!(%error, "no system bus"))
+        .ok()?;
+
+    let objects = gio::DBusObjectManagerClient::new_sync(
+        &connection,
+        gio::DBusObjectManagerClientFlags::NONE,
+        Some(BLUEZ_BUS_NAME),
+        "/",
+        gio::Cancellable::NONE,
+    )
+    .inspect_err(|error| tracing::debug!(%error, "no org.bluez (bluetoothd not running?)"))
+    .ok()?;
+
+    let tx = events_tx.clone();
+    objects.connect_object_added(move |_, _| {
+        let _ = tx.try_send(BluetoothEvent::Changed);
+    });
+    let tx = events_tx.clone();
+    objects.connect_object_removed(move |_, _| {
+        let _ = tx.try_send(BluetoothEvent::Changed);
+    });
+    let tx = events_tx.clone();
+    objects.connect_interface_proxy_properties_changed(move |_, _, _, _, _| {
+        let _ = tx.try_send(BluetoothEvent::Changed);
+    });
+
+    Some(objects)
+}
+
 /// Live handle to `bluetoothd`. `is_available()` is `false` (rather than
 /// this whole type being `Option`-wrapped) when it is not reachable on the
 /// system bus, so the page shows that rather than treating it as an error.
 pub struct BluetoothManagerClient {
-    objects: Option<gio::DBusObjectManagerClient>,
+    /// `RefCell`, not a plain field: unlike NetworkManager/timedated,
+    /// `org.bluez` is a separate long-running snap service (not D-Bus-
+    /// activatable), so there is a real, observed-live startup race
+    /// between this shell's own session and the bluez snap's - if this
+    /// client was constructed first, `objects` is permanently `None` with
+    /// nothing to ever populate it, leaving Settings > Bluetooth stuck on
+    /// "Bluetooth is not available" for the rest of the session even
+    /// after bluez comes up moments later. `try_reconnect()` (called every
+    /// time the Bluetooth page is shown, same as the Network/Time pages'
+    /// own re-query-on-map) needs to be able to fill this in later.
+    objects: RefCell<Option<gio::DBusObjectManagerClient>>,
     adapter_path: RefCell<Option<String>>,
 
     autopairing: Cell<bool>,
@@ -95,51 +140,49 @@ impl BluetoothManagerClient {
     pub fn new() -> (Self, Receiver<BluetoothEvent>) {
         let (events_tx, events_rx) = sync_channel(64);
 
-        let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
-            .inspect_err(|error| tracing::debug!(%error, "no system bus"))
-            .ok();
-
-        let objects = connection.and_then(|connection| {
-            gio::DBusObjectManagerClient::new_sync(
-                &connection,
-                gio::DBusObjectManagerClientFlags::NONE,
-                Some(BLUEZ_BUS_NAME),
-                "/",
-                gio::Cancellable::NONE,
-            )
-            .inspect_err(|error| tracing::debug!(%error, "no org.bluez (bluetoothd not running?)"))
-            .ok()
-        });
-
-        if let Some(objects) = &objects {
-            let tx = events_tx.clone();
-            objects.connect_object_added(move |_, _| {
-                let _ = tx.try_send(BluetoothEvent::Changed);
-            });
-            let tx = events_tx.clone();
-            objects.connect_object_removed(move |_, _| {
-                let _ = tx.try_send(BluetoothEvent::Changed);
-            });
-            let tx = events_tx.clone();
-            objects.connect_interface_proxy_properties_changed(move |_, _, _, _, _| {
-                let _ = tx.try_send(BluetoothEvent::Changed);
-            });
-        }
-
+        let objects = connect_objects(&events_tx);
         let adapter_path = objects.as_ref().and_then(find_adapter_path);
 
-        (Self { objects, adapter_path: RefCell::new(adapter_path), autopairing: Cell::new(false), autopair_timeout: RefCell::new(None), events_tx }, events_rx)
+        (
+            Self {
+                objects: RefCell::new(objects),
+                adapter_path: RefCell::new(adapter_path),
+                autopairing: Cell::new(false),
+                autopair_timeout: RefCell::new(None),
+                events_tx,
+            },
+            events_rx,
+        )
     }
 
     pub fn is_available(&self) -> bool {
-        self.objects.is_some()
+        self.objects.borrow().is_some()
+    }
+
+    /// If `org.bluez` was not reachable at construction (or the last
+    /// reconnect attempt), tries again - see the `objects` field's doc
+    /// comment for why this matters. A no-op once already available:
+    /// bluez does not itself disappear and reappear the way
+    /// systemd-timedated idling out does, so there is nothing to
+    /// re-check once the initial race has resolved one way or the other.
+    pub fn try_reconnect(&self) {
+        if self.objects.borrow().is_some() {
+            return;
+        }
+        let objects = connect_objects(&self.events_tx);
+        *self.adapter_path.borrow_mut() = objects.as_ref().and_then(find_adapter_path);
+        *self.objects.borrow_mut() = objects;
     }
 
     /// The raw `org.bluez` object tree (for the Bluetooth page to
     /// enumerate `org.bluez.Device1` objects directly rather than this
-    /// wrapper duplicating a device list.
-    pub fn objects(&self) -> Option<&gio::DBusObjectManagerClient> {
-        self.objects.as_ref()
+    /// wrapper duplicating a device list). Returns an owned clone (cheap -
+    /// `DBusObjectManagerClient` is a GObject, so this is just a refcount
+    /// bump) rather than a reference, since a reference would otherwise
+    /// have to outlive the `Ref` guard from a field that is now a
+    /// `RefCell` (see that field's own doc comment for why).
+    pub fn objects(&self) -> Option<gio::DBusObjectManagerClient> {
+        self.objects.borrow().clone()
     }
 
     /// Re-finds the adapter if it was not present yet (bluetoothd startup
@@ -149,16 +192,18 @@ impl BluetoothManagerClient {
         if self.adapter_path.borrow().is_some() {
             return;
         }
-        *self.adapter_path.borrow_mut() = self.objects.as_ref().and_then(find_adapter_path);
+        *self.adapter_path.borrow_mut() = self.objects.borrow().as_ref().and_then(find_adapter_path);
     }
 
     fn adapter_proxy(&self) -> Option<gio::DBusProxy> {
         let path = self.adapter_path.borrow().clone()?;
-        gio::prelude::DBusObjectManagerExt::interface(self.objects.as_ref()?, &path, BLUEZ_ADAPTER_IFACE).and_then(device_proxy)
+        let objects = self.objects.borrow();
+        gio::prelude::DBusObjectManagerExt::interface(objects.as_ref()?, &path, BLUEZ_ADAPTER_IFACE).and_then(device_proxy)
     }
 
     fn device_proxy(&self, device_path: &str) -> Option<gio::DBusProxy> {
-        gio::prelude::DBusObjectManagerExt::interface(self.objects.as_ref()?, device_path, BLUEZ_DEVICE_IFACE).and_then(device_proxy)
+        let objects = self.objects.borrow();
+        gio::prelude::DBusObjectManagerExt::interface(objects.as_ref()?, device_path, BLUEZ_DEVICE_IFACE).and_then(device_proxy)
     }
 
     pub fn powered(&self) -> bool {
@@ -330,7 +375,7 @@ impl BluetoothManagerClient {
         if !self.autopairing.get() {
             return;
         }
-        let Some(objects) = &self.objects else { return };
+        let Some(objects) = self.objects() else { return };
 
         for object in objects.objects() {
             let Some(iface) = gio::prelude::DBusObjectExt::interface(&object, BLUEZ_DEVICE_IFACE) else { continue };

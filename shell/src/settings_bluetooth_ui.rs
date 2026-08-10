@@ -282,6 +282,27 @@ fn rebuild_devices(state: &Rc<BluetoothPageState>) {
     apply_bt_filter(state);
 }
 
+/// Syncs status_label/power_button (and, once newly available, the device
+/// list) to `bt.is_available()` - called once at construction and again
+/// every time the page is shown (see build_bluetooth_settings_page()'s
+/// `connect_map` hook), since `try_reconnect()` may have just turned
+/// "unavailable" into available. See `BluetoothManagerClient`'s `objects`
+/// field doc comment for why this can change after construction at all -
+/// a real, observed-live startup race against the separate bluez snap
+/// service, not something that fixes itself without a caller retrying.
+fn refresh_availability(state: &Rc<BluetoothPageState>) {
+    let available = state.bt.is_available();
+    state.status_label.set_visible(!available);
+    if !available {
+        state.status_label.set_text("Bluetooth is not available.");
+    }
+    state.power_button.set_sensitive(available);
+    if available {
+        refresh_power_button(state);
+        rebuild_devices(state);
+    }
+}
+
 fn refresh_power_button(state: &Rc<BluetoothPageState>) {
     let powered = state.bt.powered();
     state.power_button.set_label(if powered { "Bluetooth: On" } else { "Bluetooth: Off" });
@@ -300,17 +321,12 @@ pub fn build_bluetooth_settings_page() -> (gtk::Widget, BluetoothOskHandle) {
 
     let status_label = gtk::Label::new(Some(""));
     status_label.add_css_class("settings-status-label");
-    status_label.set_visible(!bt.is_available());
-    if !bt.is_available() {
-        status_label.set_text("Bluetooth is not available.");
-    }
     root.append(&status_label);
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 14);
 
     let power_button = gtk::Button::with_label("Bluetooth");
     power_button.add_css_class("settings-option-row");
-    power_button.set_sensitive(bt.is_available());
     content.append(&power_button);
 
     let filter_entry = gtk::Entry::new();
@@ -393,20 +409,21 @@ pub fn build_bluetooth_settings_page() -> (gtk::Widget, BluetoothOskHandle) {
     // Discovery has its own bluetoothd-side timeout, so there is nothing
     // to stop when the page is left - and re-requesting it every time the
     // page is shown keeps the list fresh, the same reasoning as the
-    // Display and Network pages' own re-query-on-map.
+    // Display and Network pages' own re-query-on-map. try_reconnect()
+    // first, same reasoning as refresh_availability()'s doc comment - if
+    // bluez was not up yet the last time this ran, this is the retry.
     {
         let state = state.clone();
         root.connect_map(move |_| {
+            state.bt.try_reconnect();
+            refresh_availability(&state);
             if state.bt.powered() {
                 state.bt.start_discovery();
             }
         });
     }
 
-    if state.bt.is_available() {
-        refresh_power_button(&state);
-        rebuild_devices(&state);
-    }
+    refresh_availability(&state);
 
     let osk_handle = BluetoothOskHandle(state);
     (root.into(), osk_handle)
