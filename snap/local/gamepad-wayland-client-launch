@@ -1,0 +1,42 @@
+#!/bin/sh
+#
+# Gamepad Shell - snap-only launch wrapper for the screenshot/record
+# wlr-screencopy dev tools
+#
+# gamepad-shell:wayland-client auto-connects to this same snap's own
+# gamepad-shell:wayland slot, so `snap run` remaps $XDG_RUNTIME_DIR for
+# screenshot/record to their own .../snap.gamepad-shell/ (see gp-shot.rs/
+# gp-record.rs's own module comments) - but the compositor's *real*
+# Wayland socket does not live there. gamepad-shell (the compositor) runs
+# with daemon-scope: user, a systemd --user unit launched outside the
+# normal `snap run` path, so unlike screenshot/record it never gets
+# $XDG_RUNTIME_DIR remapped either (see snapcraft.yaml's own comment on
+# this for XDG_CONFIG_HOME/XDG_CACHE_HOME/XDG_STATE_HOME) - Mir ends up
+# creating its default "wayland-0" socket at the bare, unconfined
+# /run/user/<uid>/wayland-0, confirmed live via `ss -xlp` (owned by
+# gamepad-compositor's pid, backlog 128, matching libwayland-server's
+# default). A relative $WAYLAND_DISPLAY resolves against
+# $XDG_RUNTIME_DIR (see wayland-client's Connection::connect_to_env(),
+# vendor/wayland-client/src/conn.rs), which for these apps points at the
+# wrong, per-snap directory - hence resolving and exporting an absolute
+# path here instead, which that same code takes as-is.
+#
+# Do not confuse the real socket with
+# .../snap.gamepad-shell/gamepad-shell-<display>.sock, a *different*,
+# confusingly-similarly-named one: shell_ipc.cpp's own control channel
+# for the "quit"/"display-list"/perf-report commands, not Wayland at
+# all - confirmed live that connecting a real Wayland client to it
+# produces "Broken pipe" / "Malformed Wayland message", since it speaks
+# a totally different line-based text protocol.
+#
+# Copyright (C) 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+set -eu
+
+bin="$1"
+shift
+
+export WAYLAND_DISPLAY="/run/user/$(id -u)/wayland-0"
+
+exec "$SNAP/usr/bin/$bin" "$@"

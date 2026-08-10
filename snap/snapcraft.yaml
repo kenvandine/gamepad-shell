@@ -402,8 +402,21 @@ apps:
   # file land in the ssh session's actual working directory (typically
   # the player account's home) rather than only the confinement-private
   # $SNAP_USER_* dirs scp cannot reach directly.
+  #
+  # gamepad-wayland-client-launch (see snap/local/'s own comment) sets
+  # WAYLAND_DISPLAY to the compositor's *real* socket before exec-ing the
+  # real binary - confirmed live that a plain relative WAYLAND_DISPLAY
+  # here resolves against the wrong directory instead (screenshot/record
+  # get $XDG_RUNTIME_DIR remapped by `snap run`, but the compositor,
+  # daemon-scope: user, does not - its actual "wayland-0" socket sits at
+  # the bare, unconfined /run/user/<uid>/), and that a same-looking but
+  # different socket - .../snap.gamepad-shell/gamepad-shell-<display>.sock,
+  # shell_ipc.cpp's own control channel, not Wayland at all - was what a
+  # plain "gamepad-shell-wayland-0.sock" WAYLAND_DISPLAY here used to
+  # resolve to, producing an immediate "Broken pipe"/"Malformed Wayland
+  # message" instead of a screenshot.
   screenshot:
-    command: usr/bin/gp-shot
+    command: bin/gamepad-wayland-client-launch gp-shot
     plugs:
       - wayland-client
       - home
@@ -414,27 +427,29 @@ apps:
       # but there is no reason this client should be missing whatever
       # the compositor's own peer-identification of it might need.
       - system-observe
-    environment:
-      # snapd's `wayland` interface bridges the compositor's socket into
-      # a *different* per-snap $XDG_RUNTIME_DIR for a client in another
-      # snap (see gamepad-session.in's own comment on this), but
-      # screenshot/record are part of *this* snap - their confined
-      # $XDG_RUNTIME_DIR already is gamepad-shell's own
-      # (.../snap.gamepad-shell/), the same directory the socket lives
-      # in, so the plain (non-absolute) socket filename resolves
-      # correctly relative to it without needing gamepad-model's
-      # external "push WAYLAND_DISPLAY into systemd --user" mechanism
-      # other (different-snap) Wayland clients need.
-      WAYLAND_DISPLAY: gamepad-shell-wayland-0.sock
   record:
-    command: usr/bin/gamepad-record
+    command: bin/gamepad-wayland-client-launch gamepad-record
     plugs:
       - wayland-client
       - home
       - system-observe
     environment:
-      # See screenshot's identical WAYLAND_DISPLAY comment above.
-      WAYLAND_DISPLAY: gamepad-shell-wayland-0.sock
+      # libpulse.so.0 (needed unconditionally by ffmpeg's libavdevice, even
+      # though gp-record.rs's own encode path never touches PulseAudio -
+      # see the rust-bins part's libpulse0 stage-packages entry) has
+      # RUNPATH=/usr/lib/x86_64-linux-gnu/pulseaudio hardcoded in - the
+      # host's path, same "compiled-in host path" class of problem as
+      # every other *_PATH override in the gamepad-shell app above.
+      # Confirmed live: without this, ffmpeg fails before doing anything
+      # at all ("error while loading shared libraries: libpulsecommon-
+      # 17.0.so: cannot open shared object file"). Appended to the
+      # existing $LD_LIBRARY_PATH (snapd's own snap-exec already sets one
+      # up, pointing at this snap's staged copies of ffmpeg's other
+      # libraries, e.g. libavdevice.so.* - overwriting it outright rather
+      # than appending broke *that* instead, confirmed live the same way
+      # ("error while loading shared libraries: libavdevice.so.62: cannot
+      # open shared object file").
+      LD_LIBRARY_PATH: $SNAP/usr/lib/x86_64-linux-gnu/pulseaudio:$LD_LIBRARY_PATH
   btinputd:
     command: bin/gamepad-btinputd-launch
     daemon: simple
@@ -618,6 +633,17 @@ parts:
       # Command::new("ffmpeg") can only ever find a copy staged inside
       # this snap, never the host's.
       - ffmpeg
+      # ffmpeg's own libavdevice needs libpulse.so.0 (registered
+      # unconditionally at startup, even when the pulse device is never
+      # used) - apt's ffmpeg package does not pull this in on its own
+      # (Recommends, not Depends - confirmed live: without this, ffmpeg
+      # fails before doing anything at all, "error while loading shared
+      # libraries: libpulsecommon-17.0.so: cannot open shared object
+      # file"). libpulsecommon-17.0.so itself is not a separate package -
+      # Debian ships it as a private library inside libpulse0 at
+      # /usr/lib/x86_64-linux-gnu/pulseaudio/, see the record app's
+      # LD_LIBRARY_PATH below for why staging alone is not enough.
+      - libpulse0
     override-build: |
       cargo build --release --manifest-path btinputd/Cargo.toml
       cargo build --release --manifest-path shell/Cargo.toml --bin gamepad-shell
@@ -692,6 +718,19 @@ parts:
       gamepad-btinputd-launch: bin/gamepad-btinputd-launch
     stage:
       - bin/gamepad-btinputd-launch
+
+  # apps.screenshot/apps.record's command - see
+  # snap/local/gamepad-wayland-client-launch's own comment for why this
+  # wrapper exists (snap-only; the classic .deb's gp-shot/gamepad-record
+  # just inherit a real graphical session's already-correct
+  # WAYLAND_DISPLAY directly, no wrapper needed).
+  wayland-client-launch:
+    plugin: dump
+    source: snap/local
+    organize:
+      gamepad-wayland-client-launch: bin/gamepad-wayland-client-launch
+    stage:
+      - bin/gamepad-wayland-client-launch
 
   # gamepad-shell:environment's GAMEPAD_FALLBACK_WALLPAPER points here.
   # ubuntu-wallpapers is a Depends: of the classic .deb (debian/control)
