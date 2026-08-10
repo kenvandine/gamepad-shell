@@ -113,8 +113,18 @@ pub fn memory_summary() -> String {
 }
 
 /// Via `nix::sys::statvfs` rather than a raw libc `statvfs` binding.
+///
+/// Statvfs'ing "/" would be meaningless under strict snap confinement:
+/// the snap's mount namespace roots "/" at a private, always-empty tmpfs
+/// (sized off RAM), not the device's real root filesystem - so this
+/// reported "N GiB free of N GiB" regardless of actual disk usage.
+/// `$SNAP_COMMON` (e.g. /var/snap/gamepad-shell/common) sits on the same
+/// ext4 writable partition as the rest of the system, so statvfs on it
+/// reports real numbers; unset when not running as a snap, so fall back
+/// to "/" for that case (a real filesystem there too).
 pub fn storage_summary() -> String {
-    let Ok(info) = nix::sys::statvfs::statvfs("/") else {
+    let path = std::env::var("SNAP_COMMON").unwrap_or_else(|_| "/".to_string());
+    let Ok(info) = nix::sys::statvfs::statvfs(path.as_str()) else {
         return UNKNOWN.to_string();
     };
 
