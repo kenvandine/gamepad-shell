@@ -341,14 +341,19 @@ fn spawn_ffmpeg(output_path: &str, width: u32, height: u32, fps: u32, pix_fmt: &
                 &fps.to_string(),
                 "-i",
                 "pipe:0",
+                // yuv444p (full chroma, no subsampling) + crf 0 = lossless
+                // libx264 - screen content (flat fills, text edges) shows
+                // visible color fringing under yuv420p's 2x2 subsampling.
+                // Bigger files and a profile not every player supports,
+                // but this is a QA/bug-report tool - quality wins.
                 "-pix_fmt",
-                "yuv420p",
+                "yuv444p",
                 "-c:v",
                 "libx264",
                 "-preset",
                 "veryfast",
                 "-crf",
-                "23",
+                "0",
                 "-movflags",
                 "+faststart",
                 output_path,
