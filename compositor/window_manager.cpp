@@ -69,6 +69,32 @@ bool gp::WindowManager::is_application_window(WindowInfo const& info)
     }
 }
 
+bool gp::WindowManager::is_dialog_window(WindowInfo const& info)
+{
+    if (info.depth_layer() != mir_depth_layer_application)
+        return false;
+
+    if (info.state() == mir_window_state_attached)
+        return false;
+
+    switch (info.type())
+    {
+    case mir_window_type_dialog:
+    case mir_window_type_utility:
+        return true;
+    default:
+        return false;
+    }
+}
+
+auto gp::WindowManager::centered_top_left(mir::geometry::Rectangle const& output, mir::geometry::Size const& size)
+    -> mir::geometry::Point
+{
+    return mir::geometry::Point{
+        output.top_left.x.as_int() + (output.size.width.as_int() - size.width.as_int()) / 2,
+        output.top_left.y.as_int() + (output.size.height.as_int() - size.height.as_int()) / 2};
+}
+
 auto gp::WindowManager::place_new_window(
     ApplicationInfo const& app_info, WindowSpecification const& requested_specification)
     -> WindowSpecification
@@ -90,15 +116,13 @@ auto gp::WindowManager::place_new_window(
     }
     else if (type == mir_window_type_dialog || type == mir_window_type_utility)
     {
-        // Keep transient chrome usable by centring it on the screen.
-        auto const output = tools.active_output();
+        // Keep transient chrome usable by centring it on the screen. Most
+        // clients (zenity included) don't know their own size until after
+        // this first negotiation, so this is best-effort here; the real fix
+        // for those is the recentre in handle_window_ready below, once the
+        // client has committed a buffer and its size is actually known.
         if (spec.size().is_set())
-        {
-            auto const size = spec.size().value();
-            spec.top_left() = mir::geometry::Point{
-                output.top_left.x.as_int() + (output.size.width.as_int() - size.width.as_int()) / 2,
-                output.top_left.y.as_int() + (output.size.height.as_int() - size.height.as_int()) / 2};
-        }
+            spec.top_left() = centered_top_left(tools.active_output(), spec.size().value());
         spec.server_side_decorated() = false;
     }
 
@@ -116,10 +140,26 @@ void gp::WindowManager::make_fullscreen(WindowInfo& window_info)
     tools.modify_window(window_info, spec);
 }
 
+void gp::WindowManager::center_window(WindowInfo& window_info)
+{
+    WindowSpecification spec;
+    spec.top_left() = centered_top_left(tools.active_output(), window_info.window().size());
+    tools.modify_window(window_info, spec);
+}
+
 void gp::WindowManager::handle_window_ready(WindowInfo& window_info)
 {
     if (is_application_window(window_info))
         make_fullscreen(window_info);
+    else if (is_dialog_window(window_info))
+    {
+        // By the time a window is "ready" its client has committed a real
+        // buffer, so its size is known even for the zenity-style dialogs
+        // that had none to offer place_new_window above - recentre now
+        // using that actual size rather than leaving it wherever the
+        // toolkit/base class defaulted it.
+        center_window(window_info);
+    }
 
     MinimalWindowManager::handle_window_ready(window_info);
 
@@ -154,6 +194,13 @@ void gp::WindowManager::handle_modify_window(
             spec.state() = mir_window_state_fullscreen;
         }
         spec.server_side_decorated() = false;
+    }
+    else if (is_dialog_window(window_info) && spec.size().is_set())
+    {
+        // Recentre on self-resize (e.g. zenity's "Details" disclosure
+        // triangle growing the window), so it doesn't drift off-centre as
+        // its content changes after the initial placement above.
+        spec.top_left() = centered_top_left(tools.active_output(), spec.size().value());
     }
 
     MinimalWindowManager::handle_modify_window(window_info, spec);

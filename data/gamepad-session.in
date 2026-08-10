@@ -121,6 +121,17 @@ if [ "$_in_nested_session" = false ] && command -v gsettings >/dev/null 2>&1; th
     gsettings set org.gnome.desktop.wm.preferences button-layout "" >/dev/null 2>&1 || true
 fi
 
+# Force dark mode. GTK_THEME=Yaru-dark above already covers GTK3 apps that
+# key their dark variant off the theme name, but GTK4/libadwaita apps
+# (Files, and anything else launched from the shell) instead read this
+# gsetting directly - there is no impl.portal.Settings backend configured
+# in gamepad-portals.conf, so xdg-desktop-portal's org.freedesktop.appearance
+# has nothing to answer with and GTK4 falls back to reading it here itself.
+# Skip in nested mode so we don't override the host's light/dark choice.
+if [ "$_in_nested_session" = false ] && command -v gsettings >/dev/null 2>&1; then
+    gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' >/dev/null 2>&1 || true
+fi
+
 # Ensure GTK applications drop window controls and title bar decorations.
 # Skip in nested mode so we don't append handheld CSS to the host's
 # ~/.config/gtk-{3,4}.0/gtk.css files.
@@ -128,6 +139,20 @@ if [ "$_in_nested_session" = false ]; then
     for gtk_ver in gtk-3.0 gtk-4.0; do
         conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/${gtk_ver}"
         mkdir -p "${conf_dir}"
+
+        # Force dark mode here too, in settings.ini rather than only via the
+        # gsettings color-scheme key above: this is what GTK3 apps like
+        # zenity actually check (gtk-application-prefer-dark-theme), and it
+        # doesn't depend on Yaru-dark being installed as a real dark theme
+        # variant the way GTK_THEME's "-dark" suffix does.
+        settings_ini="${conf_dir}/settings.ini"
+        if [ ! -f "${settings_ini}" ]; then
+            printf '[Settings]\ngtk-application-prefer-dark-theme=1\n' > "${settings_ini}"
+        elif ! grep -q "^gtk-application-prefer-dark-theme=" "${settings_ini}" 2>/dev/null; then
+            grep -q "^\[Settings\]" "${settings_ini}" 2>/dev/null || printf '[Settings]\n' >> "${settings_ini}"
+            printf 'gtk-application-prefer-dark-theme=1\n' >> "${settings_ini}"
+        fi
+
         css_file="${conf_dir}/gtk.css"
         if [ ! -f "${css_file}" ] || ! grep -q "Gamepad Shell window controls override" "${css_file}" 2>/dev/null; then
             cat << 'EOF' >> "${css_file}"

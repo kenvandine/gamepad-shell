@@ -10,6 +10,8 @@
 #include <miral/minimal_window_manager.h>
 #include <miral/window_manager_tools.h>
 
+#include <mir/geometry/forward.h>
+
 #include <set>
 
 typedef struct MirEvent MirEvent;
@@ -74,8 +76,14 @@ private:
 
     static bool is_shell_surface(miral::WindowSpecification const& spec);
     static bool is_application_window(miral::WindowInfo const& info);
+    static bool is_dialog_window(miral::WindowInfo const& info);
+
+    /// Compute the top-left needed to centre a window of \p size on \p output.
+    static auto centered_top_left(mir::geometry::Rectangle const& output, mir::geometry::Size const& size)
+        -> mir::geometry::Point;
 
     void make_fullscreen(miral::WindowInfo& window_info);
+    void center_window(miral::WindowInfo& window_info);
 };
 }
 
