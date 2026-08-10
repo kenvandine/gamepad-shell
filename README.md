@@ -42,7 +42,7 @@ The system uses a clean two-process architecture separating compositor window ma
 * **Curated App Launcher**: Supports a prioritized `apps.list` configuration (XDG user config → `/etc/xdg` OEM config → default system catalog). Live-reloaded via a `GFileMonitor` on the curated list (`shell/src/app_catalog.rs`).
 * **Task Switcher**: Controller-friendly task switching powered by `zwlr_foreign_toplevel_manager_v1` with Most Recently Used (MRU) order.
 * **Integrated Settings**: A full-screen page, opened from the gear icon in the top bar, built directly into the shell instead of launching an external app, navigated through a row of launcher-style category tiles rather than a sidebar list - About (device/OS/hardware info, plus live CPU/GPU/RAM usage sparklines), Network (Wi-Fi and Ethernet, via NetworkManager/libnm), Bluetooth (pairing and managing devices, primarily game controllers, via BlueZ), Display (a curated set of resolution/refresh/scale layouts), Time (timezone, network time, manual override), and Performance (see below). The shell no longer launches `gnome-control-center`; the emulator/ISO images deliberately still ship it *installed* (just unused) rather than removing it, because removing it cascades to removing GDM itself - see PLAN.md §4.8.
-* **Bluetooth Controller Pairing**: Xbox One, PS5 (DualSense) and Steam Controller are all supported out of the box - the kernel's `xpad`/`hid-playstation`/`hid-steam` drivers already normalise them to the same generic gamepad interface `shell/src/gamepad.rs` reads regardless of whether they're connected over USB or Bluetooth. Settings > Bluetooth handles pairing (auto-accepted, no PIN entry UI - all three pair via Just Works). Reconnect (keeping a paired controller reconnecting reliably even when the shell isn't running) is handled by a standalone daemon, `gamepad-btinputd` (`btinputd/`).
+* **Bluetooth Controller Pairing**: Xbox One, PS5 (DualSense) and Steam Controller are all supported out of the box - the kernel's `xpad`/`hid-playstation`/`hid-steam` drivers already normalise them to the same generic gamepad interface `shell/src/gamepad.rs` reads regardless of whether they're connected over USB or Bluetooth. Pairing is hands-off: put a controller into pairing mode and it gets discovered and paired automatically, no menu required. All of this - adapter power, the pairing agent, host-initiated reconnect, and the auto-pair scan itself (auto-accepted, no PIN entry UI, all three pair via Just Works, whenever no controller is currently connected, retried periodically for as long as that stays true) - lives entirely in a standalone daemon, `gamepad-btinputd` (`btinputd/`, see `btinputd/src/api.rs`'s `autopair_loop()`), so it keeps working even when the shell isn't running. The shell's Settings > Bluetooth page (`shell/src/bluetooth_manager.rs`) is a thin client of btinputd's own private D-Bus API (`com.ubuntu.Gamepad.BtInput1`) rather than talking to BlueZ directly - btinputd is BlueZ's sole client, so the two processes can never race each other's pairing/discovery calls. Settings > Bluetooth is still there for picking a specific device by name, forgetting one, or watching the scan happen.
 * **Steam Integration**: The Guide/PS/Xbox button's plain tap is left alone while Steam itself or one of its games is running (`shell/src/native_gamepad.rs`), so Steam's own quick-access menu gets it instead of our Home toggle racing it; a long press still always reaches the shell's switcher. Steam's own per-game shortcuts run a plain `steam steam://rungameid/<id>` that cold-starts Steam in its desktop client rather than gamepadui - the launcher (`launch_app()` in `shell/src/main.rs`) detects that pattern and launches through `-gamepadui`/`SteamDeck=1` instead whenever Steam is not already running. Installed Steam games are also auto-surfaced in the app grid (`shell/src/app_catalog.rs`) without needing to be curated or manually pinned.
 * **On-Screen Keyboard**: A gamepad-navigable keyboard panel (`shell/src/osk.rs`) summoned over a running app with Start, for logging into things like a Steam account without a physical keyboard. Types into whatever has keyboard focus via `zwp_virtual_keyboard_manager_v1` (`shell/src/vkbd.rs`), restricted to the shell the same way layer-shell and foreign-toplevel are.
 * **Ubuntu Yaru Styling**: Authentic Ubuntu 26.04 "Resolute Raccoon" look-and-feel with Yaru dark theme integration, status bar (UPower, NetworkManager, clock), and custom animated tile focus feedback.
@@ -104,18 +104,20 @@ sudo apt install \
 
 ### Compiling
 
-The compositor is a Meson/C++ project; the shell, `gp-record`/`gp-shot`, and
-the Bluetooth reconnect daemon (`btinputd/`) are separate Cargo crates in
-the same workspace (`Cargo.toml` at the repo root). A full build needs both:
+The compositor is a Meson/C++ project; the shell and the screenshot/
+recording dev tools (see [Screenshots & Screen Recording](#screenshots--screen-recording))
+are separate Cargo crates in the same workspace (`Cargo.toml` at the repo
+root), alongside the Bluetooth reconnect daemon (`btinputd/`). A full build
+needs both:
 
 ```bash
 # Compositor, session files, test scaffolding
 meson setup build
 ninja -C build
 
-# Shell + tools (installed as gamepad-shell / gamepad-record)
+# Shell + tools (installed as gamepad-shell / gp-shot / gamepad-record)
 cargo build --release --manifest-path shell/Cargo.toml --bin gamepad-shell
-cargo build --release --manifest-path tools/Cargo.toml --bin gamepad-record
+cargo build --release --manifest-path tools/Cargo.toml --bin gp-shot --bin gamepad-record
 
 # Bluetooth reconnect daemon - deliberately outside the Cargo workspace
 # (see Cargo.toml's comment), so it needs its own manifest path too
@@ -290,6 +292,43 @@ channel until it reconnects.
 * A `gp-bench` tool and a real head-to-head comparison against `gamescope`
   (what SteamOS runs) and plain GNOME/KDE Wayland sessions, to answer "is
   this competitive" with actual numbers rather than assert it.
+
+---
+
+## Screenshots & Screen Recording
+
+Two `tools/` binaries (`tools/src/bin/gp-shot.rs`/`gp-record.rs`), for when
+there is no other way to see what a real device's screen looks like - no
+capture card, no HDMI splitter, and no X11/VNC forwarding over ssh (this is
+a Wayland session; there is nothing to forward). Both are plain
+wlr-screencopy clients against the compositor's own always-enabled capture
+protocol, so nothing extra needs to be passed to `gamepad-compositor` to
+use them.
+
+* **`gp-shot [path]`** (default `handheld-screenshot.png`) - grabs a single
+  frame and saves it as a PNG.
+* **`gamepad-record [-d seconds] [-fps N] <path.mp4>`** - grabs frames
+  continuously and pipes them into `ffmpeg` to encode an MP4; notices the
+  caller going away (e.g. the ssh session dropping) and still waits for
+  `ffmpeg` to finish writing a properly finalized file before exiting.
+
+On a `.deb` install, both are on `$PATH` directly:
+
+```bash
+ssh player@handheld 'gp-shot shot.png'
+ssh player@handheld 'gamepad-record -d 20 demo.mp4'
+scp player@handheld:demo.mp4 .
+```
+
+On a strict-confinement snap install, they are exposed as the
+`gamepad-shell.screenshot`/`gamepad-shell.record` apps instead (see
+`snap/snapcraft.yaml`):
+
+```bash
+ssh player@handheld 'snap run gamepad-shell.screenshot shot.png'
+ssh player@handheld 'snap run gamepad-shell.record -d 20 demo.mp4'
+scp player@handheld:demo.mp4 .
+```
 
 ---
 

@@ -24,6 +24,13 @@ pub trait Adapter1 {
     fn connectable(&self) -> zbus::Result<bool>;
     #[zbus(property)]
     fn set_connectable(&self, value: bool) -> zbus::Result<()>;
+
+    #[zbus(property)]
+    fn discovering(&self) -> zbus::Result<bool>;
+
+    fn start_discovery(&self) -> zbus::Result<()>;
+    fn stop_discovery(&self) -> zbus::Result<()>;
+    fn remove_device(&self, device: &zbus::zvariant::ObjectPath<'_>) -> zbus::Result<()>;
 }
 
 #[proxy(interface = "org.bluez.Device1", default_service = "org.bluez")]
@@ -34,8 +41,15 @@ pub trait Device1 {
     fn connected(&self) -> zbus::Result<bool>;
     #[zbus(property)]
     fn alias(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn icon(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn trusted(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn set_trusted(&self, value: bool) -> zbus::Result<()>;
 
     fn connect(&self) -> zbus::Result<()>;
+    fn pair(&self) -> zbus::Result<()>;
 }
 
 #[proxy(

@@ -1,11 +1,11 @@
 // Gamepad Shell - test probe for gp_shell::bluetooth_manager
-// against a mock org.bluez
+// against a mock com.ubuntu.Gamepad.BtInput1 (btinputd's private API)
 //
 // Prints the manager's state as key=value lines. An optional argument
 // ("start-discovery" or "set-powered-off") also drives the matching
 // action before re-printing the relevant property, pumping the main
 // context briefly so the round trip (call -> mock -> PropertiesChanged ->
-// GDBusObjectManagerClient's own proxy cache) has time to land - see
+// this proxy's own property cache) has time to land - see
 // tests/dbus/test_gp_bluetooth_manager_dbus.py.
 //
 // Copyright (C) 2026 Canonical Ltd.
@@ -30,10 +30,9 @@ fn pump_for_a_moment() {
 fn main() {
     let (client, _events) = BluetoothManagerClient::new();
 
-    // Object-tree sync happens on construction via
-    // DBusObjectManagerClient::new_sync(), but the adapter itself may
-    // need one more context iteration to settle its own initial property
-    // cache.
+    // The proxy's initial property cache is populated synchronously by
+    // DBusProxy::new_sync() itself, but give it one more context
+    // iteration to settle just in case.
     pump_for_a_moment();
 
     print_bool("available", client.is_available());

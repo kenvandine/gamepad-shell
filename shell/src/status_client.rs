@@ -33,8 +33,6 @@ const UPOWER_IFACE: &str = "org.freedesktop.UPower.Device";
 const UPOWER_DISPLAY_DEVICE_PATH: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
 const UPOWER_BATTERY_BAT0_PATH: &str = "/org/freedesktop/UPower/devices/battery_BAT0";
 
-const BLUEZ_DEVICE_IFACE: &str = "org.bluez.Device1";
-
 fn new_proxy_sync(connection: &gio::DBusConnection, bus_name: &str, path: &str, iface: &str) -> Option<gio::DBusProxy> {
     gio::DBusProxy::new_sync(
         connection,
@@ -139,13 +137,7 @@ impl StatusClient {
     }
 
     pub fn bluetooth_connected(&self) -> bool {
-        let Some(objects) = self.bluetooth.objects() else { return false };
-
-        objects.objects().into_iter().any(|object| {
-            gio::prelude::DBusObjectExt::interface(&object, BLUEZ_DEVICE_IFACE)
-                .and_then(|iface| iface.downcast::<gio::DBusProxy>().ok())
-                .is_some_and(|device| get_bool(&device, "Connected").unwrap_or(false))
-        })
+        self.bluetooth.list_devices().iter().any(|device| device.connected)
     }
 }
 

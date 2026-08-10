@@ -26,12 +26,18 @@
 //!     produced "Operation already in progress" from bluetoothd during
 //!     testing, which briefly looked like it was racing the device's own
 //!     paging - it was not; the device does not page at all).
+//!   - `api`: hosts the private `com.ubuntu.Gamepad.BtInput1` D-Bus API
+//!     the shell's Settings > Bluetooth page uses instead of talking to
+//!     `org.bluez` itself, so this daemon stays bluez's sole client. Also
+//!     owns the hands-off auto-pair scan, for the same "must work even if
+//!     the shell isn't running" reason the other three jobs live here.
 //!
-//! All three independently wait for `org.bluez` and re-arm themselves if
+//! All four independently wait for `org.bluez` and re-arm themselves if
 //! `bluetoothd` restarts, so a daemon restart is not required to recover.
 
 mod adapter;
 mod agent;
+mod api;
 mod bluez;
 mod reconnect;
 
@@ -59,6 +65,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let adapter_task = tokio::spawn(adapter::run(conn.clone()));
     let agent_task = tokio::spawn(agent::run(conn.clone()));
     let reconnect_task = tokio::spawn(reconnect::run(conn.clone()));
+    let api_task = tokio::spawn(api::run(conn.clone()));
 
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
 
@@ -74,6 +81,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     adapter_task.abort();
     agent_task.abort();
     reconnect_task.abort();
+    api_task.abort();
 
     Ok(())
 }

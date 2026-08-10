@@ -4,23 +4,24 @@
 // into ffmpeg to encode an MP4, so a demo can be captured on the device
 // and pulled off with scp - no capture card, no HDMI splitter, and no
 // X11/VNC forwarding over ssh (this is a Wayland session; there is
-// nothing to forward). The compositor does not offer the capture
-// protocol by default; start it with
-//
-//   gamepad-compositor --add-wayland-extensions=zwlr_screencopy_manager_v1
-//
-// (already the case on a real device - see compositor/main.cpp, which
-// enables it unconditionally; only the nested dev/test invocation needs
-// the flag spelled out).
+// nothing to forward). compositor/main.cpp enables the capture protocol
+// unconditionally, so nothing extra needs to be passed to
+// gamepad-compositor to use this, real device or nested dev session
+// alike.
 //
 // Installed on the device as gamepad-record (see debian/rules); the
 // source stays gp-record.rs, this tree's convention for dev-tool source
-// files regardless of what the built binary ends up named.
+// files regardless of what the built binary ends up named. On a strict-
+// confinement snap build, exposed instead as the `gamepad-shell.record`
+// app (see snap/snapcraft.yaml) - `ffmpeg` is staged into the snap for
+// exactly this, since Command::new("ffmpeg") can only ever find a copy
+// bundled inside the snap under strict confinement, never the host's.
 //
 // Typical use over ssh, where WAYLAND_DISPLAY is not already in the
 // environment the way it would be in a real graphical login:
 //
-//   ssh player@handheld 'gamepad-record -d 20 demo.mp4'
+//   ssh player@handheld 'gamepad-record -d 20 demo.mp4'          # .deb
+//   ssh player@handheld 'snap run gamepad-shell.record -d 20 demo.mp4'  # snap
 //   scp player@handheld:demo.mp4 .
 //
 // Works equally with a plain `ssh host 'command'` (no pty, no real

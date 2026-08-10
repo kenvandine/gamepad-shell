@@ -322,6 +322,7 @@ dependencies = [
 name = "gamepad-btinputd"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "thiserror",
  "tokio",
  "tokio-stream",

@@ -98,6 +98,20 @@ slots:
     interface: dbus
     bus: session
     name: com.ubuntu.Gamepad
+  # btinputd's private com.ubuntu.Gamepad.BtInput1 API (btinputd/src/
+  # api.rs) - the shell's Settings > Bluetooth page talks to this instead
+  # of org.bluez directly, so btinputd stays bluez's only client. System
+  # bus (btinputd already runs there for bluez itself), and unlike
+  # dbus-gamepad above this DOES need a connect: it's consumed by a
+  # different app (gamepad-shell) than the one hosting it (btinputd), so
+  # the PermanentSlot-grants-the-bind-for-free reasoning above only covers
+  # btinputd's own RequestName - the *client* side still needs its own
+  # plug/slot connection, same as the wayland/wayland-client
+  # self-connection below.
+  dbus-btinput:
+    interface: dbus
+    bus: system
+    name: com.ubuntu.Gamepad.BtInput
 
 # Xwayland hardcodes /usr/share/X11/xkb as its XKB data directory (found
 # by strace - "-xkbdir" exists as a real Xwayland flag, but Mir's own
@@ -146,6 +160,26 @@ plugs:
     interface: personal-files
     read:
       - $HOME/.local/share/applications
+  # A plug and a slot cannot share a bare interface name within one snap
+  # (`snapcraft pack` refuses to validate it: "cannot have plug and slot
+  # with the same name: wayland" - confirmed live) - the `screenshot`/
+  # `record` apps below need their own distinctly-named plug for the
+  # exact same `wayland` interface the `gamepad-shell` app's `wayland`
+  # slot above already claims that bare name for.
+  wayland-client:
+    interface: wayland
+  # Client side of the dbus-btinput slot above (see its comment) - needs
+  # its own distinctly-named entry for the same "plug and slot can't share
+  # a bare name within one snap" reason wayland-client does. The dbus
+  # interface additionally requires the plug to repeat the slot's own
+  # bus/name attributes verbatim (checked in snapd's own dbus interface
+  # source, interfaces/builtin/dbus.go: getAttribs() is called
+  # identically on both sides and AutoConnect/permission checks compare
+  # them) - unlike wayland, just naming the interface isn't enough here.
+  dbus-btinput-client:
+    interface: dbus
+    bus: system
+    name: com.ubuntu.Gamepad.BtInput
 
 apps:
   gamepad-shell:
@@ -342,16 +376,73 @@ apps:
       # like network-bind does, so no snap connect step is needed on the
       # target.
       - network
+      # Client side of btinputd's private Bluetooth API (see the
+      # dbus-btinput-client plug's own comment above) - Settings >
+      # Bluetooth (settings_bluetooth_ui.rs) now talks to btinputd through
+      # this instead of org.bluez directly.
+      - dbus-btinput-client
     slots:
       - wayland
       - x11
       - dbus-gamepad
+  # Screenshot/screencast dev tools (tools/src/bin/gp-shot.rs and
+  # gp-record.rs, installed as usr/bin/gp-shot and usr/bin/gamepad-record
+  # respectively - see the rust-bins part below - but exposed under
+  # friendlier app names here) - plain one-shot commands, not services,
+  # meant to be run remotely over ssh (`ssh player@host
+  # gamepad-shell.screenshot` / `... gamepad-shell.record -d 20
+  # demo.mp4`, then scp the result off) when there is no other way to
+  # see what a real device's screen looks like. Both are wlr-screencopy
+  # Wayland clients against this same snap's own `gamepad-shell`
+  # compositor slot above - `wayland-client` (see the top-level plugs:
+  # entry for why it is not just named `wayland`) is the matching plug
+  # for that self-connection (auto-connects: a snap's own plug/slot pair
+  # of a standard interface like this one does not need the manual `snap
+  # connect` steam-shortcuts/bluez above do). `home` lets the captured
+  # file land in the ssh session's actual working directory (typically
+  # the player account's home) rather than only the confinement-private
+  # $SNAP_USER_* dirs scp cannot reach directly.
+  screenshot:
+    command: usr/bin/gp-shot
+    plugs:
+      - wayland-client
+      - home
+      # Granted for parity with the `gamepad-shell` app's own
+      # system-observe (Mir's peer-identification reads a connecting
+      # Wayland client's AppArmor label via ptrace to resolve its snap
+      # app id) - not confirmed to be the fix for anything on its own,
+      # but there is no reason this client should be missing whatever
+      # the compositor's own peer-identification of it might need.
+      - system-observe
+    environment:
+      # snapd's `wayland` interface bridges the compositor's socket into
+      # a *different* per-snap $XDG_RUNTIME_DIR for a client in another
+      # snap (see gamepad-session.in's own comment on this), but
+      # screenshot/record are part of *this* snap - their confined
+      # $XDG_RUNTIME_DIR already is gamepad-shell's own
+      # (.../snap.gamepad-shell/), the same directory the socket lives
+      # in, so the plain (non-absolute) socket filename resolves
+      # correctly relative to it without needing gamepad-model's
+      # external "push WAYLAND_DISPLAY into systemd --user" mechanism
+      # other (different-snap) Wayland clients need.
+      WAYLAND_DISPLAY: gamepad-shell-wayland-0.sock
+  record:
+    command: usr/bin/gamepad-record
+    plugs:
+      - wayland-client
+      - home
+      - system-observe
+    environment:
+      # See screenshot's identical WAYLAND_DISPLAY comment above.
+      WAYLAND_DISPLAY: gamepad-shell-wayland-0.sock
   btinputd:
     command: bin/gamepad-btinputd-launch
     daemon: simple
     restart-condition: on-failure
     plugs:
       - bluez
+    slots:
+      - dbus-btinput
 
 parts:
   # Builds gamepad-compositor (C++/MirAL) and installs every data/ file
@@ -415,12 +506,17 @@ parts:
   # The Rust binaries are deliberately NOT built by meson (see
   # meson.build's comment on shell/ and tools/gp-shot/gamepad-record) -
   # debian/rules' override_dh_auto_build/install cargo-builds and
-  # installs them by hand, and this part reproduces exactly that: same
+  # installs them by hand, and this part reproduces most of that: same
   # three `cargo build --release --manifest-path ...` invocations, same
   # target/release output paths (shell/ and tools/ are workspace members
   # so their output lands in the repo-root target/; btinputd/ is
   # deliberately excluded from the workspace and keeps its own
-  # btinputd/target/), same install destinations.
+  # btinputd/target/), same install destinations. One deliberate
+  # difference from the .deb: this also stages gp-shot (meson.build
+  # calls it "dev/test-only", built only for the visual test harness
+  # there) as this snap's own gp-shot app - see the apps: entries above
+  # for why a strictly-confined build actually needs it shipped, not
+  # just built on demand.
   rust-bins:
     plugin: nil
     source: .
@@ -515,14 +611,23 @@ parts:
       # pipewire snap's own (minimal pipewire-bin/wireplumber-bin) build
       # does not stage pactl or wpctl at all.
       - pulseaudio-utils
+      # gp-record.rs shells out to `ffmpeg` to encode the frames it
+      # captures into an MP4 (see that file's spawn_ffmpeg()) - a real
+      # dependency this snap needs its own copy of under strict
+      # confinement, same reasoning as pulseaudio-utils just above:
+      # Command::new("ffmpeg") can only ever find a copy staged inside
+      # this snap, never the host's.
+      - ffmpeg
     override-build: |
       cargo build --release --manifest-path btinputd/Cargo.toml
       cargo build --release --manifest-path shell/Cargo.toml --bin gamepad-shell
-      cargo build --release --manifest-path tools/Cargo.toml --bin gamepad-record
+      cargo build --release --manifest-path tools/Cargo.toml --bin gp-shot --bin gamepad-record
       install -D -m0755 btinputd/target/release/gamepad-btinputd \
           "$CRAFT_PART_INSTALL/usr/libexec/gamepad-btinputd"
       install -D -m0755 target/release/gamepad-shell \
           "$CRAFT_PART_INSTALL/usr/bin/gamepad-shell"
+      install -D -m0755 target/release/gp-shot \
+          "$CRAFT_PART_INSTALL/usr/bin/gp-shot"
       install -D -m0755 target/release/gamepad-record \
           "$CRAFT_PART_INSTALL/usr/bin/gamepad-record"
 

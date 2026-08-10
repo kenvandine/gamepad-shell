@@ -13,7 +13,7 @@ use gio::prelude::*;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
-use gp_shell::bluetooth_manager::BluetoothManagerClient;
+use gp_shell::bluetooth_manager::{BluetoothManagerClient, DeviceInfo};
 use gp_shell::osk::{self, build_osk_grid};
 use gp_shell::CHANNEL_POLL;
 
@@ -26,7 +26,7 @@ struct BluetoothPageState {
     /// The last-seen device rows, unfiltered - `device_list`'s rows are
     /// rebuilt from this each time `filter_entry` changes, the same
     /// throwaway-and-rebuild approach as the Time/Network pages' filters.
-    latest_rows: RefCell<Vec<(String, gio::DBusProxy)>>,
+    latest_rows: RefCell<Vec<DeviceInfo>>,
 
     osk_widget: gtk::Widget,
     osk_first_key: gtk::Widget,
@@ -141,17 +141,6 @@ fn press_osk_key(state: &Rc<BluetoothPageState>, kind: osk::KeyKind, ch: char) {
     }
 }
 
-/// BlueZ's own Alias property already falls back to the address when a
-/// device has not announced a friendly name, so this is never empty for
-/// a real device.
-fn device_label(device: &gio::DBusProxy) -> String {
-    device.cached_property("Alias").and_then(|v| v.get::<String>()).unwrap_or_else(|| "Unknown device".to_string())
-}
-
-fn device_bool(device: &gio::DBusProxy, property: &str) -> bool {
-    device.cached_property(property).and_then(|v| v.get::<bool>()).unwrap_or(false)
-}
-
 /// Connected-and-paired first, then paired, then everything discovery
 /// turned up but nobody has paired yet - so the controller you actually
 /// use stays at the top instead of scrolling off under whatever nearby
@@ -166,10 +155,11 @@ fn device_rank(connected: bool, paired: bool) -> i32 {
     }
 }
 
-fn build_device_row(state: &Rc<BluetoothPageState>, path: &str, device: &gio::DBusProxy) -> gtk::Widget {
-    let paired = device_bool(device, "Paired");
-    let connected = device_bool(device, "Connected");
-    let name = device_label(device);
+fn build_device_row(state: &Rc<BluetoothPageState>, device: &DeviceInfo) -> gtk::Widget {
+    let path = device.path.clone();
+    let paired = device.paired;
+    let connected = device.connected;
+    let name = device.alias.clone();
 
     let wrapper = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     let button = gtk::Button::new();
@@ -244,8 +234,7 @@ fn apply_bt_filter(state: &Rc<BluetoothPageState>) {
     }
 
     let filter = state.filter_entry.text().to_lowercase();
-    let matches: Vec<&(String, gio::DBusProxy)> =
-        rows.iter().filter(|(_, device)| filter.is_empty() || device_label(device).to_lowercase().contains(&filter)).collect();
+    let matches: Vec<&DeviceInfo> = rows.iter().filter(|device| filter.is_empty() || device.alias.to_lowercase().contains(&filter)).collect();
 
     if matches.is_empty() {
         let label = gtk::Label::new(Some("No devices match."));
@@ -254,28 +243,18 @@ fn apply_bt_filter(state: &Rc<BluetoothPageState>) {
         return;
     }
 
-    for (path, device) in matches {
-        state.device_list.append(&build_device_row(state, path, device));
+    for device in matches {
+        state.device_list.append(&build_device_row(state, device));
     }
 }
 
 fn rebuild_devices(state: &Rc<BluetoothPageState>) {
-    let Some(objects) = state.bt.objects() else { return };
+    let mut rows = state.bt.list_devices();
 
-    let mut rows: Vec<(String, gio::DBusProxy)> = objects
-        .objects()
-        .into_iter()
-        .filter_map(|object| {
-            let iface = gio::prelude::DBusObjectExt::interface(&object, "org.bluez.Device1")?;
-            let proxy = iface.downcast::<gio::DBusProxy>().ok()?;
-            Some((object.object_path().to_string(), proxy))
-        })
-        .collect();
-
-    rows.sort_by(|(_, a), (_, b)| {
-        let rank_a = device_rank(device_bool(a, "Connected"), device_bool(a, "Paired"));
-        let rank_b = device_rank(device_bool(b, "Connected"), device_bool(b, "Paired"));
-        rank_a.cmp(&rank_b).then_with(|| device_label(a).cmp(&device_label(b)))
+    rows.sort_by(|a, b| {
+        let rank_a = device_rank(a.connected, a.paired);
+        let rank_b = device_rank(b.connected, b.paired);
+        rank_a.cmp(&rank_b).then_with(|| a.alias.cmp(&b.alias))
     });
 
     *state.latest_rows.borrow_mut() = rows;
@@ -381,20 +360,32 @@ pub fn build_bluetooth_settings_page() -> (gtk::Widget, BluetoothOskHandle) {
     {
         let state = state.clone();
         glib::source::timeout_add_local(CHANNEL_POLL, move || {
+            // Rate-limited internally (see try_reconnect()'s doc comment)
+            // - safe to poll every tick, and means a startup race against
+            // btinputd self-heals within a couple of seconds without
+            // requiring the gamepad to navigate away from this page and
+            // back (the only other trigger - see the `connect_map` hook
+            // below). Auto-pairing itself is now entirely btinputd's job
+            // (see btinputd/src/api.rs's autopair_loop()) - it runs
+            // independent of whether this shell process, let alone this
+            // page, is even open, so there is nothing left for this poll
+            // loop to drive beyond staying in sync with its results.
+            if !state.bt.is_available() {
+                state.bt.try_reconnect();
+                if state.bt.is_available() {
+                    refresh_availability(&state);
+                }
+            }
+
             let mut changed = false;
             while let Ok(event) = events_rx.try_recv() {
                 match event {
                     gp_shell::bluetooth_manager::BluetoothEvent::Changed => {
-                        state.bt.update_adapter_path();
-                        state.bt.check_autopair();
                         changed = true;
                     }
                     gp_shell::bluetooth_manager::BluetoothEvent::Error(message) => {
                         state.status_label.set_visible(true);
                         state.status_label.set_text(&message);
-                    }
-                    gp_shell::bluetooth_manager::BluetoothEvent::AutopairTimedOut => {
-                        state.bt.stop_autopair_scan();
                     }
                 }
             }

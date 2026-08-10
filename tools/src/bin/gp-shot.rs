@@ -1,13 +1,15 @@
 // Gamepad Shell - capture the screen of a running handheld session
 //
-// A minimal wlr-screencopy client. The compositor does not offer the
-// protocol by default; start it with
-//
-//   gamepad-compositor --add-wayland-extensions=zwlr_screencopy_manager_v1
+// A minimal wlr-screencopy client - compositor/main.cpp enables the
+// protocol unconditionally, so nothing extra needs to be passed to
+// gamepad-compositor to use this, real device or nested dev session
+// alike.
 //
 // Intended for development, QA and bug reports, where "what does it
 // actually look like" is otherwise surprisingly hard to answer on a
-// device.
+// device. On a strict-confinement snap build, exposed as the
+// `gamepad-shell.screenshot` app (see snap/snapcraft.yaml); the plain
+// Cargo binary here is still `gp-shot`, installed as usr/bin/gp-shot.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later

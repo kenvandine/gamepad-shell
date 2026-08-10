@@ -1,7 +1,7 @@
 # Tier 3: D-Bus integration tests via python-dbusmock. These start a
 # private bus, populate it with a mock service (UPower, NetworkManager,
-# org.bluez, timedate1), and run the real GDBusProxy/zbus code against it -
-# no real hardware or system services required.
+# com.ubuntu.Gamepad.BtInput1, timedate1), and run the real GDBusProxy/zbus
+# code against it - no real hardware or system services required.
 #
 # Skipped at configure time (with a message, not an error) when
 # python3-dbusmock is not installed, since it is a test-only dependency:

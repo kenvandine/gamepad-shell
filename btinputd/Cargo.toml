@@ -9,6 +9,7 @@ name = "gamepad-btinputd"
 path = "src/main.rs"
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
 thiserror = "2.0.19"
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "time", "signal"] }
 tokio-stream = "0.1.19"
