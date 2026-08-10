@@ -510,6 +510,13 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
         "home-toggle" => toggle_home(state),
         "home-show" => show_overlay(state, View::Home),
         "overlay-hide" => hide_overlay(state),
+        // Unlike "overlay-hide", not guarded on apps_running: sent for a
+        // floating dialog (see advise_new_window in
+        // compositor/window_manager.cpp), which can appear and close
+        // before any application window ever does - waiting for
+        // apps_running to go true first would mean it never actually
+        // uncovers the dialog at all.
+        "overlay-hide-transient" => hide_overlay_unconditional(state),
         "switcher-next" => step_switcher(state, 1),
         "switcher-prev" => step_switcher(state, -1),
         "switcher-commit" => activate_switcher_selection(state),

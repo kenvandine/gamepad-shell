@@ -27,7 +27,8 @@ class ShellIpc;
  * window is fullscreen and undecorated, exactly one is visible at a time,
  * and the shell (a layer-shell client) provides the launcher and switcher
  * on top. Dialogs and menus are left floating and centred so that things
- * like file pickers still work.
+ * like file pickers still work, and - like application windows - they get
+ * the shell's overlay out of their way while they exist.
  */
 class WindowManager : public miral::MinimalWindowManager
 {
@@ -70,6 +71,14 @@ private:
 
     /// Application windows currently mapped, most recently added last.
     std::set<miral::Window> app_windows;
+
+    /// Dialog/utility windows currently mapped. Tracked separately from
+    /// app_windows: dialogs need the shell overlay out of the way just as
+    /// much as an application window does (see advise_new_window), but
+    /// must not be able to latch "an app is running" the way app_windows
+    /// does - a dialog can appear and disappear (e.g. Steam's startup
+    /// zenity splash) without any application window ever existing.
+    std::set<miral::Window> dialog_windows;
 
     /// True while the user is holding Alt during an Alt-Tab gesture.
     bool alt_tab_in_progress = false;

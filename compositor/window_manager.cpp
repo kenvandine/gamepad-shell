@@ -210,6 +210,22 @@ void gp::WindowManager::advise_new_window(WindowInfo const& window_info)
 {
     MinimalWindowManager::advise_new_window(window_info);
 
+    if (is_dialog_window(window_info))
+    {
+        // Floating dialogs need the shell's fullscreen overlay out of the
+        // way just as much as a real application window does - notably, a
+        // splash-style dialog can appear and be gone before any
+        // application window ever exists (observed with Steam's own
+        // "Steam is starting..." zenity splash, which is killed right
+        // before Steam's real window maps), so this can't wait for the
+        // apps-present/overlay-hide pair below, and can't reuse it either:
+        // apps-present latches "an app is running" until an *application*
+        // window closes, which a dialog-only launch would never do.
+        dialog_windows.insert(window_info.window());
+        ipc.send("overlay-hide-transient");
+        return;
+    }
+
     if (!is_application_window(window_info))
         return;
 
@@ -228,6 +244,16 @@ void gp::WindowManager::advise_new_window(WindowInfo const& window_info)
 void gp::WindowManager::advise_delete_window(WindowInfo const& window_info)
 {
     MinimalWindowManager::advise_delete_window(window_info);
+
+    if (dialog_windows.erase(window_info.window()) != 0)
+    {
+        // Only step in if that dialog was the only thing on screen - if an
+        // application window is still up underneath, the overlay must stay
+        // out of its way exactly as before.
+        if (dialog_windows.empty() && app_windows.empty())
+            ipc.send("home-show");
+        return;
+    }
 
     if (app_windows.erase(window_info.window()) == 0)
         return;
