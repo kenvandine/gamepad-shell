@@ -11,7 +11,7 @@
 use gtk4 as gtk;
 use gtk::prelude::*;
 
-use gp_shell::status::clock_text;
+use gp_shell::status::{clock_text, twelve_hour_preference};
 use gp_shell::status_client::StatusClient;
 use gp_shell::volume_manager;
 
@@ -39,20 +39,6 @@ fn make_icon(icon_name: &str) -> gtk::Image {
     let icon = gtk::Image::from_icon_name(icon_name);
     icon.set_pixel_size(20);
     icon
-}
-
-/// The gamepad schema's own `clock-format` (settable from Settings > Time,
-/// and the only option at all on Ubuntu Core - see that key's doc comment
-/// in the schema) wins when set; otherwise falls back to the desktop's
-/// org.gnome.desktop.interface, and then to 24-hour.
-fn twelve_hour_preference(interface_settings: Option<&gio::Settings>, gamepad_settings: Option<&gio::Settings>) -> bool {
-    match gamepad_settings.map(|settings| settings.string("clock-format")) {
-        Some(format) if format == "12h" => return true,
-        Some(format) if format == "24h" => return false,
-        _ => {}
-    }
-
-    interface_settings.is_some_and(|settings| settings.string("clock-format") == "12h")
 }
 
 fn update_clock(clock_label: &gtk::Label, interface_settings: Option<&gio::Settings>, gamepad_settings: Option<&gio::Settings>) {

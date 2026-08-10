@@ -6,6 +6,8 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use gio::prelude::*;
+
 use crate::network_manager::strength_icon_name;
 
 /// org.freedesktop.UPower.Device.State
@@ -95,6 +97,25 @@ pub fn compute_network_display(wifi_connected: bool, wifi_strength: Option<u8>, 
     };
 
     NetworkDisplay { icon_name }
+}
+
+/// The gamepad schema's own `clock-format` (settable from Settings > Time,
+/// and the only option at all on Ubuntu Core - see that key's doc comment
+/// in the schema) wins when set; otherwise falls back to the desktop's
+/// org.gnome.desktop.interface, and then to 24-hour. The single source of
+/// truth for "what does the clock actually show right now" - both the top
+/// bar (status_ui.rs) and Settings > Time's "Clock: 12/24-hour" button
+/// (settings_time_ui.rs) call this, so the button's label always agrees
+/// with what the top bar is doing instead of just reflecting the gamepad
+/// schema's raw (possibly-unset) value.
+pub fn twelve_hour_preference(interface_settings: Option<&gio::Settings>, gamepad_settings: Option<&gio::Settings>) -> bool {
+    match gamepad_settings.map(|settings| settings.string("clock-format")) {
+        Some(format) if format == "12h" => return true,
+        Some(format) if format == "24h" => return false,
+        _ => {}
+    }
+
+    interface_settings.is_some_and(|settings| settings.string("clock-format") == "12h")
 }
 
 /// `%-I:%M %p` drops the leading zero, which is what a 12-hour clock

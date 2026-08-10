@@ -402,8 +402,14 @@ impl NetworkManagerClient {
         );
     }
 
-    pub fn connect_wifi(&self, ap_path: &str, ssid: &[u8], psk: Option<&str>) {
+    /// `on_result` fires exactly once, on the main loop, once
+    /// AddAndActivateConnection's reply (or failure) comes back - the
+    /// caller's only way to know a connect attempt actually finished,
+    /// since a successful one is otherwise silent until the next
+    /// `changed_tx` refresh happens to show the AP as active.
+    pub fn connect_wifi(&self, ap_path: &str, ssid: &[u8], psk: Option<&str>, on_result: impl FnOnce(Result<(), String>) + 'static) {
         let (Some(_connection), Some(root), Some(device_path)) = (&self.connection, &self.root, self.wifi_device_path()) else {
+            on_result(Err("Wi-Fi is not available.".to_string()));
             return;
         };
 
@@ -432,8 +438,12 @@ impl NetworkManagerClient {
             move |result| match result {
                 Ok(_) => {
                     let _ = tx.try_send(());
+                    on_result(Ok(()));
                 }
-                Err(error) => tracing::warn!(%error, "could not connect to that network"),
+                Err(error) => {
+                    tracing::warn!(%error, "could not connect to that network");
+                    on_result(Err(error.to_string()));
+                }
             },
         );
     }

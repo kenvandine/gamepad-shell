@@ -40,7 +40,17 @@ struct NetworkPageState {
     /// throwaway-and-rebuild approach as the Time page's timezone filter.
     latest_access_points: RefCell<Vec<AccessPointInfo>>,
     wifi_connect_title: gtk::Label,
-    wifi_password_entry: gtk::PasswordEntry,
+    wifi_connect_page: gtk::Widget,
+    wifi_connect_status: gtk::Label,
+    /// A plain `Entry` rather than `PasswordEntry`: the latter's built-in
+    /// peek icon lives inside its `GtkText`, not the app's own focus
+    /// chain, so a gamepad has no way to reach it (see
+    /// `wifi_password_toggle`, which stands in for it as an ordinary
+    /// button `handle_button()`'s `PadButton::A` already knows how to
+    /// activate).
+    wifi_password_entry: gtk::Entry,
+    wifi_password_toggle: gtk::Button,
+    wifi_password_visible: Cell<bool>,
     /// Which AP `wifi_stack`'s "connect" page targets - path + raw SSID
     /// bytes, since `connect_wifi()` needs both.
     pending_ap: RefCell<Option<(String, Vec<u8>)>>,
@@ -103,9 +113,16 @@ impl NetworkOskHandle {
 
 // --------------------------------------------------------------- osk
 
-/// This page's own OSK hide, not main.rs's.
+/// This page's own OSK hide, not main.rs's. Hands focus back to whatever
+/// entry the OSK was just typing into - the OSK grid's own buttons are
+/// about to be unmapped, and (see show_wifi_list()'s doc comment) nothing
+/// else reliably re-homes a gamepad's focus once that happens, which
+/// otherwise strands the next PadButton::A press on a dead widget.
 fn hide_osk(state: &Rc<NetworkPageState>) {
     state.osk_widget.set_visible(false);
+    if let Some(entry) = state.osk_local_entry.borrow().as_ref() {
+        entry.grab_focus();
+    }
     set_osk_entry(state, None);
 }
 
@@ -147,7 +164,16 @@ fn press_osk_key(state: &Rc<NetworkPageState>, kind: osk::KeyKind, ch: char) {
         osk::KeyKind::Backspace => osk_backspace(state),
         osk::KeyKind::Enter => {
             if let Some(entry) = state.osk_local_entry.borrow().as_ref() {
-                entry.activate();
+                // Not `entry.activate()`: confirmed live (a standalone
+                // gtk4-rs repro against this exact GTK 4.22 build) that
+                // gtk_widget_activate() is a no-op for GtkEntry - its
+                // widget class never registers an activate-signal, so the
+                // generic activate() mechanism has nothing to trigger.
+                // Emitting "activate" directly still reaches
+                // wifi_password_entry's own connect_activate() handler,
+                // since that is a real, connectable GObject signal - just
+                // not the one gtk_widget_activate() knows to fire.
+                entry.emit_by_name::<()>("activate", &[]);
             }
         }
         osk::KeyKind::Space => osk_insert(state, " "),
@@ -169,6 +195,14 @@ fn show_wifi_list(state: &Rc<NetworkPageState>) {
     *state.pending_ap.borrow_mut() = None;
     hide_osk(state);
     state.wifi_stack.set_visible_child_name("list");
+
+    // GtkStack does not reliably hand focus to the newly-visible child on
+    // its own (confirmed on a real gamepad-driven session: focus can be
+    // left on a widget that just got unmapped, at which point PadButton::A
+    // does nothing since gtk_widget_activate() on an unmapped widget is a
+    // no-op) - grabbing it explicitly gives the gamepad a known-good
+    // landing spot every time this page becomes visible.
+    state.wifi_filter_entry.grab_focus();
 }
 
 fn show_wifi_connect(state: &Rc<NetworkPageState>, ap: &AccessPointInfo) {
@@ -177,8 +211,42 @@ fn show_wifi_connect(state: &Rc<NetworkPageState>, ap: &AccessPointInfo) {
     let ssid_text = if ap.ssid.is_empty() { "this network" } else { &ap.ssid };
     state.wifi_connect_title.set_text(&format!("Password for \u{201c}{ssid_text}\u{201d}"));
     state.wifi_password_entry.set_text("");
+    state.wifi_password_entry.set_visibility(false);
+    state.wifi_password_visible.set(false);
+    state.wifi_password_toggle.set_icon_name("view-reveal-symbolic");
+    state.wifi_password_toggle.set_tooltip_text(Some("Show password"));
+    state.wifi_connect_status.set_text("");
+    state.wifi_connect_page.set_sensitive(true);
 
     state.wifi_stack.set_visible_child_name("connect");
+
+    // Same reasoning as show_wifi_list()'s grab_focus() - land the gamepad
+    // somewhere real rather than trusting the stack switch to do it.
+    state.wifi_password_entry.grab_focus();
+}
+
+/// Fires the actual `AddAndActivateConnection` call for whatever AP
+/// `show_wifi_connect()` last targeted - shared by the Connect button and
+/// by pressing Enter (OSK or physical keyboard) in the password field, so
+/// both paths get the same "Connecting…"/error feedback rather than the
+/// silent fire-and-forget the Connect button used to do.
+fn attempt_connect(state: &Rc<NetworkPageState>) {
+    let Some((path, ssid_bytes)) = state.pending_ap.borrow().clone() else { return };
+    let psk = state.wifi_password_entry.text();
+
+    state.wifi_connect_page.set_sensitive(false);
+    state.wifi_connect_status.set_text("Connecting\u{2026}");
+
+    let result_state = state.clone();
+    state.nm.borrow().connect_wifi(&path, &ssid_bytes, Some(psk.as_str()), move |result| {
+        match result {
+            Ok(()) => show_wifi_list(&result_state),
+            Err(message) => {
+                result_state.wifi_connect_page.set_sensitive(true);
+                result_state.wifi_connect_status.set_text(&format!("Could not connect: {message}"));
+            }
+        }
+    });
 }
 
 fn build_ap_row(state: &Rc<NetworkPageState>, ap: &AccessPointInfo) -> gtk::Button {
@@ -223,7 +291,7 @@ fn build_ap_row(state: &Rc<NetworkPageState>, ap: &AccessPointInfo) -> gtk::Butt
         if ap.secured {
             show_wifi_connect(&click_state, &ap);
         } else {
-            click_state.nm.borrow().connect_wifi(&ap.path, &ap.ssid_bytes, None);
+            click_state.nm.borrow().connect_wifi(&ap.path, &ap.ssid_bytes, None, |_| {});
         }
     });
 
@@ -320,7 +388,36 @@ fn build_section_label(text: &str) -> gtk::Widget {
     label.into()
 }
 
-fn build_wifi_page(state_slot: &RefCell<Option<Rc<NetworkPageState>>>) -> (gtk::Widget, gtk::Entry, gtk::Box, gtk::Label, gtk::PasswordEntry) {
+struct WifiSection {
+    stack: gtk::Widget,
+    filter_entry: gtk::Entry,
+    list: gtk::Box,
+    connect_title: gtk::Label,
+    connect_page: gtk::Widget,
+    connect_status: gtk::Label,
+    password_entry: gtk::Entry,
+    password_toggle: gtk::Button,
+}
+
+// `state_slot`'s type here matters more than it looks: this must stay
+// `&Rc<RefCell<...>>`, not the seemingly-equivalent `&RefCell<...>` a
+// `&Rc<RefCell<...>>` argument coerces to just as readily. With the
+// coerced type, every `state_slot.clone()` below resolves to
+// `RefCell::clone` (autoderef finds `RefCell<T>: Clone` before ever
+// trying the reference itself), which deep-clones the `Option<Rc<..>>`
+// *value* into a brand new, independent `RefCell` - frozen at `None`
+// forever, since these closures are built before `build_network_settings_
+// page()` ever writes the real `state` into the original slot. Every
+// button built here silently no-opped as a result (confirmed live: the
+// gamepad correctly focuses and "clicks" Connect/Cancel/the password
+// toggle - and Ethernet's DHCP/Static/Apply, same bug - but their
+// `if let Some(state) = state_slot_clone.borrow().as_ref()` guard never
+// once matched). With the type pinned to `&Rc<RefCell<...>>`, `Rc<T>`'s
+// own `Clone` impl is the first match instead, correctly sharing the one
+// real `RefCell` - the same reasoning `build_ap_row()`'s `state.clone()`
+// (already `&Rc<NetworkPageState>` there, never `&RefCell<...>`) always
+// relied on without knowing it mattered.
+fn build_wifi_page(state_slot: &Rc<RefCell<Option<Rc<NetworkPageState>>>>) -> WifiSection {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 10);
     let connect_page = gtk::Box::new(gtk::Orientation::Vertical, 14);
     let connect_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 10);
@@ -338,21 +435,50 @@ fn build_wifi_page(state_slot: &RefCell<Option<Rc<NetworkPageState>>>) -> (gtk::
     wifi_connect_title.set_halign(gtk::Align::Start);
     connect_page.append(&wifi_connect_title);
 
-    let wifi_password_entry = gtk::PasswordEntry::new();
-    wifi_password_entry.set_show_peek_icon(true);
+    // A plain `Entry`, not `PasswordEntry` - see the field doc on
+    // `NetworkPageState::wifi_password_entry` for why: its peek icon is
+    // unreachable by gamepad, so `wifi_password_toggle` below is a real,
+    // focusable button standing in for it instead. Narrow rather than
+    // hexpand: a Wi-Fi password is never more than a couple dozen
+    // characters, so filling the page's full width just wastes space and
+    // stretches wifi_password_row unnecessarily.
+    let wifi_password_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+
+    let wifi_password_entry = gtk::Entry::new();
+    wifi_password_entry.set_visibility(false);
     wifi_password_entry.add_css_class("settings-entry");
-    connect_page.append(&wifi_password_entry);
+    wifi_password_entry.set_hexpand(false);
+    wifi_password_entry.set_width_chars(18);
+    wifi_password_row.append(&wifi_password_entry);
+
+    let wifi_password_toggle = gtk::Button::from_icon_name("view-reveal-symbolic");
+    wifi_password_toggle.add_css_class("icon-toggle-button");
+    wifi_password_toggle.set_valign(gtk::Align::Center);
+    wifi_password_toggle.set_tooltip_text(Some("Show password"));
+    let state_slot_clone = state_slot.clone();
+    wifi_password_toggle.connect_clicked(move |_| {
+        if let Some(state) = state_slot_clone.borrow().as_ref() {
+            let now_visible = !state.wifi_password_visible.get();
+            state.wifi_password_visible.set(now_visible);
+            state.wifi_password_entry.set_visibility(now_visible);
+            state.wifi_password_toggle.set_icon_name(if now_visible { "view-conceal-symbolic" } else { "view-reveal-symbolic" });
+            state.wifi_password_toggle.set_tooltip_text(Some(if now_visible { "Hide password" } else { "Show password" }));
+        }
+    });
+    wifi_password_row.append(&wifi_password_toggle);
+    connect_page.append(&wifi_password_row);
+
+    let wifi_connect_status = gtk::Label::new(Some(""));
+    wifi_connect_status.add_css_class("settings-status-label");
+    wifi_connect_status.set_halign(gtk::Align::Start);
+    connect_page.append(&wifi_connect_status);
 
     let connect_button = gtk::Button::with_label("Connect");
     connect_button.add_css_class("settings-option-row");
     let state_slot_clone = state_slot.clone();
     connect_button.connect_clicked(move |_| {
         if let Some(state) = state_slot_clone.borrow().as_ref() {
-            let psk = state.wifi_password_entry.text();
-            if let Some((path, ssid_bytes)) = state.pending_ap.borrow().clone() {
-                state.nm.borrow().connect_wifi(&path, &ssid_bytes, Some(psk.as_str()));
-            }
-            show_wifi_list(state);
+            attempt_connect(state);
         }
     });
 
@@ -373,7 +499,16 @@ fn build_wifi_page(state_slot: &RefCell<Option<Rc<NetworkPageState>>>) -> (gtk::
     wifi_stack.add_named(&page, Some("list"));
     wifi_stack.add_named(&connect_page, Some("connect"));
 
-    (wifi_stack.into(), wifi_filter_entry, wifi_list, wifi_connect_title, wifi_password_entry)
+    WifiSection {
+        stack: wifi_stack.into(),
+        filter_entry: wifi_filter_entry,
+        list: wifi_list,
+        connect_title: wifi_connect_title,
+        connect_page: connect_page.into(),
+        connect_status: wifi_connect_status,
+        password_entry: wifi_password_entry,
+        password_toggle: wifi_password_toggle,
+    }
 }
 
 struct EthernetSection {
@@ -388,7 +523,10 @@ struct EthernetSection {
     dns_entry: gtk::Entry,
 }
 
-fn build_ethernet_section(state_slot: &RefCell<Option<Rc<NetworkPageState>>>) -> EthernetSection {
+// Same `&Rc<RefCell<...>>`-not-`&RefCell<...>` reasoning as
+// build_wifi_page()'s doc comment - this page's DHCP/Static/Apply buttons
+// had the identical silent-no-op bug.
+fn build_ethernet_section(state_slot: &Rc<RefCell<Option<Rc<NetworkPageState>>>>) -> EthernetSection {
     let section = gtk::Box::new(gtk::Orientation::Vertical, 10);
     let mode_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
 
@@ -492,8 +630,8 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 24);
     content.append(&build_section_label("Wi-Fi"));
-    let (wifi_stack, wifi_filter_entry, wifi_list, wifi_connect_title, wifi_password_entry) = build_wifi_page(&state_slot);
-    content.append(&wifi_stack);
+    let wifi = build_wifi_page(&state_slot);
+    content.append(&wifi.stack);
     content.append(&build_section_label("Ethernet"));
     let ethernet = build_ethernet_section(&state_slot);
     content.append(&ethernet.section);
@@ -513,12 +651,16 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
     let state = Rc::new(NetworkPageState {
         nm: RefCell::new(nm),
         status_label,
-        wifi_stack: wifi_stack.downcast::<gtk::Stack>().expect("wifi_stack is a Stack"),
-        wifi_filter_entry,
-        wifi_list,
+        wifi_stack: wifi.stack.downcast::<gtk::Stack>().expect("wifi_stack is a Stack"),
+        wifi_filter_entry: wifi.filter_entry,
+        wifi_list: wifi.list,
         latest_access_points: RefCell::new(Vec::new()),
-        wifi_connect_title,
-        wifi_password_entry,
+        wifi_connect_title: wifi.connect_title,
+        wifi_connect_page: wifi.connect_page,
+        wifi_connect_status: wifi.connect_status,
+        wifi_password_entry: wifi.password_entry,
+        wifi_password_toggle: wifi.password_toggle,
+        wifi_password_visible: Cell::new(false),
         pending_ap: RefCell::new(None),
         eth_status_label: ethernet.status_label,
         eth_dhcp_button: ethernet.dhcp_button,
@@ -545,6 +687,16 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
         let wifi_filter_entry = state.wifi_filter_entry.clone();
         let state = state.clone();
         wifi_filter_entry.connect_changed(move |_| apply_wifi_filter(&state));
+    }
+
+    // Enter in the password field - whether typed on a physical keyboard
+    // or sent by the embedded OSK's Enter key via `entry.activate()` in
+    // press_osk_key() - submits the connect attempt, same as pressing the
+    // Connect button.
+    {
+        let wifi_password_entry = state.wifi_password_entry.clone();
+        let state = state.clone();
+        wifi_password_entry.connect_activate(move |_| attempt_connect(&state));
     }
 
     {

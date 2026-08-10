@@ -856,6 +856,33 @@ button.bt-forget-button:focus {
   color: @shell_fg;
 }
 
+/* Same compact round footprint as .bt-forget-button, neutral (not
+ * danger-red) hover tint since this toggles visibility rather than
+ * deleting anything - the Wi-Fi password field's show/hide button. */
+button.icon-toggle-button {
+  padding: 8px;
+  border-radius: 999px;
+  border: 1px solid alpha(#FFFFFF, 0.15);
+  background-image: none;
+  background-color: alpha(#FFFFFF, 0.08);
+  color: @shell_fg_dim;
+  min-width: 38px;
+  min-height: 38px;
+  transition: background-color 140ms ease-out,
+              border-color 140ms ease-out,
+              box-shadow 140ms ease-out;
+}
+
+button.icon-toggle-button:hover,
+button.icon-toggle-button.selected,
+button.icon-toggle-button:focus {
+  background-color: alpha(#FFFFFF, 0.18);
+  border-color: @ubuntu_orange;
+  box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.35);
+  outline: none;
+  color: @shell_fg;
+}
+
 /* Solid by default, not just on hover/focus like a plain settings row -
  * this only ever appears once there is a real pending change to apply
  * (see update_apply_button() in settings_display_ui.rs), so it should read

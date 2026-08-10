@@ -122,7 +122,10 @@ fn press_osk_key(state: &Rc<BluetoothPageState>, kind: osk::KeyKind, ch: char) {
         osk::KeyKind::Backspace => osk_backspace(state),
         osk::KeyKind::Enter => {
             if let Some(entry) = state.osk_local_entry.borrow().as_ref() {
-                entry.activate();
+                // Not entry.activate() - see settings_network_ui.rs's
+                // identical Enter handling for why gtk_widget_activate()
+                // is a no-op for GtkEntry in this GTK version.
+                entry.emit_by_name::<()>("activate", &[]);
             }
         }
         osk::KeyKind::Space => osk_insert(state, " "),

@@ -210,7 +210,17 @@ pub fn handle_button(state: &Rc<SettingsPageState>, root_window: &gtk::Window, b
             }
             PadButton::A => {
                 if let Some(focus) = gtk::prelude::GtkWindowExt::focus(root_window) {
-                    focus.activate();
+                    // Not focus.activate() - confirmed live (a standalone
+                    // gtk4-rs repro against this exact GTK 4.22 build)
+                    // that gtk_widget_activate() only fires GtkButton's
+                    // own "activate" signal, never "clicked" - every
+                    // connect_clicked() handler in this codebase (every
+                    // OSK key button included) was unreachable by
+                    // gamepad as a result. Emitting "clicked" directly is
+                    // what actually triggers them.
+                    if let Some(button) = focus.downcast_ref::<gtk::Button>() {
+                        button.emit_clicked();
+                    }
                 }
             }
             PadButton::B => osk.hide(),
@@ -282,8 +292,10 @@ pub fn handle_button(state: &Rc<SettingsPageState>, root_window: &gtk::Window, b
             if let Some(focus) = focus {
                 if let Ok(editable) = focus.clone().downcast::<gtk::Editable>() {
                     osk.show_for_editable(editable);
-                } else if focus.is::<gtk::Button>() {
-                    focus.activate();
+                } else if let Some(button) = focus.downcast_ref::<gtk::Button>() {
+                    // Not focus.activate() - see the OSK-visible
+                    // PadButton::A branch above for why.
+                    button.emit_clicked();
                 }
             }
         }

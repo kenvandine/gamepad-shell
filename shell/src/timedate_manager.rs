@@ -58,14 +58,31 @@ impl TimedateManagerClient {
         // D-Bus-activated on demand and stops itself after a short idle
         // timeout. Plain DO_NOT_AUTO_START blocks *any* call through the
         // proxy from activating it - not just at construction - so every
-        // call here would fail as soon as it had been idle.
-        // *_AT_CONSTRUCTION only skips activation while building this
-        // proxy; every call still activates it fresh as needed. See the
-        // dbus-proxy-auto-start-flag memory.
+        // call here would fail as soon as it had been idle (see the
+        // dbus-proxy-auto-start-flag memory / PLAN.md #4.9).
+        //
+        // A prior fix swapped that for DO_NOT_AUTO_START_AT_CONSTRUCTION,
+        // reasoning that "opening the page doesn't need to wake the
+        // service up" - but that flag also skips the initial GetAll that
+        // populates timezone()/ntp_enabled()/ntp_synchronized()'s cached
+        // properties, and nothing ever repeats that GetAll later (only a
+        // PropertiesChanged signal refreshes the cache, which idle
+        // timedated never emits on its own). Whenever this proxy happened
+        // to be constructed while timedated was stopped - the common case,
+        // given its idle timeout - Settings > Time got stuck showing
+        // "Unknown timezone - network time off" forever, regardless of the
+        // service's real state, until something else (e.g. the user
+        // manually toggling Network Time) incidentally triggered a
+        // PropertiesChanged. Every caller of this constructor only ever
+        // does so because it is about to read or act on current
+        // timezone/NTP state, so there is no "needlessly" here - plain
+        // `NONE` lets that initial GetAll autostart the service like any
+        // other call already does, fixing the stale display without
+        // reintroducing DO_NOT_AUTO_START's every-future-call problem.
         let proxy = connection.and_then(|connection| {
             gio::DBusProxy::new_sync(
                 &connection,
-                gio::DBusProxyFlags::DO_NOT_AUTO_START_AT_CONSTRUCTION,
+                gio::DBusProxyFlags::NONE,
                 None,
                 Some(TIMEDATE_BUS_NAME),
                 TIMEDATE_PATH,

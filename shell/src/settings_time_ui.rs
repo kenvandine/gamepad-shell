@@ -37,6 +37,7 @@ struct TimePageState {
     set_button: gtk::Button,
 
     clock_format_button: gtk::Button,
+    interface_settings: Option<gio::Settings>,
     gamepad_settings: Option<gio::Settings>,
 
     change_tz_button: gtk::Button,
@@ -140,7 +141,10 @@ fn press_osk_key(state: &Rc<TimePageState>, kind: osk::KeyKind, ch: char) {
         osk::KeyKind::Backspace => osk_backspace(state),
         osk::KeyKind::Enter => {
             if let Some(entry) = state.osk_local_entry.borrow().as_ref() {
-                entry.activate();
+                // Not entry.activate() - see settings_network_ui.rs's
+                // identical Enter handling for why gtk_widget_activate()
+                // is a no-op for GtkEntry in this GTK version.
+                entry.emit_by_name::<()>("activate", &[]);
             }
         }
         osk::KeyKind::Space => osk_insert(state, " "),
@@ -175,13 +179,14 @@ fn mark_timezone_selected(state: &Rc<TimePageState>, tz: Option<&str>) {
     }
 }
 
-/// Mirrors status_ui.rs's own fallback (system clock-format, then
-/// 24-hour) for the "current effective format" the button's label shows -
-/// only the explicit "12h"/"24h" states are ever written back, never the
-/// empty "follow system" default, so touching this once always makes the
-/// choice explicit and durable.
+/// The "current effective format" the button's label shows - only the
+/// explicit "12h"/"24h" states are ever written back, never the empty
+/// "follow system" default, so touching this once always makes the choice
+/// explicit and durable. Shares status_ui.rs's exact fallback chain (via
+/// `gp_shell::status::twelve_hour_preference`) so this button's label
+/// never disagrees with what the top bar is actually showing.
 fn twelve_hour_now(state: &Rc<TimePageState>) -> bool {
-    state.gamepad_settings.as_ref().is_some_and(|settings| settings.string("clock-format") == "12h")
+    gp_shell::status::twelve_hour_preference(state.interface_settings.as_ref(), state.gamepad_settings.as_ref())
 }
 
 fn refresh_clock_format_button(state: &Rc<TimePageState>) {
@@ -359,6 +364,10 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
     osk_root.set_visible(false);
     root.append(&osk_root);
 
+    let interface_settings = gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
+        .map(|_| gio::Settings::new("org.gnome.desktop.interface"));
+
     let gamepad_settings = gio::SettingsSchemaSource::default()
         .and_then(|source| source.lookup("com.ubuntu.Gamepad", true))
         .map(|_| gio::Settings::new("com.ubuntu.Gamepad"));
@@ -369,6 +378,7 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
         current_label,
         ntp_button,
         clock_format_button,
+        interface_settings,
         gamepad_settings,
         manual_box: manual_box.into(),
         date_entry,
