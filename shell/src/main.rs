@@ -23,7 +23,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gio::prelude::*;
 use gio_unix::prelude::*;
@@ -52,12 +52,39 @@ const GUIDE_HOLD: Duration = Duration::from_millis(380);
 /// How long the stick-driven pointer sits still before it tucks itself
 /// away - see `park_pointer_offscreen()` and `on_stick_motion()`.
 const POINTER_IDLE_HIDE: Duration = Duration::from_millis(3000);
+/// How long to wait for a launched app's first window (or dialog - see
+/// compositor/window_manager.cpp's overlay-hide-transient) before giving
+/// up and clearing the "Starting..." banner - see PLAN.md's "Launch
+/// feedback" bullet, and `watch_pending_launch()`. This is what covers
+/// `open_desktop_entry()`'s fire-and-forget D-Bus launch, which has no
+/// pid to watch for an early crash.
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(20);
+/// How often the launch watchdog polls a tracked pid for an early exit -
+/// see `watch_pending_launch()`.
+const LAUNCH_WATCH_INTERVAL: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
     Home,
     Switcher,
     Settings,
+}
+
+/// An in-flight launch the "Starting..." banner and its watchdog are
+/// tracking - see `show_launch_banner()`/`watch_pending_launch()`.
+#[derive(Clone)]
+struct PendingLaunch {
+    /// Bumped on every `show_launch_banner()` call, so a watchdog timer
+    /// left over from a launch that already resolved (or was superseded
+    /// by a newer one) recognizes itself as stale and stops instead of
+    /// acting on it.
+    generation: u64,
+    /// Watched for an early exit via `process_alive()`. `None` for
+    /// launches with no pid available - `open_desktop_entry()`'s D-Bus
+    /// path is fire-and-forget and never gets one - which fall back to
+    /// `LAUNCH_TIMEOUT` alone.
+    pid: Option<nix::unistd::Pid>,
+    started: Instant,
 }
 
 /// Everything the interactive callbacks (gamepad events, IPC commands,
@@ -136,6 +163,19 @@ struct ShellState {
     /// polite toplevel close() request, same as anything already running
     /// when the shell started.
     launch_pids: RefCell<HashMap<String, nix::unistd::Pid>>,
+    /// The floating "Starting <App>..." pill shown while `pending_launch`
+    /// is `Some` - see `show_launch_banner()`. A sibling overlay child of
+    /// `stack`, not part of it, so it stays visible across whichever view
+    /// happens to be showing underneath (normally Home, since that is the
+    /// only place a launch can be triggered from).
+    launch_banner: gtk::Widget,
+    launch_banner_label: gtk::Label,
+    launch_banner_spinner: gtk::Spinner,
+    /// `Some` from `show_launch_banner()` until the compositor reports a
+    /// window (hide_overlay_unconditional()) or `watch_pending_launch()`
+    /// gives up - see `PendingLaunch`.
+    pending_launch: RefCell<Option<PendingLaunch>>,
+    launch_generation: Cell<u64>,
     /// Outbound sends (display-select, etc.) land with the settings pages
     /// that need them (tasks 26-28); kept here now so those additions do
     /// not need to touch ShellState's shape.
@@ -344,6 +384,11 @@ fn main() -> glib::ExitCode {
             toplevels: RefCell::new(toplevel_client),
             apps_running: Cell::new(false),
             launch_pids: RefCell::new(HashMap::new()),
+            launch_banner: overlay.launch_banner,
+            launch_banner_label: overlay.launch_banner_label,
+            launch_banner_spinner: overlay.launch_banner_spinner,
+            pending_launch: RefCell::new(None),
+            launch_generation: Cell::new(0),
             ipc,
             gamepad,
             selected: RefCell::new(None),
@@ -1247,16 +1292,27 @@ fn hide_overlay(state: &Rc<ShellState>) {
 }
 
 /// Same as `hide_overlay()` but skips its "nothing is running, don't
-/// leave the screen blank" guard. Launch call sites need this: right
-/// after starting a new app, `apps_running` is still whatever it was
-/// *before* the launch (the toplevel hasn't been created yet - it only
-/// flips via the compositor's own toplevel events, see wire_channels()),
-/// so on a first-ever launch `hide_overlay()`'s guard would fire and put
-/// the overlay right back up over the app that's about to appear.
+/// leave the screen blank" guard. `hide_overlay()` uses this itself once
+/// `apps_running` is set. Also wired directly to the compositor's
+/// "overlay-hide-transient" command (see handle_ipc_command()), sent for
+/// a floating dialog - see compositor/window_manager.cpp's
+/// advise_new_window() - which must not wait on apps_running the way
+/// hide_overlay() does, since a dialog-only launch never sets it.
+///
+/// Launch call sites (launch_app(), launch_steam_game_in_gamepadui())
+/// no longer need to reach for this directly either way: they show the
+/// "Starting..." banner instead of hiding (see `show_launch_banner()`)
+/// and let this run once the compositor actually reports a window, by
+/// which point `apps_running` has already been set for the app-window
+/// case (compositor/window_manager.cpp sends apps-present before
+/// overlay-hide, in that order, on the same socket) - so `hide_overlay()`'s
+/// guard passes on its own without needing to be bypassed.
 fn hide_overlay_unconditional(state: &Rc<ShellState>) {
     if !state.overlay_visible.get() {
         return;
     }
+
+    clear_launch_banner(state);
 
     if let Some((popover, _)) = open_top_bar_popover(state) {
         popover.popdown();
@@ -1276,6 +1332,74 @@ fn hide_overlay_unconditional(state: &Rc<ShellState>) {
     }
 
     sync_gamepad_grab(state);
+}
+
+/// Shows the "Starting <name>..." banner and arms its watchdog - see
+/// `PendingLaunch`, `watch_pending_launch()`. Called from a launch call
+/// site right after a launch is dispatched, in place of the immediate
+/// `hide_overlay_unconditional()` call this used to make: the overlay
+/// (normally still showing Home, since that's the only place a launch
+/// can be triggered from) stays up and visible, with this banner
+/// floating over it, until the compositor reports a real window and
+/// `hide_overlay_unconditional()` takes over (see its own doc comment).
+fn show_launch_banner(state: &Rc<ShellState>, name: &str, pid: Option<nix::unistd::Pid>) {
+    let generation = state.launch_generation.get() + 1;
+    state.launch_generation.set(generation);
+    *state.pending_launch.borrow_mut() = Some(PendingLaunch { generation, pid, started: Instant::now() });
+
+    state.launch_banner_label.set_text(&format!("Starting {name}…"));
+    state.launch_banner.set_visible(true);
+    state.launch_banner_spinner.set_spinning(true);
+
+    watch_pending_launch(state, generation);
+}
+
+/// Hides the banner and drops whatever launch it was tracking, if any -
+/// a no-op if none is showing. Called both on success
+/// (`hide_overlay_unconditional()`, once a real window shows up) and on
+/// giving up (`watch_pending_launch()`).
+fn clear_launch_banner(state: &Rc<ShellState>) {
+    *state.pending_launch.borrow_mut() = None;
+    state.launch_banner.set_visible(false);
+    state.launch_banner_spinner.set_spinning(false);
+}
+
+/// Polls the launch `generation` started, giving up - clearing the
+/// banner via `clear_launch_banner()` - if its tracked pid has exited or
+/// `LAUNCH_TIMEOUT` has passed with no window to show for it. Compares
+/// against `generation` rather than assuming `pending_launch` is still
+/// "this" launch, since a newer `show_launch_banner()` call (a second
+/// launch, while this one was still pending) replaces it outright rather
+/// than queuing behind it - see `PendingLaunch::generation`'s doc comment.
+fn watch_pending_launch(state: &Rc<ShellState>, generation: u64) {
+    let watch_state = state.clone();
+    glib::source::timeout_add_local(LAUNCH_WATCH_INTERVAL, move || {
+        let pending = watch_state.pending_launch.borrow().clone();
+        let Some(pending) = pending.filter(|pending| pending.generation == generation) else {
+            return glib::ControlFlow::Break;
+        };
+
+        let crashed = pending.pid.is_some_and(|pid| !process_alive(pid));
+        let timed_out = pending.started.elapsed() >= LAUNCH_TIMEOUT;
+
+        if crashed || timed_out {
+            tracing::info!(crashed, timed_out, "launch never showed a window; clearing banner");
+            clear_launch_banner(&watch_state);
+            return glib::ControlFlow::Break;
+        }
+
+        glib::ControlFlow::Continue
+    });
+}
+
+/// The `kill(pid, 0)` idiom: sends no signal, just checks whether `pid`
+/// still exists (and is ours to signal) - the standard way to probe one
+/// specific pid's liveness without racing on pid reuse the way scanning
+/// `/proc` by name would (see `steam_client_running()`, which accepts
+/// that race because it only needs "is *a* Steam process up", not this
+/// one in particular).
+fn process_alive(pid: nix::unistd::Pid) -> bool {
+    nix::sys::signal::kill(pid, None).is_ok()
 }
 
 /// Keyboard equivalents for every gamepad action, so the shell can be
@@ -1744,10 +1868,13 @@ fn find_running_toplevel(state: &Rc<ShellState>, id: &str) -> Option<u64> {
 /// also matters because open_desktop_entry() can only resolve entries
 /// snapd itself manages under /var/lib/snapd/desktop/applications/, and
 /// classic's catalog can include plain native (non-snap) apps that have
-/// no such entry at all. Neither path tracks a "Starting..." banner -
-/// that would depend on knowing when the launched app's window actually
-/// maps, which the toplevel protocol does not tell us (only that *some*
-/// toplevel appeared).
+/// no such entry at all. Both paths show the "Starting..." banner on
+/// success (see `show_launch_banner()`) rather than trying to know
+/// exactly when the launched app's own window maps - the toplevel
+/// protocol only tells us *some* toplevel appeared, not this one
+/// specifically, so the banner instead waits on the same overlay-hide
+/// signal a real window always triggers anyway (or times out - see
+/// `LAUNCH_TIMEOUT`).
 fn launch_app(state: &Rc<ShellState>, id: &str) {
     // Selecting something already open should switch to it, not start a
     // second copy: on a handheld there is no visible window list to notice.
@@ -1761,6 +1888,7 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
 
     let info = { state.catalog.borrow().apps().iter().find(|app| app.id() == id).map(|app| app.info().clone()) };
     let Some(info) = info else { return };
+    let name = info.display_name().to_string();
 
     // Steam writes a plain `steam steam://rungameid/<id>` Exec for every
     // game it installs (see app_catalog.rs's is_steam_game()); launching
@@ -1774,7 +1902,7 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
     // retroactively switch its display mode.
     if let Some(uri) = info.string("Exec").and_then(|exec| native_gamepad::steam_uri_from_exec(&exec)) {
         if !steam_client_running() {
-            launch_steam_game_in_gamepadui(state, id, &uri);
+            launch_steam_game_in_gamepadui(state, id, &name, &uri);
             return;
         }
     }
@@ -1790,7 +1918,10 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
     }
 
     state.catalog.borrow_mut().note_launch(id);
-    hide_overlay_unconditional(state);
+    // No pid: open_desktop_entry()'s D-Bus launch is fire-and-forget, and
+    // launch_app_direct() (classic only) doesn't hand one back either -
+    // both fall back to LAUNCH_TIMEOUT alone in watch_pending_launch().
+    show_launch_banner(state, &name, None);
 }
 
 /// Classic-only direct exec, restored to how this whole function used to
@@ -1894,8 +2025,8 @@ fn steam_client_running() -> bool {
 /// that game's own shortcut - see launch_app()'s doc comment on the call
 /// site. Mirrors the tail of launch_app() itself: new session per launch
 /// (so force_close_toplevel() can still killpg() the whole tree later),
-/// tracked pid, usage note, and closing the overlay.
-fn launch_steam_game_in_gamepadui(state: &Rc<ShellState>, id: &str, uri: &str) {
+/// tracked pid, usage note, and the "Starting..." banner.
+fn launch_steam_game_in_gamepadui(state: &Rc<ShellState>, id: &str, name: &str, uri: &str) {
     use std::os::unix::process::CommandExt;
 
     let mut command = std::process::Command::new(STEAM_SNAP_BIN);
@@ -1920,9 +2051,16 @@ fn launch_steam_game_in_gamepadui(state: &Rc<ShellState>, id: &str, uri: &str) {
         }
     };
 
-    state.launch_pids.borrow_mut().insert(id.to_string(), nix::unistd::Pid::from_raw(child.id() as i32));
+    let pid = nix::unistd::Pid::from_raw(child.id() as i32);
+    state.launch_pids.borrow_mut().insert(id.to_string(), pid);
     state.catalog.borrow_mut().note_launch(id);
-    hide_overlay_unconditional(state);
+    // steam-snap's desktop-launch wrapper runs the real Steam binary as a
+    // foreground command rather than exec'ing it, so this pid stays alive
+    // for the whole session, not just until a window appears - a real
+    // crash (missing gaming-graphics-core24 connection, etc.) exits it
+    // quickly, which watch_pending_launch() below picks up well before
+    // LAUNCH_TIMEOUT would.
+    show_launch_banner(state, name, Some(pid));
 }
 
 /// Compile-time default; see app_catalog.rs's identical constant. Where
@@ -2569,6 +2707,36 @@ struct OverlayWindow {
     switcher_empty: gtk::Widget,
     hint_glyphs: Vec<(gtk::Label, PadButton)>,
     shoulder_hint_label: gtk::Label,
+    launch_banner: gtk::Widget,
+    launch_banner_label: gtk::Label,
+    launch_banner_spinner: gtk::Spinner,
+}
+
+/// The floating "Starting <App>..." pill - see `ShellState::launch_banner`'s
+/// doc comment and `show_launch_banner()`. Not a Stack page: it is meant to
+/// float over whichever view is already showing, so it is added to the
+/// window as a `GtkOverlay` sibling of the Stack instead (see
+/// `build_overlay_window()`).
+struct LaunchBanner {
+    widget: gtk::Widget,
+    label: gtk::Label,
+    spinner: gtk::Spinner,
+}
+
+fn build_launch_banner() -> LaunchBanner {
+    let banner = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+    banner.add_css_class("launch-banner");
+    banner.set_halign(gtk::Align::Center);
+    banner.set_valign(gtk::Align::Start);
+    banner.set_visible(false);
+
+    let spinner = gtk::Spinner::new();
+    let label = gtk::Label::new(None);
+
+    banner.append(&spinner);
+    banner.append(&label);
+
+    LaunchBanner { widget: banner.into(), label, spinner }
 }
 
 fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHandle) -> OverlayWindow {
@@ -2603,9 +2771,18 @@ fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHa
     stack.add_named(&settings_ui::widget(&settings), Some("settings"));
     stack.set_vexpand(true);
 
+    // The banner floats over just the Stack's area, not the top bar - as
+    // a sibling of the whole root Box instead, valign(Start) would sit it
+    // flush against the window's top edge, overlapping the top bar's own
+    // clock/status icons.
+    let launch_banner = build_launch_banner();
+    let stack_overlay = gtk::Overlay::new();
+    stack_overlay.set_child(Some(&stack));
+    stack_overlay.add_overlay(&launch_banner.widget);
+
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.append(&top_bar.widget);
-    root.append(&stack);
+    root.append(&stack_overlay);
     window.set_child(Some(&root));
 
     app.add_window(&window);
@@ -2634,6 +2811,9 @@ fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHa
         switcher_empty: switcher.empty,
         hint_glyphs,
         shoulder_hint_label: switcher.shoulder_hint_label,
+        launch_banner: launch_banner.widget,
+        launch_banner_label: launch_banner.label,
+        launch_banner_spinner: launch_banner.spinner,
     }
 }
 
