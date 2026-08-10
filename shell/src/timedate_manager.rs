@@ -12,6 +12,7 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::collections::HashMap;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 
 use gio::prelude::*;
@@ -105,6 +106,45 @@ impl TimedateManagerClient {
 
     pub fn is_available(&self) -> bool {
         self.proxy.is_some()
+    }
+
+    /// Force-refetches Timezone/NTP/NTPSynchronized directly via
+    /// `org.freedesktop.DBus.Properties.GetAll` (a fully interface-
+    /// qualified method name bypasses this proxy's own configured
+    /// `org.freedesktop.timedate1` interface, confirmed live) and writes
+    /// the results back into this proxy's own cache, so
+    /// timezone()/ntp_enabled()/ntp_synchronized() reflect them
+    /// afterward same as always.
+    ///
+    /// This exists because `cached_property()` alone goes stale in a way
+    /// nothing else here recovers from: systemd-timedated is D-Bus-
+    /// activated and exits after a short idle timeout (confirmed live,
+    /// repeated start/"Deactivated successfully" cycles - see
+    /// `TimedateManagerClient::new()`'s doc comment on the same fact),
+    /// and once its bus owner disappears GDBusProxy invalidates its
+    /// property cache with no automatic re-fetch of its own - the next
+    /// `g-properties-changed` this session happens to observe (which does
+    /// fire on that invalidation) then finds an empty cache and reports
+    /// "Unknown timezone - network time off" even though the system's
+    /// real state never actually changed. Call this whenever a caller is
+    /// about to read that state after potentially having been away for a
+    /// while, before trusting it - settings_time_ui.rs does so every time
+    /// the page becomes visible again.
+    pub fn refresh(&self) {
+        let Some(proxy) = &self.proxy else { return };
+        let Ok(reply) = proxy.call_sync(
+            "org.freedesktop.DBus.Properties.GetAll",
+            Some(&(TIMEDATE_IFACE,).to_variant()),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        ) else {
+            return;
+        };
+        let Some(props) = reply.child_value(0).get::<HashMap<String, glib::Variant>>() else { return };
+        for (name, value) in props {
+            proxy.set_cached_property(&name, Some(&value));
+        }
     }
 
     pub fn timezone(&self) -> Option<String> {

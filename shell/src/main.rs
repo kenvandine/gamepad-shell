@@ -1191,9 +1191,16 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
         }
         View::Home => {
             state.stack.set_visible_child_name("home");
+            // The top bar is now shared across every view (see
+            // build_overlay_window()) - restore its subtitle to whatever
+            // it should read on Home, since rebuild_app_grid() (the only
+            // other thing that sets it) does not necessarily run on this
+            // transition.
+            update_source_label(state);
         }
         View::Settings => {
             state.stack.set_visible_child_name("settings");
+            state.source_label.set_text("Settings");
         }
     }
 
@@ -1544,6 +1551,19 @@ fn watch_curated_list(state: &Rc<ShellState>) {
     *state.list_monitor.borrow_mut() = Some(monitor);
 }
 
+/// The top bar's subtitle as it should read on the Home view - "Library"
+/// vs "All applications" depending on catalog state. Shared between
+/// rebuild_app_grid() and show_overlay()'s View::Home arm, which needs the
+/// same text without necessarily rebuilding the whole grid (e.g. when
+/// returning from Settings, where the top bar was showing "Settings"
+/// instead - see build_overlay_window()'s doc comment on why the top bar
+/// is now shared across every view).
+fn update_source_label(state: &Rc<ShellState>) {
+    let catalog = state.catalog.borrow();
+    let text = if catalog.show_all() || catalog.list_path().is_none() { "All applications" } else { "Library" };
+    state.source_label.set_text(text);
+}
+
 /// Tears down and rebuilds every app card from the current catalog
 /// state, since there is no incremental-diff state to maintain (toggling
 /// "show all" or a favorite always changes which apps - and how many -
@@ -1593,15 +1613,11 @@ fn rebuild_app_grid(state: &Rc<ShellState>) {
     state.grid_scroller.set_visible(!empty);
     *state.app_buttons.borrow_mut() = app_buttons;
 
+    update_source_label(state);
     let catalog = state.catalog.borrow();
     if catalog.show_all() {
-        state.source_label.set_text("All applications");
         state.y_hint_label.set_text("Library \u{b7} hold: pin");
-    } else if catalog.list_path().is_some() {
-        state.source_label.set_text("Library");
-        state.y_hint_label.set_text("All apps");
     } else {
-        state.source_label.set_text("All applications");
         state.y_hint_label.set_text("All apps");
     }
     drop(catalog);
@@ -2458,14 +2474,7 @@ struct HomePage {
     grid: gtk::FlowBox,
     empty_state: gtk::Widget,
     grid_scroller: gtk::Widget,
-    source_label: gtk::Label,
     y_hint_label: gtk::Label,
-    settings_button: gtk::Button,
-    volume_button: gtk::Button,
-    volume_popover: gtk::Popover,
-    power_button: gtk::Button,
-    power_popover: gtk::Popover,
-    reboot_button: gtk::Button,
     app_buttons: Vec<(gtk::Button, String, gtk::Label)>,
     hint_glyphs: Vec<(gtk::Label, PadButton)>,
 }
@@ -2486,9 +2495,10 @@ fn build_home_page(catalog: &AppCatalog, metrics: TileMetrics) -> HomePage {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     page.add_css_class("home-page");
 
-    let top_bar = build_top_bar(catalog);
-    page.append(&top_bar.widget);
-
+    // The top bar itself is built once in build_overlay_window() and sits
+    // above the home/switcher/settings Stack rather than inside this page,
+    // so its status icons (and, via source_label, its subtitle) stay
+    // visible and consistent across every view instead of only Home's.
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.set_vexpand(true);
 
@@ -2525,14 +2535,7 @@ fn build_home_page(catalog: &AppCatalog, metrics: TileMetrics) -> HomePage {
         grid,
         empty_state,
         grid_scroller,
-        source_label: top_bar.source_label,
         y_hint_label,
-        settings_button: top_bar.settings_button,
-        volume_button: top_bar.volume_button,
-        volume_popover: top_bar.volume_popover,
-        power_button: top_bar.power_button,
-        power_popover: top_bar.power_popover,
-        reboot_button: top_bar.reboot_button,
         app_buttons,
         hint_glyphs: hint_bar.glyphs,
     }
@@ -2575,6 +2578,14 @@ fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHa
     let (_, display_height) = output_size(&window);
     let metrics = compute_tile_metrics(display_height);
 
+    // Built once here, above the Stack, rather than inside build_home_page()
+    // - a single shared status_ui::StatusClient (avoids a second, redundant
+    // D-Bus polling instance) whose icons and title stay visible across
+    // Home, Switcher, and Settings alike instead of disappearing outside
+    // Home. show_overlay() swaps source_label's text ("Library"/"All
+    // applications" vs "Settings") to match whichever view is current.
+    let top_bar = build_top_bar(catalog);
+
     let home = build_home_page(catalog, metrics);
     let switcher = build_switcher_page();
     let settings = settings_ui::build_settings_page(ipc);
@@ -2583,7 +2594,12 @@ fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHa
     stack.add_named(&home.widget, Some("home"));
     stack.add_named(&switcher.widget, Some("switcher"));
     stack.add_named(&settings_ui::widget(&settings), Some("settings"));
-    window.set_child(Some(&stack));
+    stack.set_vexpand(true);
+
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    root.append(&top_bar.widget);
+    root.append(&stack);
+    window.set_child(Some(&root));
 
     app.add_window(&window);
 
@@ -2596,15 +2612,15 @@ fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHa
         app_grid: home.grid,
         empty_state: home.empty_state,
         grid_scroller: home.grid_scroller,
-        source_label: home.source_label,
+        source_label: top_bar.source_label,
         y_hint_label: home.y_hint_label,
-        settings_button: home.settings_button,
+        settings_button: top_bar.settings_button,
         settings,
-        volume_button: home.volume_button,
-        volume_popover: home.volume_popover,
-        power_button: home.power_button,
-        power_popover: home.power_popover,
-        reboot_button: home.reboot_button,
+        volume_button: top_bar.volume_button,
+        volume_popover: top_bar.volume_popover,
+        power_button: top_bar.power_button,
+        power_popover: top_bar.power_popover,
+        reboot_button: top_bar.reboot_button,
         app_buttons: home.app_buttons,
         switcher_strip: switcher.strip,
         switcher_scroller: switcher.scroller,

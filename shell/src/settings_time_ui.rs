@@ -497,6 +497,24 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
         state.change_tz_button.set_sensitive(false);
     }
 
+    // Re-fetch every time this page is shown again, same reasoning as the
+    // Network page's re-scan on map: this page is built once and left
+    // alive for the settings overlay's whole lifetime, so without this,
+    // navigating away and back would just keep showing whatever
+    // refresh_state() last saw - stale, and potentially flat-out wrong,
+    // once systemd-timedated has gone idle in between (see
+    // TimedateManagerClient::refresh()'s doc comment for why
+    // cached_property() alone cannot be trusted after that).
+    {
+        let state = state.clone();
+        root.connect_map(move |_| {
+            if state.timedate.is_available() {
+                state.timedate.refresh();
+                refresh_state(&state);
+            }
+        });
+    }
+
     let osk_handle = TimeOskHandle(state);
     (root.into(), osk_handle)
 }

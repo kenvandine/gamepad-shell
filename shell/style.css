@@ -61,8 +61,14 @@ window.shell-overlay {
 
 /* -------------------------------------------------------------- top bar */
 
+/* Self-contained background, not inherited from .home-page's gradient -
+ * the top bar is now a sibling of Home/Switcher/Settings (see
+ * build_overlay_window()'s doc comment), not nested inside whichever one
+ * of them happens to be showing, so it needs its own backing to avoid a
+ * transparent strip with icons floating over the bare wallpaper. */
 .top-bar {
   padding: 26px 44px 14px 44px;
+  background-color: #150610;
 }
 
 .wordmark {
