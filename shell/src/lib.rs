@@ -33,6 +33,7 @@ pub mod network_info;
 pub mod network_manager;
 pub mod osk;
 pub mod power;
+pub mod seeding_gate;
 pub mod settings_about_ui;
 pub mod settings_bluetooth_ui;
 pub mod settings_display;

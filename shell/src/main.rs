@@ -62,6 +62,10 @@ const LAUNCH_TIMEOUT: Duration = Duration::from_secs(20);
 /// How often the launch watchdog polls a tracked pid for an early exit -
 /// see `watch_pending_launch()`.
 const LAUNCH_WATCH_INTERVAL: Duration = Duration::from_millis(500);
+/// How often `wait_for_seeding_then_activate()` re-checks
+/// `snapd.seeded.service` while first-boot snap seeding is still in
+/// progress.
+const SEEDING_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
@@ -307,192 +311,273 @@ fn main() -> glib::ExitCode {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
         load_style();
 
-        // Deferred to the next idle main-loop tick rather than run
-        // in-line here: both do synchronous D-Bus setup (bus connect,
-        // proxy construction, possibly systemd-timedated activation) that
-        // otherwise runs before any window in this function has a chance
-        // to actually get composited. Idle priority (weaker than the
-        // frame clock's) is what lets the background/overlay windows
-        // built below get their first real frame out to the compositor
-        // before this runs.
-        glib::source::idle_add_local_once(|| {
-            maybe_autodetect_timezone();
-            maybe_enable_ntp();
-        });
+        let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
+            .inspect_err(|error| tracing::debug!(%error, "cannot reach the system bus"))
+            .ok();
+        let seeded = connection.as_ref().is_none_or(gp_shell::seeding_gate::is_snapd_seeded);
 
-        let catalog = AppCatalog::new();
-
-        // Spawned before the windows exist (unlike the toplevel/vkbd
-        // clients below) because build_overlay_window() needs a clone of
-        // `ipc` up front: the Settings sidebar's Display page sends
-        // "display-select"/"display-list" over it - see settings_ui.rs.
-        let (ipc, ipc_events) = ipc::spawn();
-        let (gamepad, gamepad_events) = gamepad::spawn();
-
-        build_background_window(app);
-        let overlay = build_overlay_window(app, &catalog, ipc.clone());
-        let osk_window = build_osk_window(app);
-        let hud = hud::build(app, ipc.clone());
-
-        // Must come after the windows exist: binding either protocol needs
-        // a display, and the toplevel manager immediately reports any
-        // toplevels already open.
-        let display = gtk::prelude::WidgetExt::display(&overlay.window);
-        let toplevel_client = ToplevelClient::new(&display);
-        let vkbd = VkbdClient::new(&display);
-
-        // NULL/None when the compositor does not offer the protocol; the
-        // stick then simply does nothing outside the launcher's own
-        // d-pad-driven nav.
-        let vpointer = VpointerClient::new(&display);
-        let (width, height) = output_size(&overlay.window);
-
-        let native_gamepad_ids = native_gamepad::load_native_gamepad_ids();
-
-        let mut hint_glyphs = overlay.hint_glyphs;
-        hint_glyphs.extend(osk_window.hint_glyphs);
-
-        let state = Rc::new(ShellState {
-            overlay_window: overlay.window,
-            stack: overlay.stack,
-            app_grid: overlay.app_grid,
-            tile_metrics: compute_tile_metrics(height),
-            empty_state: overlay.empty_state,
-            grid_scroller: overlay.grid_scroller,
-            source_label: overlay.source_label,
-            y_hint_label: overlay.y_hint_label,
-            settings_button: overlay.settings_button,
-            settings: overlay.settings,
-            volume_button: overlay.volume_button,
-            volume_popover: overlay.volume_popover,
-            power_button: overlay.power_button,
-            power_popover: overlay.power_popover,
-            reboot_button: overlay.reboot_button,
-            switcher_strip: overlay.switcher_strip,
-            switcher_scroller: overlay.switcher_scroller,
-            switcher_empty: overlay.switcher_empty,
-            switcher_cards: RefCell::new(Vec::new()),
-            switcher_index: Cell::new(0),
-            app_buttons: RefCell::new(overlay.app_buttons.clone()),
-            hint_glyphs: RefCell::new(hint_glyphs),
-            shoulder_hint_label: overlay.shoulder_hint_label,
-            view: Cell::new(View::Home),
-            catalog: RefCell::new(catalog),
-            overlay_visible: Cell::new(false),
-            favorite_hold_source: RefCell::new(None),
-            favorite_held: Cell::new(false),
-            toplevels: RefCell::new(toplevel_client),
-            apps_running: Cell::new(false),
-            launch_pids: RefCell::new(HashMap::new()),
-            launch_banner: overlay.launch_banner,
-            launch_banner_label: overlay.launch_banner_label,
-            launch_banner_spinner: overlay.launch_banner_spinner,
-            pending_launch: RefCell::new(None),
-            launch_generation: Cell::new(0),
-            ipc,
-            gamepad,
-            selected: RefCell::new(None),
-            guide_hold_source: RefCell::new(None),
-            guide_handled: Cell::new(false),
-            vkbd,
-            passthrough_keycode: Cell::new(None),
-            osk_window: osk_window.window,
-            osk_root: osk_window.root,
-            osk_first_key: osk_window.first_key,
-            osk_shift_button: osk_window.shift_button,
-            osk_visible: Cell::new(false),
-            osk_shift_active: Cell::new(false),
-            vpointer,
-            pointer_x: Cell::new(width as f64 / 2.0),
-            pointer_y: Cell::new(height as f64 / 2.0),
-            pointer_idle_source: RefCell::new(None),
-            native_gamepad_ids,
-            list_monitor: RefCell::new(None),
-            list_reload_source: RefCell::new(None),
-            hud,
-            guide_down: Cell::new(false),
-            guide_chord_consumed: Cell::new(false),
-        });
-
-        watch_curated_list(&state);
-
-        // Applies the real controller kind (build_hint_bar() defaulted to
-        // Xbox glyphs before any device was known) and arms the live
-        // refresh for future hotplugs/kind changes.
-        refresh_hint_glyphs(&state);
-
-        for (button, id, _) in overlay.app_buttons {
-            let state = state.clone();
-            button.connect_clicked(move |_| launch_app(&state, &id));
+        if seeded {
+            activate_main_ui(app);
+        } else {
+            wait_for_seeding_then_activate(app, connection);
         }
-
-        {
-            let settings_button = state.settings_button.clone();
-            let state = state.clone();
-            settings_button.connect_clicked(move |_| show_overlay(&state, View::Settings));
-        }
-
-        {
-            let power_button = state.power_button.clone();
-            let state = state.clone();
-            power_button.connect_clicked(move |_| {
-                if state.power_popover.is_visible() {
-                    state.power_popover.popdown();
-                } else {
-                    state.power_popover.popup();
-                    state.reboot_button.grab_focus();
-                }
-            });
-        }
-
-        {
-            let power_popover = state.power_popover.clone();
-            let state = state.clone();
-            power_popover.connect_closed(move |_| {
-                if state.overlay_visible.get() {
-                    state.power_button.grab_focus();
-                }
-            });
-        }
-
-        // Volume's own toggle-open/toggle-closed click handler is built
-        // in build_top_bar() instead (self-contained there - it never
-        // needs ShellState, unlike this one, which needs
-        // overlay_visible to avoid grabbing focus while the overlay
-        // itself is on its way down).
-        {
-            let volume_popover = state.volume_popover.clone();
-            let state = state.clone();
-            volume_popover.connect_closed(move |_| {
-                if state.overlay_visible.get() {
-                    state.volume_button.grab_focus();
-                }
-            });
-        }
-
-        for (button, kind, ch) in osk_window.key_buttons {
-            let state = state.clone();
-            button.connect_clicked(move |_| press_osk_key(&state, kind, ch));
-        }
-
-        // Keyboard equivalents for every gamepad action - see
-        // on_overlay_key()'s doc comment.
-        {
-            let overlay_window = state.overlay_window.clone();
-            let keys = gtk::EventControllerKey::new();
-            let state = state.clone();
-            keys.connect_key_pressed(move |_controller, keyval, _keycode, _modifiers| on_overlay_key(&state, keyval));
-            overlay_window.add_controller(keys);
-        }
-
-        wire_focus_highlight(&state);
-        wire_channels(&state, ipc_events, gamepad_events);
-
-        // Same order as C's on_activate(): build everything, then show.
-        show_overlay(&state, View::Home);
     });
 
     app.run()
+}
+
+/// See seeding_gate's doc comment for why this gate exists at all: on a
+/// slow first boot, this shell can start minutes before snapd has
+/// finished seeding - Bluetooth/network are not actually broken then,
+/// just not installed yet. Holds a plain "Setting up your device..."
+/// window up (`build_setting_up_window()`) and re-polls at
+/// SEEDING_POLL_INTERVAL until seeding completes, then tears that window
+/// down and runs the exact same activation (`activate_main_ui()`) an
+/// already-seeded boot would have run immediately.
+fn wait_for_seeding_then_activate(app: &adw::Application, connection: Option<gio::DBusConnection>) {
+    let gate = build_setting_up_window(app);
+
+    let app = app.clone();
+    glib::source::timeout_add_local(SEEDING_POLL_INTERVAL, move || {
+        if !connection.as_ref().is_none_or(gp_shell::seeding_gate::is_snapd_seeded) {
+            return glib::ControlFlow::Continue;
+        }
+        gate.close();
+        activate_main_ui(&app);
+        glib::ControlFlow::Break
+    });
+}
+
+/// A plain full-screen "Setting up your device..." window, shown over
+/// the compositor's own default (blank) background while
+/// wait_for_seeding_then_activate() waits out first-boot snapd seeding -
+/// nothing from the real UI (wallpaper, overlay, OSK, gamepad/IPC
+/// clients) exists yet at this point, so this is deliberately
+/// self-contained rather than reusing build_background_window().
+fn build_setting_up_window(app: &adw::Application) -> gtk::Window {
+    let window = gtk::Window::new();
+    window.init_layer_shell();
+    window.set_namespace(Some("gamepad-setting-up"));
+    window.set_layer(Layer::Overlay);
+    window.set_keyboard_mode(KeyboardMode::Exclusive);
+    for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
+        window.set_anchor(edge, true);
+    }
+    window.set_exclusive_zone(-1);
+    window.add_css_class("setting-up-window");
+
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    content.set_valign(gtk::Align::Center);
+    content.set_halign(gtk::Align::Center);
+    content.set_vexpand(true);
+    content.set_hexpand(true);
+
+    let spinner = gtk::Spinner::new();
+    spinner.set_spinning(true);
+    spinner.set_width_request(48);
+    spinner.set_height_request(48);
+    content.append(&spinner);
+
+    let label = gtk::Label::new(Some("Setting up your device\u{2026}"));
+    label.add_css_class("setting-up-label");
+    content.append(&label);
+
+    window.set_child(Some(&content));
+    app.add_window(&window);
+    window.present();
+    window
+}
+
+/// Builds and shows the real shell UI - background/overlay/OSK windows,
+/// the gamepad/IPC clients, and every callback wired up to them. Run
+/// immediately from `connect_activate` when snapd is already seeded (the
+/// common case: every boot but a slow first one), or once
+/// `wait_for_seeding_then_activate()`'s poll clears otherwise - either
+/// way this is the entire app, unconditionally.
+fn activate_main_ui(app: &adw::Application) {
+    // Deferred to the next idle main-loop tick rather than run in-line
+    // here: both do synchronous D-Bus setup (bus connect, proxy
+    // construction, possibly systemd-timedated activation) that
+    // otherwise runs before any window in this function has a chance to
+    // actually get composited. Idle priority (weaker than the frame
+    // clock's) is what lets the background/overlay windows built below
+    // get their first real frame out to the compositor before this
+    // runs.
+    glib::source::idle_add_local_once(|| {
+        maybe_autodetect_timezone();
+        maybe_enable_ntp();
+    });
+
+    let catalog = AppCatalog::new();
+
+    // Spawned before the windows exist (unlike the toplevel/vkbd
+    // clients below) because build_overlay_window() needs a clone of
+    // `ipc` up front: the Settings sidebar's Display page sends
+    // "display-select"/"display-list" over it - see settings_ui.rs.
+    let (ipc, ipc_events) = ipc::spawn();
+    let (gamepad, gamepad_events) = gamepad::spawn();
+
+    build_background_window(app);
+    let overlay = build_overlay_window(app, &catalog, ipc.clone());
+    let osk_window = build_osk_window(app);
+    let hud = hud::build(app, ipc.clone());
+
+    // Must come after the windows exist: binding either protocol needs
+    // a display, and the toplevel manager immediately reports any
+    // toplevels already open.
+    let display = gtk::prelude::WidgetExt::display(&overlay.window);
+    let toplevel_client = ToplevelClient::new(&display);
+    let vkbd = VkbdClient::new(&display);
+
+    // NULL/None when the compositor does not offer the protocol; the
+    // stick then simply does nothing outside the launcher's own
+    // d-pad-driven nav.
+    let vpointer = VpointerClient::new(&display);
+    let (width, height) = output_size(&overlay.window);
+
+    let native_gamepad_ids = native_gamepad::load_native_gamepad_ids();
+
+    let mut hint_glyphs = overlay.hint_glyphs;
+    hint_glyphs.extend(osk_window.hint_glyphs);
+
+    let state = Rc::new(ShellState {
+        overlay_window: overlay.window,
+        stack: overlay.stack,
+        app_grid: overlay.app_grid,
+        tile_metrics: compute_tile_metrics(height),
+        empty_state: overlay.empty_state,
+        grid_scroller: overlay.grid_scroller,
+        source_label: overlay.source_label,
+        y_hint_label: overlay.y_hint_label,
+        settings_button: overlay.settings_button,
+        settings: overlay.settings,
+        volume_button: overlay.volume_button,
+        volume_popover: overlay.volume_popover,
+        power_button: overlay.power_button,
+        power_popover: overlay.power_popover,
+        reboot_button: overlay.reboot_button,
+        switcher_strip: overlay.switcher_strip,
+        switcher_scroller: overlay.switcher_scroller,
+        switcher_empty: overlay.switcher_empty,
+        switcher_cards: RefCell::new(Vec::new()),
+        switcher_index: Cell::new(0),
+        app_buttons: RefCell::new(overlay.app_buttons.clone()),
+        hint_glyphs: RefCell::new(hint_glyphs),
+        shoulder_hint_label: overlay.shoulder_hint_label,
+        view: Cell::new(View::Home),
+        catalog: RefCell::new(catalog),
+        overlay_visible: Cell::new(false),
+        favorite_hold_source: RefCell::new(None),
+        favorite_held: Cell::new(false),
+        toplevels: RefCell::new(toplevel_client),
+        apps_running: Cell::new(false),
+        launch_pids: RefCell::new(HashMap::new()),
+        launch_banner: overlay.launch_banner,
+        launch_banner_label: overlay.launch_banner_label,
+        launch_banner_spinner: overlay.launch_banner_spinner,
+        pending_launch: RefCell::new(None),
+        launch_generation: Cell::new(0),
+        ipc,
+        gamepad,
+        selected: RefCell::new(None),
+        guide_hold_source: RefCell::new(None),
+        guide_handled: Cell::new(false),
+        vkbd,
+        passthrough_keycode: Cell::new(None),
+        osk_window: osk_window.window,
+        osk_root: osk_window.root,
+        osk_first_key: osk_window.first_key,
+        osk_shift_button: osk_window.shift_button,
+        osk_visible: Cell::new(false),
+        osk_shift_active: Cell::new(false),
+        vpointer,
+        pointer_x: Cell::new(width as f64 / 2.0),
+        pointer_y: Cell::new(height as f64 / 2.0),
+        pointer_idle_source: RefCell::new(None),
+        native_gamepad_ids,
+        list_monitor: RefCell::new(None),
+        list_reload_source: RefCell::new(None),
+        hud,
+        guide_down: Cell::new(false),
+        guide_chord_consumed: Cell::new(false),
+    });
+
+    watch_curated_list(&state);
+
+    // Applies the real controller kind (build_hint_bar() defaulted to
+    // Xbox glyphs before any device was known) and arms the live
+    // refresh for future hotplugs/kind changes.
+    refresh_hint_glyphs(&state);
+
+    for (button, id, _) in overlay.app_buttons {
+        let state = state.clone();
+        button.connect_clicked(move |_| launch_app(&state, &id));
+    }
+
+    {
+        let settings_button = state.settings_button.clone();
+        let state = state.clone();
+        settings_button.connect_clicked(move |_| show_overlay(&state, View::Settings));
+    }
+
+    {
+        let power_button = state.power_button.clone();
+        let state = state.clone();
+        power_button.connect_clicked(move |_| {
+            if state.power_popover.is_visible() {
+                state.power_popover.popdown();
+            } else {
+                state.power_popover.popup();
+                state.reboot_button.grab_focus();
+            }
+        });
+    }
+
+    {
+        let power_popover = state.power_popover.clone();
+        let state = state.clone();
+        power_popover.connect_closed(move |_| {
+            if state.overlay_visible.get() {
+                state.power_button.grab_focus();
+            }
+        });
+    }
+
+    // Volume's own toggle-open/toggle-closed click handler is built
+    // in build_top_bar() instead (self-contained there - it never
+    // needs ShellState, unlike this one, which needs
+    // overlay_visible to avoid grabbing focus while the overlay
+    // itself is on its way down).
+    {
+        let volume_popover = state.volume_popover.clone();
+        let state = state.clone();
+        volume_popover.connect_closed(move |_| {
+            if state.overlay_visible.get() {
+                state.volume_button.grab_focus();
+            }
+        });
+    }
+
+    for (button, kind, ch) in osk_window.key_buttons {
+        let state = state.clone();
+        button.connect_clicked(move |_| press_osk_key(&state, kind, ch));
+    }
+
+    // Keyboard equivalents for every gamepad action - see
+    // on_overlay_key()'s doc comment.
+    {
+        let overlay_window = state.overlay_window.clone();
+        let keys = gtk::EventControllerKey::new();
+        let state = state.clone();
+        keys.connect_key_pressed(move |_controller, keyval, _keycode, _modifiers| on_overlay_key(&state, keyval));
+        overlay_window.add_controller(keys);
+    }
+
+    wire_focus_highlight(&state);
+    wire_channels(&state, ipc_events, gamepad_events);
+
+    // Same order as C's on_activate(): build everything, then show.
+    show_overlay(&state, View::Home);
 }
 
 // -------------------------------------------------------------- interaction
