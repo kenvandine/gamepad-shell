@@ -220,7 +220,23 @@ apps:
       # above, which is the only thing that can actually grant read
       # access to it (a hidden path - the home interface excludes those
       # unconditionally, see the plugs: comment above).
-      XDG_DATA_DIRS: $SNAP/usr/share:/var/lib/snapd/desktop:$HOME/.local/share
+      #
+      # Deliberately $SNAP_REAL_HOME, not $HOME: confirmed on a real
+      # boot that despite the XDG_STATE_HOME comment above establishing
+      # this daemon-scope:user launch sees the bare, unredirected $HOME
+      # at actual runtime, snapd substitutes this environment: block's
+      # own `$HOME` token using its normal (redirected, per-revision
+      # snap) meaning at generation time regardless - the live process's
+      # XDG_DATA_DIRS ended up containing
+      # $SNAP_USER_DATA/.local/share (.../snap/gamepad-shell/x1/...),
+      # never the real ~/.local/share Steam actually writes to, so
+      # Steam's per-game shortcuts silently never appeared in "All
+      # Apps". $SNAP_REAL_HOME substitutes correctly for the same reason
+      # $SNAP_USER_COMMON already does two lines below (both come from
+      # snapd's own base per-app environment map, computed the same way
+      # regardless of launch path) - unlike bare $HOME, which this
+      # particular daemon-scope:user support patches specially and late.
+      XDG_DATA_DIRS: $SNAP/usr/share:/var/lib/snapd/desktop:$SNAP_REAL_HOME/.local/share
       # libmirplatform.so has /usr/lib/x86_64-linux-gnu/mir/server-platform
       # (the host's path) compiled in as its default dlopen() search dir
       # for the DRM/KMS/GBM/evdev backend plugins mir-graphics-drivers-
