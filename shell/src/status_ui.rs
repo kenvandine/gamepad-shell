@@ -202,6 +202,16 @@ pub fn start(widgets: StatusWidgets) {
     glib::source::idle_add_local_once(move || {
         let client = StatusClient::new();
 
+        // Deferred to this same idle tick as StatusClient::new() (a D-Bus
+        // round trip too) for the reason given at this function's doc
+        // comment - and re-drawn immediately rather than left for
+        // start_clock()'s next scheduled tick (up to a minute away), so
+        // the clock doesn't sit showing UTC-as-if-local until then. See
+        // gp_shell::timedate_manager::sync_process_timezone()'s doc
+        // comment for why this is needed at all.
+        gp_shell::timedate_manager::sync_process_timezone();
+        update_clock(&widgets.clock_label, widgets.interface_settings.as_ref(), widgets.gamepad_settings.as_ref());
+
         update_battery(&widgets, &client);
         update_network(&widgets, &client);
         update_bluetooth(&widgets, &client);

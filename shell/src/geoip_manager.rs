@@ -58,6 +58,14 @@ pub fn autodetect_timezone(timedate: TimedateManagerClient) {
         let Ok(body) = std::str::from_utf8(&bytes) else { return };
         let Some(zone) = extract_timezone(body) else { return };
         timedate.set_timezone(zone);
+
+        // set_timezone() is fire-and-forget (see its own doc comment) and
+        // this one-shot `timedate` gets dropped right after this closure
+        // returns, so nothing here would otherwise ever apply the new
+        // zone to this process's own clock - see
+        // TimedateManagerClient::sync_process_tz()'s doc comment for why
+        // that step is needed at all.
+        std::env::set_var("TZ", zone);
     });
 }
 

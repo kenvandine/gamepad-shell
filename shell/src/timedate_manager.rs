@@ -151,6 +151,37 @@ impl TimedateManagerClient {
         self.proxy.as_ref()?.cached_property("Timezone").and_then(|v| v.get::<String>())
     }
 
+    /// Points `chrono::Local` (used by the topbar clock and anything else
+    /// that wants wall-clock local time) at this D-Bus-reported zone via
+    /// the `TZ` environment variable.
+    ///
+    /// This process cannot rely on `chrono::Local` reading `/etc/localtime`
+    /// itself and picking up changes to it later. `chrono::Local`'s Unix
+    /// cache decides whether to re-resolve the zone by comparing
+    /// `fs::symlink_metadata("/etc/localtime")`'s mtime to what it saw
+    /// last time - i.e. the mtime of the `/etc/localtime` symlink dirent
+    /// itself, not of whatever it (possibly transitively) resolves to.
+    /// On this image `/etc/localtime` is a *permanent* symlink to
+    /// `writable/localtime` (Ubuntu Core's writable-overlay redirection
+    /// for `/etc`), baked in at image build and never touched again -
+    /// `systemd-timedated`'s `SetTimezone` only ever rewrites what that
+    /// second symlink resolves to, confirmed live (the top symlink's
+    /// mtime stayed at image-build time while the resolved zoneinfo data
+    /// changed under it). So the first `chrono::Local::now()` this
+    /// process ever calls caches whatever zone was in effect at that
+    /// moment - typically still the image default, before this shell's
+    /// own timezone autodetect/NTP-derived `SetTimezone` calls land - and
+    /// then never re-resolves for the rest of the process's life, however
+    /// many times `SetTimezone` runs after that. `TZ=<IANA name>` sidesteps
+    /// this entirely: chrono re-checks its *value* (not any file's mtime)
+    /// on every call more than a second old, so this stays live no matter
+    /// how the underlying symlink chain behaves.
+    pub fn sync_process_tz(&self) {
+        if let Some(tz) = self.timezone() {
+            std::env::set_var("TZ", tz);
+        }
+    }
+
     pub fn ntp_enabled(&self) -> bool {
         self.proxy.as_ref().and_then(|proxy| proxy.cached_property("NTP")).and_then(|v| v.get::<bool>()).unwrap_or(false)
     }
@@ -208,6 +239,21 @@ impl TimedateManagerClient {
             }
         });
     }
+}
+
+/// Convenience for callers that just need this process's `TZ` brought up
+/// to date and have no other reason to hold a live client - see
+/// status_ui.rs's start(), which calls this once at startup so the
+/// topbar clock (which has no D-Bus dependency of its own otherwise)
+/// picks up the real local time instead of `chrono::Local`'s silent UTC
+/// fallback.
+pub fn sync_process_timezone() {
+    let (client, _events) = TimedateManagerClient::new();
+    if !client.is_available() {
+        return;
+    }
+    client.refresh();
+    client.sync_process_tz();
 }
 
 // --------------------------------------------------------------- pure logic

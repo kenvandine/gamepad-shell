@@ -199,6 +199,13 @@ fn refresh_state(state: &Rc<TimePageState>) {
     let tz = state.timedate.timezone();
     let ntp = state.timedate.ntp_enabled();
 
+    // Keeps the topbar clock's local-time display in sync with whatever
+    // this page just displayed as the current zone - see
+    // TimedateManagerClient::sync_process_tz()'s doc comment.
+    if let Some(zone) = &tz {
+        std::env::set_var("TZ", zone);
+    }
+
     mark_timezone_selected(state, tz.as_deref());
 
     state.ntp_button.set_label(timedate_manager::ntp_button_label(ntp));
