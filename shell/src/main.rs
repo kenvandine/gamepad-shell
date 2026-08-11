@@ -27,8 +27,8 @@ use std::time::{Duration, Instant};
 
 use gio::prelude::*;
 use gio_unix::prelude::*;
-use gtk4 as gtk;
 use gtk::prelude::*;
+use gtk4 as gtk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
 
@@ -109,7 +109,7 @@ struct ShellState {
     /// Always built, visibility toggled by `rebuild_app_grid()`.
     empty_state: gtk::Widget,
     grid_scroller: gtk::Widget,
-    /// "Library" vs "All applications" - see `rebuild_app_grid()`.
+    /// "Library" vs "All games" - see `rebuild_app_grid()`.
     source_label: gtk::Label,
     /// The Y hint's *text*, which flips between "All apps" and
     /// "Library · hold: pin" depending on `AppCatalog::show_all()` - not
@@ -276,7 +276,9 @@ fn ensure_layer_shell_preloaded() {
     }
     preload.push_str(&library_path);
 
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
 
     use std::os::unix::process::CommandExt;
     let error = std::process::Command::new(exe)
@@ -293,19 +295,26 @@ fn ensure_layer_shell_preloaded() {
 /// architecture-specific multiarch tuple (x86_64-linux-gnu,
 /// aarch64-linux-gnu, ...) hardcoded.
 fn find_layer_shell_library() -> Option<String> {
-    let output = std::process::Command::new("ldconfig").arg("-p").output().ok()?;
+    let output = std::process::Command::new("ldconfig")
+        .arg("-p")
+        .output()
+        .ok()?;
     let stdout = String::from_utf8_lossy(&output.stdout);
 
     stdout.lines().find_map(|line| {
         let (name, path) = line.trim().split_once(" => ")?;
-        name.trim().starts_with("libgtk4-layer-shell.so").then(|| path.trim().to_string())
+        name.trim()
+            .starts_with("libgtk4-layer-shell.so")
+            .then(|| path.trim().to_string())
     })
 }
 
 fn main() -> glib::ExitCode {
     ensure_layer_shell_preloaded();
 
-    let app = adw::Application::builder().application_id("com.ubuntu.Gamepad").build();
+    let app = adw::Application::builder()
+        .application_id("com.ubuntu.Gamepad")
+        .build();
 
     app.connect_activate(|app| {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
@@ -314,7 +323,9 @@ fn main() -> glib::ExitCode {
         let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
             .inspect_err(|error| tracing::debug!(%error, "cannot reach the system bus"))
             .ok();
-        let seeded = connection.as_ref().is_none_or(gp_shell::seeding_gate::is_snapd_seeded);
+        let seeded = connection
+            .as_ref()
+            .is_none_or(gp_shell::seeding_gate::is_snapd_seeded);
 
         if seeded {
             activate_main_ui(app);
@@ -339,7 +350,10 @@ fn wait_for_seeding_then_activate(app: &adw::Application, connection: Option<gio
 
     let app = app.clone();
     glib::source::timeout_add_local(SEEDING_POLL_INTERVAL, move || {
-        if !connection.as_ref().is_none_or(gp_shell::seeding_gate::is_snapd_seeded) {
+        if !connection
+            .as_ref()
+            .is_none_or(gp_shell::seeding_gate::is_snapd_seeded)
+        {
             return glib::ControlFlow::Continue;
         }
         gate.close();
@@ -569,7 +583,9 @@ fn activate_main_ui(app: &adw::Application) {
         let overlay_window = state.overlay_window.clone();
         let keys = gtk::EventControllerKey::new();
         let state = state.clone();
-        keys.connect_key_pressed(move |_controller, keyval, _keycode, _modifiers| on_overlay_key(&state, keyval));
+        keys.connect_key_pressed(move |_controller, keyval, _keycode, _modifiers| {
+            on_overlay_key(&state, keyval)
+        });
         overlay_window.add_controller(keys);
     }
 
@@ -620,9 +636,17 @@ fn wire_channels(
         // main loop is already reading the socket, this just drains
         // whatever it demultiplexed for our queue. See ToplevelClient's
         // doc comment.
-        let changed = state.toplevels.borrow_mut().as_mut().is_some_and(ToplevelClient::dispatch);
+        let changed = state
+            .toplevels
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(ToplevelClient::dispatch);
         if changed {
-            let running = state.toplevels.borrow().as_ref().is_some_and(|client| client.items().next().is_some());
+            let running = state
+                .toplevels
+                .borrow()
+                .as_ref()
+                .is_some_and(|client| client.items().next().is_some());
             set_apps_running(&state, running);
             prune_launch_pids(&state);
             update_running_badges(&state);
@@ -665,7 +689,10 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
         // the corner HUD (if raised) each keep their own copy of the
         // latest report/histogram, independently of which one, if either,
         // is currently visible - see hud.rs's module doc comment.
-        cmd if cmd.starts_with("perf-report ") || cmd.starts_with("perf-histogram ") || cmd.starts_with("perf-capture-state ") => {
+        cmd if cmd.starts_with("perf-report ")
+            || cmd.starts_with("perf-histogram ")
+            || cmd.starts_with("perf-capture-state ") =>
+        {
             settings_ui::handle_ipc_command(&state.settings, cmd);
             hud::handle_ipc_command(&state.hud, cmd);
         }
@@ -684,7 +711,9 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
 /// screen could only ever be woken by moving the stick, never by a button
 /// press - see gamepad-session.in's own doc comment on that timeout.
 fn wake_display(state: &Rc<ShellState>) {
-    let Some(vpointer) = &state.vpointer else { return };
+    let Some(vpointer) = &state.vpointer else {
+        return;
+    };
     let (width, height) = output_size(&state.overlay_window);
     vpointer.send_motion_absolute(state.pointer_x.get(), state.pointer_y.get(), width, height);
 }
@@ -734,7 +763,10 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     }
 
     if state.overlay_visible.get() && state.view.get() == View::Settings {
-        if pressed && settings_ui::handle_button(&state.settings, &state.overlay_window, button) == settings_ui::SettingsAction::RequestClose {
+        if pressed
+            && settings_ui::handle_button(&state.settings, &state.overlay_window, button)
+                == settings_ui::SettingsAction::RequestClose
+        {
             hide_overlay(state);
         }
         return;
@@ -777,14 +809,20 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
             if let Some(source) = state.favorite_hold_source.borrow_mut().take() {
                 source.remove();
             }
-            if !state.favorite_held.get() && state.overlay_visible.get() && state.view.get() == View::Home {
+            if !state.favorite_held.get()
+                && state.overlay_visible.get()
+                && state.view.get() == View::Home
+            {
                 toggle_all_apps(state);
             }
         }
         return;
     }
 
-    if matches!(button, PadButton::Up | PadButton::Down | PadButton::Left | PadButton::Right | PadButton::A) {
+    if matches!(
+        button,
+        PadButton::Up | PadButton::Down | PadButton::Left | PadButton::Right | PadButton::A
+    ) {
         forward_pad_as_keyboard_key(state, button, pressed);
     }
 
@@ -890,8 +928,12 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
 /// for the tap case in handle_guide_button() - a long press always reaches
 /// the switcher regardless of what is running.
 fn active_app_owns_guide_tap(state: &Rc<ShellState>) -> bool {
-    let Some(active) = find_active_toplevel(state) else { return false };
-    let Some(info) = toplevels::resolve_app_info(active.app_id.as_deref()) else { return false };
+    let Some(active) = find_active_toplevel(state) else {
+        return false;
+    };
+    let Some(info) = toplevels::resolve_app_info(active.app_id.as_deref()) else {
+        return false;
+    };
     let Some(id) = info.id() else { return false };
 
     if !native_gamepad::wants_keyboard_passthrough(&state.native_gamepad_ids, Some(id.as_str())) {
@@ -912,7 +954,10 @@ fn active_app_owns_guide_tap(state: &Rc<ShellState>) -> bool {
 /// on_overlay_key() each handle "some top-bar popover is open" as a
 /// single case instead of duplicating it per popover.
 fn open_top_bar_popover(state: &Rc<ShellState>) -> Option<(gtk::Popover, gtk::Button)> {
-    for (popover, button) in [(&state.volume_popover, &state.volume_button), (&state.power_popover, &state.power_button)] {
+    for (popover, button) in [
+        (&state.volume_popover, &state.volume_button),
+        (&state.power_popover, &state.power_button),
+    ] {
         if popover.is_visible() {
             return Some((popover.clone(), button.clone()));
         }
@@ -986,7 +1031,10 @@ fn navigate(state: &Rc<ShellState>, direction: gtk::DirectionType) {
 
     state.app_grid.child_focus(direction);
 
-    if same_widget(gtk::prelude::GtkWindowExt::focus(&state.overlay_window).as_ref(), focus.as_ref()) {
+    if same_widget(
+        gtk::prelude::GtkWindowExt::focus(&state.overlay_window).as_ref(),
+        focus.as_ref(),
+    ) {
         if direction == gtk::DirectionType::Up {
             state.settings_button.grab_focus();
             return;
@@ -1021,13 +1069,20 @@ fn activate_focused(state: &Rc<ShellState>) {
 }
 
 fn focus_first_app(state: &Rc<ShellState>) {
-    let Some(first) = state.app_grid.first_child() else { return };
-    let target = first.downcast_ref::<gtk::FlowBoxChild>().and_then(|child| child.child()).unwrap_or(first);
+    let Some(first) = state.app_grid.first_child() else {
+        return;
+    };
+    let target = first
+        .downcast_ref::<gtk::FlowBoxChild>()
+        .and_then(|child| child.child())
+        .unwrap_or(first);
     target.grab_focus();
 }
 
 fn sync_gamepad_grab(state: &Rc<ShellState>) {
-    state.gamepad.set_grabbed(state.overlay_visible.get() || state.osk_visible.get());
+    state
+        .gamepad
+        .set_grabbed(state.overlay_visible.get() || state.osk_visible.get());
 }
 
 // --------------------------------------------------------------- pointer
@@ -1037,7 +1092,10 @@ fn sync_gamepad_grab(state: &Rc<ShellState>) {
 /// this being a fixed-geometry handheld shell rather than a desktop one.
 fn output_size(window: &gtk::Window) -> (i32, i32) {
     let display = gtk::prelude::WidgetExt::display(window);
-    let monitor = display.monitors().item(0).and_then(|item| item.downcast::<gtk::gdk::Monitor>().ok());
+    let monitor = display
+        .monitors()
+        .item(0)
+        .and_then(|item| item.downcast::<gtk::gdk::Monitor>().ok());
 
     match monitor {
         Some(monitor) => {
@@ -1079,20 +1137,33 @@ const MIN_ICON_SIZE: f64 = 48.0;
 /// so this actually hits the target instead of approximating it.
 fn compute_tile_metrics(display_height: i32) -> TileMetrics {
     let target_card_height = display_height as f64 / 3.0;
-    let icon_size = (target_card_height - CARD_CHROME_HEIGHT).max(MIN_ICON_SIZE).round() as i32;
+    let icon_size = (target_card_height - CARD_CHROME_HEIGHT)
+        .max(MIN_ICON_SIZE)
+        .round() as i32;
     let card_width = (icon_size as f64 * 1.55).round() as i32;
-    TileMetrics { icon_size, card_width }
+    TileMetrics {
+        icon_size,
+        card_width,
+    }
 }
 
 fn find_active_toplevel(state: &Rc<ShellState>) -> Option<toplevels::Toplevel> {
-    state.toplevels.borrow().as_ref()?.items().find(|toplevel| toplevel.activated).cloned()
+    state
+        .toplevels
+        .borrow()
+        .as_ref()?
+        .items()
+        .find(|toplevel| toplevel.activated)
+        .cloned()
 }
 
 /// Resolves the toplevel's actual `GAppInfo` first (same normalization
 /// `resolve_app_info()` already does for the switcher/toplevel identity),
 /// rather than comparing the raw Wayland app id directly.
 fn app_wants_keyboard_passthrough(state: &Rc<ShellState>, toplevel: &toplevels::Toplevel) -> bool {
-    let Some(info) = toplevels::resolve_app_info(toplevel.app_id.as_deref()) else { return true };
+    let Some(info) = toplevels::resolve_app_info(toplevel.app_id.as_deref()) else {
+        return true;
+    };
     let Some(id) = info.id() else { return true };
     native_gamepad::wants_keyboard_passthrough(&state.native_gamepad_ids, Some(id.as_str()))
 }
@@ -1106,7 +1177,8 @@ fn pointer_context_active(state: &Rc<ShellState>) -> bool {
         return true;
     }
 
-    find_active_toplevel(state).is_some_and(|toplevel| app_wants_keyboard_passthrough(state, &toplevel))
+    find_active_toplevel(state)
+        .is_some_and(|toplevel| app_wants_keyboard_passthrough(state, &toplevel))
 }
 
 /// Tucks the pointer into the top-left corner rather than truly hiding
@@ -1120,7 +1192,9 @@ fn park_pointer_offscreen(state: &Rc<ShellState>) {
         source.remove();
     }
 
-    let Some(vpointer) = &state.vpointer else { return };
+    let Some(vpointer) = &state.vpointer else {
+        return;
+    };
     let (width, height) = output_size(&state.overlay_window);
     vpointer.send_motion_absolute(0.0, 0.0, width, height);
 }
@@ -1159,7 +1233,9 @@ fn forward_stick_click(state: &Rc<ShellState>, pressed: bool) {
     if state.osk_visible.get() || !pointer_context_active(state) {
         return;
     }
-    let Some(vpointer) = &state.vpointer else { return };
+    let Some(vpointer) = &state.vpointer else {
+        return;
+    };
     vpointer.send_button(evdev::KeyCode::BTN_LEFT.0 as u32, pressed);
 }
 
@@ -1186,7 +1262,9 @@ fn forward_pad_as_keyboard_key(state: &Rc<ShellState>, button: PadButton, presse
             return;
         }
 
-        let Some(active) = find_active_toplevel(state) else { return };
+        let Some(active) = find_active_toplevel(state) else {
+            return;
+        };
         if !app_wants_keyboard_passthrough(state, &active) {
             return;
         }
@@ -1270,7 +1348,11 @@ fn press_osk_key(state: &Rc<ShellState>, kind: osk::KeyKind, ch: char) {
         }
         osk::KeyKind::Close => hide_osk(state),
         osk::KeyKind::Char => {
-            let typed = if state.osk_shift_active.get() { ch.to_ascii_uppercase() } else { ch };
+            let typed = if state.osk_shift_active.get() {
+                ch.to_ascii_uppercase()
+            } else {
+                ch
+            };
             if let Some(vkbd) = &state.vkbd {
                 vkbd.send_char(typed);
             }
@@ -1342,7 +1424,9 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
     }
 
     if !was_visible {
-        state.overlay_window.set_keyboard_mode(KeyboardMode::Exclusive);
+        state
+            .overlay_window
+            .set_keyboard_mode(KeyboardMode::Exclusive);
         state.overlay_window.set_visible(true);
         state.overlay_window.present();
         state.overlay_visible.set(true);
@@ -1351,7 +1435,9 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
 
     if view == View::Home {
         let focus = gtk::prelude::GtkWindowExt::focus(&state.overlay_window);
-        let in_grid = focus.as_ref().is_some_and(|w| w.is_ancestor(&state.app_grid));
+        let in_grid = focus
+            .as_ref()
+            .is_some_and(|w| w.is_ancestor(&state.app_grid));
         if !in_grid {
             focus_first_app(state);
         }
@@ -1361,7 +1447,9 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
         // not already somewhere inside it (e.g. the very first entry, or
         // after focus moved elsewhere entirely).
         let focus = gtk::prelude::GtkWindowExt::focus(&state.overlay_window);
-        let in_settings = focus.as_ref().is_some_and(|w| w.is_ancestor(&settings_ui::widget(&state.settings)));
+        let in_settings = focus
+            .as_ref()
+            .is_some_and(|w| w.is_ancestor(&settings_ui::widget(&state.settings)));
         if !in_settings {
             settings_ui::focus_default(&state.settings);
         }
@@ -1430,9 +1518,15 @@ fn hide_overlay_unconditional(state: &Rc<ShellState>) {
 fn show_launch_banner(state: &Rc<ShellState>, name: &str, pid: Option<nix::unistd::Pid>) {
     let generation = state.launch_generation.get() + 1;
     state.launch_generation.set(generation);
-    *state.pending_launch.borrow_mut() = Some(PendingLaunch { generation, pid, started: Instant::now() });
+    *state.pending_launch.borrow_mut() = Some(PendingLaunch {
+        generation,
+        pid,
+        started: Instant::now(),
+    });
 
-    state.launch_banner_label.set_text(&format!("Starting {name}…"));
+    state
+        .launch_banner_label
+        .set_text(&format!("Starting {name}…"));
     state.launch_banner.set_visible(true);
     state.launch_banner_spinner.set_spinning(true);
 
@@ -1468,7 +1562,11 @@ fn watch_pending_launch(state: &Rc<ShellState>, generation: u64) {
         let timed_out = pending.started.elapsed() >= LAUNCH_TIMEOUT;
 
         if crashed || timed_out {
-            tracing::info!(crashed, timed_out, "launch never showed a window; clearing banner");
+            tracing::info!(
+                crashed,
+                timed_out,
+                "launch never showed a window; clearing banner"
+            );
             clear_launch_banner(&watch_state);
             return glib::ControlFlow::Break;
         }
@@ -1601,7 +1699,10 @@ fn activate_switcher_selection(state: &Rc<ShellState>) {
         let borrowed = state.toplevels.borrow();
         let client = borrowed.as_ref();
         let index = state.switcher_index.get();
-        client.filter(|_| !state.switcher_cards.borrow().is_empty()).and_then(|client| client.items().nth(index)).map(|toplevel| toplevel.id)
+        client
+            .filter(|_| !state.switcher_cards.borrow().is_empty())
+            .and_then(|client| client.items().nth(index))
+            .map(|toplevel| toplevel.id)
     };
 
     if let Some(id) = toplevel_id {
@@ -1625,10 +1726,15 @@ fn find_focused_app_id(state: &Rc<ShellState>, focus: &gtk::Widget) -> Option<St
 fn close_selection(state: &Rc<ShellState>) {
     let id = {
         let borrowed = state.toplevels.borrow();
-        let Some(client) = borrowed.as_ref() else { return };
+        let Some(client) = borrowed.as_ref() else {
+            return;
+        };
 
         if state.view.get() == View::Switcher {
-            client.items().nth(state.switcher_index.get()).map(|toplevel| toplevel.id)
+            client
+                .items()
+                .nth(state.switcher_index.get())
+                .map(|toplevel| toplevel.id)
         } else {
             gtk::prelude::GtkWindowExt::focus(&state.overlay_window)
                 .and_then(|focus| find_focused_app_id(state, &focus))
@@ -1669,23 +1775,35 @@ fn force_close_toplevel(state: &Rc<ShellState>, toplevel_id: u64) {
 }
 
 fn on_force_close_timeout(state: &Rc<ShellState>, toplevel_id: u64) {
-    let toplevel = state.toplevels.borrow().as_ref().and_then(|client| client.items().find(|t| t.id == toplevel_id).cloned());
+    let toplevel = state
+        .toplevels
+        .borrow()
+        .as_ref()
+        .and_then(|client| client.items().find(|t| t.id == toplevel_id).cloned());
     let Some(toplevel) = toplevel else { return };
     if toplevel.closed {
         return;
     }
 
-    let Some(id) = toplevels::resolve_app_info(toplevel.app_id.as_deref()).and_then(|info| info.id().map(|s| s.to_string())) else {
+    let Some(id) = toplevels::resolve_app_info(toplevel.app_id.as_deref())
+        .and_then(|info| info.id().map(|s| s.to_string()))
+    else {
         return;
     };
 
-    let Some(pid) = state.launch_pids.borrow_mut().remove(&id) else { return };
+    let Some(pid) = state.launch_pids.borrow_mut().remove(&id) else {
+        return;
+    };
 
     // pid <= 1 should be impossible (the pid callback only fires with a
     // real child pid) but killpg(0, ...) would take out our own session,
     // so refuse to gamble on that.
     if pid.as_raw() > 1 {
-        tracing::info!(id, pid = pid.as_raw(), "app ignored the close request; killing");
+        tracing::info!(
+            id,
+            pid = pid.as_raw(),
+            "app ignored the close request; killing"
+        );
         let _ = nix::sys::signal::killpg(pid, nix::sys::signal::Signal::SIGKILL);
     }
 }
@@ -1708,7 +1826,10 @@ fn prune_launch_pids(state: &Rc<ShellState>) {
         })
         .unwrap_or_default();
 
-    state.launch_pids.borrow_mut().retain(|id, _| running_ids.contains(id));
+    state
+        .launch_pids
+        .borrow_mut()
+        .retain(|id, _| running_ids.contains(id));
 }
 
 /// Re-labels every tracked hint glyph in place. Called once at startup
@@ -1723,7 +1844,11 @@ fn refresh_hint_glyphs(state: &Rc<ShellState>) {
         label.set_text(button_glyph(kind, *button));
     }
 
-    let shoulder_glyph = if kind == PadKind::PlayStation { "L1/R1" } else { "LB/RB" };
+    let shoulder_glyph = if kind == PadKind::PlayStation {
+        "L1/R1"
+    } else {
+        "LB/RB"
+    };
     state.shoulder_hint_label.set_text(shoulder_glyph);
 }
 
@@ -1733,7 +1858,9 @@ fn refresh_hint_glyphs(state: &Rc<ShellState>) {
 /// nothing to watch (show-all-everything fallback) or the watch itself
 /// cannot be set up (e.g. an unsupported filesystem).
 fn watch_curated_list(state: &Rc<ShellState>) {
-    let Some(path) = state.catalog.borrow().watch_path().map(Path::to_owned) else { return };
+    let Some(path) = state.catalog.borrow().watch_path().map(Path::to_owned) else {
+        return;
+    };
     let file = gio::File::for_path(&path);
 
     let monitor = match file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
@@ -1754,12 +1881,13 @@ fn watch_curated_list(state: &Rc<ShellState>) {
             }
 
             let reload_state = state.clone();
-            let source_id = glib::source::timeout_add_local(Duration::from_millis(250), move || {
-                *reload_state.list_reload_source.borrow_mut() = None;
-                reload_state.catalog.borrow_mut().reload();
-                rebuild_app_grid(&reload_state);
-                glib::ControlFlow::Break
-            });
+            let source_id =
+                glib::source::timeout_add_local(Duration::from_millis(250), move || {
+                    *reload_state.list_reload_source.borrow_mut() = None;
+                    reload_state.catalog.borrow_mut().reload();
+                    rebuild_app_grid(&reload_state);
+                    glib::ControlFlow::Break
+                });
             *state.list_reload_source.borrow_mut() = Some(source_id);
         });
     }
@@ -1768,7 +1896,7 @@ fn watch_curated_list(state: &Rc<ShellState>) {
 }
 
 /// The top bar's subtitle as it should read on the Home view - "Library"
-/// vs "All applications" depending on catalog state. Shared between
+/// vs "All games" depending on catalog state. Shared between
 /// rebuild_app_grid() and show_overlay()'s View::Home arm, which needs the
 /// same text without necessarily rebuilding the whole grid (e.g. when
 /// returning from Settings, where the top bar was showing "Settings"
@@ -1776,7 +1904,11 @@ fn watch_curated_list(state: &Rc<ShellState>) {
 /// is now shared across every view).
 fn update_source_label(state: &Rc<ShellState>) {
     let catalog = state.catalog.borrow();
-    let text = if catalog.show_all() || catalog.list_path().is_none() { "All applications" } else { "Library" };
+    let text = if catalog.show_all() || catalog.list_path().is_none() {
+        "All games"
+    } else {
+        "Library"
+    };
     state.source_label.set_text(text);
 }
 
@@ -1802,7 +1934,9 @@ fn rebuild_app_grid(state: &Rc<ShellState>) {
         // build_app_grid()'s initial construction, so a catalog reload
         // (toggling "show all", etc.) lays out identically to startup.
         let columns = (apps.len() as i32).clamp(1, 4);
-        state.app_grid.set_min_children_per_line(columns.min(2) as u32);
+        state
+            .app_grid
+            .set_min_children_per_line(columns.min(2) as u32);
         state.app_grid.set_max_children_per_line(columns as u32);
 
         for app in apps {
@@ -1869,7 +2003,12 @@ fn toggle_all_apps(state: &Rc<ShellState>) {
 /// model (e.g. unfavoriting the one app that was only there because it
 /// was favorited).
 fn focus_app_by_id(state: &Rc<ShellState>, id: &str) {
-    let found = state.app_buttons.borrow().iter().find(|(_, button_id, _)| button_id == id).map(|(button, _, _)| button.clone());
+    let found = state
+        .app_buttons
+        .borrow()
+        .iter()
+        .find(|(_, button_id, _)| button_id == id)
+        .map(|(button, _, _)| button.clone());
 
     match found {
         Some(button) => {
@@ -1885,15 +2024,25 @@ fn focus_app_by_id(state: &Rc<ShellState>, id: &str) {
 /// pinning (or un-pinning something already pinned) makes sense - the
 /// curated file's own entries are not editable this way.
 fn toggle_focused_favorite(state: &Rc<ShellState>) {
-    if !state.overlay_visible.get() || state.view.get() != View::Home || !state.catalog.borrow().show_all() {
+    if !state.overlay_visible.get()
+        || state.view.get() != View::Home
+        || !state.catalog.borrow().show_all()
+    {
         return;
     }
 
-    let Some(focus) = gtk::prelude::GtkWindowExt::focus(&state.overlay_window) else { return };
-    let Some(id) = find_focused_app_id(state, &focus) else { return };
+    let Some(focus) = gtk::prelude::GtkWindowExt::focus(&state.overlay_window) else {
+        return;
+    };
+    let Some(id) = find_focused_app_id(state, &focus) else {
+        return;
+    };
 
     let currently_favorite = state.catalog.borrow().is_favorite(&id);
-    state.catalog.borrow_mut().set_favorite(&id, !currently_favorite);
+    state
+        .catalog
+        .borrow_mut()
+        .set_favorite(&id, !currently_favorite);
 
     rebuild_app_grid(state);
     focus_app_by_id(state, &id);
@@ -1909,7 +2058,9 @@ fn wire_focus_highlight(state: &Rc<ShellState>) {
             previous.remove_css_class("selected");
         }
 
-        let Some(focus) = gtk::prelude::GtkWindowExt::focus(window) else { return };
+        let Some(focus) = gtk::prelude::GtkWindowExt::focus(window) else {
+            return;
+        };
         let classes = [
             "app-card",
             "settings-button",
@@ -1971,12 +2122,22 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
         return;
     }
 
-    let info = { state.catalog.borrow().apps().iter().find(|app| app.id() == id).map(|app| app.info().clone()) };
-    let Some(info) = info else { return };
-    let name = info.display_name().to_string();
+    let app = {
+        state
+            .catalog
+            .borrow()
+            .apps()
+            .iter()
+            .find(|app| app.id() == id)
+            .cloned()
+    };
+    let Some(app) = app else { return };
+    let name = app.name().to_string();
 
     // Steam writes a plain `steam steam://rungameid/<id>` Exec for every
-    // game it installs (see app_catalog.rs's is_steam_game()); launching
+    // game it installs, whether that's the curated Steam launcher entry
+    // itself or one of its own per-game shortcuts (see
+    // app_catalog.rs's is_steam_game()/append_store_shortcuts()); launching
     // that as-is cold-starts Steam in its normal desktop client rather
     // than the SteamDeck-style gamepadui interface the rest of this shell
     // assumes - unlike Steam's own launcher icon, which the emulator's
@@ -1984,20 +2145,35 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
     // (see PLAN.md/emulator). Route through the same override here
     // instead, without touching the Steam snap - but only while Steam
     // is not already running: once it is up, launching it again cannot
-    // retroactively switch its display mode.
-    if let Some(uri) = info.string("Exec").and_then(|exec| native_gamepad::steam_uri_from_exec(&exec)) {
+    // retroactively switch its display mode. app.exec() (rather than
+    // app.gio_info() below) is what makes this work uniformly for a
+    // per-game shortcut too - those have no GIO-backed info at all (see
+    // app_catalog.rs's store_shortcuts_dir() doc comment), only a raw
+    // Exec= string parsed by hand.
+    if let Some(uri) = app.exec().as_deref().and_then(native_gamepad::steam_uri_from_exec) {
         if !steam_client_running() {
             launch_steam_game_in_gamepadui(state, id, &name, &uri);
             return;
         }
     }
 
+    // Everything past this point only ever runs for a GIO-backed entry in
+    // practice - every store shortcut currently recognized at all (Steam's)
+    // is Steam, which the branch above always returns from first. Handled
+    // defensively rather than assumed, though, since a future store whose
+    // Exec= pattern isn't recognized yet (see append_store_shortcuts()'s
+    // doc comment) would otherwise have no gio_info() to launch with here.
+    let Some(info) = app.gio_info() else {
+        tracing::warn!(id, "cannot launch: no launch path for this entry");
+        return;
+    };
+
     if std::env::var_os("SNAP").is_some() {
         if let Err(error) = open_desktop_entry(id) {
             tracing::warn!(%error, id, "cannot launch app");
             return;
         }
-    } else if let Err(error) = launch_app_direct(&info) {
+    } else if let Err(error) = launch_app_direct(info) {
         tracing::warn!(%error, id, "cannot launch app");
         return;
     }
@@ -2081,7 +2257,10 @@ fn open_desktop_entry(desktop_file_id: &str) -> Result<(), glib::Error> {
 fn gamepad_client_env() -> [(String, String); 2] {
     let runtime_dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
     let wayland_display = format!("{runtime_dir}/wayland-0");
-    [("WAYLAND_DISPLAY".to_string(), wayland_display), ("XDG_RUNTIME_DIR".to_string(), runtime_dir)]
+    [
+        ("WAYLAND_DISPLAY".to_string(), wayland_display),
+        ("XDG_RUNTIME_DIR".to_string(), runtime_dir),
+    ]
 }
 
 /// Absolute path the Steam snap installs its launcher at - same binary
@@ -2097,11 +2276,17 @@ const STEAM_SNAP_BIN: &str = "/snap/bin/steam";
 /// window need not be mapped (and so need not appear as a foreign
 /// toplevel at all) for the client to already be up.
 fn steam_client_running() -> bool {
-    let Ok(entries) = std::fs::read_dir("/proc") else { return false };
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return false;
+    };
     entries.flatten().any(|entry| {
-        let is_pid = entry.file_name().to_str().is_some_and(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_digit()));
+        let is_pid = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_digit()));
         is_pid
-            && std::fs::read_to_string(entry.path().join("comm")).is_ok_and(|comm| comm.trim() == "steam")
+            && std::fs::read_to_string(entry.path().join("comm"))
+                .is_ok_and(|comm| comm.trim() == "steam")
     })
 }
 
@@ -2184,7 +2369,9 @@ fn load_style() {
 // ---------------------------------------------------------------- wallpaper
 
 fn schema_exists(schema_id: &str) -> bool {
-    gio::SettingsSchemaSource::default().and_then(|source| source.lookup(schema_id, true)).is_some()
+    gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup(schema_id, true))
+        .is_some()
 }
 
 fn resolve_wallpaper_path() -> Option<std::path::PathBuf> {
@@ -2349,7 +2536,11 @@ fn button_glyph(kind: PadKind, button: PadButton) -> &'static str {
 /// caller gets both labels back rather than an optional out-param (no
 /// Rust equivalent of `capture_label`'s NULL) and just ignores whichever
 /// one it does not need.
-fn build_hint(kind: PadKind, button: PadButton, text: &str) -> (gtk::Widget, gtk::Label, gtk::Label) {
+fn build_hint(
+    kind: PadKind,
+    button: PadButton,
+    text: &str,
+) -> (gtk::Widget, gtk::Label, gtk::Label) {
     let hint_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let key = gtk::Label::new(Some(button_glyph(kind, button)));
     let label = gtk::Label::new(Some(text));
@@ -2386,12 +2577,20 @@ fn build_hint_bar(kind: PadKind, specs: &[(PadButton, &str)]) -> HintBar {
         text_labels.push((button, label));
     }
 
-    HintBar { widget: bar.into(), glyphs, text_labels }
+    HintBar {
+        widget: bar.into(),
+        glyphs,
+        text_labels,
+    }
 }
 
 // ---------------------------------------------------------------- app grid
 
-fn build_app_card(catalog: &AppCatalog, app: &App, metrics: TileMetrics) -> (gtk::Button, String, gtk::Label) {
+fn build_app_card(
+    catalog: &AppCatalog,
+    app: &App,
+    metrics: TileMetrics,
+) -> (gtk::Button, String, gtk::Label) {
     let button = gtk::Button::new();
     let card_box = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let icon_frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -2439,7 +2638,14 @@ fn build_app_card(catalog: &AppCatalog, app: &App, metrics: TileMetrics) -> (gtk
     (button, app.id().to_string(), running_badge)
 }
 
-fn build_app_grid(catalog: &AppCatalog, metrics: TileMetrics) -> (gtk::Widget, gtk::FlowBox, Vec<(gtk::Button, String, gtk::Label)>) {
+fn build_app_grid(
+    catalog: &AppCatalog,
+    metrics: TileMetrics,
+) -> (
+    gtk::Widget,
+    gtk::FlowBox,
+    Vec<(gtk::Button, String, gtk::Label)>,
+) {
     let apps = catalog.apps();
     let columns = (apps.len() as i32).clamp(1, 4);
 
@@ -2519,7 +2725,7 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     title.set_halign(gtk::Align::Start);
 
     let source_text = if catalog.show_all() || catalog.list_path().is_none() {
-        "All applications"
+        "All games"
     } else {
         "Library"
     };
@@ -2637,7 +2843,11 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     // below (adjust/toggle_mute) already returns the state it produced,
     // so this is the one place that turns a VolumeState into what's on
     // screen.
-    fn show_volume_state(volume_label: &gtk::Label, volume_button: &gtk::Button, state: Option<gp_shell::volume_manager::VolumeState>) {
+    fn show_volume_state(
+        volume_label: &gtk::Label,
+        volume_button: &gtk::Button,
+        state: Option<gp_shell::volume_manager::VolumeState>,
+    ) {
         let Some(state) = state else {
             volume_label.set_text("Unavailable");
             volume_button.set_visible(false);
@@ -2645,7 +2855,11 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
         };
         volume_button.set_visible(true);
         volume_button.set_icon_name(gp_shell::volume_manager::icon_name(&state));
-        volume_label.set_text(&if state.muted { "Muted".to_string() } else { format!("{}%", state.percent) });
+        volume_label.set_text(&if state.muted {
+            "Muted".to_string()
+        } else {
+            format!("{}%", state.percent)
+        });
     }
 
     {
@@ -2657,7 +2871,11 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
             if volume_popover.is_visible() {
                 volume_popover.popdown();
             } else {
-                show_volume_state(&volume_label, &volume_button_inner, gp_shell::volume_manager::current());
+                show_volume_state(
+                    &volume_label,
+                    &volume_button_inner,
+                    gp_shell::volume_manager::current(),
+                );
                 volume_popover.popup();
                 volume_down_button.grab_focus();
             }
@@ -2667,21 +2885,33 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
         let volume_label = volume_label.clone();
         let volume_button = volume_button.clone();
         volume_down_button.connect_clicked(move |_| {
-            show_volume_state(&volume_label, &volume_button, gp_shell::volume_manager::adjust(-5));
+            show_volume_state(
+                &volume_label,
+                &volume_button,
+                gp_shell::volume_manager::adjust(-5),
+            );
         });
     }
     {
         let volume_label = volume_label.clone();
         let volume_button = volume_button.clone();
         volume_up_button.connect_clicked(move |_| {
-            show_volume_state(&volume_label, &volume_button, gp_shell::volume_manager::adjust(5));
+            show_volume_state(
+                &volume_label,
+                &volume_button,
+                gp_shell::volume_manager::adjust(5),
+            );
         });
     }
     {
         let volume_label = volume_label.clone();
         let volume_button = volume_button.clone();
         volume_mute_button.connect_clicked(move |_| {
-            show_volume_state(&volume_label, &volume_button, gp_shell::volume_manager::toggle_mute());
+            show_volume_state(
+                &volume_label,
+                &volume_button,
+                gp_shell::volume_manager::toggle_mute(),
+            );
         });
     }
 
@@ -2821,10 +3051,18 @@ fn build_launch_banner() -> LaunchBanner {
     banner.append(&spinner);
     banner.append(&label);
 
-    LaunchBanner { widget: banner.into(), label, spinner }
+    LaunchBanner {
+        widget: banner.into(),
+        label,
+        spinner,
+    }
 }
 
-fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHandle) -> OverlayWindow {
+fn build_overlay_window(
+    app: &adw::Application,
+    catalog: &AppCatalog,
+    ipc: IpcHandle,
+) -> OverlayWindow {
     let window = gtk::Window::new();
     window.init_layer_shell();
     window.set_namespace(Some("gamepad-overlay"));
@@ -2908,7 +3146,11 @@ fn build_overlay_window(app: &adw::Application, catalog: &AppCatalog, ipc: IpcHa
 /// since "Move" applies to either direction - matches build_shoulder_hint().
 fn build_shoulder_hint(kind: PadKind, text: &str) -> (gtk::Widget, gtk::Label) {
     let hint_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let glyph = if kind == PadKind::PlayStation { "L1/R1" } else { "LB/RB" };
+    let glyph = if kind == PadKind::PlayStation {
+        "L1/R1"
+    } else {
+        "LB/RB"
+    };
     let key = gtk::Label::new(Some(glyph));
     let label = gtk::Label::new(Some(text));
 
@@ -2959,10 +3201,18 @@ fn build_switcher_page() -> SwitcherPage {
     page.append(&switcher_empty);
 
     let kind = PadKind::Xbox; // relabeled once the real kind is known - see refresh_hint_glyphs()
-    let hints = [(PadButton::A, "Switch to"), (PadButton::B, "Cancel"), (PadButton::X, "Quit app")];
+    let hints = [
+        (PadButton::A, "Switch to"),
+        (PadButton::B, "Cancel"),
+        (PadButton::X, "Quit app"),
+    ];
     let hint_bar = build_hint_bar(kind, &hints);
     let (shoulder_widget, shoulder_hint_label) = build_shoulder_hint(kind, "Move");
-    hint_bar.widget.downcast_ref::<gtk::Box>().expect("hint bar is a Box").append(&shoulder_widget);
+    hint_bar
+        .widget
+        .downcast_ref::<gtk::Box>()
+        .expect("hint bar is a Box")
+        .append(&shoulder_widget);
     page.append(&hint_bar.widget);
 
     SwitcherPage {
@@ -3049,7 +3299,10 @@ fn rebuild_switcher(state: &Rc<ShellState>) {
     state.switcher_cards.borrow_mut().clear();
 
     let borrowed = state.toplevels.borrow();
-    let items: Vec<toplevels::Toplevel> = borrowed.as_ref().map(|client| client.items().cloned().collect()).unwrap_or_default();
+    let items: Vec<toplevels::Toplevel> = borrowed
+        .as_ref()
+        .map(|client| client.items().cloned().collect())
+        .unwrap_or_default();
     drop(borrowed);
 
     for (index, toplevel) in items.iter().enumerate() {
@@ -3110,12 +3363,24 @@ fn build_osk_window(app: &adw::Application) -> OskWindow {
     box_.append(&root);
 
     let kind = PadKind::Xbox; // relabeled once the real kind is known - see refresh_hint_glyphs()
-    let hints = [(PadButton::A, "Type"), (PadButton::B, "Close"), (PadButton::X, "Backspace"), (PadButton::Y, "Shift")];
+    let hints = [
+        (PadButton::A, "Type"),
+        (PadButton::B, "Close"),
+        (PadButton::X, "Backspace"),
+        (PadButton::Y, "Shift"),
+    ];
     let hint_bar = build_hint_bar(kind, &hints);
     box_.append(&hint_bar.widget);
 
     window.set_child(Some(&box_));
     app.add_window(&window);
 
-    OskWindow { window, root, first_key, shift_button, key_buttons, hint_glyphs: hint_bar.glyphs }
+    OskWindow {
+        window,
+        root,
+        first_key,
+        shift_button,
+        key_buttons,
+        hint_glyphs: hint_bar.glyphs,
+    }
 }

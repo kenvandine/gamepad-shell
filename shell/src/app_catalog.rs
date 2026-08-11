@@ -6,7 +6,11 @@
 //
 // Uses `gio_unix::DesktopAppInfo` rather than reimplementing desktop-file
 // parsing, so app resolution matches what any other GIO-based launcher
-// would show.
+// would show - except for store-written per-game shortcuts (Steam today;
+// see `store_shortcuts_dir()`'s doc comment), which GDesktopAppInfo
+// refuses to construct at all under this snap's confinement, confirmed
+// live, regardless of read access. Those are hand-parsed instead - see
+// `AppSource`/`append_store_shortcuts()`.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -24,12 +28,28 @@ use crate::native_gamepad;
 /// nothing there.
 const PKGDATADIR: &str = "/usr/share/gamepad-shell";
 
+/// Everything the catalog needs about an app, however it was discovered -
+/// see `AppSource`.
 #[derive(Clone)]
 pub struct App {
     id: String,
-    info: DesktopAppInfo,
+    source: AppSource,
     launches: u32,
     last_used: i64,
+}
+
+#[derive(Clone)]
+enum AppSource {
+    Gio(DesktopAppInfo),
+    /// See `store_shortcuts_dir()`'s doc comment.
+    StoreShortcut(StoreShortcut),
+}
+
+#[derive(Clone)]
+struct StoreShortcut {
+    name: String,
+    icon: Option<String>,
+    exec: String,
 }
 
 impl App {
@@ -38,15 +58,38 @@ impl App {
     }
 
     pub fn name(&self) -> glib::GString {
-        self.info.name()
+        match &self.source {
+            AppSource::Gio(info) => info.name(),
+            AppSource::StoreShortcut(shortcut) => glib::GString::from(shortcut.name.as_str()),
+        }
     }
 
     pub fn icon(&self) -> Option<gio::Icon> {
-        self.info.icon()
+        match &self.source {
+            AppSource::Gio(info) => info.icon(),
+            AppSource::StoreShortcut(shortcut) => gio::Icon::for_string(shortcut.icon.as_deref()?).ok(),
+        }
     }
 
-    pub fn info(&self) -> &DesktopAppInfo {
-        &self.info
+    /// `Exec=` value regardless of source - `launch_app()` uses this to
+    /// recognize a known store-launcher pattern (see
+    /// `native_gamepad::steam_uri_from_exec()`) uniformly for both a
+    /// GIO-backed entry and a hand-parsed store shortcut.
+    pub fn exec(&self) -> Option<String> {
+        match &self.source {
+            AppSource::Gio(info) => info.string("Exec").map(|s| s.to_string()),
+            AppSource::StoreShortcut(shortcut) => Some(shortcut.exec.clone()),
+        }
+    }
+
+    /// `None` for a store shortcut - those never go through
+    /// `open_desktop_entry()`/`launch_app_direct()`, only the
+    /// store-launcher path `exec()` above exists to identify.
+    pub fn gio_info(&self) -> Option<&DesktopAppInfo> {
+        match &self.source {
+            AppSource::Gio(info) => Some(info),
+            AppSource::StoreShortcut(_) => None,
+        }
     }
 
     pub fn launches(&self) -> u32 {
@@ -288,7 +331,7 @@ impl AppCatalog {
             let Some(id) = AppInfoExt::id(desktop_info) else { continue };
 
             let (launches, last_used) = apply_usage(&self.usage, &id);
-            self.apps.push(App { id: id.to_string(), info: desktop_info.clone(), launches, last_used });
+            self.apps.push(App { id: id.to_string(), source: AppSource::Gio(desktop_info.clone()), launches, last_used });
         }
     }
 
@@ -319,7 +362,7 @@ impl AppCatalog {
             };
 
             let (launches, last_used) = apply_usage(&self.usage, &id);
-            self.apps.push(App { id: id.clone(), info, launches, last_used });
+            self.apps.push(App { id: id.clone(), source: AppSource::Gio(info), launches, last_used });
             seen.insert(id);
             added += 1;
         }
@@ -332,7 +375,7 @@ impl AppCatalog {
             }
             let Some(info) = DesktopAppInfo::new(&id) else { continue };
             let (launches, last_used) = apply_usage(&self.usage, &id);
-            self.apps.push(App { id, info, launches, last_used });
+            self.apps.push(App { id, source: AppSource::Gio(info), launches, last_used });
             added += 1;
         }
 
@@ -358,8 +401,95 @@ impl AppCatalog {
             }
 
             let (launches, last_used) = apply_usage(&self.usage, &id);
-            self.apps.push(App { id: id.to_string(), info: desktop_info.clone(), launches, last_used });
+            self.apps.push(App { id: id.to_string(), source: AppSource::Gio(desktop_info.clone()), launches, last_used });
             seen.insert(id.to_string());
+        }
+    }
+
+    /// Directory Steam (and, later, other stores that write their own
+    /// per-game shortcuts - GOG/Epic/etc.) puts its `.desktop` files in.
+    ///
+    /// GDesktopAppInfo cannot be used for anything in here: confirmed
+    /// live that under this snap's strict confinement,
+    /// `DesktopAppInfo::new()`/`::from_filename()` both return `None` for
+    /// every file in this directory, and `gio::AppInfo::all()` never
+    /// includes them either - even though the files are fully readable
+    /// (`std::fs::read_to_string()` on the exact same path GIO rejected
+    /// returns the correct content). The only two entries that *do*
+    /// enumerate via GIO (`steam_steam.desktop`, the curated Steam
+    /// launcher itself, and gamepad-2048's) both live under
+    /// `/var/lib/snapd/desktop/applications/` instead - GDesktopAppInfo
+    /// appears to only trust its own snap-owned search prefixes under
+    /// confinement, regardless of what this process otherwise has read
+    /// access to via the `steam-shortcuts` (personal-files) plug.
+    /// `append_store_shortcuts()` below hand-parses these files with
+    /// `glib::KeyFile` instead - a generic INI parser with no such gate -
+    /// bypassing GDesktopAppInfo for this one data source entirely.
+    fn store_shortcuts_dir() -> PathBuf {
+        glib::user_data_dir().join("applications")
+    }
+
+    /// Minimal `.desktop`-file parser for `store_shortcuts_dir()` - see
+    /// its doc comment for why GDesktopAppInfo can't be used here
+    /// instead. Only reads the handful of keys this shell needs; `None`
+    /// for a file missing `Name`/`Exec`, or explicitly marked not to be
+    /// shown.
+    fn parse_store_shortcut(path: &Path) -> Option<(String, StoreShortcut)> {
+        let keyfile = glib::KeyFile::new();
+        keyfile.load_from_file(path, glib::KeyFileFlags::NONE).ok()?;
+
+        const GROUP: &str = "Desktop Entry";
+
+        if keyfile.boolean(GROUP, "Hidden").unwrap_or(false) {
+            return None;
+        }
+        if keyfile.boolean(GROUP, "NoDisplay").unwrap_or(false) {
+            return None;
+        }
+        if keyfile.boolean(GROUP, "Terminal").unwrap_or(false) {
+            return None;
+        }
+
+        let name = keyfile.string(GROUP, "Name").ok()?.to_string();
+        let exec = keyfile.string(GROUP, "Exec").ok()?.to_string();
+        let icon = keyfile.string(GROUP, "Icon").ok().map(|s| s.to_string());
+
+        let id = path.file_name()?.to_str()?.to_string();
+        Some((id, StoreShortcut { name, icon, exec }))
+    }
+
+    /// Layers in store-written per-game shortcuts (see
+    /// `store_shortcuts_dir()`'s doc comment) not already present, the
+    /// same additive idea as `append_steam_games()` above - except this
+    /// runs in *every* mode, including "show all", since
+    /// `append_all_installed()` can never pick these up itself (that's
+    /// the whole reason this function exists). Only Steam's `steam <uri>`
+    /// `Exec=` shape is recognized so far (via
+    /// `native_gamepad::steam_uri_from_exec()`, the same helper
+    /// `launch_app()` uses to actually launch one) - a shortcut from an
+    /// unrecognized launcher is skipped rather than added as a dead,
+    /// unlaunchable card, so this can grow to cover other stores later
+    /// without a working launch path yet.
+    fn append_store_shortcuts(&mut self, seen: &mut HashSet<String>) {
+        let Ok(entries) = std::fs::read_dir(Self::store_shortcuts_dir()) else { return };
+
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("desktop") {
+                continue;
+            }
+
+            let Some((id, shortcut)) = Self::parse_store_shortcut(&path) else { continue };
+            if seen.contains(&id) {
+                continue;
+            }
+            if native_gamepad::steam_uri_from_exec(&shortcut.exec).is_none() {
+                continue;
+            }
+
+            let (launches, last_used) = apply_usage(&self.usage, &id);
+            self.apps.push(App { id: id.clone(), source: AppSource::StoreShortcut(shortcut), launches, last_used });
+            seen.insert(id);
         }
     }
 
@@ -381,10 +511,13 @@ impl AppCatalog {
             self.append_all_installed();
         }
 
+        let mut seen: HashSet<String> = self.apps.iter().map(|app| app.id.clone()).collect();
         if !self.show_all {
-            let mut seen: HashSet<String> = self.apps.iter().map(|app| app.id.clone()).collect();
             self.append_steam_games(&mut seen);
         }
+        // Runs in every mode - see append_store_shortcuts()'s doc comment
+        // on why append_all_installed() can never cover this on its own.
+        self.append_store_shortcuts(&mut seen);
 
         if self.sort_order != SortOrder::Curated || self.show_all {
             let order = self.sort_order;
@@ -421,6 +554,17 @@ mod tests {
         remove_if_present(&paths.user_apps_list);
         remove_if_present(&paths.system_apps_list);
         remove_if_present(&paths.usage_ini);
+        let _ = std::fs::remove_dir_all(store_shortcuts_dir_for_test(paths));
+    }
+
+    /// Mirrors `AppCatalog::store_shortcuts_dir()`'s own derivation
+    /// (`$XDG_DATA_HOME/applications`) using `paths.usage_ini`'s parent
+    /// (`$XDG_DATA_HOME/gamepad-shell/usage.ini`) rather than calling
+    /// `glib::user_data_dir()` a second time, so a test asserting on this
+    /// path can't silently drift from the real function if XDG_DATA_HOME
+    /// ever changes.
+    fn store_shortcuts_dir_for_test(paths: &XdgPaths) -> PathBuf {
+        paths.usage_ini.parent().unwrap().parent().unwrap().join("applications")
     }
 
     fn ids(catalog: &AppCatalog) -> Vec<String> {
@@ -510,6 +654,115 @@ mod tests {
         catalog.set_show_all(true);
 
         assert_eq!(ids(&catalog).iter().filter(|id| id.as_str() == "steam-game.desktop").count(), 1);
+    }
+
+    /// `parse_store_shortcut()` in isolation, independent of whether
+    /// `gio::AppInfo::all()` also happens to see the same file - it does,
+    /// unconfined (`cargo test` runs with no snap sandbox at all), unlike
+    /// on a real device (see `store_shortcuts_dir()`'s doc comment), so
+    /// asserting *only* the hand-parser's own output here avoids that
+    /// environment mismatch entirely.
+    #[test]
+    fn parse_store_shortcut_reads_name_exec_and_icon() {
+        let dir = std::env::temp_dir().join(format!("gp-shell-rs-test-parse-{}", std::process::id()));
+        write(&dir.join("SuperTux.desktop"), "[Desktop Entry]\nName=SuperTux\nExec=steam steam://rungameid/1572920\nIcon=steam_icon_1572920\nType=Application\n");
+
+        let (id, shortcut) = AppCatalog::parse_store_shortcut(&dir.join("SuperTux.desktop")).unwrap();
+        assert_eq!(id, "SuperTux.desktop");
+        assert_eq!(shortcut.name, "SuperTux");
+        assert_eq!(shortcut.exec, "steam steam://rungameid/1572920");
+        assert_eq!(shortcut.icon.as_deref(), Some("steam_icon_1572920"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_store_shortcut_skips_hidden_no_display_and_terminal() {
+        let dir = std::env::temp_dir().join(format!("gp-shell-rs-test-parse-filters-{}", std::process::id()));
+        write(&dir.join("Hidden.desktop"), "[Desktop Entry]\nName=H\nExec=steam steam://rungameid/1\nHidden=true\n");
+        write(&dir.join("NoDisplay.desktop"), "[Desktop Entry]\nName=N\nExec=steam steam://rungameid/2\nNoDisplay=true\n");
+        write(&dir.join("Terminal.desktop"), "[Desktop Entry]\nName=T\nExec=steam steam://rungameid/3\nTerminal=true\n");
+
+        assert!(AppCatalog::parse_store_shortcut(&dir.join("Hidden.desktop")).is_none());
+        assert!(AppCatalog::parse_store_shortcut(&dir.join("NoDisplay.desktop")).is_none());
+        assert!(AppCatalog::parse_store_shortcut(&dir.join("Terminal.desktop")).is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Regression test for the actual bug this feature exists to fix:
+    /// GDesktopAppInfo/gio::AppInfo::all() cannot see a store's per-game
+    /// shortcut under this snap's confinement at all (confirmed live -
+    /// see store_shortcuts_dir()'s doc comment), so append_store_shortcuts()
+    /// hand-parses it instead. Covers both curated (default) and "show
+    /// all" views, since - unlike append_steam_games() - this one is not
+    /// skipped in "show all" mode. Does not assert `gio_info().is_none()`:
+    /// unconfined (this test binary), gio::AppInfo::all() legitimately
+    /// finds this same file too, unlike on a real confined device - which
+    /// entry "wins" the `seen` id first is an implementation detail this
+    /// test does not depend on, only that the id shows up with the right
+    /// exec either way.
+    #[test]
+    fn store_shortcut_surfaces_in_both_curated_and_all_views() {
+        let _guard = test_lock().lock().unwrap();
+        let paths = init_xdg();
+        reset(&paths);
+        write(&paths.user_apps_list, "normal-one.desktop\n");
+        write(
+            &store_shortcuts_dir_for_test(&paths).join("SuperTux.desktop"),
+            "[Desktop Entry]\nName=SuperTux\nExec=steam steam://rungameid/1572920\nIcon=steam_icon_1572920\nType=Application\n",
+        );
+
+        let mut catalog = AppCatalog::new();
+        assert!(ids(&catalog).contains(&"SuperTux.desktop".to_string()));
+        let app = catalog.apps().iter().find(|app| app.id() == "SuperTux.desktop").unwrap();
+        assert_eq!(app.name().as_str(), "SuperTux");
+        assert_eq!(app.exec().as_deref(), Some("steam steam://rungameid/1572920"));
+
+        catalog.set_show_all(true);
+        assert_eq!(ids(&catalog).iter().filter(|id| id.as_str() == "SuperTux.desktop").count(), 1);
+    }
+
+    /// Uses a non-empty curated list so append_curated() succeeds and
+    /// append_all_installed()'s "no usable curated list" fallback (which
+    /// would independently pick this file up via GIO regardless of
+    /// append_store_shortcuts()'s own filtering, unconfined - see this
+    /// module's other doc comments on that environment mismatch) never
+    /// triggers, keeping this test specific to what it means to check.
+    #[test]
+    fn store_shortcut_with_unrecognized_launcher_is_skipped() {
+        let _guard = test_lock().lock().unwrap();
+        let paths = init_xdg();
+        reset(&paths);
+        write(&paths.user_apps_list, "normal-one.desktop\n");
+        write(
+            &store_shortcuts_dir_for_test(&paths).join("NotAStore.desktop"),
+            "[Desktop Entry]\nName=Not A Store\nExec=firefox %U\nType=Application\n",
+        );
+
+        let catalog = AppCatalog::new();
+        assert!(!ids(&catalog).contains(&"NotAStore.desktop".to_string()));
+    }
+
+    #[test]
+    fn store_shortcut_hidden_or_terminal_is_skipped() {
+        let _guard = test_lock().lock().unwrap();
+        let paths = init_xdg();
+        reset(&paths);
+        let dir = store_shortcuts_dir_for_test(&paths);
+        write(
+            &dir.join("Hidden.desktop"),
+            "[Desktop Entry]\nName=Hidden\nExec=steam steam://rungameid/1\nHidden=true\nType=Application\n",
+        );
+        write(
+            &dir.join("Terminal.desktop"),
+            "[Desktop Entry]\nName=Terminal\nExec=steam steam://rungameid/2\nTerminal=true\nType=Application\n",
+        );
+
+        let catalog = AppCatalog::new();
+        let ids = ids(&catalog);
+        assert!(!ids.contains(&"Hidden.desktop".to_string()));
+        assert!(!ids.contains(&"Terminal.desktop".to_string()));
     }
 
     #[test]
