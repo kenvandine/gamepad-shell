@@ -1578,9 +1578,7 @@ fn watch_pending_launch(state: &Rc<ShellState>, generation: u64) {
 /// The `kill(pid, 0)` idiom: sends no signal, just checks whether `pid`
 /// still exists (and is ours to signal) - the standard way to probe one
 /// specific pid's liveness without racing on pid reuse the way scanning
-/// `/proc` by name would (see `steam_client_running()`, which accepts
-/// that race because it only needs "is *a* Steam process up", not this
-/// one in particular).
+/// `/proc` by name would.
 fn process_alive(pid: nix::unistd::Pid) -> bool {
     nix::sys::signal::kill(pid, None).is_ok()
 }
@@ -2097,20 +2095,21 @@ fn find_running_toplevel(state: &Rc<ShellState>, id: &str) -> Option<u64> {
 /// Launches the app grid's `id` entry, or switches to it if already
 /// running. Under a confined snap (`$SNAP` set - see snap/snapcraft.yaml)
 /// this goes through open_desktop_entry() (see its own doc comment for
-/// why), except for the Steam-gamepadui special case below, which still
-/// execs directly. On classic, gamepad-shell itself is the unconfined
-/// `.deb` build (see Phase 2 of PLAN.md) with no nested-snap-confine
-/// restriction to work around, so it keeps exec'ing directly there - that
-/// also matters because open_desktop_entry() can only resolve entries
-/// snapd itself manages under /var/lib/snapd/desktop/applications/, and
-/// classic's catalog can include plain native (non-snap) apps that have
-/// no such entry at all. Both paths show the "Starting..." banner on
-/// success (see `show_launch_banner()`) rather than trying to know
-/// exactly when the launched app's own window maps - the toplevel
-/// protocol only tells us *some* toplevel appeared, not this one
-/// specifically, so the banner instead waits on the same overlay-hide
-/// signal a real window always triggers anyway (or times out - see
-/// `LAUNCH_TIMEOUT`).
+/// why), except for the Steam-gamepadui special case below, which goes
+/// through open_url() instead (see launch_steam_game_in_gamepadui()'s own
+/// doc comment for why). On classic, gamepad-shell itself is the
+/// unconfined `.deb` build (see Phase 2 of PLAN.md) with no nested-snap-
+/// confine restriction to work around, so it keeps exec'ing directly
+/// there - that also matters because open_desktop_entry() can only
+/// resolve entries snapd itself manages under /var/lib/snapd/desktop/
+/// applications/, and classic's catalog can include plain native
+/// (non-snap) apps that have no such entry at all. Every path shows the
+/// "Starting..." banner on success (see `show_launch_banner()`) rather
+/// than trying to know exactly when the launched app's own window maps -
+/// the toplevel protocol only tells us *some* toplevel appeared, not this
+/// one specifically, so the banner instead waits on the same
+/// overlay-hide signal a real window always triggers anyway (or times
+/// out - see `LAUNCH_TIMEOUT`).
 fn launch_app(state: &Rc<ShellState>, id: &str) {
     // Selecting something already open should switch to it, not start a
     // second copy: on a handheld there is no visible window list to notice.
@@ -2143,18 +2142,28 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
     // assumes - unlike Steam's own launcher icon, which the emulator's
     // provisioning already overrides to add `-gamepadui`/`SteamDeck=1`
     // (see PLAN.md/emulator). Route through the same override here
-    // instead, without touching the Steam snap - but only while Steam
-    // is not already running: once it is up, launching it again cannot
-    // retroactively switch its display mode. app.exec() (rather than
+    // instead, without touching the Steam snap. app.exec() (rather than
     // app.gio_info() below) is what makes this work uniformly for a
     // per-game shortcut too - those have no GIO-backed info at all (see
     // app_catalog.rs's store_shortcuts_dir() doc comment), only a raw
     // Exec= string parsed by hand.
-    if let Some(uri) = app.exec().as_deref().and_then(native_gamepad::steam_uri_from_exec) {
-        if !steam_client_running() {
-            launch_steam_game_in_gamepadui(state, id, &name, &uri);
-            return;
+    let steam_uri = app.exec().as_deref().and_then(native_gamepad::steam_uri_from_exec);
+    if let Some(uri) = steam_uri {
+        // find_running_toplevel() at the top of this function only ever
+        // matches by *this* game shortcut's own id, never Steam's, so a
+        // Steam already running (e.g. showing a different game) never
+        // takes that early return - confirmed live, the game silently
+        // never launched. Steam is single-instance: telling it to open
+        // another game's URI (below) makes it navigate there internally
+        // but does not raise its own window on its own, so do that
+        // explicitly too, keyed by Steam's own desktop id.
+        if let Some(toplevel_id) = find_running_toplevel(state, STEAM_DESKTOP_ID) {
+            if let Some(client) = state.toplevels.borrow().as_ref() {
+                client.activate(toplevel_id);
+            }
         }
+        launch_steam_game_in_gamepadui(state, id, &name, &uri);
+        return;
     }
 
     // Everything past this point only ever runs for a GIO-backed entry in
@@ -2239,98 +2248,76 @@ fn open_desktop_entry(desktop_file_id: &str) -> Result<(), glib::Error> {
     Ok(())
 }
 
-/// WAYLAND_DISPLAY/XDG_RUNTIME_DIR for a directly-exec'd client to actually
-/// reach this compositor - only launch_steam_game_in_gamepadui() still
-/// execs directly (see its own doc comment for why OpenDesktopEntry can't
-/// be used there); launch_app() itself no longer needs this, see its own
-/// comment. XDG_RUNTIME_DIR is our own already-corrected value (see
-/// data/gamepad-session.in's comment on why it must be the real
-/// /run/user/<uid>, not a private or per-snap-namespaced one).
-/// WAYLAND_DISPLAY must be an *absolute* path here, not just Mir's default
-/// socket name "wayland-0" - snapd's `wayland` interface grants AppArmor
-/// access to the literal real /run/user/<uid>/wayland-<n> path (see
-/// gamepad-session.in's comment), but does nothing to make it reachable
-/// via a plain relative name once XDG_RUNTIME_DIR itself has been
-/// overridden away from that real directory (as it is here, to our own
-/// value) - confirmed on a real boot: a relative "wayland-0" left the
-/// client unable to find the socket at all.
-fn gamepad_client_env() -> [(String, String); 2] {
-    let runtime_dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
-    let wayland_display = format!("{runtime_dir}/wayland-0");
-    [
-        ("WAYLAND_DISPLAY".to_string(), wayland_display),
-        ("XDG_RUNTIME_DIR".to_string(), runtime_dir),
-    ]
-}
-
-/// Absolute path the Steam snap installs its launcher at - same binary
-/// PLAN.md's `steam_steam.desktop` override already invokes with these
-/// same two flags.
-const STEAM_SNAP_BIN: &str = "/snap/bin/steam";
-
-/// Whether the Steam client itself is currently a running process,
-/// independent of window focus or which toplevel is active - used to
-/// decide whether launching a per-game shortcut can still steer Steam
-/// into gamepadui mode (see launch_app()). Checks `/proc/<pid>/comm`
-/// rather than the toplevel/app-id machinery above, since Steam's main
-/// window need not be mapped (and so need not appear as a foreign
-/// toplevel at all) for the client to already be up.
-fn steam_client_running() -> bool {
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return false;
-    };
-    entries.flatten().any(|entry| {
-        let is_pid = entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_digit()));
-        is_pid
-            && std::fs::read_to_string(entry.path().join("comm"))
-                .is_ok_and(|comm| comm.trim() == "steam")
-    })
-}
+/// Desktop-file id snapd resolves the Steam client to (see
+/// steam_steam.desktop under /var/lib/snapd/desktop/applications) - used
+/// to find and raise Steam's own toplevel when it's already running, see
+/// launch_app()'s steam_uri handling.
+const STEAM_DESKTOP_ID: &str = "steam_steam.desktop";
 
 /// Cold-starts Steam straight into its gamepadui interface for one
 /// specific game, in place of the plain `steam <uri>` Exec Steam wrote for
 /// that game's own shortcut - see launch_app()'s doc comment on the call
-/// site. Mirrors the tail of launch_app() itself: new session per launch
-/// (so force_close_toplevel() can still killpg() the whole tree later),
-/// tracked pid, usage note, and the "Starting..." banner.
+/// site.
+///
+/// Goes through `io.snapcraft.Launcher`'s `OpenURL` D-Bus method (see
+/// `open_url()`) rather than exec'ing `/snap/bin/steam <uri>` directly, the
+/// way this function originally worked: confirmed live that strict
+/// confinement denies exec of `/snap/snapd/*/usr/lib/snapd/snapd` (what
+/// `/snap/bin/<name>` always resolves through, for any snap, not just
+/// Steam) to this shell's own AppArmor profile - "Permission denied",
+/// every time, for every per-game shortcut, since nothing before this
+/// session ever actually exercised this code path under real confinement
+/// (the curated Steam entry's own Exec has no literal `steam://` URI to
+/// route through it - see `is_steam_game()`). `OpenDesktopEntry`, the
+/// mechanism every *other* confined app launch in this file already uses
+/// successfully, can't be reused here either: it takes no arguments, so
+/// there is no way to tell it *which* game.
+///
+/// `OpenURL` needed its own snapd-side fix before this worked at all -
+/// Ubuntu Core's `OpenURL` used to reject every scheme outright
+/// (`checkOnClassic()`), and even with that lifted, its normal
+/// implementation shells out to `xdg-open`, which is a snapd-provided
+/// shim on Core (`exec snapctl user-open "$@"`) that calls back into this
+/// exact same D-Bus method - see gamepad-shell's own kenvandine/snapd
+/// fork (usersession/userd/launcher.go) for the Core-specific resolve-
+/// and-launch-directly path that avoids that recursion. `steam` also had
+/// to be added to `allowedURLSchemes` there.
+///
+/// This is fire-and-forget, like `open_desktop_entry()` - no pid comes
+/// back, so unlike this function's original direct-exec form,
+/// `state.launch_pids` gets nothing to track and `show_launch_banner()`
+/// gets `None`, falling back to `LAUNCH_TIMEOUT` alone the same way
+/// `open_desktop_entry()`'s own call site already does.
 fn launch_steam_game_in_gamepadui(state: &Rc<ShellState>, id: &str, name: &str, uri: &str) {
-    use std::os::unix::process::CommandExt;
-
-    let mut command = std::process::Command::new(STEAM_SNAP_BIN);
-    command.arg("-gamepadui").arg(uri).env("SteamDeck", "1");
-    for (key, value) in gamepad_client_env() {
-        command.env(key, value);
-    }
-    // Safety: the closure only calls the async-signal-safe setsid(2) - see
-    // new_session_child_setup()'s identical use in launch_app() above.
-    unsafe {
-        command.pre_exec(|| {
-            let _ = nix::unistd::setsid();
-            Ok(())
-        });
+    if let Err(error) = open_url(uri) {
+        tracing::warn!(%error, id, uri, "cannot launch steam game in gamepadui mode");
+        return;
     }
 
-    let child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            tracing::warn!(%error, id, uri, "cannot launch steam game in gamepadui mode");
-            return;
-        }
-    };
-
-    let pid = nix::unistd::Pid::from_raw(child.id() as i32);
-    state.launch_pids.borrow_mut().insert(id.to_string(), pid);
     state.catalog.borrow_mut().note_launch(id);
-    // steam-snap's desktop-launch wrapper runs the real Steam binary as a
-    // foreground command rather than exec'ing it, so this pid stays alive
-    // for the whole session, not just until a window appears - a real
-    // crash (missing gaming-graphics-core24 connection, etc.) exits it
-    // quickly, which watch_pending_launch() below picks up well before
-    // LAUNCH_TIMEOUT would.
-    show_launch_banner(state, name, Some(pid));
+    show_launch_banner(state, name, None);
+}
+
+/// Opens a URI through its registered scheme handler via snapd's userd,
+/// the same "let snapd's own, unconfined-relative-to-us process do the
+/// launch" idea `open_desktop_entry()` uses for a desktop file id - see
+/// `launch_steam_game_in_gamepadui()`'s doc comment for why a raw exec of
+/// the handler can't be done directly under strict confinement, and for
+/// the snapd-side (kenvandine/snapd fork) changes this needed.
+fn open_url(uri: &str) -> Result<(), glib::Error> {
+    let connection = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)?;
+    connection.call_sync(
+        Some("io.snapcraft.Launcher"),
+        "/io/snapcraft/Launcher",
+        "io.snapcraft.Launcher",
+        "OpenURL",
+        Some(&(uri,).to_variant()),
+        None,
+        gio::DBusCallFlags::NONE,
+        -1,
+        gio::Cancellable::NONE,
+    )?;
+    Ok(())
 }
 
 /// Compile-time default; see app_catalog.rs's identical constant. Where

@@ -155,11 +155,26 @@ layout:
 # instead, sidestepping that blanket exclusion. Already implicitOnCore
 # in stock snapd (no fork needed), but still deny-auto-connection: true
 # like everything else here - manual connect only.
+#
+# .local/share/icons is a second, separate leaf path, not covered by the
+# applications one above: confirmed on a real device that Steam lays its
+# per-game icons out in standard hicolor-theme structure under there
+# (~/.local/share/icons/hicolor/<size>/apps/steam_icon_<id>.png), which
+# app_catalog.rs's resolve_store_icon() reads directly - but without this
+# grant, that read is denied the same way the desktop-file directory's
+# was before this plug existed, and every store-shortcut card fell back
+# to GTK's broken-image placeholder instead of the game's real icon (no
+# AppArmor DENIED line to spot either - install-device's own
+# `.local/share/icons` connect for the unrelated *Steam snap's own*
+# icon-writing plug was easy to mistake for covering this too, since
+# they're the identical path from two completely different snaps' own
+# separate interface grants).
 plugs:
   steam-shortcuts:
     interface: personal-files
     read:
       - $HOME/.local/share/applications
+      - $HOME/.local/share/icons
   # A plug and a slot cannot share a bare interface name within one snap
   # (`snapcraft pack` refuses to validate it: "cannot have plug and slot
   # with the same name: wayland" - confirmed live) - the `screenshot`/

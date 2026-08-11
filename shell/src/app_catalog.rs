@@ -67,7 +67,7 @@ impl App {
     pub fn icon(&self) -> Option<gio::Icon> {
         match &self.source {
             AppSource::Gio(info) => info.icon(),
-            AppSource::StoreShortcut(shortcut) => gio::Icon::for_string(shortcut.icon.as_deref()?).ok(),
+            AppSource::StoreShortcut(shortcut) => resolve_store_icon(shortcut.icon.as_deref()?),
         }
     }
 
@@ -184,6 +184,43 @@ fn should_show(info: &DesktopAppInfo) -> bool {
 /// entry Steam wrote for one of its installed games.
 fn is_steam_game(info: &DesktopAppInfo) -> bool {
     info.string("Exec").is_some_and(|exec| native_gamepad::steam_uri_from_exec(&exec).is_some())
+}
+
+/// Resolves a store shortcut's bare `Icon=` name (Steam writes e.g.
+/// `steam_icon_1572920`, no path or extension) to an actual displayable
+/// icon, by searching Steam's own hicolor-theme layout under
+/// `$XDG_DATA_HOME/icons/hicolor/<size>/apps/<name>.<ext>` directly
+/// (largest size first) and wrapping whichever file exists first in a
+/// `gio::FileIcon`, rather than asking GTK's icon theme to resolve the
+/// bare name as a `ThemedIcon` itself.
+///
+/// Steam's icons genuinely are laid out in standard hicolor structure
+/// (confirmed on a real device: `~/.local/share/icons/hicolor/256x256/
+/// apps/steam_icon_<id>.png` and several smaller sizes alongside it) -
+/// this doesn't work around a malformed layout, only around going
+/// through GTK's own theme-search-path lookup for it, the same class of
+/// indirection that turned out to be unreliable for GDesktopAppInfo
+/// under this snap's confinement (see `AppCatalog::store_shortcuts_dir()`'s
+/// doc comment) and is avoided here for consistency without needing to
+/// re-confirm whether icon-theme lookup specifically shares that exact
+/// cause.
+fn resolve_store_icon(name: &str) -> Option<gio::Icon> {
+    const SIZES: &[&str] = &["256x256", "128x128", "96x96", "64x64", "48x48", "32x32", "24x24", "16x16"];
+    const EXTENSIONS: &[&str] = &["png", "svg", "xpm"];
+
+    let base = glib::user_data_dir().join("icons/hicolor");
+    for size in SIZES {
+        for ext in EXTENSIONS {
+            let candidate = base.join(size).join("apps").join(format!("{name}.{ext}"));
+            if candidate.is_file() {
+                return Some(gio::FileIcon::new(&gio::File::for_path(&candidate)).upcast());
+            }
+        }
+    }
+
+    // Fall back to a plain themed-icon lookup in case some future store
+    // lays its icons out differently than Steam's hicolor buckets.
+    gio::Icon::for_string(name).ok()
 }
 
 fn compare_apps(order: SortOrder, a: &App, b: &App) -> std::cmp::Ordering {
@@ -688,6 +725,50 @@ mod tests {
         assert!(AppCatalog::parse_store_shortcut(&dir.join("Terminal.desktop")).is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// resolve_store_icon() must find a hicolor-laid-out icon by
+    /// searching the filesystem directly - see its own doc comment on why
+    /// this doesn't just hand the bare name to GTK's icon theme lookup.
+    /// Uses xdg_paths()'s shared XDG_DATA_HOME (like every other test
+    /// here, glib caches g_get_user_data_dir() for the life of the
+    /// process, so this can't use its own directory).
+    #[test]
+    fn resolve_store_icon_finds_largest_available_size_first() {
+        let _guard = test_lock().lock().unwrap();
+        let paths = init_xdg();
+        let icons_base = paths.usage_ini.parent().unwrap().parent().unwrap().join("icons/hicolor");
+        let _ = std::fs::remove_dir_all(&icons_base);
+
+        // Only the smaller size exists at first - resolve_store_icon()
+        // must still find it, not just the largest.
+        write(&icons_base.join("48x48/apps/steam_icon_1572920.png"), "not a real png, content unused");
+        let icon = resolve_store_icon("steam_icon_1572920").expect("should resolve the 48x48 file");
+        let file_icon = icon.downcast::<gio::FileIcon>().expect("should be a FileIcon, not a themed fallback");
+        assert!(file_icon.file().path().unwrap().ends_with("48x48/apps/steam_icon_1572920.png"));
+
+        // Once a larger size also exists, that one wins (searched largest
+        // first) even though the smaller one is still there too.
+        write(&icons_base.join("256x256/apps/steam_icon_1572920.png"), "not a real png, content unused");
+        let icon = resolve_store_icon("steam_icon_1572920").expect("should resolve the 256x256 file");
+        let file_icon = icon.downcast::<gio::FileIcon>().expect("should be a FileIcon, not a themed fallback");
+        assert!(file_icon.file().path().unwrap().ends_with("256x256/apps/steam_icon_1572920.png"));
+
+        let _ = std::fs::remove_dir_all(&icons_base);
+    }
+
+    #[test]
+    fn resolve_store_icon_missing_file_falls_back_to_themed_lookup() {
+        let _guard = test_lock().lock().unwrap();
+        let _paths = init_xdg();
+
+        // No file anywhere under XDG_DATA_HOME/icons/hicolor for this
+        // name - falls back to gio::Icon::for_string(), which always
+        // succeeds in constructing a ThemedIcon (resolution to an actual
+        // displayed icon happens later, in GTK, and is allowed to miss).
+        let icon = resolve_store_icon("nonexistent_icon_name_xyz");
+        assert!(icon.is_some());
+        assert!(icon.unwrap().downcast::<gio::FileIcon>().is_err());
     }
 
     /// Regression test for the actual bug this feature exists to fix:
