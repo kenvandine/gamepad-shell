@@ -472,7 +472,17 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
         glib::source::timeout_add_local(CHANNEL_POLL, move || {
             while let Ok(event) = events_rx.try_recv() {
                 match event {
-                    TimedateEvent::Changed => refresh_state(&state),
+                    TimedateEvent::Changed => {
+                        // g-properties-changed also fires when timedated's
+                        // cache gets invalidated by the service going idle
+                        // (see TimedateManagerClient::refresh()'s doc
+                        // comment), not just on a real property change.
+                        // Force a GetAll first so a stale/empty cache from
+                        // that idle-exit doesn't get displayed as "Unknown
+                        // timezone - network time off".
+                        state.timedate.refresh();
+                        refresh_state(&state);
+                    }
                     TimedateEvent::Error(message) => {
                         state.status_label.set_visible(true);
                         state.status_label.set_text(&message);
