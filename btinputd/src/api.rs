@@ -32,6 +32,9 @@ use crate::bluez::{self, Adapter1Proxy, Device1Proxy};
 
 const BUS_NAME: &str = "com.ubuntu.Gamepad.BtInput";
 const OBJECT_PATH: &str = "/com/ubuntu/Gamepad/BtInput";
+/// How long to wait between `register()` retries at startup - see
+/// `run()`'s doc comment for why this needs retrying at all.
+const REGISTER_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 
 /// One bluez `Device1` object's worth of state, simplified to exactly what
 /// `settings_bluetooth_ui.rs` needs to render a device row - the shell no
@@ -471,14 +474,26 @@ async fn register(conn: &zbus::Connection, state: Arc<RwLock<SharedState>>) -> z
 /// way regardless of whether bluez itself is currently up), then loops
 /// `watch_generation()` for as long as the process lives, re-arming after
 /// every bluez restart the same way every other module here does.
+///
+/// `register()` itself is retried rather than attempted once: confirmed
+/// on a real first boot this daemon starts before gamepad-connect-
+/// setup.sh (see gamepad-model's build.sh) has written
+/// /etc/dbus-1/system.d/com.ubuntu.Gamepad.BtInput.conf and reloaded
+/// dbus.service, so `request_name()` hits dbus-daemon's default `<deny
+/// own="*"/>` and fails - a one-shot "give up" here (the old behavior)
+/// left Settings > Bluetooth permanently unusable for the rest of that
+/// boot even once the policy file landed moments later, since nothing
+/// else in this process ever calls `register()` again.
 pub async fn run(conn: zbus::Connection) {
     let state = Arc::new(RwLock::new(SharedState::default()));
 
-    let iface = match register(&conn, state.clone()).await {
-        Ok(iface) => iface,
-        Err(error) => {
-            tracing::error!(%error, "failed to register BtInput1 API - Settings > Bluetooth will be unusable");
-            return;
+    let iface = loop {
+        match register(&conn, state.clone()).await {
+            Ok(iface) => break iface,
+            Err(error) => {
+                tracing::warn!(%error, "failed to register BtInput1 API, retrying");
+                tokio::time::sleep(REGISTER_RETRY_INTERVAL).await;
+            }
         }
     };
 
