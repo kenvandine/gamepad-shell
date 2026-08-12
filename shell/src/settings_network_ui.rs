@@ -23,7 +23,7 @@ use gio::prelude::*;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
-use gp_shell::network_manager::{AccessPointInfo, DeviceState, NetworkManagerClient, NetworkSnapshot};
+use gp_shell::network_manager::{AccessPointInfo, ApSecurity, DeviceState, NetworkManagerClient, NetworkSnapshot};
 use gp_shell::osk::{self, build_osk_grid};
 use gp_shell::CHANNEL_POLL;
 
@@ -51,9 +51,11 @@ struct NetworkPageState {
     wifi_password_entry: gtk::Entry,
     wifi_password_toggle: gtk::Button,
     wifi_password_visible: Cell<bool>,
-    /// Which AP `wifi_stack`'s "connect" page targets - path + raw SSID
-    /// bytes, since `connect_wifi()` needs both.
-    pending_ap: RefCell<Option<(String, Vec<u8>)>>,
+    /// Which AP `wifi_stack`'s "connect" page targets - path, raw SSID
+    /// bytes, and security type, since `connect_wifi()` needs all three
+    /// (the security type is what picks the right `key-mgmt`, see
+    /// `ApSecurity`'s own doc comment).
+    pending_ap: RefCell<Option<(String, Vec<u8>, ApSecurity)>>,
 
     eth_status_label: gtk::Label,
     eth_dhcp_button: gtk::Button,
@@ -206,7 +208,7 @@ fn show_wifi_list(state: &Rc<NetworkPageState>) {
 }
 
 fn show_wifi_connect(state: &Rc<NetworkPageState>, ap: &AccessPointInfo) {
-    *state.pending_ap.borrow_mut() = Some((ap.path.clone(), ap.ssid_bytes.clone()));
+    *state.pending_ap.borrow_mut() = Some((ap.path.clone(), ap.ssid_bytes.clone(), ap.security));
 
     let ssid_text = if ap.ssid.is_empty() { "this network" } else { &ap.ssid };
     state.wifi_connect_title.set_text(&format!("Password for \u{201c}{ssid_text}\u{201d}"));
@@ -231,14 +233,14 @@ fn show_wifi_connect(state: &Rc<NetworkPageState>, ap: &AccessPointInfo) {
 /// both paths get the same "Connecting…"/error feedback rather than the
 /// silent fire-and-forget the Connect button used to do.
 fn attempt_connect(state: &Rc<NetworkPageState>) {
-    let Some((path, ssid_bytes)) = state.pending_ap.borrow().clone() else { return };
+    let Some((path, ssid_bytes, security)) = state.pending_ap.borrow().clone() else { return };
     let psk = state.wifi_password_entry.text();
 
     state.wifi_connect_page.set_sensitive(false);
     state.wifi_connect_status.set_text("Connecting\u{2026}");
 
     let result_state = state.clone();
-    state.nm.borrow().connect_wifi(&path, &ssid_bytes, Some(psk.as_str()), move |result| {
+    state.nm.borrow().connect_wifi(&path, &ssid_bytes, security, Some(psk.as_str()), move |result| {
         match result {
             Ok(()) => show_wifi_list(&result_state),
             Err(message) => {
@@ -265,7 +267,7 @@ fn build_ap_row(state: &Rc<NetworkPageState>, ap: &AccessPointInfo) -> gtk::Butt
         row.append(&connected);
     }
 
-    if ap.secured {
+    if ap.security != ApSecurity::Open {
         row.append(&gtk::Image::from_icon_name("network-wireless-encrypted-symbolic"));
     }
 
@@ -288,10 +290,10 @@ fn build_ap_row(state: &Rc<NetworkPageState>, ap: &AccessPointInfo) -> gtk::Butt
             return;
         }
 
-        if ap.secured {
+        if ap.security != ApSecurity::Open {
             show_wifi_connect(&click_state, &ap);
         } else {
-            click_state.nm.borrow().connect_wifi(&ap.path, &ap.ssid_bytes, None, |_| {});
+            click_state.nm.borrow().connect_wifi(&ap.path, &ap.ssid_bytes, ap.security, None, |_| {});
         }
     });
 

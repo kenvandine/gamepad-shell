@@ -29,6 +29,14 @@ const NM_DEVICE_STATE_ACTIVATED: u32 = 100;
 
 const NM_802_11_AP_FLAGS_PRIVACY: u32 = 0x1;
 
+// Key-management bits within WpaFlags/RsnFlags - NM80211ApSecurityFlags.
+// Only the ones this module actually branches on; the rest (pairwise/
+// group cipher bits, WPA3-Suite-B, OWE) are irrelevant to picking a
+// key-mgmt value here.
+const NM_802_11_AP_SEC_KEY_MGMT_PSK: u32 = 0x100;
+const NM_802_11_AP_SEC_KEY_MGMT_802_1X: u32 = 0x200;
+const NM_802_11_AP_SEC_KEY_MGMT_SAE: u32 = 0x400;
+
 // --------------------------------------------------------------- pure logic
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,8 +61,49 @@ pub fn device_state_from_wire(raw: u32) -> DeviceState {
     }
 }
 
-pub fn ap_is_secured(flags: u32, wpa_flags: u32, rsn_flags: u32) -> bool {
-    (flags & NM_802_11_AP_FLAGS_PRIVACY) != 0 || wpa_flags != 0 || rsn_flags != 0
+/// What kind of security an AP actually advertises, and so what
+/// `key-mgmt` a connection profile needs to use to have any chance of
+/// authenticating against it. Collapsing this to a single `secured: bool`
+/// (as this used to) is what let `connect_wifi()` hard-code
+/// `key-mgmt=wpa-psk` for every password entry regardless of AP type -
+/// confirmed live, that fails outright ("access point does not support
+/// PSK but setting requires it") against a WPA3-Personal/SAE-only AP,
+/// which advertises `RSN_KEY_MGMT_SAE` but not `RSN_KEY_MGMT_PSK`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApSecurity {
+    Open,
+    /// WEP, or any other privacy-flagged AP with no WPA/RSN key-mgmt bits
+    /// set. Best-effort only: this UI has no separate WEP-key entry, so a
+    /// WEP AP still gets offered the same password prompt as WPA-PSK and
+    /// connecting will fail the same way it always has.
+    Legacy,
+    WpaPsk,
+    /// WPA3-Personal - the one this enum exists to distinguish from
+    /// `WpaPsk`, see the enum's own doc comment.
+    Sae,
+    /// 802.1x/enterprise - needs a username+certificate flow this
+    /// password-only UI doesn't have.
+    Enterprise,
+}
+
+pub fn ap_security(flags: u32, wpa_flags: u32, rsn_flags: u32) -> ApSecurity {
+    let combined = wpa_flags | rsn_flags;
+    if rsn_flags & NM_802_11_AP_SEC_KEY_MGMT_SAE != 0 {
+        ApSecurity::Sae
+    } else if combined & NM_802_11_AP_SEC_KEY_MGMT_802_1X != 0 {
+        ApSecurity::Enterprise
+    } else if combined & NM_802_11_AP_SEC_KEY_MGMT_PSK != 0 {
+        ApSecurity::WpaPsk
+    } else if wpa_flags != 0 || rsn_flags != 0 {
+        // Pairwise/group cipher bits set with no key-mgmt bit at all -
+        // rare, but WPA-PSK is still the closest match this shell's
+        // password-only UI can offer.
+        ApSecurity::WpaPsk
+    } else if flags & NM_802_11_AP_FLAGS_PRIVACY != 0 {
+        ApSecurity::Legacy
+    } else {
+        ApSecurity::Open
+    }
 }
 
 pub fn strength_icon_name(strength: u8) -> &'static str {
@@ -117,7 +166,7 @@ pub struct AccessPointInfo {
     /// guaranteed to be valid UTF-8.
     pub ssid_bytes: Vec<u8>,
     pub strength: u8,
-    pub secured: bool,
+    pub security: ApSecurity,
     pub active: bool,
 }
 
@@ -179,17 +228,27 @@ fn get_string(proxy: &gio::DBusProxy, name: &str) -> Option<String> {
 /// Ip4Config is never populated. Confirmed against a real device: `ip
 /// addr` already showed a working DHCP lease while NM's own Device.State
 /// stayed at 10 (unmanaged). So Ethernet connectivity is read straight
-/// from the kernel instead of trusted from NM: an IPv4 address from
-/// `getifaddrs()` means genuinely connected; failing that, the sysfs
-/// carrier file distinguishes "cable in, still negotiating" from "no
-/// cable" - Wi-Fi, still NM-managed here, keeps using
-/// `device_state_from_wire()`/Ip4Config as before.
+/// from the kernel instead of trusted from NM - Wi-Fi, still NM-managed
+/// here, keeps using `device_state_from_wire()`/Ip4Config as before.
+///
+/// Carrier is checked *first*, unconditionally, rather than only as a
+/// fallback when no address is present: confirmed live that an
+/// unmanaged interface's lease from `getifaddrs()` outlives the cable
+/// being unplugged (nothing here ever tears it down), so trusting a
+/// stale address alone - the original logic - reported "Activated" with
+/// no cable in at all, which in turn made the top-bar icon wrongly
+/// prefer the wired icon over an actually-active Wi-Fi connection (see
+/// `compute_network_display()` in status.rs, which only falls back to
+/// the wired icon when it believes Wi-Fi is *not* connected).
 fn ethernet_link_state(interface: &str) -> (DeviceState, Option<String>) {
-    if let Some(ip) = interface_ipv4_address(interface) {
-        return (DeviceState::Activated, Some(ip));
-    }
     let has_carrier = std::fs::read_to_string(format!("/sys/class/net/{interface}/carrier")).is_ok_and(|raw| raw.trim() == "1");
-    (if has_carrier { DeviceState::Connecting } else { DeviceState::Unavailable }, None)
+    if !has_carrier {
+        return (DeviceState::Unavailable, None);
+    }
+    match interface_ipv4_address(interface) {
+        Some(ip) => (DeviceState::Activated, Some(ip)),
+        None => (DeviceState::Connecting, None),
+    }
 }
 
 fn interface_ipv4_address(interface: &str) -> Option<String> {
@@ -272,12 +331,21 @@ impl NetworkManagerClient {
     /// change, and keeps it in `subscriptions` so `refresh()` can tear the
     /// subscription down once that object is no longer relevant (e.g. an
     /// access point that scrolled out of range).
+    ///
+    /// Uses GDBusProxy's own "g-properties-changed" (as status_client.rs's
+    /// UPower watcher does), not a raw "g-signal" match on a
+    /// member-name-only "PropertiesChanged" - confirmed live via
+    /// dbus-monitor that current network-manager snap revisions only ever
+    /// emit the standard `org.freedesktop.DBus.Properties.PropertiesChanged`
+    /// (which GDBusProxy already unpacks into g-properties-changed), never
+    /// a bare same-named signal directly on the device/AP interface. The
+    /// raw g-signal match silently never fired under that revision, which
+    /// froze the top-bar network icon and AP list at whatever `refresh()`
+    /// last saw at construction.
     fn watch(&mut self, proxy: gio::DBusProxy) {
         let tx = self.changed_tx.clone();
-        let id = proxy.connect_g_signal(move |_, _, signal, _| {
-            if signal == "PropertiesChanged" {
-                let _ = tx.try_send(());
-            }
+        let id = proxy.connect_g_properties_changed(move |_, _, _| {
+            let _ = tx.try_send(());
         });
         self.subscriptions.push((proxy, id));
     }
@@ -337,7 +405,7 @@ impl NetworkManagerClient {
                     ssid: decode_ssid(&ssid_bytes),
                     ssid_bytes,
                     strength: get_u8(&ap, "Strength").unwrap_or(0),
-                    secured: ap_is_secured(flags, wpa_flags, rsn_flags),
+                    security: ap_security(flags, wpa_flags, rsn_flags),
                 });
             }
 
@@ -402,12 +470,19 @@ impl NetworkManagerClient {
         );
     }
 
+    /// `security` picks the connection profile's `key-mgmt` - passing
+    /// `ApSecurity::WpaPsk` against a WPA3-Personal/SAE-only AP is exactly
+    /// what used to make this fail with "access point does not support
+    /// PSK but setting requires it" (see `ApSecurity`'s own doc comment);
+    /// callers get this from the `AccessPointInfo` the user picked, never
+    /// hard-code it.
+    ///
     /// `on_result` fires exactly once, on the main loop, once
     /// AddAndActivateConnection's reply (or failure) comes back - the
     /// caller's only way to know a connect attempt actually finished,
     /// since a successful one is otherwise silent until the next
     /// `changed_tx` refresh happens to show the AP as active.
-    pub fn connect_wifi(&self, ap_path: &str, ssid: &[u8], psk: Option<&str>, on_result: impl FnOnce(Result<(), String>) + 'static) {
+    pub fn connect_wifi(&self, ap_path: &str, ssid: &[u8], security: ApSecurity, psk: Option<&str>, on_result: impl FnOnce(Result<(), String>) + 'static) {
         let (Some(_connection), Some(root), Some(device_path)) = (&self.connection, &self.root, self.wifi_device_path()) else {
             on_result(Err("Wi-Fi is not available.".to_string()));
             return;
@@ -420,10 +495,11 @@ impl NetworkManagerClient {
         settings.insert("802-11-wireless".to_string(), wireless);
 
         if let Some(psk) = psk.filter(|psk| !psk.is_empty()) {
-            let mut security: HashMap<String, glib::Variant> = HashMap::new();
-            security.insert("key-mgmt".to_string(), "wpa-psk".to_variant());
-            security.insert("psk".to_string(), psk.to_variant());
-            settings.insert("802-11-wireless-security".to_string(), security);
+            let key_mgmt = if security == ApSecurity::Sae { "sae" } else { "wpa-psk" };
+            let mut security_settings: HashMap<String, glib::Variant> = HashMap::new();
+            security_settings.insert("key-mgmt".to_string(), key_mgmt.to_variant());
+            security_settings.insert("psk".to_string(), psk.to_variant());
+            settings.insert("802-11-wireless-security".to_string(), security_settings);
         }
 
         let parameters = (settings, glib::variant::ObjectPath::try_from(device_path).unwrap(), glib::variant::ObjectPath::try_from(ap_path).unwrap());
@@ -448,8 +524,15 @@ impl NetworkManagerClient {
         );
     }
 
-    /// Finds the saved connection profile whose `802-11-wireless.ssid`
-    /// matches and deletes it - a no-op if there is none.
+    /// Finds every saved connection profile whose `802-11-wireless.ssid`
+    /// matches and deletes all of them - a no-op if there are none.
+    /// Deliberately doesn't stop at the first match: confirmed live that
+    /// a network can end up with more than one saved profile for the
+    /// same SSID (e.g. one added directly via `nmcli`/`AddAndActivateConnection`
+    /// outside this UI, alongside one this UI added itself) - stopping
+    /// early left a surviving autoconnect-enabled duplicate behind, which
+    /// NM would reconnect to right away, making the network look
+    /// impossible to actually forget.
     pub fn forget_wifi(&self, ssid: &[u8]) {
         let Some(connection) = &self.connection else { return };
         let Some(settings_service) = new_proxy_sync(connection, NM_SETTINGS_PATH, NM_SETTINGS_IFACE) else { return };
@@ -484,7 +567,6 @@ impl NetworkManagerClient {
                         }
                     },
                 );
-                return;
             }
         }
     }
@@ -577,7 +659,7 @@ mod tests {
         println!("ethernet_available: {}", snapshot.ethernet_available);
         println!("ethernet_state: {:?}", snapshot.ethernet_state);
         for ap in &snapshot.access_points {
-            println!("  ap: ssid={:?} strength={} secured={} active={}", ap.ssid, ap.strength, ap.secured, ap.active);
+            println!("  ap: ssid={:?} strength={} security={:?} active={}", ap.ssid, ap.strength, ap.security, ap.active);
         }
     }
 
@@ -597,7 +679,7 @@ mod tests {
             ssid: ssid.to_string(),
             ssid_bytes: ssid.as_bytes().to_vec(),
             strength,
-            secured: false,
+            security: ApSecurity::Open,
             active,
         }
     }
@@ -631,11 +713,16 @@ mod tests {
     }
 
     #[test]
-    fn secured_detection() {
-        assert!(!ap_is_secured(0, 0, 0));
-        assert!(ap_is_secured(0x1, 0, 0)); // NM_802_11_AP_FLAGS_PRIVACY
-        assert!(ap_is_secured(0, 0x100, 0)); // any nonzero WpaFlags
-        assert!(ap_is_secured(0, 0, 0x100)); // any nonzero RsnFlags
+    fn ap_security_detection() {
+        assert_eq!(ap_security(0, 0, 0), ApSecurity::Open);
+        assert_eq!(ap_security(0x1, 0, 0), ApSecurity::Legacy); // NM_802_11_AP_FLAGS_PRIVACY, no WPA/RSN
+        assert_eq!(ap_security(0, 0x100, 0), ApSecurity::WpaPsk); // WpaFlags KEY_MGMT_PSK
+        assert_eq!(ap_security(0, 0, 0x100), ApSecurity::WpaPsk); // RsnFlags KEY_MGMT_PSK (WPA2-Personal)
+        assert_eq!(ap_security(0, 0, 0x400), ApSecurity::Sae); // RsnFlags KEY_MGMT_SAE (WPA3-Personal)
+        // Transition mode (both PSK and SAE advertised) prefers SAE.
+        assert_eq!(ap_security(0, 0, 0x100 | 0x400), ApSecurity::Sae);
+        assert_eq!(ap_security(0, 0, 0x200), ApSecurity::Enterprise); // RsnFlags KEY_MGMT_802_1X
+        assert_eq!(ap_security(0, 0x200, 0), ApSecurity::Enterprise); // WpaFlags KEY_MGMT_802_1X
     }
 
     #[test]
