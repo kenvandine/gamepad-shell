@@ -10,9 +10,11 @@ use gio::prelude::*;
 
 use crate::network_manager::strength_icon_name;
 
-/// org.freedesktop.UPower.Device.State
-const UPOWER_STATE_CHARGING: u32 = 1;
-const UPOWER_STATE_FULLY_CHARGED: u32 = 4;
+/// org.freedesktop.UPower.Device.State. `pub(crate)`, not private: reused
+/// by status_client.rs's sysfs battery fallback (see its own doc comment)
+/// so both paths agree on the same charging/fully-charged codes.
+pub(crate) const UPOWER_STATE_CHARGING: u32 = 1;
+pub(crate) const UPOWER_STATE_FULLY_CHARGED: u32 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BatteryDisplay {

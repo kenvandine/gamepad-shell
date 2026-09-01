@@ -26,7 +26,10 @@ use gio::prelude::*;
 
 use crate::bluetooth_manager::{BluetoothEvent, BluetoothManagerClient};
 use crate::network_manager::{DeviceState, NetworkManagerClient, NetworkSnapshot};
-use crate::status::{compute_battery_display, compute_network_display, BatteryDisplay, NetworkDisplay};
+use crate::status::{
+    compute_battery_display, compute_network_display, BatteryDisplay, NetworkDisplay,
+    UPOWER_STATE_CHARGING, UPOWER_STATE_FULLY_CHARGED,
+};
 
 const UPOWER_BUS_NAME: &str = "org.freedesktop.UPower";
 const UPOWER_IFACE: &str = "org.freedesktop.UPower.Device";
@@ -39,6 +42,13 @@ const UPOWER_BATTERY_PATHS: &[&str] = &[
     "/org/freedesktop/UPower/devices/battery_BAT1",
     "/org/freedesktop/UPower/devices/battery_CMB0",
 ];
+/// `Device.Type` == Battery, matching UPower's own enum value - used for
+/// both the D-Bus and sysfs-fallback battery reads below.
+const UPOWER_TYPE_BATTERY: u32 = 2;
+/// Kernel `power_supply` class - read directly when nothing owns
+/// `org.freedesktop.UPower` at all (see `sysfs_battery()`'s own doc
+/// comment).
+const SYSFS_POWER_SUPPLY_DIR: &str = "/sys/class/power_supply";
 
 fn new_proxy_sync(connection: &gio::DBusConnection, bus_name: &str, path: &str, iface: &str) -> Option<gio::DBusProxy> {
     gio::DBusProxy::new_sync(
@@ -72,6 +82,12 @@ fn get_f64(proxy: &gio::DBusProxy, name: &str) -> Option<f64> {
 
 pub struct StatusClient {
     upower: Option<gio::DBusProxy>,
+    /// Populated only when `upower` is `None` (org.freedesktop.UPower has
+    /// no owner at all) - see `sysfs_battery()`'s own doc comment. Cached
+    /// rather than re-read inline in `battery()` so `poll()` can diff
+    /// against the previous read to decide whether to signal a change,
+    /// matching every other source this client tracks.
+    sysfs_battery_cache: RefCell<Option<(bool, u32, f64, u32)>>,
     changed_rx: Receiver<()>,
     nm: RefCell<NetworkManagerClient>,
     nm_rx: Receiver<()>,
@@ -95,12 +111,28 @@ impl StatusClient {
         let upower = connection.as_ref().and_then(|connection| find_upower_device(connection));
         watch(&upower, &changed_tx);
 
+        // No org.freedesktop.UPower owner at all (confirmed on real MSI
+        // Claw hardware running an Ubuntu Core-based image, which does not
+        // ship upower.service) - seed the sysfs fallback cache up front so
+        // the very first `battery()` call already has a reading, not just
+        // ones after the next `poll()`.
+        let sysfs_battery_cache = RefCell::new(if upower.is_none() { sysfs_battery() } else { None });
+
         let (mut nm, nm_rx) = NetworkManagerClient::new();
         let nm_snapshot = nm.refresh();
 
         let (bluetooth, bluetooth_rx) = BluetoothManagerClient::new();
 
-        Self { upower, changed_rx, nm: RefCell::new(nm), nm_rx, nm_snapshot: RefCell::new(nm_snapshot), bluetooth, bluetooth_rx }
+        Self {
+            upower,
+            sysfs_battery_cache,
+            changed_rx,
+            nm: RefCell::new(nm),
+            nm_rx,
+            nm_snapshot: RefCell::new(nm_snapshot),
+            bluetooth,
+            bluetooth_rx,
+        }
     }
 
     /// Drains every pending change notification; `true` means the caller
@@ -123,11 +155,28 @@ impl StatusClient {
         while self.bluetooth_rx.try_recv().is_ok() {
             changed = true;
         }
+        // The sysfs fallback has no change-notification signal of its own
+        // (unlike UPower's PropertiesChanged) - re-read and diff against
+        // the last known value instead, same "just re-read current state"
+        // idiom as everything else here.
+        if self.upower.is_none() {
+            let fresh = sysfs_battery();
+            if fresh != *self.sysfs_battery_cache.borrow() {
+                *self.sysfs_battery_cache.borrow_mut() = fresh;
+                changed = true;
+            }
+        }
         changed
     }
 
     pub fn battery(&self) -> BatteryDisplay {
-        let Some(upower) = &self.upower else { return compute_battery_display(None, None, None, None) };
+        let Some(upower) = &self.upower else {
+            let cached = self.sysfs_battery_cache.borrow();
+            let Some((present, device_type, percentage, state)) = *cached else {
+                return compute_battery_display(None, None, None, None);
+            };
+            return compute_battery_display(Some(present), Some(device_type), Some(percentage), Some(state));
+        };
 
         compute_battery_display(get_bool(upower, "IsPresent"), get_u32(upower, "Type"), get_f64(upower, "Percentage"), get_u32(upower, "State"))
     }
@@ -178,4 +227,74 @@ fn find_upower_device(connection: &gio::DBusConnection) -> Option<gio::DBusProxy
     }
 
     None
+}
+
+/// Reads the kernel's own `power_supply` class directly, entirely
+/// bypassing D-Bus - used when `find_upower_device()` above comes back
+/// empty, i.e. nothing owns `org.freedesktop.UPower` at all. Confirmed on
+/// real MSI Claw hardware: its Ubuntu Core-based image has no
+/// `upower.service` (no deb-packaged system services on Core), so the
+/// shell's top bar showed no battery indicator whatsoever even though
+/// `/sys/class/power_supply/BAT1` reports capacity/status just fine.
+/// Returns `(present, device_type, percentage, state)` in the same shape
+/// `compute_battery_display()` already expects from the D-Bus path, so
+/// both feed the exact same decision logic.
+fn sysfs_battery() -> Option<(bool, u32, f64, u32)> {
+    let entries = std::fs::read_dir(SYSFS_POWER_SUPPLY_DIR).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let read = |leaf: &str| -> Option<String> {
+            std::fs::read_to_string(path.join(leaf)).ok().map(|s| s.trim().to_string())
+        };
+
+        if read("type").as_deref() != Some("Battery") {
+            continue;
+        }
+        let Some(capacity) = read("capacity").and_then(|s| s.parse::<f64>().ok()) else {
+            continue;
+        };
+
+        let present = read("present").map(|s| s == "1").unwrap_or(true);
+        let state = parse_power_supply_status(read("status").as_deref());
+        return Some((present, UPOWER_TYPE_BATTERY, capacity, state));
+    }
+    None
+}
+
+/// Maps the kernel `power_supply` class's plain-text `status` attribute
+/// (`Charging`/`Discharging`/`Full`/`Not charging`/`Unknown`) onto
+/// UPower's own `Device.State` codes, so `compute_battery_display()` -
+/// which only ever compares against `UPOWER_STATE_CHARGING`/
+/// `UPOWER_STATE_FULLY_CHARGED` - treats a sysfs-sourced reading exactly
+/// like a real UPower one. The exact numeric value used for
+/// "Discharging"/"Not charging"/unknown does not matter to that function,
+/// only that it is neither of the two charging-related codes.
+fn parse_power_supply_status(status: Option<&str>) -> u32 {
+    match status {
+        Some("Charging") => UPOWER_STATE_CHARGING,
+        Some("Full") => UPOWER_STATE_FULLY_CHARGED,
+        Some("Discharging") => 2,
+        Some("Not charging") => 3,
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_charging_and_full_to_upower_codes() {
+        assert_eq!(parse_power_supply_status(Some("Charging")), UPOWER_STATE_CHARGING);
+        assert_eq!(parse_power_supply_status(Some("Full")), UPOWER_STATE_FULLY_CHARGED);
+    }
+
+    #[test]
+    fn discharging_and_unknown_are_neither_charging_code() {
+        for status in [Some("Discharging"), Some("Not charging"), Some("Unknown"), None] {
+            let state = parse_power_supply_status(status);
+            assert_ne!(state, UPOWER_STATE_CHARGING);
+            assert_ne!(state, UPOWER_STATE_FULLY_CHARGED);
+        }
+    }
 }
