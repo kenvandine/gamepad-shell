@@ -15,6 +15,7 @@
 
 mod api;
 mod backend;
+mod gpu;
 mod rapl;
 mod ryzenadj;
 

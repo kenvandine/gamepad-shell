@@ -130,4 +130,39 @@ impl TdpManagerClient {
             },
         );
     }
+
+    /// `false` on anything but the powerd's verified xe backend - see
+    /// powerd/src/gpu.rs's module doc comment for why i915/amdgpu are not
+    /// implemented there yet.
+    pub fn gpu_available(&self) -> bool {
+        self.proxy.borrow().as_ref().is_some_and(|proxy| proxy.cached_property("GpuAvailable").and_then(|v| v.get::<bool>()).unwrap_or(false))
+    }
+
+    /// One of "battery-saver"/"balanced"/"performance"/"unknown" - see
+    /// powerd's GpuProfile::as_str()/XeGpu::current_profile().
+    pub fn gpu_profile(&self) -> String {
+        self.proxy
+            .borrow()
+            .as_ref()
+            .and_then(|proxy| proxy.cached_property("GpuProfile"))
+            .and_then(|v| v.get::<String>())
+            .unwrap_or_else(|| "unknown".to_string())
+    }
+
+    pub fn set_gpu_profile(&self, profile: &str) {
+        let borrowed = self.proxy.borrow();
+        let Some(proxy) = borrowed.as_ref() else { return };
+        proxy.call(
+            "SetGpuProfile",
+            Some(&(profile,).to_variant()),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+            |result| {
+                if let Err(error) = result {
+                    tracing::warn!(%error, "SetGpuProfile failed");
+                }
+            },
+        );
+    }
 }

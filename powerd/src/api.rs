@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use zbus::interface;
 
 use crate::backend::{Backend, Vendor};
+use crate::gpu::{GpuProfile, XeGpu};
 
 const BUS_NAME: &str = "com.ubuntu.Gamepad.Power";
 const OBJECT_PATH: &str = "/com/ubuntu/Gamepad/Power";
@@ -44,6 +45,10 @@ pub struct PowerApi {
     backend: Arc<Backend>,
     vendor: Vendor,
     last_set: Arc<Mutex<Option<Instant>>>,
+    /// `None` on anything but the verified xe path - see gpu.rs's module
+    /// doc comment.
+    gpu: Option<Arc<XeGpu>>,
+    last_gpu_set: Arc<Mutex<Option<Instant>>>,
 }
 
 #[interface(name = "com.ubuntu.Gamepad.Power1")]
@@ -87,6 +92,46 @@ impl PowerApi {
         tracing::info!(watts, vendor = self.vendor.as_str(), "setting TDP");
         self.backend.set_watts(watts).map_err(zbus::fdo::Error::Failed)
     }
+
+    #[zbus(property)]
+    fn gpu_available(&self) -> bool {
+        self.gpu.is_some()
+    }
+
+    /// One of GpuProfile's nicks, or "unknown" - see
+    /// XeGpu::current_profile()'s own doc comment for when that happens
+    /// (not just "no backend"), and gpu.rs's module doc comment for why
+    /// there is no equivalent property at all on non-xe hardware.
+    #[zbus(property)]
+    fn gpu_profile(&self) -> String {
+        self.gpu
+            .as_ref()
+            .and_then(|gpu| gpu.current_profile())
+            .map(|profile| profile.as_str().to_string())
+            .unwrap_or_else(|| "unknown".to_string())
+    }
+
+    fn set_gpu_profile(&self, profile: String) -> zbus::fdo::Result<()> {
+        let Some(gpu) = &self.gpu else {
+            return Err(zbus::fdo::Error::Failed("no GPU clock scaling backend on this hardware".to_string()));
+        };
+        let Some(profile) = GpuProfile::from_str(&profile) else {
+            return Err(zbus::fdo::Error::InvalidArgs(format!("unknown GPU profile {profile:?}")));
+        };
+
+        {
+            let mut last_set = self.last_gpu_set.lock().expect("last_gpu_set mutex poisoned");
+            if let Some(last) = *last_set {
+                if last.elapsed() < MIN_SET_INTERVAL {
+                    return Err(zbus::fdo::Error::LimitsExceeded("GPU profile changes are rate-limited".to_string()));
+                }
+            }
+            *last_set = Some(Instant::now());
+        }
+
+        tracing::info!(profile = profile.as_str(), "setting GPU clock profile");
+        gpu.set_profile(profile).map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    }
 }
 
 async fn register(conn: &zbus::Connection, api: PowerApi) -> zbus::Result<()> {
@@ -106,8 +151,13 @@ pub async fn run(conn: zbus::Connection) {
     let backend = Arc::new(backend);
     let last_set = Arc::new(Mutex::new(None));
 
+    let gpu = XeGpu::detect().map(Arc::new);
+    tracing::info!(gpu_available = gpu.is_some(), "GPU clock scaling backend detected");
+    let last_gpu_set = Arc::new(Mutex::new(None));
+
     loop {
-        let api = PowerApi { backend: backend.clone(), vendor, last_set: last_set.clone() };
+        let api =
+            PowerApi { backend: backend.clone(), vendor, last_set: last_set.clone(), gpu: gpu.clone(), last_gpu_set: last_gpu_set.clone() };
         match register(&conn, api).await {
             Ok(()) => break,
             Err(error) => {

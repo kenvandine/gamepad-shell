@@ -68,6 +68,7 @@ pub struct QamPageState {
     tdp_level_label: gtk::Label,
     tdp_down_button: gtk::Button,
     tdp_up_button: gtk::Button,
+    gpu_button: gtk::Button,
     /// One button per Corner::ALL, same order - a compact copy of
     /// settings_perf_ui.rs's own picker (that page's state is
     /// bin-private to the Settings sidebar and cannot be reused directly
@@ -159,6 +160,7 @@ pub fn on_show(state: &Rc<QamPageState>) {
     refresh_airplane(state);
     refresh_hud(state);
     refresh_tdp(state);
+    refresh_gpu(state);
     refresh_system(state);
 }
 
@@ -375,6 +377,33 @@ fn refresh_system(state: &Rc<QamPageState>) {
     }
 }
 
+/// `(nick, display label)` pairs, tap-to-cycle order - see
+/// powerd/src/gpu.rs's GpuProfile for what each nick actually pins the
+/// GT frequency range to.
+const GPU_PROFILES: &[(&str, &str)] = &[("battery-saver", "Battery Saver"), ("balanced", "Balanced"), ("performance", "Performance")];
+
+fn gpu_profile_label(nick: &str) -> &'static str {
+    GPU_PROFILES.iter().find(|&&(n, _)| n == nick).map(|&(_, label)| label).unwrap_or("Unknown")
+}
+
+fn refresh_gpu(state: &Rc<QamPageState>) {
+    if !state.tdp.gpu_available() {
+        state.gpu_button.set_label("GPU Clock: Unavailable");
+        state.gpu_button.set_sensitive(false);
+        return;
+    }
+    state.gpu_button.set_sensitive(true);
+    state.gpu_button.set_label(&format!("GPU Clock: {}", gpu_profile_label(&state.tdp.gpu_profile())));
+}
+
+fn cycle_gpu_profile(state: &Rc<QamPageState>) {
+    let current = state.tdp.gpu_profile();
+    let index = GPU_PROFILES.iter().position(|&(nick, _)| nick == current).unwrap_or(0);
+    let (next_nick, _) = GPU_PROFILES[(index + 1) % GPU_PROFILES.len()];
+    state.tdp.set_gpu_profile(next_nick);
+    refresh_gpu(state);
+}
+
 fn adjust_tdp(state: &Rc<QamPageState>, delta: i32) {
     let Some(tdp) = state.tdp.state() else { return };
     let requested = (tdp.watts as i32 + delta).clamp(tdp.min_watts as i32, tdp.max_watts as i32) as u32;
@@ -527,6 +556,9 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     let (tdp_row, tdp_level_label, tdp_down, tdp_up) = build_stepped_row("TDP Limit", "TDP Down", "TDP Up");
     perf_page.append(&tdp_row);
 
+    let gpu_button = build_toggle_row("GPU Clock");
+    perf_page.append(&gpu_button);
+
     let hud_toggle_button = build_toggle_row("HUD Level");
     perf_page.append(&hud_toggle_button);
 
@@ -628,6 +660,7 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
         tdp_level_label,
         tdp_down_button: tdp_down,
         tdp_up_button: tdp_up,
+        gpu_button,
         corner_buttons,
         brightness_label,
         volume_label,
@@ -736,6 +769,11 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
         let tdp_up = state.tdp_up_button.clone();
         let state = state.clone();
         tdp_up.connect_clicked(move |_| adjust_tdp(&state, TDP_STEP_WATTS as i32));
+    }
+    {
+        let gpu_button = state.gpu_button.clone();
+        let state = state.clone();
+        gpu_button.connect_clicked(move |_| cycle_gpu_profile(&state));
     }
 
     on_show(&state);

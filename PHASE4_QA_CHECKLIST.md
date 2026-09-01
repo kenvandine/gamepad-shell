@@ -89,6 +89,52 @@ history covers (Quick Access Menu, TDP control).
       of ordering race `com.ubuntu.Gamepad.BtInput.conf` already needed
       a retry loop for.
 
+## GPU clock scaling (gamepad-powerd, xe only)
+
+Implemented for the `xe` driver only (Intel Meteor Lake/Arc onward,
+see this Claw's own [driver switch](#gpu-driver-xe-vs-i915)) -
+`i915`/`amdgpu` are not implemented (see `powerd/src/gpu.rs`'s module
+doc comment), so `GpuAvailable` should read `false` on any device still
+on `i915` or on AMD hardware, not error.
+
+- [ ] On real `xe` hardware: confirm `/sys/class/drm/card0/device/
+      tile0/gt0/freq0/` exists (path may differ if this is not card0 -
+      see `XeGpu::detect()`), and that cycling the QAM's "GPU Clock" row
+      through Battery Saver/Balanced/Performance actually writes
+      `min_freq`/`max_freq` there and that `act_freq` (under load, e.g.
+      `glxgears` or a real game) moves within the new bounds - this was
+      built and unit-tested against real values read from this Claw's
+      own freq0 directory (`rpn_freq=800`, `rp0_freq=2250`,
+      `rpe_freq=800`) but the actual writes have not been exercised
+      against the live kernel driver from within `gamepad-powerd`
+      itself, only the pure profile/ordering logic in isolation.
+- [ ] Confirm `GpuAvailable` reads `false` (not a crash, not a stale
+      "Battery Saver") on `i915`-driven hardware and on AMD hardware -
+      `XeGpu::detect()` should simply find no `xe`-owned card and return
+      `None`, but this has only been checked by reading the real
+      `/sys/class/drm/card0/device/driver` symlink by hand, not by
+      actually running the daemon against an `i915` box.
+- [ ] Confirm the QAM's "GPU Clock" row shows "Unavailable" (not blank,
+      not "Battery Saver") and is insensitive when `GpuAvailable` is
+      `false`.
+
+**Not implemented** - the other two `UI_UX_POLISH_PLAN.md` §3.2
+Performance tab items, investigated live on this Claw and found to need
+more than a UI wire-up:
+- **Fan Profile** (Quiet/Balanced/Maximum): no writable fan control
+  exists anywhere on this hardware's kernel driver stack - the only fan-
+  related driver loaded (`msi_wmi_platform`) exposes read-only
+  `fan1-4_input` speed sensors via hwmon and nothing else (`lsmod`/
+  `find /sys -iname '*cooler*' -o -iname '*fan_mode*'` both confirm
+  no PWM/mode-write attribute exists). Implementing this would mean
+  guessing at undocumented raw WMI method calls against real hardware
+  with no way to verify safety first - not attempted.
+- **Framerate Limiter** (FPS cap): the compositor's `frame_timing.cpp`
+  only *measures* frame cadence, it has no presentation-pacing
+  mechanism to actually delay/cap frames - a real Mir/C++ compositor
+  feature, not a Rust shell UI change like everything else on this
+  list. Left for a dedicated follow-up.
+
 ## Brightness control (backlight_manager.rs)
 
 - [ ] Confirm `gamepad-shell:backlight-control` is connected and that the
