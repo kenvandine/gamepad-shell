@@ -43,6 +43,7 @@ use gp_shell::bluetooth_manager::BluetoothManagerClient;
 use gp_shell::gamepad::{PadButton, PadKind};
 use gp_shell::network_manager::NetworkManagerClient;
 use gp_shell::settings_perf_ui::Corner;
+use gp_shell::tdp_manager::TdpManagerClient;
 use gp_shell::{backlight_manager, volume_manager};
 
 use crate::hud::{self, Hud};
@@ -50,6 +51,8 @@ use crate::{build_hint_bar, build_volume_step_button};
 
 const TABS: &[&str] = &["Quick Settings", "Performance"];
 const PANEL_WIDTH: i32 = 360;
+/// Same step size as settings_perf_ui.rs's own TDP stepper.
+const TDP_STEP_WATTS: u32 = 1;
 
 pub struct QamPageState {
     root: gtk::Widget,
@@ -60,6 +63,10 @@ pub struct QamPageState {
     hud: Rc<Hud>,
     hud_settings: Option<gio::Settings>,
     hud_toggle_button: gtk::Button,
+    tdp: TdpManagerClient,
+    tdp_level_label: gtk::Label,
+    tdp_down_button: gtk::Button,
+    tdp_up_button: gtk::Button,
     /// One button per Corner::ALL, same order - a compact copy of
     /// settings_perf_ui.rs's own picker (that page's state is
     /// bin-private to the Settings sidebar and cannot be reused directly
@@ -137,6 +144,7 @@ pub fn on_show(state: &Rc<QamPageState>) {
     refresh_wifi(state);
     refresh_bluetooth(state);
     refresh_hud(state);
+    refresh_tdp(state);
 }
 
 fn refresh_brightness(state: &Rc<QamPageState>) {
@@ -195,6 +203,36 @@ fn refresh_hud(state: &Rc<QamPageState>) {
             button.remove_css_class("current");
         }
     }
+}
+
+/// See settings_perf_ui.rs's identical refresh_tdp() - same
+/// gamepad-powerd-backed control, duplicated here rather than shared
+/// since that page's own state is bin-private to the Settings sidebar
+/// (see this module's doc comment on why the QAM is a separate Stack
+/// page rather than routing into Settings itself).
+fn refresh_tdp(state: &Rc<QamPageState>) {
+    state.tdp.try_reconnect();
+    match state.tdp.state() {
+        Some(tdp) => {
+            state.tdp_level_label.set_text(&format!("{}W", tdp.watts));
+            state.tdp_down_button.set_sensitive(tdp.watts > tdp.min_watts);
+            state.tdp_up_button.set_sensitive(tdp.watts < tdp.max_watts);
+        }
+        None => {
+            state.tdp_level_label.set_text("\u{2014}");
+            state.tdp_down_button.set_sensitive(false);
+            state.tdp_up_button.set_sensitive(false);
+        }
+    }
+}
+
+fn adjust_tdp(state: &Rc<QamPageState>, delta: i32) {
+    let Some(tdp) = state.tdp.state() else { return };
+    let requested = (tdp.watts as i32 + delta).clamp(tdp.min_watts as i32, tdp.max_watts as i32) as u32;
+    state.tdp.set_watts(requested);
+    state.tdp_level_label.set_text(&format!("{requested}W"));
+    state.tdp_down_button.set_sensitive(requested > tdp.min_watts);
+    state.tdp_up_button.set_sensitive(requested < tdp.max_watts);
 }
 
 pub fn focus_default(state: &Rc<QamPageState>) {
@@ -324,6 +362,9 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     let perf_page = gtk::Box::new(gtk::Orientation::Vertical, 18);
     perf_page.add_css_class("qam-tab-page");
 
+    let (tdp_row, tdp_level_label, tdp_down, tdp_up) = build_stepped_row("TDP Limit", "TDP Down", "TDP Up");
+    perf_page.append(&tdp_row);
+
     let hud_toggle_button = build_toggle_row("Performance HUD");
     perf_page.append(&hud_toggle_button);
 
@@ -381,6 +422,10 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
         hud,
         hud_settings,
         hud_toggle_button,
+        tdp: TdpManagerClient::new(),
+        tdp_level_label,
+        tdp_down_button: tdp_down,
+        tdp_up_button: tdp_up,
         corner_buttons,
         brightness_label,
         volume_label,
@@ -457,6 +502,16 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
             }
             refresh_hud(&state);
         });
+    }
+    {
+        let tdp_down = state.tdp_down_button.clone();
+        let state = state.clone();
+        tdp_down.connect_clicked(move |_| adjust_tdp(&state, -(TDP_STEP_WATTS as i32)));
+    }
+    {
+        let tdp_up = state.tdp_up_button.clone();
+        let state = state.clone();
+        tdp_up.connect_clicked(move |_| adjust_tdp(&state, TDP_STEP_WATTS as i32));
     }
 
     on_show(&state);

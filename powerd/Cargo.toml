@@ -1,0 +1,21 @@
+[package]
+name = "gamepad-powerd"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[[bin]]
+name = "gamepad-powerd"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "time", "signal"] }
+tracing = "0.1.44"
+tracing-journald = "0.3.2"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+zbus = { version = "5", features = ["tokio"] }
+
+[profile.release]
+lto = "thin"
+strip = true
+opt-level = 2

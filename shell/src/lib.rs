@@ -46,6 +46,7 @@ pub mod settings_time_ui;
 pub mod status;
 pub mod status_client;
 pub mod system_info;
+pub mod tdp_manager;
 pub mod timedate_manager;
 pub mod toplevels;
 pub mod vkbd;

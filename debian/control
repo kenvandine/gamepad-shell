@@ -30,6 +30,7 @@ Depends: fonts-ubuntu,
          libsoup-3.0-0,
          mir-graphics-drivers-desktop,
          gamepad-btinputd (= ${binary:Version}),
+         gamepad-powerd (= ${binary:Version}),
          ubuntu-wallpapers,
          yaru-theme-gtk,
          yaru-theme-icon,
@@ -76,6 +77,25 @@ Description: Bluetooth controller reconnect daemon for gamepad-shell
  system's Bluetooth pairing agent, and falls back to a bounded,
  backed-off host-initiated Connect() for devices that do not reconnect
  passively.
+
+Package: gamepad-powerd
+Architecture: any
+Depends: ${misc:Depends},
+         ${shlibs:Depends}
+Recommends: ryzenadj
+Description: TDP/power-limit control daemon for gamepad-shell
+ A small standalone systemd service, running as root, that exposes a
+ private D-Bus API for adjusting the CPU package power limit ("TDP") -
+ Settings > Performance and the Quick Access Menu talk to this instead
+ of touching hardware directly, the same privilege-separation reasoning
+ gamepad-btinputd already established for Bluetooth.
+ .
+ Two backends, picked automatically by CPU vendor: Intel systems use the
+ kernel's own RAPL powercap interface directly; AMD systems shell out to
+ the third-party ryzenadj tool (not packaged by this project - see the
+ Recommends above), since AMD's own Linux driver exposes no write path
+ for this. Reports itself unavailable, rather than failing to start, on
+ any CPU neither backend recognizes.
 
 Package: gamepad-emulator
 Architecture: all
