@@ -8,16 +8,19 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::collections::HashMap;
-use std::os::fd::{AsFd, BorrowedFd};
+use std::collections::{HashMap, HashSet};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use evdev::{AbsInfo, AbsoluteAxisCode, Device, EventSummary, KeyCode};
-use inotify::{Inotify, WatchMask};
+use evdev::{AbsInfo, AbsoluteAxisCode, BusType, Device, EventSummary, KeyCode};
+use gio::prelude::*;
+use inotify::{EventMask, Inotify, WatchMask};
 use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
+
+use crate::handheld::{detect_handheld, HandheldKind};
 
 const DEVICE_DIR: &str = "/dev/input";
 
@@ -25,6 +28,23 @@ const DEVICE_DIR: &str = "/dev/input";
 /// reported identically over both transports. Anything else (Microsoft,
 /// unrecognised third parties, ...) is treated as Xbox-style.
 const VENDOR_SONY: u16 = 0x054c;
+
+/// MSI Claw built-in gamepad (USB, same vendor/product over both the A1M
+/// and the 8 AI+ variants seen in the wild).
+const VENDOR_MSI: u16 = 0x0db0;
+const PRODUCT_MSI_CLAW_A: u16 = 0x1901;
+const PRODUCT_MSI_CLAW_B: u16 = 0x1902;
+
+/// Lenovo Legion Go S built-in gamepad.
+const VENDOR_LENOVO: u16 = 0x17ef;
+const PRODUCT_LEGION_GOS_A: u16 = 0x6189;
+const PRODUCT_LEGION_GOS_B: u16 = 0x6182;
+
+/// ASUS ROG Ally / Ally X built-in gamepad.
+const VENDOR_ASUS: u16 = 0x0b05;
+const PRODUCT_ROG_ALLY: u16 = 0x1abe;
+const PRODUCT_ROG_ALLY_B: u16 = 0x1abf;
+const PRODUCT_ROG_ALLY_X: u16 = 0x1b4c;
 
 /// Directional auto-repeat, tuned to feel like a console UI rather than a
 /// text cursor: deliberate first step, brisk once you are holding it.
@@ -83,6 +103,12 @@ impl PadButton {
 pub enum PadKind {
     Xbox,
     PlayStation,
+    /// MSI Claw built-in gamepad — Xbox button layout, Guide shown as "MSI".
+    MsiClaw,
+    /// Lenovo Legion Go S built-in gamepad — Xbox layout, Guide shown as "Legion".
+    LegionGoS,
+    /// ASUS ROG Ally / Ally X built-in gamepad — Xbox layout, Guide shown as "Armory".
+    RogAlly,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -92,6 +118,17 @@ pub enum GamepadEvent {
     StickMotion { dx: f64, dy: f64 },
     DevicesChanged,
     KindChanged,
+    /// Hardware volume-up key pressed (e.g. the physical rocker on an MSI
+    /// Claw, Legion Go S, or ROG Ally).
+    VolumeUp,
+    /// Hardware volume-down key pressed.
+    VolumeDown,
+    /// Hardware mute key pressed.
+    VolumeMute,
+    /// Hardware power button pressed (KEY_POWER from any input device).
+    /// main.rs opens the power dialog in response - same UI as clicking
+    /// the top-bar power button, so no separate dialog is needed.
+    PowerButton,
 }
 
 pub enum GamepadCommand {
@@ -203,10 +240,22 @@ pub fn looks_like_gamepad(has_btn_south: bool, has_abs_x: bool, has_abs_hat0x: b
 }
 
 pub fn pad_kind_for_vendor(vendor: u16) -> PadKind {
-    if vendor == VENDOR_SONY {
-        PadKind::PlayStation
-    } else {
-        PadKind::Xbox
+    pad_kind_for_device(vendor, 0)
+}
+
+/// Resolves the [`PadKind`] for a specific vendor+product pair.  Falls
+/// back to [`pad_kind_for_vendor`] (i.e. Sony → PlayStation, anything
+/// else → Xbox) when the pair is not one of the known built-in handheld
+/// controllers.
+pub fn pad_kind_for_device(vendor: u16, product: u16) -> PadKind {
+    match (vendor, product) {
+        (VENDOR_SONY, _) => PadKind::PlayStation,
+        (VENDOR_MSI, PRODUCT_MSI_CLAW_A) | (VENDOR_MSI, PRODUCT_MSI_CLAW_B) => PadKind::MsiClaw,
+        (VENDOR_LENOVO, PRODUCT_LEGION_GOS_A) | (VENDOR_LENOVO, PRODUCT_LEGION_GOS_B) => PadKind::LegionGoS,
+        (VENDOR_ASUS, PRODUCT_ROG_ALLY)
+        | (VENDOR_ASUS, PRODUCT_ROG_ALLY_B)
+        | (VENDOR_ASUS, PRODUCT_ROG_ALLY_X) => PadKind::RogAlly,
+        _ => PadKind::Xbox,
     }
 }
 
@@ -241,7 +290,7 @@ impl DeviceState {
     }
 }
 
-fn try_open_device(path: &Path) -> Option<DeviceState> {
+fn try_open_device(path: &Path, host_kind: HandheldKind) -> Option<DeviceState> {
     let device = Device::open(path).ok()?;
 
     let has_btn_south = device
@@ -262,7 +311,28 @@ fn try_open_device(path: &Path) -> Option<DeviceState> {
     let abs_x = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_X).map(|(_, info)| *info);
     let abs_y = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_Y).map(|(_, info)| *info);
 
-    let kind = pad_kind_for_vendor(device.input_id().vendor());
+    let evdev_kind = pad_kind_for_device(device.input_id().vendor(), device.input_id().product());
+    let kind = if evdev_kind == PadKind::Xbox {
+        // evdev VID/PID didn't identify a specific built-in controller.
+        // Apply the DMI-detected host model as a fallback *only* for
+        // non-USB/Bluetooth devices (i.e. controllers wired over I2C, SPI,
+        // or another internal bus) so that an external Xbox pad plugged into
+        // a handheld is not incorrectly labelled as the built-in controller.
+        let bus = device.input_id().bus_type();
+        let is_external = bus == BusType::BUS_USB || bus == BusType::BUS_BLUETOOTH;
+        if is_external {
+            PadKind::Xbox
+        } else {
+            match host_kind {
+                HandheldKind::MsiClaw => PadKind::MsiClaw,
+                HandheldKind::LegionGoS => PadKind::LegionGoS,
+                HandheldKind::RogAlly => PadKind::RogAlly,
+                HandheldKind::Unknown => PadKind::Xbox,
+            }
+        }
+    } else {
+        evdev_kind
+    };
 
     tracing::info!(name = device.name().unwrap_or("unknown"), path = %path.display(), "controller connected");
 
@@ -281,6 +351,55 @@ fn try_open_device(path: &Path) -> Option<DeviceState> {
     })
 }
 
+/// Opens `path` as a keyboard device if it reports at least one hardware
+/// volume/mute key or a power key, otherwise returns `None`.  Used alongside
+/// `try_open_device()` to capture the dedicated volume rocker and power button
+/// found on handheld gaming PCs (these live on separate evdev nodes from the
+/// controller proper).
+fn try_open_keyboard(path: &Path) -> Option<Device> {
+    let device = Device::open(path).ok()?;
+    let keys = device.supported_keys()?;
+    let has_relevant_key = keys.contains(KeyCode::KEY_VOLUMEUP)
+        || keys.contains(KeyCode::KEY_VOLUMEDOWN)
+        || keys.contains(KeyCode::KEY_MUTE)
+        || keys.contains(KeyCode::KEY_POWER);
+    if has_relevant_key {
+        tracing::info!(name = device.name().unwrap_or("unknown"), path = %path.display(), "volume/power-key device opened");
+        Some(device)
+    } else {
+        None
+    }
+}
+
+/// Drains one keyboard device's pending events and emits volume events.
+/// Returns `true` if the device appears to have been disconnected and
+/// should be removed.
+fn handle_keyboard_readable(device: &mut Device, events: &Sender<GamepadEvent>) -> bool {
+    let summaries = match device.fetch_events() {
+        Ok(iter) => iter.map(EventSummary::from).collect::<Vec<_>>(),
+        Err(_) => return true, // disconnected
+    };
+
+    for summary in summaries {
+        if let EventSummary::Key(_, code, value) = summary {
+            // Only react to key-down (value 1); ignore repeat (2) and up (0).
+            if value != 1 {
+                continue;
+            }
+            let ev = match code {
+                KeyCode::KEY_VOLUMEUP => GamepadEvent::VolumeUp,
+                KeyCode::KEY_VOLUMEDOWN => GamepadEvent::VolumeDown,
+                KeyCode::KEY_MUTE => GamepadEvent::VolumeMute,
+                KeyCode::KEY_POWER => GamepadEvent::PowerButton,
+                _ => continue,
+            };
+            let _ = events.send(ev);
+        }
+    }
+
+    false
+}
+
 struct Runtime {
     devices: HashMap<PathBuf, DeviceState>,
     /// Order devices were opened in, newest last - drives "newest wins" primary selection.
@@ -289,11 +408,27 @@ struct Runtime {
     grabbed: bool,
     /// Mirrors `current_kind()` for the main thread - see `GamepadHandle::kind()`.
     shared_kind: Arc<Mutex<PadKind>>,
+    /// Non-gamepad keyboard devices that carry hardware volume/mute keys
+    /// (e.g. the dedicated key row on MSI Claw, Legion Go S, ROG Ally).
+    keyboards: HashMap<PathBuf, Device>,
+    /// Paths that returned `None` from both `try_open_device` and
+    /// `try_open_keyboard` on a previous scan - skipped on future scans
+    /// to avoid redundant `Device::open` calls for every non-gamepad,
+    /// non-volume-key input device (mice, touchpads, …) on every inotify
+    /// CREATE wakeup.  Entries are removed individually via inotify DELETE
+    /// or CREATE events so that a device replugged at the same path is
+    /// retried without invalidating the whole cache.
+    skipped: HashSet<PathBuf>,
+    /// The handheld model detected at startup via DMI, used as a fallback
+    /// kind for controllers whose evdev VID/PID does not match a known
+    /// built-in gamepad entry (e.g. a new variant that exposes a generic
+    /// Xbox VID/PID).
+    host_kind: HandheldKind,
 }
 
 impl Runtime {
-    fn new(shared_kind: Arc<Mutex<PadKind>>) -> Self {
-        Self { devices: HashMap::new(), order: Vec::new(), primary: None, grabbed: false, shared_kind }
+    fn new(shared_kind: Arc<Mutex<PadKind>>, host_kind: HandheldKind) -> Self {
+        Self { devices: HashMap::new(), order: Vec::new(), primary: None, grabbed: false, shared_kind, keyboards: HashMap::new(), skipped: HashSet::new(), host_kind }
     }
 
     fn current_kind(&self) -> PadKind {
@@ -328,22 +463,43 @@ impl Runtime {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            if !name.starts_with("event") || self.devices.contains_key(&path) {
+            if !name.starts_with("event") {
                 continue;
             }
 
-            let Some(mut state) = try_open_device(&path) else {
+            // Already tracked as a gamepad or keyboard - nothing to do.
+            if self.devices.contains_key(&path) || self.keyboards.contains_key(&path) {
                 continue;
-            };
-
-            if self.grabbed {
-                let _ = state.device.grab();
             }
 
-            self.order.push(path.clone());
-            self.devices.insert(path.clone(), state);
-            self.set_primary(Some(path), events);
-            any_new = true;
+            // Previously determined to be uninteresting (not a gamepad and
+            // no volume/power keys) - skip to avoid redundant Device::open
+            // calls for mice, touchpads, etc. on every inotify wakeup.
+            if self.skipped.contains(&path) {
+                continue;
+            }
+
+            if let Some(mut state) = try_open_device(&path, self.host_kind) {
+                if self.grabbed {
+                    let _ = state.device.grab();
+                }
+                self.order.push(path.clone());
+                self.devices.insert(path.clone(), state);
+                self.set_primary(Some(path), events);
+                any_new = true;
+                continue;
+            }
+
+            // A device that is not a gamepad might still carry hardware
+            // volume keys or a power key - open it as a keyboard-only
+            // listener.
+            if let Some(kbd) = try_open_keyboard(&path) {
+                self.keyboards.insert(path.clone(), kbd);
+                continue;
+            }
+
+            // Neither - remember so we skip it on future scans.
+            self.skipped.insert(path);
         }
 
         if any_new {
@@ -352,6 +508,11 @@ impl Runtime {
     }
 
     fn remove(&mut self, path: &Path, events: &Sender<GamepadEvent>) {
+        self.keyboards.remove(path);
+        // Remove from skipped too: if the device reconnects at the same
+        // path we want to re-check it rather than permanently ignoring it.
+        self.skipped.remove(path);
+
         if self.devices.remove(path).is_none() {
             return;
         }
@@ -500,8 +661,83 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
     }
 }
 
+/// Acquires a systemd-logind `handle-power-key` *block* inhibitor lock and
+/// returns the file descriptor that keeps it alive. `"block"`, not
+/// `"delay"`: confirmed live (systemd rejects the request outright with
+/// "Delay inhibitors only supported for shutdown and sleep" otherwise) -
+/// logind only allows delaying its own `shutdown`/`sleep` actions, never
+/// the `handle-*-key` ones. `"block"` instead permanently disables
+/// logind's own handling of the power key for as long as the fd is held
+/// (i.e. the shell's whole lifetime - see `run()`'s own comment), which is
+/// exactly what is wanted here: the shell's `GamepadEvent::PowerButton`
+/// popover (driven by its own independent evdev read of the same key, see
+/// `poll_devices()`) is meant to fully replace logind's default
+/// `HandlePowerKey=poweroff` action, not just buy a few seconds before it
+/// still happens anyway.
+/// Returns `None` on failure (the shell still works, but logind may race
+/// the shell and power off/suspend the machine on power-key press).
+fn acquire_power_key_inhibitor() -> Option<OwnedFd> {
+    let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
+        .inspect_err(|error| tracing::warn!(%error, "cannot reach system bus for logind power-key inhibitor"))
+        .ok()?;
+
+    let args = glib::Variant::from((
+        "handle-power-key",
+        "gamepad-shell",
+        "Shell presents power-action popover on power-key press",
+        "block",
+    ));
+
+    let (reply, fd_list) = connection
+        .call_with_unix_fd_list_sync(
+            Some("org.freedesktop.login1"),
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "Inhibit",
+            Some(&args),
+            Some(glib::VariantTy::new("(h)").unwrap()),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::UnixFDList::NONE,
+            gio::Cancellable::NONE,
+        )
+        .inspect_err(|error| tracing::warn!(%error, "cannot acquire power-key inhibitor from logind"))
+        .ok()?;
+
+    let fd_list = fd_list.or_else(|| {
+        tracing::warn!("logind Inhibit reply carried no fd list");
+        None
+    })?;
+    // The reply's single member is GVariant type "h" (a *handle*, i.e. an
+    // index into `fd_list`, wire-encoded as an int32 but a distinct
+    // GVariant type from plain "i") - `.get::<(i32,)>()` silently returns
+    // `None` against it because the signatures don't match (confirmed
+    // live: every call logged "unexpected logind Inhibit reply type" even
+    // though the Inhibit call itself had already succeeded and produced a
+    // real fd list, so the lock was acquired by logind but then dropped
+    // here without ever being read out).
+    let idx: i32 = reply
+        .get::<(glib::variant::Handle,)>()
+        .map(|(handle,): (glib::variant::Handle,)| handle.into())
+        .or_else(|| {
+            tracing::warn!("unexpected logind Inhibit reply type");
+            None
+        })?;
+    fd_list
+        .get(idx)
+        .inspect_err(|error| tracing::warn!(%error, "cannot extract inhibitor fd from logind reply"))
+        .ok()
+}
+
 fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_kind: Arc<Mutex<PadKind>>) {
-    let mut runtime = Runtime::new(shared_kind);
+    // Acquire a logind power-key block inhibitor so logind never acts on
+    // the power key itself - see acquire_power_key_inhibitor()'s own doc
+    // comment for why "block", not "delay". Drop the fd only when the
+    // thread exits (i.e. hold it for the shell lifetime).
+    let _power_key_inhibitor = acquire_power_key_inhibitor();
+
+    let host_kind = detect_handheld();
+    let mut runtime = Runtime::new(shared_kind, host_kind);
     runtime.scan(&events);
 
     if runtime.devices.is_empty() {
@@ -516,7 +752,7 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
         }
     };
     if let Some(inotify) = &mut inotify {
-        if let Err(error) = inotify.watches().add(DEVICE_DIR, WatchMask::CREATE) {
+        if let Err(error) = inotify.watches().add(DEVICE_DIR, WatchMask::CREATE | WatchMask::DELETE) {
             tracing::warn!(%error, "cannot watch {DEVICE_DIR} for controller hotplug");
         }
     }
@@ -530,7 +766,7 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
             }
         }
 
-        let mut fds: Vec<PollFd> = Vec::with_capacity(runtime.devices.len() + 1);
+        let mut fds: Vec<PollFd> = Vec::with_capacity(runtime.devices.len() + runtime.keyboards.len() + 1);
         let inotify_fd: Option<BorrowedFd> = inotify.as_ref().map(|i| i.as_fd());
         if let Some(fd) = inotify_fd {
             fds.push(PollFd::new(fd, PollFlags::POLLIN));
@@ -539,6 +775,13 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
         for path in &device_paths {
             if let Some(state) = runtime.devices.get(path) {
                 fds.push(PollFd::new(state.device.as_fd(), PollFlags::POLLIN));
+            }
+        }
+        // Keyboard (volume-key) devices follow after the gamepad fds.
+        let keyboard_paths: Vec<PathBuf> = runtime.keyboards.keys().cloned().collect();
+        for path in &keyboard_paths {
+            if let Some(dev) = runtime.keyboards.get(path) {
+                fds.push(PollFd::new(dev.as_fd(), PollFlags::POLLIN));
             }
         }
 
@@ -554,15 +797,57 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
         let inotify_ready = inotify_fd.is_some() && fds[0].any().unwrap_or(false);
         let device_ready: Vec<bool> =
             (0..device_paths.len()).map(|i| fds[offset + i].any().unwrap_or(false)).collect();
+        let kbd_offset = offset + device_paths.len();
+        let keyboard_ready: Vec<bool> =
+            (0..keyboard_paths.len()).map(|i| fds[kbd_offset + i].any().unwrap_or(false)).collect();
         drop(fds);
 
         if inotify_ready {
             if let Some(inotify) = &mut inotify {
                 let mut buffer = [0u8; 4096];
-                if inotify.read_events(&mut buffer).is_ok() {
+                if let Ok(inotify_events) = inotify.read_events(&mut buffer) {
+                    // Collect (path, is_delete) pairs before dropping the
+                    // iterator, which borrows `buffer`.
+                    let changed: Vec<(PathBuf, bool)> = inotify_events
+                        .filter_map(|ev| {
+                            ev.name.map(|n| {
+                                let path = std::path::Path::new(DEVICE_DIR).join(n);
+                                let is_delete = ev.mask.contains(EventMask::DELETE);
+                                (path, is_delete)
+                            })
+                        })
+                        .collect();
+                    for (path, is_delete) in &changed {
+                        // Always invalidate this path in `skipped` so a
+                        // device reconnected at the same eventN number is
+                        // retried on the next scan.
+                        runtime.skipped.remove(path);
+                        // For DELETE events on tracked devices, proactively
+                        // clean up rather than waiting for the fd to signal
+                        // disconnect on the next readable wakeup.
+                        if *is_delete {
+                            runtime.remove(path, &events);
+                        }
+                    }
                     runtime.scan(&events);
                 }
             }
+        }
+
+        // Handle keyboard (volume-key) events before gamepad events so
+        // that a volume press never races with a gamepad repeat tick.
+        let mut disconnected_keyboards: Vec<PathBuf> = Vec::new();
+        for (path, ready) in keyboard_paths.iter().zip(keyboard_ready) {
+            if ready {
+                if let Some(dev) = runtime.keyboards.get_mut(path) {
+                    if handle_keyboard_readable(dev, &events) {
+                        disconnected_keyboards.push(path.clone());
+                    }
+                }
+            }
+        }
+        for path in disconnected_keyboards {
+            runtime.remove(&path, &events);
         }
 
         for (path, ready) in device_paths.iter().zip(device_ready) {
@@ -703,5 +988,30 @@ mod tests {
     fn pad_kind_detects_sony_vendor() {
         assert_eq!(pad_kind_for_vendor(VENDOR_SONY), PadKind::PlayStation);
         assert_eq!(pad_kind_for_vendor(0x045e /* Microsoft */), PadKind::Xbox);
+    }
+
+    #[test]
+    fn pad_kind_detects_msi_claw_by_product() {
+        assert_eq!(pad_kind_for_device(VENDOR_MSI, PRODUCT_MSI_CLAW_A), PadKind::MsiClaw);
+        assert_eq!(pad_kind_for_device(VENDOR_MSI, PRODUCT_MSI_CLAW_B), PadKind::MsiClaw);
+        // Unknown MSI product: falls back to Xbox
+        assert_eq!(pad_kind_for_device(VENDOR_MSI, 0x9999), PadKind::Xbox);
+    }
+
+    #[test]
+    fn pad_kind_detects_legion_go_s_by_product() {
+        assert_eq!(pad_kind_for_device(VENDOR_LENOVO, PRODUCT_LEGION_GOS_A), PadKind::LegionGoS);
+        assert_eq!(pad_kind_for_device(VENDOR_LENOVO, PRODUCT_LEGION_GOS_B), PadKind::LegionGoS);
+        // Unknown Lenovo product: falls back to Xbox
+        assert_eq!(pad_kind_for_device(VENDOR_LENOVO, 0x9999), PadKind::Xbox);
+    }
+
+    #[test]
+    fn pad_kind_detects_rog_ally_by_product() {
+        assert_eq!(pad_kind_for_device(VENDOR_ASUS, PRODUCT_ROG_ALLY), PadKind::RogAlly);
+        assert_eq!(pad_kind_for_device(VENDOR_ASUS, PRODUCT_ROG_ALLY_B), PadKind::RogAlly);
+        assert_eq!(pad_kind_for_device(VENDOR_ASUS, PRODUCT_ROG_ALLY_X), PadKind::RogAlly);
+        // Unknown ASUS product: falls back to Xbox
+        assert_eq!(pad_kind_for_device(VENDOR_ASUS, 0x9999), PadKind::Xbox);
     }
 }

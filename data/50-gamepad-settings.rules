@@ -4,7 +4,7 @@
 // the Network page's wired static-IP editing
 // (NetworkManager.settings.modify.system, needed to change a connection
 // profile that is not owned by the calling user), and the top bar's power
-// popover (Reboot/PowerOff on org.freedesktop.login1) are all
+// popover (Reboot/PowerOff/Suspend on org.freedesktop.login1) are all
 // `auth_admin`-or-`challenge` by default upstream - meant to pop an
 // authentication dialog. This session has no polkit authentication agent
 // running to answer one: it is a single-user, controller-only appliance
@@ -16,6 +16,15 @@
 // aren't working" looks like from the outside - confirmed on a real boot:
 // CanReboot/CanPowerOff both report "challenge", and a plain interactive=
 // false Reboot call comes back InteractiveAuthorizationRequired).
+//
+// org.freedesktop.login1.inhibit-handle-power-key (acquire_power_key_
+// inhibitor()'s own logind Inhibit() call, gamepad.rs) is a different
+// shape of the same problem but with a harsher default: `allow_any` is
+// outright `no`, not `auth_admin` - there is no challenge to hang on, the
+// call just fails immediately with "Access denied" (confirmed live: a
+// manual `busctl --system call ... Inhibit ... "handle-power-key" ...
+// "block"` from the player account itself came back exactly that). Same
+// fix applies: add it to the same trusted-actions list below.
 //
 // Scoped to the active local session (seat0, not a remote one) on classic -
 // the same scope polkit's own "allow_active" already means for actions
@@ -46,7 +55,9 @@ polkit.addRule(function(action, subject) {
         "org.freedesktop.timedate1.set-ntp",
         "org.freedesktop.NetworkManager.settings.modify.system",
         "org.freedesktop.login1.reboot",
-        "org.freedesktop.login1.power-off"
+        "org.freedesktop.login1.power-off",
+        "org.freedesktop.login1.suspend",
+        "org.freedesktop.login1.inhibit-handle-power-key"
     ];
 
     var trusted = (subject.active && subject.local) || subject.user == "player";
@@ -55,3 +66,4 @@ polkit.addRule(function(action, subject) {
         return polkit.Result.YES;
     }
 });
+

@@ -27,6 +27,9 @@ from dbusmock import MOCK_IFACE, BusType, DBusTestCase, SpawnedMock
 UPOWER_BUS_NAME = "org.freedesktop.UPower"
 UPOWER_DISPLAY_DEVICE_PATH = "/org/freedesktop/UPower/devices/DisplayDevice"
 UPOWER_DEVICE_IFACE = "org.freedesktop.UPower.Device"
+UPOWER_BAT0_PATH = "/org/freedesktop/UPower/devices/battery_BAT0"
+UPOWER_BAT1_PATH = "/org/freedesktop/UPower/devices/battery_BAT1"
+UPOWER_CMB0_PATH = "/org/freedesktop/UPower/devices/battery_CMB0"
 
 NM_BUS_NAME = "org.freedesktop.NetworkManager"
 NM_OBJECT_PATH = "/org/freedesktop/NetworkManager"
@@ -73,6 +76,57 @@ class TestGpStatusDBus(DBusTestCase):
             },
         )
         return mock.obj
+
+    def spawn_upower_no_percentage(self, *, is_present, device_type, state):
+        """Spawns a UPower DisplayDevice mock without a Percentage property,
+        triggering the fallback battery-device selection path."""
+        mock = SpawnedMock.spawn_for_name(
+            UPOWER_BUS_NAME,
+            UPOWER_DISPLAY_DEVICE_PATH,
+            UPOWER_DEVICE_IFACE,
+            BusType.SYSTEM,
+            stdout=subprocess.PIPE,
+        )
+        self.mocks.append(mock.process)
+        dbus.Interface(mock.obj, MOCK_IFACE).AddProperties(
+            UPOWER_DEVICE_IFACE,
+            {
+                "IsPresent": dbus.Boolean(is_present),
+                "Type": dbus.UInt32(device_type),
+                "State": dbus.UInt32(state),
+                # "Percentage" intentionally absent to trigger fallback.
+            },
+        )
+        return mock.obj
+
+    def add_upower_battery(self, mock_obj, *, path, is_present, device_type, percentage, state):
+        """Adds a secondary battery object at *path* to an existing UPower mock."""
+        dbus.Interface(mock_obj, MOCK_IFACE).AddObject(
+            path,
+            UPOWER_DEVICE_IFACE,
+            {
+                "IsPresent": dbus.Boolean(is_present),
+                "Type": dbus.UInt32(device_type),
+                "Percentage": dbus.Double(percentage),
+                "State": dbus.UInt32(state),
+            },
+            [],
+        )
+
+    def add_upower_battery_no_percentage(self, mock_obj, *, path, is_present, device_type, state):
+        """Adds a secondary battery object at *path* that has no Percentage
+        property; used to verify that the loop skips it and continues."""
+        dbus.Interface(mock_obj, MOCK_IFACE).AddObject(
+            path,
+            UPOWER_DEVICE_IFACE,
+            {
+                "IsPresent": dbus.Boolean(is_present),
+                "Type": dbus.UInt32(device_type),
+                "State": dbus.UInt32(state),
+                # "Percentage" intentionally absent.
+            },
+            [],
+        )
 
     def spawn_network_manager(self, *, state, primary_connection_type):
         mock = SpawnedMock.spawn_for_name(
@@ -140,6 +194,76 @@ class TestGpStatusDBus(DBusTestCase):
 
         self.assertEqual(status["network_visible"], "true")
         self.assertEqual(status["network_icon_name"], "network-offline-symbolic")
+
+    # --- Fallback battery-device selection -----------------------------------
+    # These tests exercise find_upower_device()'s loop that walks
+    # UPOWER_BATTERY_PATHS when DisplayDevice has no Percentage property.
+
+    def test_battery_fallback_to_bat1_when_display_device_has_no_percentage(self):
+        # DisplayDevice is present but has no Percentage; BAT1 has it.
+        # BAT0 is not registered in the mock, so its proxy has no cached
+        # properties and the Percentage check fails; the loop advances to BAT1.
+        mock_obj = self.spawn_upower_no_percentage(is_present=True, device_type=2, state=2)
+        self.add_upower_battery(
+            mock_obj,
+            path=UPOWER_BAT1_PATH,
+            is_present=True,
+            device_type=2,
+            percentage=45.0,
+            state=2,
+        )
+
+        status = run_probe()
+
+        self.assertEqual(status["battery_visible"], "true")
+        self.assertEqual(status["battery_text"], "45%")
+        self.assertEqual(status["battery_critical"], "false")
+
+    def test_battery_fallback_to_cmb0_when_bat0_and_bat1_absent(self):
+        # DisplayDevice has no Percentage; neither BAT0 nor BAT1 are
+        # registered, but CMB0 is.  Verifies the loop reaches the third
+        # fallback path.
+        mock_obj = self.spawn_upower_no_percentage(is_present=True, device_type=2, state=2)
+        self.add_upower_battery(
+            mock_obj,
+            path=UPOWER_CMB0_PATH,
+            is_present=True,
+            device_type=2,
+            percentage=80.0,
+            state=2,
+        )
+
+        status = run_probe()
+
+        self.assertEqual(status["battery_visible"], "true")
+        self.assertEqual(status["battery_text"], "80%")
+
+    def test_battery_fallback_skips_device_without_percentage(self):
+        # DisplayDevice has no Percentage; BAT0 is present but also has no
+        # Percentage (an "earlier fallback without Percentage" case from the
+        # review request); BAT1 has a real Percentage.  The loop must skip
+        # BAT0 and return BAT1.
+        mock_obj = self.spawn_upower_no_percentage(is_present=True, device_type=2, state=2)
+        self.add_upower_battery_no_percentage(
+            mock_obj,
+            path=UPOWER_BAT0_PATH,
+            is_present=True,
+            device_type=2,
+            state=2,
+        )
+        self.add_upower_battery(
+            mock_obj,
+            path=UPOWER_BAT1_PATH,
+            is_present=True,
+            device_type=2,
+            percentage=33.0,
+            state=2,
+        )
+
+        status = run_probe()
+
+        self.assertEqual(status["battery_visible"], "true")
+        self.assertEqual(status["battery_text"], "33%")
 
 
 if __name__ == "__main__":
