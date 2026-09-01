@@ -53,6 +53,14 @@ const GUIDE_HOLD: Duration = Duration::from_millis(380);
 /// How long the stick-driven pointer sits still before it tucks itself
 /// away - see `park_pointer_offscreen()` and `on_stick_motion()`.
 const POINTER_IDLE_HIDE: Duration = Duration::from_millis(3000);
+/// How long the shell sits idle at the launcher (no game/app open, no
+/// gamepad input) before it suspends the whole machine to RAM - see
+/// `reset_auto_suspend_timer()`. Deliberately much longer than Mir's own
+/// `MIR_SERVER_IDLE_TIMEOUT` screen-blank (5 minutes, set in
+/// gamepad-session.in): blanking is cheap and instantly reversible, a
+/// full suspend is not, so this only kicks in once it is very likely the
+/// user actually walked away rather than just paused to read something.
+const AUTO_SUSPEND_IDLE: Duration = Duration::from_secs(15 * 60);
 /// How long to wait for a launched app's first window (or dialog - see
 /// compositor/window_manager.cpp's overlay-hide-transient) before giving
 /// up and clearing the "Starting..." banner - see PLAN.md's "Launch
@@ -220,6 +228,12 @@ struct ShellState {
     /// see `park_pointer_offscreen()`) once it has sat still for
     /// `POINTER_IDLE_HIDE_MS`.
     pointer_idle_source: RefCell<Option<glib::SourceId>>,
+    /// Armed by `reset_auto_suspend_timer()` whenever `apps_running` is
+    /// false (i.e. the user is sitting at the launcher, not in a game) and
+    /// cleared on every gamepad input - see that function's own doc
+    /// comment. `None` while a game/app owns the screen, since we never
+    /// want to auto-suspend out from under one.
+    auto_suspend_source: RefCell<Option<glib::SourceId>>,
     /// Desktop-file ids of apps that handle raw gamepad input natively
     /// and should not receive keyboard/pointer emulation - see
     /// `gp_shell::native_gamepad`.
@@ -514,6 +528,7 @@ fn activate_main_ui(app: &adw::Application) {
         pointer_x: Cell::new(width as f64 / 2.0),
         pointer_y: Cell::new(height as f64 / 2.0),
         pointer_idle_source: RefCell::new(None),
+        auto_suspend_source: RefCell::new(None),
         native_gamepad_ids,
         list_monitor: RefCell::new(None),
         list_reload_source: RefCell::new(None),
@@ -598,6 +613,7 @@ fn activate_main_ui(app: &adw::Application) {
 
     wire_focus_highlight(&state);
     wire_channels(&state, ipc_events, gamepad_events);
+    reset_auto_suspend_timer(&state);
 
     // Same order as C's on_activate(): build everything, then show.
     show_overlay(&state, View::Home);
@@ -618,6 +634,38 @@ fn set_apps_running(state: &Rc<ShellState>, running: bool) {
     if was_running && !running && !state.overlay_visible.get() {
         show_overlay(state, View::Home);
     }
+    // A game opening/closing is exactly when the auto-suspend gate itself
+    // changes - see `reset_auto_suspend_timer()`'s own doc comment.
+    if was_running != running {
+        reset_auto_suspend_timer(state);
+    }
+}
+
+/// (Re)arms the idle-suspend timer: cancels whatever is currently pending,
+/// then - only while `apps_running` is false, i.e. nothing but our own
+/// launcher owns the screen - schedules a fresh `AUTO_SUSPEND_IDLE`
+/// countdown to `power::suspend()` the machine. Called on every real
+/// gamepad input (`handle_gamepad_event()`) and every `apps_running`
+/// transition (`set_apps_running()`), so the countdown restarts from
+/// scratch on any sign of life and never fires at all while a game is
+/// open. The fired timeout re-arms itself once it is done (still gated on
+/// `apps_running`) so a device left idle after resuming - e.g. some
+/// spurious wakeup with nobody actually there - goes straight back to
+/// sleep instead of staying awake indefinitely.
+fn reset_auto_suspend_timer(state: &Rc<ShellState>) {
+    if let Some(source) = state.auto_suspend_source.borrow_mut().take() {
+        source.remove();
+    }
+    if state.apps_running.get() {
+        return;
+    }
+    let timer_state = state.clone();
+    let source = glib::source::timeout_add_local_once(AUTO_SUSPEND_IDLE, move || {
+        timer_state.auto_suspend_source.borrow_mut().take();
+        power::suspend();
+        reset_auto_suspend_timer(&timer_state);
+    });
+    *state.auto_suspend_source.borrow_mut() = Some(source);
 }
 
 /// Polls the ipc/gamepad background threads' channels on the GTK main
@@ -681,7 +729,7 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
         "switcher-next" => step_switcher(state, 1),
         "switcher-prev" => step_switcher(state, -1),
         "switcher-commit" => activate_switcher_selection(state),
-        "apps-present" => state.apps_running.set(true),
+        "apps-present" => set_apps_running(state, true),
         "apps-empty" => set_apps_running(state, false),
         "quit-request" => {
             if let Some(app) = state.overlay_window.application() {
@@ -732,6 +780,13 @@ fn wake_display(state: &Rc<ShellState>) {
 /// passthrough are deferred to when those modules land (task 29+) - there
 /// is nothing for them to act on yet.
 fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
+    // Every one of these (bar the two device-bookkeeping events below,
+    // which are not user activity) is real input - see
+    // `reset_auto_suspend_timer()`'s own doc comment.
+    if !matches!(event, GamepadEvent::KindChanged | GamepadEvent::DevicesChanged) {
+        reset_auto_suspend_timer(state);
+    }
+
     let (button, pressed) = match event {
         GamepadEvent::Button { button, pressed } => (button, pressed),
         GamepadEvent::StickMotion { dx, dy } => {
@@ -2835,6 +2890,14 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     let reboot_button = build_power_option_button("system-reboot-symbolic", "Restart");
     popover_box.append(&reboot_button);
 
+    // Same popover instance the hardware power-key handler pops up (see
+    // `handle_gamepad_event()`'s `GamepadEvent::PowerButton` arm) - this
+    // one addition covers both the top-bar button and the physical
+    // power-key press, since they share this widget rather than each
+    // building their own.
+    let suspend_button = build_power_option_button("system-suspend-symbolic", "Suspend");
+    popover_box.append(&suspend_button);
+
     let poweroff_button = build_power_option_button("system-shutdown-symbolic", "Power Off");
     popover_box.append(&poweroff_button);
 
@@ -2845,6 +2908,13 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
         reboot_button.connect_clicked(move |_| {
             power_popover.popdown();
             power::reboot();
+        });
+    }
+    {
+        let power_popover = power_popover.clone();
+        suspend_button.connect_clicked(move |_| {
+            power_popover.popdown();
+            power::suspend();
         });
     }
     {

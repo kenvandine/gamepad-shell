@@ -49,3 +49,12 @@ pub fn reboot() {
 pub fn poweroff() {
     call_login1("PowerOff", "systemctl poweroff");
 }
+
+/// Suspends to RAM. Same `shutdown` snap plug as reboot/poweroff above
+/// already covers logind's `Suspend` method too (checked snapd's own
+/// `shutdown` interface source: its AppArmor rule lists Suspend alongside
+/// Reboot/PowerOff/Halt on the same `org.freedesktop.login1.Manager`
+/// path) - no snapcraft.yaml change needed.
+pub fn suspend() {
+    call_login1("Suspend", "systemctl suspend");
+}
