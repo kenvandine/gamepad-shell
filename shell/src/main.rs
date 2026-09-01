@@ -328,7 +328,29 @@ fn find_layer_shell_library() -> Option<String> {
     })
 }
 
+/// Routes `tracing` output to journald (or stderr, when no journald socket
+/// is reachable) so `tracing::warn!`/`debug!` calls actually show up
+/// somewhere - without this, every `tracing` call in this binary is a
+/// silent no-op (confirmed live: `RUST_LOG=debug` plus a real power-key
+/// failure produced nothing in `journalctl`), which made a real
+/// logind-Inhibit failure impossible to diagnose from the outside. Mirrors
+/// `btinputd::init_logging()`.
+fn init_logging() {
+    use tracing_subscriber::prelude::*;
+
+    let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+
+    let registry = tracing_subscriber::registry().with(env_filter);
+
+    match tracing_journald::layer() {
+        Ok(journald) => registry.with(journald).init(),
+        Err(_) => registry.with(tracing_subscriber::fmt::layer()).init(),
+    }
+}
+
 fn main() -> glib::ExitCode {
+    init_logging();
     ensure_layer_shell_preloaded();
 
     let app = adw::Application::builder()

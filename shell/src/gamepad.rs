@@ -708,10 +708,21 @@ fn acquire_power_key_inhibitor() -> Option<OwnedFd> {
         tracing::warn!("logind Inhibit reply carried no fd list");
         None
     })?;
-    let idx: i32 = reply.get::<(i32,)>().map(|(i,)| i).or_else(|| {
-        tracing::warn!("unexpected logind Inhibit reply type");
-        None
-    })?;
+    // The reply's single member is GVariant type "h" (a *handle*, i.e. an
+    // index into `fd_list`, wire-encoded as an int32 but a distinct
+    // GVariant type from plain "i") - `.get::<(i32,)>()` silently returns
+    // `None` against it because the signatures don't match (confirmed
+    // live: every call logged "unexpected logind Inhibit reply type" even
+    // though the Inhibit call itself had already succeeded and produced a
+    // real fd list, so the lock was acquired by logind but then dropped
+    // here without ever being read out).
+    let idx: i32 = reply
+        .get::<(glib::variant::Handle,)>()
+        .map(|(handle,): (glib::variant::Handle,)| handle.into())
+        .or_else(|| {
+            tracing::warn!("unexpected logind Inhibit reply type");
+            None
+        })?;
     fd_list
         .get(idx)
         .inspect_err(|error| tracing::warn!(%error, "cannot extract inhibitor fd from logind reply"))
