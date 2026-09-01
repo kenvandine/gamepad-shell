@@ -217,6 +217,28 @@ pub fn button_for_key(code: KeyCode) -> Option<PadButton> {
     }
 }
 
+/// The MSI Claw's built-in controller identifies itself over USB as a
+/// generic "Xbox360 Controller for Windows" (vendor 0db0, product
+/// 1901/1902 - see PRODUCT_MSI_CLAW_A/B, the same pair
+/// `pad_kind_for_device()` already uses to resolve `PadKind::MsiClaw`)
+/// rather than through a dedicated driver, and that generic XInput-
+/// compatibility HID descriptor reports X and Y swapped relative to a
+/// genuine Xbox controller - confirmed live on a real Claw: a physical
+/// Y press generates BTN_WEST (which `button_for_key()` maps to X) and
+/// a physical X press generates BTN_NORTH (mapped to Y). Corrected here,
+/// after the raw evdev mapping, rather than by changing
+/// `button_for_key()`'s own BTN_WEST/BTN_NORTH assignment - that
+/// mapping is correct for every other tested controller (Xbox,
+/// DualSense, Steam Controller), and swapping it globally would just
+/// move this same bug onto them instead of fixing it here.
+pub fn correct_for_kind(kind: PadKind, button: PadButton) -> PadButton {
+    match (kind, button) {
+        (PadKind::MsiClaw, PadButton::X) => PadButton::Y,
+        (PadKind::MsiClaw, PadButton::Y) => PadButton::X,
+        _ => button,
+    }
+}
+
 /// Vertical wins ties: grids are taller than they are wide to navigate.
 pub fn hat_direction(x: i32, y: i32) -> Option<PadButton> {
     if y < 0 {
@@ -622,7 +644,7 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
                 if value == 2 {
                     continue;
                 }
-                let Some(button) = button_for_key(code) else { continue };
+                let Some(button) = button_for_key(code).map(|button| correct_for_kind(state.kind, button)) else { continue };
 
                 match button {
                     PadButton::Up | PadButton::Down => {
@@ -940,6 +962,19 @@ mod tests {
         assert_eq!(button_for_key(KeyCode::BTN_DPAD_DOWN), Some(PadButton::Down));
         assert_eq!(button_for_key(KeyCode::BTN_DPAD_LEFT), Some(PadButton::Left));
         assert_eq!(button_for_key(KeyCode::BTN_DPAD_RIGHT), Some(PadButton::Right));
+    }
+
+    #[test]
+    fn correct_for_kind_swaps_x_and_y_on_msi_claw_only() {
+        assert_eq!(correct_for_kind(PadKind::MsiClaw, PadButton::X), PadButton::Y);
+        assert_eq!(correct_for_kind(PadKind::MsiClaw, PadButton::Y), PadButton::X);
+        // Every other button (and every other PadKind) passes through
+        // unchanged - this is a Claw-only quirk, not a general remap.
+        assert_eq!(correct_for_kind(PadKind::MsiClaw, PadButton::A), PadButton::A);
+        assert_eq!(correct_for_kind(PadKind::Xbox, PadButton::X), PadButton::X);
+        assert_eq!(correct_for_kind(PadKind::Xbox, PadButton::Y), PadButton::Y);
+        assert_eq!(correct_for_kind(PadKind::PlayStation, PadButton::X), PadButton::X);
+        assert_eq!(correct_for_kind(PadKind::RogAlly, PadButton::Y), PadButton::Y);
     }
 
     #[test]

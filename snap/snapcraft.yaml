@@ -112,6 +112,17 @@ slots:
     interface: dbus
     bus: system
     name: com.ubuntu.Gamepad.BtInput
+  # gamepad-powerd's private com.ubuntu.Gamepad.Power1 API (powerd/src/
+  # api.rs) - Settings > Performance and the Quick Access Menu talk to
+  # this for TDP control, the same "daemon owns the privileged hardware
+  # access, the shell is just a D-Bus client" split dbus-btinput above
+  # already established for Bluetooth. Same reasoning on why the client
+  # side (dbus-power-client, under plugs: below) needs its own explicit
+  # connection too.
+  dbus-power:
+    interface: dbus
+    bus: system
+    name: com.ubuntu.Gamepad.Power
 
 # Xwayland hardcodes /usr/share/X11/xkb as its XKB data directory (found
 # by strace - "-xkbdir" exists as a real Xwayland flag, but Mir's own
@@ -175,6 +186,59 @@ plugs:
     read:
       - $HOME/.local/share/applications
       - $HOME/.local/share/icons
+  # backlight_manager.rs's brightness control (Quick Access Menu ->
+  # Quick Settings, UI_UX_POLISH_PLAN.md Phase 2) reads and writes
+  # /sys/class/backlight/<device>/brightness - world-readable/root-only-
+  # writable at the plain Unix permission level, but strict confinement's
+  # AppArmor layer is a separate, additional gate on top of that (DAC
+  # permissions being open does not bypass it), so both directions need
+  # an explicit grant here, not just the write. There is no dedicated
+  # snapd interface for this (unlike, say, leds-control for
+  # /sys/class/leds) - system-files is the same "no interface bridges
+  # this" escape hatch steam-shortcuts above uses for $HOME paths, just
+  # for a non-$HOME one instead. The device directory name is
+  # hardware-specific (amdgpu_bl1, intel_backlight, acpi_video0, ...) and
+  # not known at packaging time, and personal-files/system-files path
+  # entries take exact paths, not globs - granting the parent covers
+  # every device recursively the same way steam-shortcuts' own directory
+  # entries already do above.
+  #
+  # UNLIKE every other interface grant in this file, this one has NOT
+  # been confirmed on a real boot yet (no handheld with a backlight was
+  # available while adding it) - test brightness actually changing
+  # after `snap connect gamepad-shell:backlight-control` before
+  # trusting this comment the way the rest of this file's comments can
+  # be trusted.
+  backlight-control:
+    interface: system-files
+    read:
+      - /sys/class/backlight
+    write:
+      - /sys/class/backlight
+  # gamepad-powerd's TDP control (powerd/src/rapl.rs) - same
+  # system-files escape hatch and same "not yet confirmed on a real
+  # boot" caveat as backlight-control just above. Granted to the
+  # gamepad-powerd app below, not gamepad-shell itself - see that app's
+  # own plugs: list.
+  rapl-control:
+    interface: system-files
+    read:
+      - /sys/class/powercap
+    write:
+      - /sys/class/powercap
+  # gamepad-powerd's AMD TDP backend (powerd/src/ryzenadj.rs) - ryzenadj
+  # itself needs to open /dev/cpu/*/msr to talk to the SMU. Same
+  # system-files escape hatch as the two plugs above; unlike them, this
+  # is also the single riskiest grant in this entire file - see
+  # ryzenadj.rs's own doc comment for why raw MSR access has no
+  # kernel/firmware backstop the way RAPL's powercap interface does.
+  # Also granted to gamepad-powerd, not gamepad-shell.
+  msr-control:
+    interface: system-files
+    read:
+      - /dev/cpu
+    write:
+      - /dev/cpu
   # A plug and a slot cannot share a bare interface name within one snap
   # (`snapcraft pack` refuses to validate it: "cannot have plug and slot
   # with the same name: wayland" - confirmed live) - the `screenshot`/
@@ -195,6 +259,12 @@ plugs:
     interface: dbus
     bus: system
     name: com.ubuntu.Gamepad.BtInput
+  # Client side of the dbus-power slot above - same reasoning as
+  # dbus-btinput-client just above.
+  dbus-power-client:
+    interface: dbus
+    bus: system
+    name: com.ubuntu.Gamepad.Power
 
 apps:
   gamepad-shell:
@@ -380,6 +450,8 @@ apps:
       - timeserver-control
       - time-control
       - steam-shortcuts
+      # See the backlight-control plug's own comment above.
+      - backlight-control
       # Mir's own peer-identification (logged as "Successfully resolved
       # app id from snap") reads a connecting Wayland client's AppArmor
       # label via ptrace on /proc/<pid>/attr/current - denied under
@@ -413,6 +485,11 @@ apps:
       # Bluetooth (settings_bluetooth_ui.rs) now talks to btinputd through
       # this instead of org.bluez directly.
       - dbus-btinput-client
+      # Client side of gamepad-powerd's private TDP API (see the
+      # dbus-power-client plug's own comment above) - Settings >
+      # Performance (tdp_manager.rs) and the Quick Access Menu talk to
+      # gamepad-powerd through this.
+      - dbus-power-client
     slots:
       - wayland
       - x11
@@ -490,6 +567,23 @@ apps:
       - bluez
     slots:
       - dbus-btinput
+  # Unlike btinputd, no gamepad-btinputd-launch-style setpriv wrapper:
+  # this needs to stay root the whole time (see rapl-control/msr-control's
+  # own comments on why - RAPL/MSR write access is not reachable through
+  # any unprivileged system-usernames account), so it runs the built
+  # binary directly. daemon-scope left unspecified (defaults to system,
+  # same as btinputd) - see the system-usernames comment further up this
+  # file for why every system-scope daemon app here starts as root
+  # regardless.
+  powerd:
+    command: usr/libexec/gamepad-powerd
+    daemon: simple
+    restart-condition: on-failure
+    plugs:
+      - rapl-control
+      - msr-control
+    slots:
+      - dbus-power
 
 parts:
   # Builds gamepad-compositor (C++/MirAL) and installs every data/ file
@@ -678,16 +772,46 @@ parts:
       - libpulse0
     override-build: |
       cargo build --release --manifest-path btinputd/Cargo.toml
+      cargo build --release --manifest-path powerd/Cargo.toml
       cargo build --release --manifest-path shell/Cargo.toml --bin gamepad-shell
       cargo build --release --manifest-path tools/Cargo.toml --bin gp-shot --bin gamepad-record
       install -D -m0755 btinputd/target/release/gamepad-btinputd \
           "$CRAFT_PART_INSTALL/usr/libexec/gamepad-btinputd"
+      install -D -m0755 powerd/target/release/gamepad-powerd \
+          "$CRAFT_PART_INSTALL/usr/libexec/gamepad-powerd"
       install -D -m0755 target/release/gamepad-shell \
           "$CRAFT_PART_INSTALL/usr/bin/gamepad-shell"
       install -D -m0755 target/release/gp-shot \
           "$CRAFT_PART_INSTALL/usr/bin/gp-shot"
       install -D -m0755 target/release/gamepad-record \
           "$CRAFT_PART_INSTALL/usr/bin/gamepad-record"
+
+  # gamepad-powerd's AMD TDP backend (powerd/src/ryzenadj.rs) shells out
+  # to this tool - not packaged by Ubuntu (checked: no ryzenadj or
+  # libryzenadj in the archives this snap's base draws from), so it is
+  # built from its own upstream source here instead.
+  #
+  # UNVERIFIED, more so than any other part in this file: this build has
+  # never actually been run. No network access was available while
+  # writing this to fetch RyzenAdj's source or confirm its current CMake
+  # layout/dependencies - the source URL, CMake parameters, and build
+  # dependencies below are written from the project's public README, not
+  # tested. Watch this part specifically the first time `snapcraft pack`
+  # runs against it, and expect to adjust cmake-parameters/build-packages
+  # once the real CMakeLists.txt is in front of you.
+  ryzenadj:
+    plugin: cmake
+    source: https://github.com/FlyGoat/RyzenAdj.git
+    source-type: git
+    cmake-parameters:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_PREFIX=/usr
+    build-packages:
+      - build-essential
+      - cmake
+      - libpci-dev
+    stage-packages:
+      - libpci3
 
   # gdk-pixbuf's loaders.cache (from libgdk-pixbuf2.0-common, staged
   # transitively) is normally (re)generated by a dpkg trigger every time

@@ -27,6 +27,7 @@ override_dh_auto_configure:
 override_dh_auto_build:
 	dh_auto_build --buildsystem=meson
 	cargo build --release --manifest-path btinputd/Cargo.toml
+	cargo build --release --manifest-path powerd/Cargo.toml
 	cargo build --release --manifest-path shell/Cargo.toml --bin gamepad-shell
 	cargo build --release --manifest-path tools/Cargo.toml --bin gamepad-record
 
@@ -34,6 +35,8 @@ override_dh_auto_install:
 	dh_auto_install --buildsystem=meson
 	install -D -m0755 btinputd/target/release/gamepad-btinputd \
 		debian/tmp/usr/libexec/gamepad-btinputd
+	install -D -m0755 powerd/target/release/gamepad-powerd \
+		debian/tmp/usr/libexec/gamepad-powerd
 	install -D -m0755 target/release/gamepad-shell \
 		debian/tmp/usr/bin/gamepad-shell
 	install -D -m0755 target/release/gamepad-record \

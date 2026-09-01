@@ -1,0 +1,177 @@
+# Phase 4 QA Checklist (UI_UX_POLISH_PLAN.md)
+
+Everything below needs a real handheld (or at minimum a real Mir/Wayland
+session with a real GPU and a real controller) and cannot be exercised
+in a sandboxed dev environment - that is the whole reason this is a
+checklist instead of an automated test suite. Run through it once real
+hardware is available, before shipping the Phase 2/3 work this repo's
+history covers (Quick Access Menu, TDP control).
+
+## Frame pacing
+
+- [ ] Launch a real 3D game (or `glxgears`/`vkcube` under Xwayland as a
+      cheap stand-in) and open/close the Settings overlay repeatedly
+      (Guide tap) while it runs. Watch `compositor`'s own frame-time
+      histogram (Settings > Performance, or Guide+Y's corner HUD) for a
+      spike coinciding with the transition.
+- [ ] Same test, but with the Quick Access Menu (Guide+A) instead of
+      Settings - this is the one view designed to render *simultaneously*
+      with the game underneath (see `qam_ui.rs`'s module doc comment on
+      the scrim/panel split), so it's the most likely place a real
+      compositing cost would show up that Settings/Switcher (which fully
+      cover the game) would not.
+- [ ] Confirm the running game's own frame rate is visibly unaffected
+      while the QAM is open and idle (not actively being navigated) -
+      the whole point of reusing the existing overlay window rather than
+      a second layer-shell surface was that this should cost nothing
+      extra once mapped, but that has not been measured, only reasoned
+      about.
+
+## GPU driver (xe vs i915)
+
+- [ ] On the MSI Claw this was diagnosed on (Meteor Lake, PCI id 7d55):
+      confirm `/sys/class/drm/card0/device/driver` still resolves to
+      `.../drivers/xe`, `dmesg`/`journalctl -k` shows `"I915 probe
+      blocked for Device ID 7d55"`, and the compositor's own log
+      (`journalctl`, search for `gbm-kms`) shows `"using driver xe"` and
+      the real panel mode (`eDP-1, 1920x1080@120/60Hz`) - the exact
+      three checks that confirmed this live originally, worth re-running
+      after any kernel/gadget update in case something regresses it.
+- [ ] The other four Meteor Lake ids (`7d40`, `7d45`, `7d60`, `7dd5`) -
+      sourced from the kernel's own device table, never tested on real
+      hardware - need the identical three-part check above on whatever
+      device actually reports one of them
+      (`cat /sys/class/drm/card0/device/device`).
+- [ ] Lunar Lake (MSI Claw 8 AI+, ids `6420`/`64a0`/`64b0`) needs the
+      same check, but go in expecting it may already work with **no**
+      `gadget-amd64.yaml` change at all: `xe`'s own device table carries
+      no `require_force_probe` flag for Lunar Lake (unconditional
+      support), and general sources indicate `i915` no longer defaults
+      to claiming Lunar Lake hardware either - unlike Meteor Lake, where
+      both of those things were confirmed false. If `card0` is already
+      on `xe` with neither `force_probe` line present at boot, that's
+      real evidence, not a coincidence - update pc-gamepad-gadget's
+      comment either way once known.
+- [ ] Whichever id(s) get confirmed: watch for any rendering regression
+      the driver switch itself could cause that a healthy `gbm-kms` log
+      wouldn't surface on its own - a game or two, not just the shell's
+      own UI, checking for texture corruption, tearing, or a frame-rate
+      drop relative to `i915` on the same content.
+
+## TDP control (gamepad-powerd)
+
+- [ ] On real Intel hardware: confirm `gamepad-shell:rapl-control` is
+      connected (`snap connections gamepad-shell`), then confirm the TDP
+      stepper in Settings > Performance and the QAM's Performance tab
+      both move `/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw`
+      by the expected amount, clamped to whatever `constraint_0_min_power_uw`/
+      `constraint_0_max_power_uw` (or `powerd`'s 5-45W fallback) actually
+      allows.
+- [ ] On real AMD hardware: confirm `ryzenadj` actually builds and stages
+      correctly (`snap/snapcraft.yaml`'s `ryzenadj` part - flagged in its
+      own comment as the least-verified part of this entire change),
+      confirm `gamepad-shell:msr-control` is connected, and confirm a
+      `SetTdpWatts` call actually changes real power draw (a power meter
+      or `ryzenadj -i`'s own STAPM readback, cross-checked against what
+      was requested). **Do this cautiously and incrementally** - start
+      near the daemon's default clamp (7-25W, see `powerd/src/
+      ryzenadj.rs`) rather than pushing straight to either bound, since
+      that backend has no kernel/firmware backstop of its own.
+- [ ] Confirm `gamepad-powerd` actually starts and reaches `Available:
+      true` on both vendors (`journalctl -u snap.gamepad-shell.powerd`,
+      or the classic .deb's `systemctl status gamepad-powerd`) - and that
+      it reports `Available: false` cleanly (not a crash) on any other
+      CPU.
+- [ ] Confirm the D-Bus policy files
+      (`/etc/dbus-1/system.d/com.ubuntu.Gamepad.Power.conf`) actually
+      land and that `gamepad-powerd` can `RequestName` successfully on a
+      fresh first boot, not just a warm one - this is exactly the kind
+      of ordering race `com.ubuntu.Gamepad.BtInput.conf` already needed
+      a retry loop for.
+
+## Brightness control (backlight_manager.rs)
+
+- [ ] Confirm `gamepad-shell:backlight-control` is connected and that the
+      QAM's brightness stepper actually changes screen brightness, not
+      just the label text (a failed sysfs write that `backlight_manager.rs`
+      silently swallows would look identical from the UI alone).
+- [ ] Confirm the panel never goes fully dark from the minimum step - the
+      5% floor in `backlight_manager.rs`'s `MIN_PERCENT` is meant to
+      guarantee this, but has not been checked against a real panel's
+      actual minimum-brightness visibility.
+
+## Audio
+
+SOF firmware (playback actually reaching real hardware) and the
+PulseAudio socket bridge (any given app/game actually reaching
+PipeWire) are two independent problems, both discovered and fixed live
+on the same Claw, in that order - a device can pass the first check and
+still fail the second, so don't treat "the shell has sound" as proof a
+specific game will too, or vice versa.
+
+- [ ] **SOF firmware, Meteor Lake (this Claw)**: confirm
+      `/proc/asound/cards` still lists a real card (`sof-hda-dsp`, not
+      empty) and `pactl info`'s `Default Sink` is a real
+      `alsa_output.*` node, not `auto_null` - both regress silently if
+      a future pc-kernel/gadget update ever changes where
+      `/lib/firmware` is sourced from. `PHASE4_QA_CHECKLIST.md`'s own
+      git history has the exact `pactl`/`paplay` invocations used to
+      diagnose and confirm this the first time, including the
+      `PULSE_SERVER`/`LD_LIBRARY_PATH` env needed to reach PipeWire's
+      snap-confined socket from a plain shell.
+- [ ] **SOF firmware, every other bundled platform**: broader than the
+      GPU driver's own id list above - `sof-ipc4/`, `sof-ipc4-tplg/`,
+      and `sof-ipc4-lib/` are bundled whole (see
+      `pc-gamepad-gadget/snapcraft.yaml`'s `sof-firmware` part), every
+      Intel SOF platform the upstream `sof-bin` release ships (Tiger/
+      Alder/Raptor/Lunar/Panther Lake, not just Meteor Lake's own `mtl`
+      subdirectory), but only `mtl` is confirmed to actually load and
+      produce a working card. AMD (Legion Go S, ROG Ally, Steam Deck)
+      has **no** firmware bundled at all yet - a real search of
+      upstream `linux-firmware.git` turned up nothing for ACP/SOF audio
+      DSPs on any AMD APU codename checked, so this needs its own
+      from-scratch live diagnosis (dmesg/journalctl -k on real AMD
+      hardware), not an assumption that it's covered.
+- [ ] **PulseAudio socket bridge**: confirm `gamepad-pulse-bridge.path`
+      is enabled and active (`systemctl status gamepad-pulse-bridge.path`)
+      after a *fresh* install/preseeded boot, not just a device that was
+      manually fixed and never reflashed. Then confirm the *reactive*
+      half actually works, not just the boot-time sweep: install (or
+      first-launch) a snap with `audio-playback` connected that has
+      never run before, and confirm `snap.<name>/pulse/native` appears
+      as a symlink within a couple seconds, with no manual intervention
+      and no restart of the app needed.
+- [ ] **Steam audio specifically**: launch a real game (not just the
+      shell's own volume stepper, which has no audible feedback either
+      way - see `handle_gamepad_event`/QAM's `refresh_volume` for why
+      that alone proves nothing about whether a *game* can be heard) and
+      confirm both that Steam's own audio settings list a real output
+      device (not empty) and that the game is actually audible - both
+      were independently broken and independently fixed this session,
+      so both need their own check, not just one implying the other.
+- [ ] **Other game/app snaps**: `gamepad-2048` (and any future
+      game/app snap added to the model) needs the same "launch it, hear
+      it" check as Steam - the pulse-bridge fix is generic by design
+      (reacts to any `snap.*` runtime dir, not a Steam-specific
+      allowlist), but that genericness itself has only been verified
+      with a synthetic test directory, never a second real app.
+
+## Wake/suspend
+
+- [ ] Suspend (power button / QAM, once wired) and resume - confirm the
+      compositor's Wayland socket, the shell's gamepad grab, and
+      `gamepad-powerd`'s D-Bus registration all survive or cleanly
+      re-establish. `gamepad-powerd` in particular has never been
+      through a suspend/resume cycle - RAPL zones and MSR access have
+      both been known (on other projects) to need re-initialization
+      after a deep sleep on some hardware.
+
+## Controller reconnection
+
+- [ ] Xbox, PS5 (DualSense), and Steam Controller each: pair, suspend/
+      resume or physically disconnect and reconnect, and confirm
+      `gamepad.rs`'s hotplug handling and `btinputd`'s reconnect logic
+      both still work with `gamepad-powerd` now also running as a third
+      background daemon alongside `btinputd` - nothing in this change is
+      expected to interact with controller input at all, but that
+      expectation itself has not been checked live.

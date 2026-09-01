@@ -25,6 +25,7 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 
 use gp_shell::ipc::IpcHandle;
+use gp_shell::tdp_manager::TdpManagerClient;
 
 /// How often the page re-requests a fresh histogram/report while visible -
 /// independent of CHANNEL_POLL (which just drains whatever already
@@ -33,6 +34,12 @@ use gp_shell::ipc::IpcHandle;
 /// glancing at, not a real-time game HUD (see hud.rs for that one, which
 /// polls faster).
 const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+
+/// TDP stepper's per-press increment - fine enough to matter (RAPL/
+/// ryzenadj both operate in whole-watt-or-finer granularity) without
+/// needing an impractical number of presses to cross a typical
+/// handheld's ~5-30W range.
+const TDP_STEP_WATTS: u32 = 1;
 
 /// Parsed straight out of a "perf-histogram <bucket_width_ms>
 /// <count>,<count>,..." IPC line - see compositor/main.cpp's
@@ -99,6 +106,15 @@ pub struct PerfPageState {
     histogram_area: gtk::DrawingArea,
     /// One button per Corner::ALL, same order.
     corner_buttons: Vec<gtk::Button>,
+    /// The mini on-screen-position preview's marker chip - see
+    /// `position_preview_marker()`.
+    preview_marker: gtk::Widget,
+
+    tdp: TdpManagerClient,
+    tdp_status_label: gtk::Label,
+    tdp_level_label: gtk::Label,
+    tdp_down_button: gtk::Button,
+    tdp_up_button: gtk::Button,
 
     capture_enabled: Cell<bool>,
     histogram: RefCell<Option<Histogram>>,
@@ -214,6 +230,76 @@ fn refresh_corner_buttons(state: &Rc<PerfPageState>, selected: Corner) {
             button.remove_css_class("current");
         }
     }
+    position_preview_marker(&state.preview_marker, selected);
+}
+
+/// UI_UX_POLISH_PLAN.md §3.2 "Performance & Power Tuning": TDP wattage
+/// control, backed by gamepad-powerd's Power1 API (see tdp_manager.rs).
+/// Called on page map and on every REFRESH_INTERVAL tick while visible,
+/// same as request_refresh() - also doubles as the retry point for
+/// gamepad-powerd's own startup race (see TdpManagerClient::
+/// try_reconnect()'s doc comment), the same way Settings > Bluetooth
+/// retries btinputd on every tick.
+fn refresh_tdp(state: &Rc<PerfPageState>) {
+    state.tdp.try_reconnect();
+
+    match state.tdp.state() {
+        Some(tdp) => {
+            let vendor = state.tdp.vendor().unwrap_or_else(|| "unknown".to_string());
+            state.tdp_status_label.set_text(&format!("{vendor} \u{b7} {}\u{2013}{}W range", tdp.min_watts, tdp.max_watts));
+            state.tdp_status_label.set_visible(true);
+            state.tdp_level_label.set_text(&format!("{}W", tdp.watts));
+            state.tdp_down_button.set_sensitive(tdp.watts > tdp.min_watts);
+            state.tdp_up_button.set_sensitive(tdp.watts < tdp.max_watts);
+        }
+        None => {
+            state.tdp_status_label.set_text("TDP control is not available on this hardware.");
+            state.tdp_status_label.set_visible(true);
+            state.tdp_level_label.set_text("\u{2014}");
+            state.tdp_down_button.set_sensitive(false);
+            state.tdp_up_button.set_sensitive(false);
+        }
+    }
+}
+
+fn adjust_tdp(state: &Rc<PerfPageState>, delta: i32) {
+    let Some(tdp) = state.tdp.state() else { return };
+    let requested = (tdp.watts as i32 + delta).clamp(tdp.min_watts as i32, tdp.max_watts as i32) as u32;
+    state.tdp.set_watts(requested);
+    // Optimistic - reflects the just-sent request immediately rather than
+    // waiting a full REFRESH_INTERVAL tick, the same "assume it landed,
+    // let the next poll correct it if not" tradeoff request_refresh()'s
+    // own perf-report/perf-histogram round trip already makes.
+    state.tdp_level_label.set_text(&format!("{requested}W"));
+    state.tdp_down_button.set_sensitive(requested > tdp.min_watts);
+    state.tdp_up_button.set_sensitive(requested < tdp.max_watts);
+}
+
+fn build_step_button(icon_name: &str, tooltip: &str) -> gtk::Button {
+    let button = gtk::Button::from_icon_name(icon_name);
+    button.add_css_class("volume-step-button");
+    button.set_tooltip_text(Some(tooltip));
+    if let Some(image) = button.child().and_downcast::<gtk::Image>() {
+        image.set_pixel_size(28);
+    }
+    button
+}
+
+/// UI_UX_POLISH_PLAN.md §2 "Performance Tab": the four corner-tile labels
+/// name a screen position but give no spatial feedback for it - moves
+/// `marker` (an overlay child of the mini "screen" preview built in
+/// `build_performance_settings_page()`) to the matching corner of that
+/// preview by setting its halign/valign, the same way GtkOverlay expects
+/// a floating child to be positioned.
+fn position_preview_marker(marker: &gtk::Widget, corner: Corner) {
+    let (halign, valign) = match corner {
+        Corner::TopLeft => (gtk::Align::Start, gtk::Align::Start),
+        Corner::TopRight => (gtk::Align::End, gtk::Align::Start),
+        Corner::BottomLeft => (gtk::Align::Start, gtk::Align::End),
+        Corner::BottomRight => (gtk::Align::End, gtk::Align::End),
+    };
+    marker.set_halign(halign);
+    marker.set_valign(valign);
 }
 
 fn request_refresh(state: &Rc<PerfPageState>) {
@@ -334,6 +420,58 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     }
     root.append(&corner_row);
 
+    // Mini "screen" preview - a fixed-size rectangle standing in for the
+    // display, with a small chip showing exactly where the HUD will sit.
+    // A plain GtkOverlay rather than a DrawingArea: the marker only ever
+    // needs to sit in one of 4 corners (position_preview_marker() moves
+    // it via halign/valign), so real widgets are simpler than hand-drawn
+    // cairo here, unlike the frame-time histogram above.
+    let preview_screen = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    preview_screen.add_css_class("hud-preview-screen");
+    let preview_overlay = gtk::Overlay::new();
+    preview_overlay.set_child(Some(&preview_screen));
+    preview_overlay.set_halign(gtk::Align::Start);
+
+    let preview_marker = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    preview_marker.add_css_class("hud-preview-marker");
+    preview_marker.set_margin_top(8);
+    preview_marker.set_margin_bottom(8);
+    preview_marker.set_margin_start(8);
+    preview_marker.set_margin_end(8);
+    preview_overlay.add_overlay(&preview_marker);
+    let preview_marker: gtk::Widget = preview_marker.into();
+
+    root.append(&preview_overlay);
+
+    // UI_UX_POLISH_PLAN.md §3.2 "Performance & Power Tuning": TDP
+    // wattage control. gamepad-powerd reports itself unavailable rather
+    // than the shell hiding this section outright - a status label
+    // instead explains why the stepper is greyed out (no RAPL zone /
+    // ryzenadj on this hardware, or the daemon is not reachable yet),
+    // the same "show, don't hide, an unavailable control" idiom
+    // Settings > Bluetooth already uses.
+    let tdp_title = gtk::Label::new(Some("TDP Limit"));
+    tdp_title.add_css_class("settings-section-title");
+    tdp_title.set_halign(gtk::Align::Start);
+    root.append(&tdp_title);
+
+    let tdp_status_label = gtk::Label::new(Some(""));
+    tdp_status_label.add_css_class("settings-option-description");
+    tdp_status_label.set_halign(gtk::Align::Start);
+    root.append(&tdp_status_label);
+
+    let tdp_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let tdp_down_button = build_step_button("value-decrease-symbolic", "TDP Down");
+    let tdp_level_label = gtk::Label::new(Some(""));
+    tdp_level_label.add_css_class("volume-popover-level");
+    tdp_level_label.set_hexpand(true);
+    tdp_level_label.set_halign(gtk::Align::Center);
+    let tdp_up_button = build_step_button("value-increase-symbolic", "TDP Up");
+    tdp_row.append(&tdp_down_button);
+    tdp_row.append(&tdp_level_label);
+    tdp_row.append(&tdp_up_button);
+    root.append(&tdp_row);
+
     let settings = gio::SettingsSchemaSource::default()
         .and_then(|source| source.lookup("com.ubuntu.Gamepad", true))
         .map(|_| gio::Settings::new("com.ubuntu.Gamepad"));
@@ -344,6 +482,12 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
         summary_label,
         histogram_area,
         corner_buttons,
+        preview_marker,
+        tdp: TdpManagerClient::new(),
+        tdp_status_label,
+        tdp_level_label,
+        tdp_down_button,
+        tdp_up_button,
         capture_enabled: Cell::new(true),
         histogram: RefCell::new(None),
         refresh_source: RefCell::new(None),
@@ -386,6 +530,17 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
         });
     }
 
+    {
+        let tdp_down_button = state.tdp_down_button.clone();
+        let state = state.clone();
+        tdp_down_button.connect_clicked(move |_| adjust_tdp(&state, -(TDP_STEP_WATTS as i32)));
+    }
+    {
+        let tdp_up_button = state.tdp_up_button.clone();
+        let state = state.clone();
+        tdp_up_button.connect_clicked(move |_| adjust_tdp(&state, TDP_STEP_WATTS as i32));
+    }
+
     // Re-query on every map (opening the page, or coming back to it),
     // matching the Display/Network/Bluetooth pages' own re-query-on-map,
     // and start a repeating refresh while it stays visible - stopped on
@@ -396,10 +551,12 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
         root.connect_map(move |_| {
             state.ipc.send("perf-capture-status");
             request_refresh(&state);
+            refresh_tdp(&state);
 
             let timer_state = state.clone();
             let source = glib::source::timeout_add_local(REFRESH_INTERVAL, move || {
                 request_refresh(&timer_state);
+                refresh_tdp(&timer_state);
                 glib::ControlFlow::Continue
             });
             *state.refresh_source.borrow_mut() = Some(source);

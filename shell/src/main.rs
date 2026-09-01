@@ -16,6 +16,7 @@
 
 mod hud;
 mod network_info_ui;
+mod qam_ui;
 mod settings_ui;
 mod status_ui;
 mod volume_osd;
@@ -81,6 +82,8 @@ enum View {
     Home,
     Switcher,
     Settings,
+    /// The Quick Access Menu overlay - see qam_ui.rs's module doc comment.
+    Qam,
 }
 
 /// An in-flight launch the "Starting..." banner and its watchdog are
@@ -127,6 +130,7 @@ struct ShellState {
     y_hint_label: gtk::Label,
     settings_button: gtk::Button,
     settings: Rc<settings_ui::SettingsPageState>,
+    qam: Rc<qam_ui::QamPageState>,
     volume_button: gtk::Button,
     volume_popover: gtk::Popover,
     power_button: gtk::Button,
@@ -478,6 +482,13 @@ fn activate_main_ui(app: &adw::Application) {
     let hud = hud::build(app, ipc.clone());
     let volume_osd = volume_osd::build(app);
 
+    // Built after `hud` (the QAM's Performance tab reuses its Rc<Hud>
+    // rather than a second HUD instance) and added into the already-built
+    // overlay's Stack directly, rather than threaded through
+    // build_overlay_window() itself - see qam_ui.rs's module doc comment.
+    let qam = qam_ui::build_qam_page(hud.clone());
+    overlay.stack.add_named(&qam_ui::widget(&qam), Some("qam"));
+
     // Must come after the windows exist: binding either protocol needs
     // a display, and the toplevel manager immediately reports any
     // toplevels already open.
@@ -495,6 +506,7 @@ fn activate_main_ui(app: &adw::Application) {
 
     let mut hint_glyphs = overlay.hint_glyphs;
     hint_glyphs.extend(osk_window.hint_glyphs);
+    hint_glyphs.extend(qam_ui::hint_glyphs(&qam));
 
     let state = Rc::new(ShellState {
         overlay_window: overlay.window,
@@ -507,6 +519,7 @@ fn activate_main_ui(app: &adw::Application) {
         y_hint_label: overlay.y_hint_label,
         settings_button: overlay.settings_button,
         settings: overlay.settings,
+        qam,
         volume_button: overlay.volume_button,
         volume_popover: overlay.volume_popover,
         power_button: overlay.power_button,
@@ -740,6 +753,7 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
     match command {
         "home-toggle" => toggle_home(state),
         "home-show" => show_overlay(state, View::Home),
+        "settings-show" => show_overlay(state, View::Settings),
         "overlay-hide" => hide_overlay(state),
         // Unlike "overlay-hide", not guarded on apps_running: sent for a
         // floating dialog (see advise_new_window in
@@ -897,6 +911,16 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
         return;
     }
 
+    if state.overlay_visible.get() && state.view.get() == View::Qam {
+        if pressed
+            && qam_ui::handle_button(&state.qam, &state.overlay_window, button)
+                == qam_ui::QamAction::RequestClose
+        {
+            hide_overlay(state);
+        }
+        return;
+    }
+
     // Y is a tap/hold pair like Guide above it: tapped, it toggles "show
     // all apps" (see toggle_all_apps()); held on a focused card while
     // "show all" is active, it pins that app into the curated library
@@ -941,6 +965,20 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
                 toggle_all_apps(state);
             }
         }
+        return;
+    }
+
+    // Guide+A: open/close the Quick Access Menu (qam_ui.rs) - same
+    // chord-detection shape as Guide+Y just above (checked ahead of A's
+    // own overlay-only meaning below, and cancels Guide's pending
+    // hold-timer so the switcher does not also open once Guide is
+    // eventually released).
+    if button == PadButton::A && pressed && state.guide_down.get() {
+        state.guide_chord_consumed.set(true);
+        if let Some(source) = state.guide_hold_source.borrow_mut().take() {
+            source.remove();
+        }
+        toggle_qam(state);
         return;
     }
 
@@ -1546,6 +1584,11 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
             state.stack.set_visible_child_name("settings");
             state.source_label.set_text("Settings");
         }
+        View::Qam => {
+            state.stack.set_visible_child_name("qam");
+            state.source_label.set_text("Quick Access");
+            qam_ui::on_show(&state.qam);
+        }
     }
 
     if !was_visible {
@@ -1578,6 +1621,11 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
         if !in_settings {
             settings_ui::focus_default(&state.settings);
         }
+    } else if view == View::Qam {
+        // Always resets, unlike Settings above - the QAM is meant for a
+        // quick glance back at the game, not a page worth remembering a
+        // scroll position in across opens.
+        qam_ui::focus_default(&state.qam);
     }
 }
 
@@ -1630,6 +1678,19 @@ fn hide_overlay_unconditional(state: &Rc<ShellState>) {
     }
 
     sync_gamepad_grab(state);
+}
+
+/// Guide+A's target - see on_pad_button()'s chord handling. Only
+/// meaningful while a game actually owns the screen (the QAM is a "peek
+/// back at your game" panel; with nothing running, Home already is that
+/// screen) and only when nothing else is already showing, so this never
+/// stomps on Home/Switcher/Settings state a user reached some other way.
+fn toggle_qam(state: &Rc<ShellState>) {
+    if state.overlay_visible.get() && state.view.get() == View::Qam {
+        hide_overlay_unconditional(state);
+    } else if state.apps_running.get() && !state.overlay_visible.get() {
+        show_overlay(state, View::Qam);
+    }
 }
 
 /// Shows the "Starting <name>..." banner and arms its watchdog - see
@@ -3242,6 +3303,22 @@ fn build_overlay_window(
     stack.add_named(&switcher.widget, Some("switcher"));
     stack.add_named(&settings_ui::widget(&settings), Some("settings"));
     stack.set_vexpand(true);
+    // GtkStack's default homogeneous sizing (both axes) makes the whole
+    // stack request whichever page's natural size is largest, not just
+    // the currently-visible one - confirmed live as the cause of the
+    // Home page's hint bar clipping at the bottom of the panel once the
+    // Quick Access Menu page (denser vertical content in a narrow
+    // 360px-wide panel - see qam_ui.rs) was added as a 4th page here:
+    // its own natural height, though never actually shown while Home
+    // is, was still inflating the shared minimum every page had to fit
+    // in. Each page manages its own layout/scrolling already (or
+    // should - see settings_ui.rs's own content Clamp), so nothing here
+    // actually needs or wants cross-page homogeneous sizing. No visible
+    // transition to preserve either way - this stack has no
+    // set_transition_type() call, so page switches are already an
+    // instant cut, not an animated crossfade.
+    stack.set_hhomogeneous(false);
+    stack.set_vhomogeneous(false);
 
     // The banner floats over just the Stack's area, not the top bar - as
     // a sibling of the whole root Box instead, valign(Start) would sit it
@@ -3261,6 +3338,7 @@ fn build_overlay_window(
 
     let mut hint_glyphs = home.hint_glyphs;
     hint_glyphs.extend(switcher.hint_glyphs);
+    hint_glyphs.extend(settings_ui::hint_glyphs(&settings));
 
     OverlayWindow {
         window,
