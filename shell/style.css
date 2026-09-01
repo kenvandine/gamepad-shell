@@ -204,31 +204,32 @@ button.power-button:focus:hover {
 
 popover.power-popover contents,
 popover.volume-popover contents {
-  padding: 14px;
+  padding: 22px;
   background-color: #262626;
   border: 1px solid alpha(#FFFFFF, 0.18);
-  border-radius: 16px;
+  border-radius: 20px;
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
 }
 
 .power-popover-title {
-  font-size: 15px;
+  font-size: 20px;
   font-weight: 700;
   color: @shell_fg;
-  margin-bottom: 6px;
+  margin-bottom: 10px;
   margin-left: 4px;
 }
 
 button.power-option-button {
-  padding: 10px 18px;
-  border-radius: 10px;
+  padding: 18px 26px;
+  border-radius: 14px;
   border: 1px solid alpha(#FFFFFF, 0.12);
   background-image: none;
   background-color: alpha(#FFFFFF, 0.06);
   color: @shell_fg;
-  font-size: 15px;
+  font-size: 20px;
   font-weight: 600;
-  min-width: 160px;
+  min-width: 240px;
+  min-height: 56px;
   transition: background-color 140ms ease-out,
               border-color 140ms ease-out,
               box-shadow 140ms ease-out;
@@ -257,22 +258,22 @@ button.power-option-button:focus:hover {
 }
 
 .volume-popover-level {
-  font-size: 22px;
+  font-size: 34px;
   font-weight: 700;
   font-feature-settings: "tnum";
   color: @shell_fg;
-  margin: 4px 4px 10px 4px;
+  margin: 6px 4px 16px 4px;
 }
 
 button.volume-step-button {
-  padding: 10px;
-  border-radius: 10px;
+  padding: 16px;
+  border-radius: 14px;
   border: 1px solid alpha(#FFFFFF, 0.12);
   background-image: none;
   background-color: alpha(#FFFFFF, 0.06);
   color: @shell_fg;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 68px;
+  min-height: 68px;
   transition: background-color 140ms ease-out,
               border-color 140ms ease-out,
               box-shadow 140ms ease-out;

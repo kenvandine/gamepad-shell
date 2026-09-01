@@ -2822,7 +2822,7 @@ fn build_power_option_button(icon_name: &str, text: &str) -> gtk::Button {
     let icon = gtk::Image::from_icon_name(icon_name);
     let label = gtk::Label::new(Some(text));
 
-    icon.set_pixel_size(20);
+    icon.set_pixel_size(28);
     row.append(&icon);
     row.append(&label);
 
@@ -2836,6 +2836,12 @@ fn build_volume_step_button(icon_name: &str, tooltip: &str) -> gtk::Button {
     let button = gtk::Button::from_icon_name(icon_name);
     button.add_css_class("volume-step-button");
     button.set_tooltip_text(Some(tooltip));
+    // Handheld-friendly: from_icon_name()'s default image is sized for a
+    // desktop pointer, not a thumb - bump it up to match the larger
+    // popover/button chrome below (see volume-step-button in style.css).
+    if let Some(image) = button.child().and_downcast::<gtk::Image>() {
+        image.set_pixel_size(28);
+    }
     button
 }
 
@@ -2917,7 +2923,11 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     // one addition covers both the top-bar button and the physical
     // power-key press, since they share this widget rather than each
     // building their own.
-    let suspend_button = build_power_option_button("system-suspend-symbolic", "Suspend");
+    // "system-suspend-symbolic" isn't shipped by Yaru or Adwaita (only
+    // by breeze), so it renders as a broken-image icon on this shell's
+    // actual icon themes - "weather-clear-night-symbolic" (a crescent
+    // moon) is present in both and reads clearly as "sleep".
+    let suspend_button = build_power_option_button("weather-clear-night-symbolic", "Suspend");
     popover_box.append(&suspend_button);
 
     let poweroff_button = build_power_option_button("system-shutdown-symbolic", "Power Off");
