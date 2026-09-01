@@ -42,13 +42,15 @@ use gp_shell::bluetooth_manager::BluetoothManagerClient;
 use gp_shell::gamepad::{PadButton, PadKind};
 use gp_shell::network_manager::NetworkManagerClient;
 use gp_shell::settings_perf_ui::Corner;
+use gp_shell::status_client;
+use gp_shell::system_info::{self, ThermalStatus};
 use gp_shell::tdp_manager::TdpManagerClient;
 use gp_shell::{backlight_manager, volume_manager};
 
 use crate::hud::{self, Hud};
 use crate::{build_hint_bar, build_volume_step_button};
 
-const TABS: &[&str] = &["Quick Settings", "Performance"];
+const TABS: &[&str] = &["Quick Settings", "Performance", "System"];
 const PANEL_WIDTH: i32 = 360;
 /// Same step size as settings_perf_ui.rs's own TDP stepper.
 const TDP_STEP_WATTS: u32 = 1;
@@ -86,6 +88,10 @@ pub struct QamPageState {
     output_button: gtk::Button,
 
     airplane_button: gtk::Button,
+
+    battery_label: gtk::Label,
+    controller_label: gtk::Label,
+    thermal_label: gtk::Label,
 }
 
 #[derive(PartialEq, Eq)]
@@ -105,14 +111,16 @@ pub fn hint_glyphs(state: &QamPageState) -> Vec<(gtk::Label, PadButton)> {
 fn tab_name(index: usize) -> &'static str {
     match index {
         0 => "quick",
-        _ => "performance",
+        1 => "performance",
+        _ => "system",
     }
 }
 
 fn tab_index(name: &str) -> usize {
     match name {
         "quick" => 0,
-        _ => 1,
+        "performance" => 1,
+        _ => 2,
     }
 }
 
@@ -151,6 +159,7 @@ pub fn on_show(state: &Rc<QamPageState>) {
     refresh_airplane(state);
     refresh_hud(state);
     refresh_tdp(state);
+    refresh_system(state);
 }
 
 fn refresh_brightness(state: &Rc<QamPageState>) {
@@ -313,6 +322,55 @@ fn refresh_tdp(state: &Rc<QamPageState>) {
             state.tdp_level_label.set_text("\u{2014}");
             state.tdp_down_button.set_sensitive(false);
             state.tdp_up_button.set_sensitive(false);
+        }
+    }
+}
+
+/// Battery/controller/thermal state for the System tab - see that tab's
+/// own construction comment in build_qam_page() for why this is a
+/// refresh-on-open read, not a live notification feed.
+fn refresh_system(state: &Rc<QamPageState>) {
+    let battery = status_client::battery_snapshot();
+    state.battery_label.set_text(&if battery.visible {
+        format!("{:.0}%{}", battery.level, if battery.charging { " (charging)" } else { "" })
+    } else {
+        "Unavailable".to_string()
+    });
+    if battery.critical {
+        state.battery_label.add_css_class("critical");
+    } else {
+        state.battery_label.remove_css_class("critical");
+    }
+
+    // Controllers connected over Bluetooth only - the built-in pad (and
+    // any wired USB one) is read directly via evdev (see gamepad.rs), not
+    // through BlueZ, so it has no place in this list.
+    let devices = state.bt.list_devices();
+    let connected = devices.iter().find(|device| device.icon == "input-gaming" && device.connected);
+    let reconnectable = devices.iter().find(|device| device.icon == "input-gaming" && device.paired && !device.connected);
+    state.controller_label.set_text(&match (connected, reconnectable) {
+        (Some(device), _) => format!("{} connected", device.alias),
+        (None, Some(device)) => format!("{} paired, not connected", device.alias),
+        (None, None) => "No Bluetooth controller paired".to_string(),
+    });
+
+    match system_info::thermal_status() {
+        Some(reading) => {
+            let label = match reading.status {
+                ThermalStatus::Normal => "Normal",
+                ThermalStatus::Warm => "Warm",
+                ThermalStatus::Throttling => "Throttling",
+            };
+            state.thermal_label.set_text(&format!("{label} ({:.0}\u{b0}C)", reading.celsius));
+            if reading.status == ThermalStatus::Throttling {
+                state.thermal_label.add_css_class("critical");
+            } else {
+                state.thermal_label.remove_css_class("critical");
+            }
+        }
+        None => {
+            state.thermal_label.set_text("Unavailable");
+            state.thermal_label.remove_css_class("critical");
         }
     }
 }
@@ -489,6 +547,46 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
 
     content.add_named(&perf_page, Some("performance"));
 
+    // ---- System tab ----
+    // UI_UX_POLISH_PLAN.md §3's "Notifications & System State" - the
+    // status-line subset of that: current battery/controller/thermal
+    // state, read fresh each time the QAM opens (see on_show()'s own
+    // "refresh on open, not on a poll timer" doc comment). Live toast-
+    // style notifications (a download finishing, a controller pairing
+    // mid-session) would need a queue/timer architecture this page does
+    // not have yet - out of scope here, this is the "state" half only.
+    let system_page = gtk::Box::new(gtk::Orientation::Vertical, 18);
+    system_page.add_css_class("qam-tab-page");
+
+    let battery_title = gtk::Label::new(Some("Battery"));
+    battery_title.add_css_class("settings-option-description");
+    battery_title.set_halign(gtk::Align::Start);
+    system_page.append(&battery_title);
+    let battery_label = gtk::Label::new(Some(""));
+    battery_label.set_halign(gtk::Align::Start);
+    battery_label.add_css_class("qam-level-label");
+    system_page.append(&battery_label);
+
+    let controller_title = gtk::Label::new(Some("Controller"));
+    controller_title.add_css_class("settings-option-description");
+    controller_title.set_halign(gtk::Align::Start);
+    system_page.append(&controller_title);
+    let controller_label = gtk::Label::new(Some(""));
+    controller_label.set_halign(gtk::Align::Start);
+    controller_label.add_css_class("qam-level-label");
+    system_page.append(&controller_label);
+
+    let thermal_title = gtk::Label::new(Some("Thermal"));
+    thermal_title.add_css_class("settings-option-description");
+    thermal_title.set_halign(gtk::Align::Start);
+    system_page.append(&thermal_title);
+    let thermal_label = gtk::Label::new(Some(""));
+    thermal_label.set_halign(gtk::Align::Start);
+    thermal_label.add_css_class("qam-level-label");
+    system_page.append(&thermal_label);
+
+    content.add_named(&system_page, Some("system"));
+
     panel.append(&content);
 
     let kind = PadKind::Xbox; // relabeled by main.rs's refresh_hint_glyphs() once a real controller is known
@@ -540,6 +638,9 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
         output_label,
         output_button,
         airplane_button,
+        battery_label,
+        controller_label,
+        thermal_label,
     });
 
     select_tab(&state, 0);

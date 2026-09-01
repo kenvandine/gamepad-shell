@@ -234,6 +234,97 @@ pub fn gpu_usage_percent() -> Option<f64> {
     read_trimmed(dir.join("gpu_busy_percent").to_str()?).and_then(|s| s.parse::<f64>().ok())
 }
 
+// ---------------------------------------------------- thermal (System tab)
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThermalStatus {
+    Normal,
+    Warm,
+    Throttling,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThermalReading {
+    pub status: ThermalStatus,
+    pub celsius: f64,
+}
+
+/// Live thermal reading for the QAM's System tab, straight from the
+/// kernel's `power_supply`-style `thermal` sysfs class - see
+/// `compute_thermal_status()`'s own doc comment for the actual logic,
+/// this just supplies it real `(current, passive_trip)` millidegree
+/// pairs from every `/sys/class/thermal/thermal_zoneN` this platform
+/// exposes.
+pub fn thermal_status() -> Option<ThermalReading> {
+    compute_thermal_status(&read_thermal_zones(std::path::Path::new("/sys/class/thermal"))?)
+}
+
+fn read_millidegrees(path: &std::path::Path) -> Option<i64> {
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+/// The lowest `passive`-type trip point a zone defines, if any - the
+/// kernel's own driver-agnostic throttling threshold (present on Intel's
+/// int340x thermal driver and AMD's ACPI thermal zones alike, unlike
+/// Intel-only sensor names such as `x86_pkg_temp`), the temperature at
+/// which the thermal governor starts throttling that zone. Confirmed on a
+/// real MSI Claw that some zones (its own `x86_pkg_temp`) report a
+/// `passive` trip of exactly `-274000` (a placeholder just above absolute
+/// zero, i.e. "unset") rather than omitting the trip point entirely -
+/// `temp > 0` filters that out, not just negative readings in general.
+fn lowest_passive_trip(zone_dir: &std::path::Path) -> Option<i64> {
+    let mut lowest: Option<i64> = None;
+    for index in 0.. {
+        let Ok(kind) = std::fs::read_to_string(zone_dir.join(format!("trip_point_{index}_type"))) else { break };
+        if kind.trim() != "passive" {
+            continue;
+        }
+        let Some(temp) = read_millidegrees(&zone_dir.join(format!("trip_point_{index}_temp"))) else { continue };
+        if temp > 0 && lowest.is_none_or(|current_lowest| temp < current_lowest) {
+            lowest = Some(temp);
+        }
+    }
+    lowest
+}
+
+fn read_thermal_zones(dir: &std::path::Path) -> Option<Vec<(i64, Option<i64>)>> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut zones = Vec::new();
+    for entry in entries.flatten() {
+        let zone_dir = entry.path();
+        if !zone_dir.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("thermal_zone")) {
+            continue;
+        }
+        let Some(current) = read_millidegrees(&zone_dir.join("temp")) else { continue };
+        zones.push((current, lowest_passive_trip(&zone_dir)));
+    }
+    Some(zones)
+}
+
+/// Reports whichever zone is closest to (or past) its own passive trip,
+/// as a fraction of that trip's temperature - not the zone with the
+/// highest absolute reading, since a CPU package and a Wi-Fi radio have
+/// very different normal operating ranges and comparing their raw
+/// temperatures directly would just always pick the CPU. `None` when no
+/// zone on this platform exposes a passive trip point at all (some
+/// virtual/fan-only zones never do), which callers should show as
+/// "thermal data unavailable" rather than a false "Normal".
+pub fn compute_thermal_status(zones: &[(i64, Option<i64>)]) -> Option<ThermalReading> {
+    let (current, ratio) = zones
+        .iter()
+        .filter_map(|&(current, passive)| passive.map(|passive| (current, current as f64 / passive as f64)))
+        .max_by(|(_, a), (_, b)| a.total_cmp(b))?;
+
+    let status = if ratio >= 1.0 {
+        ThermalStatus::Throttling
+    } else if ratio >= 0.9 {
+        ThermalStatus::Warm
+    } else {
+        ThermalStatus::Normal
+    };
+    Some(ThermalReading { status, celsius: current as f64 / 1000.0 })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,5 +419,47 @@ mod tests {
     fn cpu_usage_percent_no_elapsed_time_is_zero() {
         let sample = (1000, 800);
         assert_eq!(cpu_usage_percent(sample, sample), 0.0);
+    }
+
+    #[test]
+    fn thermal_status_normal_well_under_passive_trip() {
+        // Real reading from this Claw's own TCPU zone: 51C against a
+        // 110.05C passive trip.
+        let reading = compute_thermal_status(&[(51000, Some(110050))]).unwrap();
+        assert_eq!(reading.status, ThermalStatus::Normal);
+        assert_eq!(reading.celsius, 51.0);
+    }
+
+    #[test]
+    fn thermal_status_warm_above_ninety_percent_of_trip() {
+        let reading = compute_thermal_status(&[(100000, Some(110050))]).unwrap();
+        assert_eq!(reading.status, ThermalStatus::Warm);
+    }
+
+    #[test]
+    fn thermal_status_throttling_at_or_past_trip() {
+        let reading = compute_thermal_status(&[(111000, Some(110050))]).unwrap();
+        assert_eq!(reading.status, ThermalStatus::Throttling);
+    }
+
+    #[test]
+    fn thermal_status_picks_zone_closest_to_its_own_trip_not_highest_absolute_temp() {
+        // A cool CPU right at its own limit should win over a hot Wi-Fi
+        // radio that is nowhere near throttling - comparing raw
+        // temperature would wrongly pick the radio here.
+        let zones = [(60000, Some(60000)), (90000, Some(180000))];
+        let reading = compute_thermal_status(&zones).unwrap();
+        assert_eq!(reading.status, ThermalStatus::Throttling);
+        assert_eq!(reading.celsius, 60.0);
+    }
+
+    #[test]
+    fn thermal_status_ignores_zones_with_no_passive_trip() {
+        assert_eq!(compute_thermal_status(&[(51000, None)]), None);
+    }
+
+    #[test]
+    fn thermal_status_empty_zone_list_is_none() {
+        assert_eq!(compute_thermal_status(&[]), None);
     }
 }

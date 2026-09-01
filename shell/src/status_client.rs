@@ -197,6 +197,30 @@ impl StatusClient {
     }
 }
 
+/// One-shot battery reading for callers that don't want a live
+/// `StatusClient` of their own - the QAM's System tab
+/// (qam_ui.rs's refresh_system()), which only ever re-reads on open, not
+/// continuously (see on_show()'s own doc comment there). Builds and
+/// drops its own UPower connection/proxy per call rather than caching
+/// one like `StatusClient` does - acceptable on an open-triggered
+/// cadence, unlike battery_discharge_watts() above which is deliberately
+/// D-Bus-free because the HUD polls it every 500ms.
+pub fn battery_snapshot() -> BatteryDisplay {
+    let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE).ok();
+    let upower = connection.as_ref().and_then(find_upower_device);
+
+    if let Some(upower) = &upower {
+        return compute_battery_display(get_bool(upower, "IsPresent"), get_u32(upower, "Type"), get_f64(upower, "Percentage"), get_u32(upower, "State"));
+    }
+
+    match sysfs_battery() {
+        Some((present, device_type, percentage, state)) => {
+            compute_battery_display(Some(present), Some(device_type), Some(percentage), Some(state))
+        }
+        None => compute_battery_display(None, None, None, None),
+    }
+}
+
 fn watch(proxy: &Option<gio::DBusProxy>, changed_tx: &SyncSender<()>) {
     let Some(proxy) = proxy else { return };
     let tx = changed_tx.clone();

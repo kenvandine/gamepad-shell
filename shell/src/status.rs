@@ -25,11 +25,17 @@ pub struct BatteryDisplay {
     pub battery_state: u32,
     pub icon_name: &'static str,
     pub critical: bool,
+    /// `battery_state` decoded against UPower's charging/fully-charged
+    /// codes - exposed as its own field (rather than making
+    /// `UPOWER_STATE_CHARGING` itself `pub`) so callers outside this
+    /// crate, like the QAM's System tab (qam_ui.rs's refresh_system()),
+    /// don't need to know UPower's raw state encoding at all.
+    pub charging: bool,
 }
 
 impl BatteryDisplay {
     const HIDDEN: Self =
-        Self { visible: false, level: 0.0, battery_state: 0, icon_name: "", critical: false };
+        Self { visible: false, level: 0.0, battery_state: 0, icon_name: "", critical: false, charging: false };
 }
 
 /// `present`, `device_type`, `percentage`, `state` are UPower's
@@ -56,8 +62,9 @@ pub fn compute_battery_display(
     };
 
     let battery_state = state.unwrap_or(0);
+    let charging = battery_state == UPOWER_STATE_CHARGING || battery_state == UPOWER_STATE_FULLY_CHARGED;
 
-    let icon_name = if battery_state == UPOWER_STATE_CHARGING || battery_state == UPOWER_STATE_FULLY_CHARGED {
+    let icon_name = if charging {
         "battery-full-charging-symbolic"
     } else if level >= 80.0 {
         "battery-full-symbolic"
@@ -73,7 +80,7 @@ pub fn compute_battery_display(
 
     let critical = level <= 15.0 && battery_state != UPOWER_STATE_CHARGING;
 
-    BatteryDisplay { visible: true, level, battery_state, icon_name, critical }
+    BatteryDisplay { visible: true, level, battery_state, icon_name, critical, charging }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

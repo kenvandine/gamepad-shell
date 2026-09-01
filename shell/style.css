@@ -664,6 +664,12 @@ button.qam-tab-button:focus:hover {
   color: @shell_fg;
 }
 
+/* System tab's battery/thermal rows (qam_ui.rs's refresh_system()) -
+ * same warning color as the top bar's own .battery.critical. */
+.qam-level-label.critical {
+  color: #F04A32;
+}
+
 /* ------------------------------------------------------------- settings */
 
 .settings-page {
