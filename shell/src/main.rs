@@ -1685,22 +1685,11 @@ fn hide_overlay_unconditional(state: &Rc<ShellState>) {
 /// meaningful while a game actually owns the screen (the QAM is a "peek
 /// back at your game" panel; with nothing running, Home already is that
 /// screen) and only when nothing else is already showing, so this never
-/// stomps on Home/Switcher/Settings state a user reached some other way -
-/// with one deliberate exception: the Switcher. GUIDE_HOLD's own
-/// hold-timer (handle_guide_button()) can race ahead of a Guide+A press
-/// slower than 380ms and open the Switcher first, purely as a side
-/// effect of the same still-held button - confirmed live: without this
-/// branch, a slightly-slow Guide+A silently does nothing at all once
-/// that happens, because the Switcher already counts as "something else
-/// showing". A's own explicit intent (QAM) should win over an
-/// interstitial state opened by the same continuous gesture, not get
-/// swallowed by it.
+/// stomps on Home/Switcher/Settings state a user reached some other way.
 fn toggle_qam(state: &Rc<ShellState>) {
     if state.overlay_visible.get() && state.view.get() == View::Qam {
         hide_overlay_unconditional(state);
     } else if state.apps_running.get() && !state.overlay_visible.get() {
-        show_overlay(state, View::Qam);
-    } else if state.apps_running.get() && state.overlay_visible.get() && state.view.get() == View::Switcher {
         show_overlay(state, View::Qam);
     }
 }
