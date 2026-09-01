@@ -3303,6 +3303,22 @@ fn build_overlay_window(
     stack.add_named(&switcher.widget, Some("switcher"));
     stack.add_named(&settings_ui::widget(&settings), Some("settings"));
     stack.set_vexpand(true);
+    // GtkStack's default homogeneous sizing (both axes) makes the whole
+    // stack request whichever page's natural size is largest, not just
+    // the currently-visible one - confirmed live as the cause of the
+    // Home page's hint bar clipping at the bottom of the panel once the
+    // Quick Access Menu page (denser vertical content in a narrow
+    // 360px-wide panel - see qam_ui.rs) was added as a 4th page here:
+    // its own natural height, though never actually shown while Home
+    // is, was still inflating the shared minimum every page had to fit
+    // in. Each page manages its own layout/scrolling already (or
+    // should - see settings_ui.rs's own content Clamp), so nothing here
+    // actually needs or wants cross-page homogeneous sizing. No visible
+    // transition to preserve either way - this stack has no
+    // set_transition_type() call, so page switches are already an
+    // instant cut, not an animated crossfade.
+    stack.set_hhomogeneous(false);
+    stack.set_vhomogeneous(false);
 
     // The banner floats over just the Stack's area, not the top bar - as
     // a sibling of the whole root Box instead, valign(Start) would sit it
