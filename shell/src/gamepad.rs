@@ -9,13 +9,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::collections::{HashMap, HashSet};
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use evdev::{AbsInfo, AbsoluteAxisCode, BusType, Device, EventSummary, KeyCode};
+use gio::prelude::*;
 use inotify::{EventMask, Inotify, WatchMask};
 use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
 
@@ -660,7 +661,61 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
     }
 }
 
+/// Acquires a systemd-logind `handle-power-key` delay inhibitor lock and
+/// returns the file descriptor that keeps it alive.  While held, logind will
+/// wait for the shell to close the fd before applying its own power-key
+/// action, giving the shell a window to present the power-action popover.
+/// Returns `None` on failure (the shell still works, but logind may race
+/// the shell and power off/suspend the machine).
+fn acquire_power_key_inhibitor() -> Option<OwnedFd> {
+    let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
+        .inspect_err(|error| tracing::warn!(%error, "cannot reach system bus for logind power-key inhibitor"))
+        .ok()?;
+
+    let args = glib::Variant::from((
+        "handle-power-key",
+        "gamepad-shell",
+        "Shell presents power-action popover on power-key press",
+        "delay",
+    ));
+
+    let (reply, fd_list) = connection
+        .call_with_unix_fd_list_sync(
+            Some("org.freedesktop.login1"),
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "Inhibit",
+            Some(&args),
+            Some(glib::VariantTy::new("(h)").unwrap()),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::UnixFDList::NONE,
+            gio::Cancellable::NONE,
+        )
+        .inspect_err(|error| tracing::warn!(%error, "cannot acquire power-key inhibitor from logind"))
+        .ok()?;
+
+    let fd_list = fd_list.or_else(|| {
+        tracing::warn!("logind Inhibit reply carried no fd list");
+        None
+    })?;
+    let idx: i32 = reply.get::<(i32,)>().map(|(i,)| i).or_else(|| {
+        tracing::warn!("unexpected logind Inhibit reply type");
+        None
+    })?;
+    fd_list
+        .get(idx)
+        .inspect_err(|error| tracing::warn!(%error, "cannot extract inhibitor fd from logind reply"))
+        .ok()
+}
+
 fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_kind: Arc<Mutex<PadKind>>) {
+    // Acquire a logind power-key delay inhibitor so that the shell has a
+    // window to present the power-action popover before logind acts.  Drop
+    // the fd only when the thread exits (i.e. hold it for the shell
+    // lifetime).
+    let _power_key_inhibitor = acquire_power_key_inhibitor();
+
     let host_kind = detect_handheld();
     let mut runtime = Runtime::new(shared_kind, host_kind);
     runtime.scan(&events);
