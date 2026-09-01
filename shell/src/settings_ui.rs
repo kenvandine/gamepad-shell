@@ -26,9 +26,12 @@ use std::rc::Rc;
 
 use gtk4 as gtk;
 use gtk::prelude::*;
+use libadwaita as adw;
 
-use gp_shell::gamepad::PadButton;
+use gp_shell::gamepad::{PadButton, PadKind};
 use gp_shell::ipc::IpcHandle;
+
+use crate::build_hint_bar;
 
 use gp_shell::settings_bluetooth_ui::BluetoothOskHandle;
 use gp_shell::settings_display_ui::DisplayPageState;
@@ -134,6 +137,18 @@ pub struct SettingsPageState {
     page_osks: Vec<PageOsk>,
     display: Rc<DisplayPageState>,
     perf: Rc<PerfPageState>,
+    /// This page's own hint bar glyphs, folded into main.rs's
+    /// `ShellState::hint_glyphs` at overlay construction (see
+    /// `hint_glyphs()` below) so `refresh_hint_glyphs()` relabels them
+    /// for the real controller kind along with every other view's.
+    hint_glyphs: Vec<(gtk::Label, PadButton)>,
+    /// The hint bar's (A) *text* label - see `refresh_a_hint()`.
+    a_hint_label: gtk::Label,
+}
+
+/// See `SettingsPageState::hint_glyphs`'s doc comment.
+pub fn hint_glyphs(state: &SettingsPageState) -> Vec<(gtk::Label, PadButton)> {
+    state.hint_glyphs.clone()
 }
 
 /// What the caller (main.rs) should do after routing a button through
@@ -160,6 +175,19 @@ fn select_category(state: &Rc<SettingsPageState>, index: usize) {
     state.content.set_visible_child_name(CATEGORIES[index].name);
 }
 
+/// LB/RB one-touch tab switching (UI_UX_POLISH_PLAN.md §2, "Bumper-First
+/// Hierarchy") - unlike the tile row's own Left/Right child_focus()
+/// traversal, this works from anywhere in the view, including deep
+/// inside a page's content, and always lands focus back on the newly
+/// selected category's tile so the switch is visually unambiguous.
+fn step_category(state: &Rc<SettingsPageState>, delta: i32) {
+    let count = CATEGORIES.len() as i32;
+    let current = current_category_index(state) as i32;
+    let next = (current + delta).rem_euclid(count) as usize;
+    select_category(state, next);
+    state.category_buttons[next].grab_focus();
+}
+
 fn current_category_index(state: &Rc<SettingsPageState>) -> usize {
     let visible = state.content.visible_child_name();
     CATEGORIES.iter().position(|category| Some(category.name) == visible.as_deref()).unwrap_or(0)
@@ -181,9 +209,31 @@ fn same_widget(a: Option<&gtk::Widget>, b: Option<&gtk::Widget>) -> bool {
 pub fn focus_default(state: &Rc<SettingsPageState>) {
     select_category(state, 0);
     state.category_buttons[0].grab_focus();
+    refresh_a_hint(state, None);
+}
+
+/// UI_UX_POLISH_PLAN.md §2 "Text Inputs": filter/address fields gave no
+/// on-screen sign that (A) opens the keyboard rather than just
+/// "selecting" - unlike a button, pressing (A) on a focused
+/// `gtk::Editable` opens the OSK (see the (A) branch below), so the
+/// hint bar's (A) label flips to name that explicitly whenever focus is
+/// on one. Called after every button dispatch (focus may have just
+/// moved) rather than wired to a focus signal, since main.rs already
+/// re-enters this module on every gamepad press anyway.
+fn refresh_a_hint(state: &Rc<SettingsPageState>, root_window: Option<&gtk::Window>) {
+    let on_editable = root_window
+        .and_then(gtk::prelude::GtkWindowExt::focus)
+        .is_some_and(|focus| focus.downcast::<gtk::Editable>().is_ok());
+    state.a_hint_label.set_text(if on_editable { "Keyboard" } else { "Select" });
 }
 
 pub fn handle_button(state: &Rc<SettingsPageState>, root_window: &gtk::Window, button: PadButton) -> SettingsAction {
+    let action = handle_button_inner(state, root_window, button);
+    refresh_a_hint(state, Some(root_window));
+    action
+}
+
+fn handle_button_inner(state: &Rc<SettingsPageState>, root_window: &gtk::Window, button: PadButton) -> SettingsAction {
     let osk = state.page_osks[current_category_index(state)].clone();
 
     if osk.is_visible() {
@@ -288,6 +338,8 @@ pub fn handle_button(state: &Rc<SettingsPageState>, root_window: &gtk::Window, b
         PadButton::Right => {
             state.root.child_focus(gtk::DirectionType::Right);
         }
+        PadButton::L1 => step_category(state, -1),
+        PadButton::R1 => step_category(state, 1),
         PadButton::A => {
             if let Some(focus) = focus {
                 if let Ok(editable) = focus.clone().downcast::<gtk::Editable>() {
@@ -371,7 +423,18 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     content.set_hexpand(true);
     content.set_vexpand(true);
     content.set_transition_type(gtk::StackTransitionType::Crossfade);
-    root.append(&content);
+
+    // UI_UX_POLISH_PLAN.md §2 "Settings Layout Density": Display/
+    // Bluetooth/Time were stretching their rows across the full window
+    // width, leaving most of the vertical space looking sparse. Clamping
+    // width and centering reads as a deliberate card group at any
+    // viewport size instead, without touching each page's own layout.
+    let content_clamp = adw::Clamp::new();
+    content_clamp.set_maximum_size(880);
+    content_clamp.set_hexpand(true);
+    content_clamp.set_vexpand(true);
+    content_clamp.set_child(Some(&content));
+    root.append(&content_clamp);
 
     let about_page = settings_about_ui::build_about_settings_page();
     content.add_named(&about_page, Some("about"));
@@ -405,5 +468,35 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         button.connect_clicked(move |_| content.set_visible_child_name(CATEGORIES[index].name));
     }
 
-    Rc::new(SettingsPageState { root: root.into(), content, category_buttons, page_osks, display: display_state, perf: perf_state })
+    // UI_UX_POLISH_PLAN.md §2 "Zero-Dead-End Navigation" / "Bumper-First
+    // Hierarchy": every view needs an explicit Back prompt and its
+    // shoulder-button shortcuts on screen, not just wired up silently.
+    // `kind` defaults to Xbox glyphs the same way build_home_page() and
+    // build_switcher_page() do - main.rs's refresh_hint_glyphs() relabels
+    // it for the real controller once one is known.
+    let kind = PadKind::Xbox;
+    let hints = [
+        (PadButton::L1, "Prev tab"),
+        (PadButton::R1, "Next tab"),
+        (PadButton::A, "Select"),
+        (PadButton::B, "Back"),
+    ];
+    let hint_bar = build_hint_bar(kind, &hints);
+    root.append(&hint_bar.widget);
+    let a_hint_label = hint_bar
+        .text_labels
+        .into_iter()
+        .find_map(|(button, label)| (button == PadButton::A).then_some(label))
+        .expect("settings hints always include A");
+
+    Rc::new(SettingsPageState {
+        root: root.into(),
+        content,
+        category_buttons,
+        page_osks,
+        display: display_state,
+        perf: perf_state,
+        hint_glyphs: hint_bar.glyphs,
+        a_hint_label,
+    })
 }

@@ -24,6 +24,7 @@ use std::time::Duration;
 extern crate self as gp_shell;
 
 pub mod app_catalog;
+pub mod backlight_manager;
 pub mod bluetooth_manager;
 pub mod gamepad;
 pub mod geoip_manager;

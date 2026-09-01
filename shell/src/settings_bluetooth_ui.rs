@@ -155,6 +155,21 @@ fn device_rank(connected: bool, paired: bool) -> i32 {
     }
 }
 
+/// UI_UX_POLISH_PLAN.md §2 "Bluetooth / Network Lists": BlueZ's `Icon`
+/// property (already carried through in `DeviceInfo::icon` - see
+/// btinputd's `com.ubuntu.Gamepad.BtInput1`) is a base name like
+/// "input-gaming" or "audio-headset" - append the "-symbolic" suffix the
+/// rest of this shell's icons all use, and fall back to a generic glyph
+/// for the many devices BlueZ has no specific hint for at all (an empty
+/// `Icon` property, not merely an unresolved name).
+fn device_icon_name(device: &DeviceInfo) -> String {
+    if device.icon.is_empty() {
+        "bluetooth-active-symbolic".to_string()
+    } else {
+        format!("{}-symbolic", device.icon)
+    }
+}
+
 fn build_device_row(state: &Rc<BluetoothPageState>, device: &DeviceInfo) -> gtk::Widget {
     let path = device.path.clone();
     let paired = device.paired;
@@ -164,6 +179,10 @@ fn build_device_row(state: &Rc<BluetoothPageState>, device: &DeviceInfo) -> gtk:
     let wrapper = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     let button = gtk::Button::new();
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+
+    let icon = gtk::Image::from_icon_name(&device_icon_name(device));
+    icon.set_pixel_size(20);
+    row.append(&icon);
 
     let label = gtk::Label::new(Some(&name));
     label.set_halign(gtk::Align::Start);
@@ -243,9 +262,34 @@ fn apply_bt_filter(state: &Rc<BluetoothPageState>) {
         return;
     }
 
-    for device in matches {
-        state.device_list.append(&build_device_row(state, device));
+    // UI_UX_POLISH_PLAN.md §2 "Bluetooth / Network Lists": split into
+    // "Saved & Paired Devices" (top) and "Discovered Devices" (bottom)
+    // rather than one flat list - `matches` is already sorted
+    // connected-then-paired-then-discovered (see rebuild_devices()'s
+    // device_rank() sort), i.e. already grouped by `paired`, so this
+    // just labels the two runs rather than re-sorting anything.
+    let (saved, discovered): (Vec<&DeviceInfo>, Vec<&DeviceInfo>) = matches.into_iter().partition(|device| device.paired);
+
+    if !saved.is_empty() {
+        state.device_list.append(&build_section_title("Saved & Paired Devices"));
+        for device in saved {
+            state.device_list.append(&build_device_row(state, device));
+        }
     }
+
+    if !discovered.is_empty() {
+        state.device_list.append(&build_section_title("Discovered Devices"));
+        for device in discovered {
+            state.device_list.append(&build_device_row(state, device));
+        }
+    }
+}
+
+fn build_section_title(text: &str) -> gtk::Widget {
+    let label = gtk::Label::new(Some(text));
+    label.add_css_class("settings-section-title");
+    label.set_halign(gtk::Align::Start);
+    label.into()
 }
 
 fn rebuild_devices(state: &Rc<BluetoothPageState>) {

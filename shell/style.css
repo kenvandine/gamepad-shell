@@ -587,6 +587,83 @@ button.osk-key-wide {
   min-width: 160px;
 }
 
+/* ------------------------------------------------------- quick access menu */
+
+/* .qam-scrim is deliberately given no background of its own - the
+ * window itself is already transparent (window.shell-overlay above),
+ * same mechanism the corner performance HUD's own translucent panel
+ * already relies on to sit over a live game - so leaving this bare lets
+ * the running game show through at full brightness on the dimmed side,
+ * rather than stacking a second dimming layer on top of the panel's own
+ * backdrop. */
+.qam-scrim {
+  background: none;
+}
+
+.qam-panel {
+  padding: 22px 20px;
+  background-image: linear-gradient(to bottom,
+                                    alpha(#1B0817, 0.94) 0%,
+                                    alpha(#150610, 0.96) 100%);
+  border-left: 1px solid alpha(#FFFFFF, 0.10);
+  box-shadow: -12px 0 34px alpha(#000000, 0.45);
+  color: @shell_fg;
+}
+
+.qam-tab-row {
+  margin-bottom: 18px;
+}
+
+button.qam-tab-button {
+  padding: 10px 8px;
+  border-radius: 12px;
+  border: 2px solid transparent;
+  background-image: none;
+  background-color: transparent;
+  color: @shell_fg_dim;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background-color 140ms ease-out,
+              border-color 140ms ease-out,
+              color 140ms ease-out;
+}
+
+button.qam-tab-button:hover {
+  background-color: alpha(#FFFFFF, 0.08);
+  color: @shell_fg;
+}
+
+button.qam-tab-button.current,
+button.qam-tab-button:focus,
+button.qam-tab-button:focus:hover {
+  background-color: alpha(@ubuntu_orange, 0.30);
+  border-color: @ubuntu_orange;
+  color: @shell_fg;
+  outline: none;
+}
+
+.qam-tab-page {
+  margin-top: 4px;
+}
+
+/* Overrides .hint-bar's own padding (tuned for a full-width screen) -
+ * four hints need to actually fit this panel's 360px width (see
+ * qam_ui.rs's PANEL_WIDTH, which also shrinks the bar's inter-hint
+ * spacing directly, a plain GtkBox property CSS cannot reach). */
+.qam-panel .hint-bar {
+  padding: 14px 4px 4px 4px;
+}
+
+.qam-panel .hint-bar .hint-label {
+  font-size: 12px;
+}
+
+.qam-level-label {
+  font-size: 22px;
+  font-weight: 700;
+  color: @shell_fg;
+}
+
 /* ------------------------------------------------------------- settings */
 
 .settings-page {
@@ -930,6 +1007,27 @@ button.settings-apply-button:focus {
   background-color: @ubuntu_orange_bright;
   box-shadow: 0 0 0 3px alpha(@ubuntu_orange, 0.4);
   outline: none;
+}
+
+/* Settings > Performance's "HUD Position" mini preview - a small stand-in
+ * screen with a chip (.hud-preview-marker) that jumps to whichever corner
+ * is currently selected, via halign/valign set in
+ * settings_perf_ui.rs's position_preview_marker(). 16:9, matching a real
+ * display's aspect ratio so the corner mapping reads as literal. */
+.hud-preview-screen {
+  min-width: 200px;
+  min-height: 112px;
+  border-radius: 10px;
+  border: 2px solid alpha(#FFFFFF, 0.16);
+  background-color: alpha(#000000, 0.35);
+}
+
+.hud-preview-marker {
+  min-width: 34px;
+  min-height: 16px;
+  border-radius: 5px;
+  background-color: @ubuntu_orange;
+  box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.35);
 }
 
 /* Corner performance HUD - see hud.rs. Same translucent-panel language as

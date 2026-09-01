@@ -99,6 +99,9 @@ pub struct PerfPageState {
     histogram_area: gtk::DrawingArea,
     /// One button per Corner::ALL, same order.
     corner_buttons: Vec<gtk::Button>,
+    /// The mini on-screen-position preview's marker chip - see
+    /// `position_preview_marker()`.
+    preview_marker: gtk::Widget,
 
     capture_enabled: Cell<bool>,
     histogram: RefCell<Option<Histogram>>,
@@ -214,6 +217,24 @@ fn refresh_corner_buttons(state: &Rc<PerfPageState>, selected: Corner) {
             button.remove_css_class("current");
         }
     }
+    position_preview_marker(&state.preview_marker, selected);
+}
+
+/// UI_UX_POLISH_PLAN.md §2 "Performance Tab": the four corner-tile labels
+/// name a screen position but give no spatial feedback for it - moves
+/// `marker` (an overlay child of the mini "screen" preview built in
+/// `build_performance_settings_page()`) to the matching corner of that
+/// preview by setting its halign/valign, the same way GtkOverlay expects
+/// a floating child to be positioned.
+fn position_preview_marker(marker: &gtk::Widget, corner: Corner) {
+    let (halign, valign) = match corner {
+        Corner::TopLeft => (gtk::Align::Start, gtk::Align::Start),
+        Corner::TopRight => (gtk::Align::End, gtk::Align::Start),
+        Corner::BottomLeft => (gtk::Align::Start, gtk::Align::End),
+        Corner::BottomRight => (gtk::Align::End, gtk::Align::End),
+    };
+    marker.set_halign(halign);
+    marker.set_valign(valign);
 }
 
 fn request_refresh(state: &Rc<PerfPageState>) {
@@ -334,6 +355,29 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     }
     root.append(&corner_row);
 
+    // Mini "screen" preview - a fixed-size rectangle standing in for the
+    // display, with a small chip showing exactly where the HUD will sit.
+    // A plain GtkOverlay rather than a DrawingArea: the marker only ever
+    // needs to sit in one of 4 corners (position_preview_marker() moves
+    // it via halign/valign), so real widgets are simpler than hand-drawn
+    // cairo here, unlike the frame-time histogram above.
+    let preview_screen = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    preview_screen.add_css_class("hud-preview-screen");
+    let preview_overlay = gtk::Overlay::new();
+    preview_overlay.set_child(Some(&preview_screen));
+    preview_overlay.set_halign(gtk::Align::Start);
+
+    let preview_marker = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    preview_marker.add_css_class("hud-preview-marker");
+    preview_marker.set_margin_top(8);
+    preview_marker.set_margin_bottom(8);
+    preview_marker.set_margin_start(8);
+    preview_marker.set_margin_end(8);
+    preview_overlay.add_overlay(&preview_marker);
+    let preview_marker: gtk::Widget = preview_marker.into();
+
+    root.append(&preview_overlay);
+
     let settings = gio::SettingsSchemaSource::default()
         .and_then(|source| source.lookup("com.ubuntu.Gamepad", true))
         .map(|_| gio::Settings::new("com.ubuntu.Gamepad"));
@@ -344,6 +388,7 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
         summary_label,
         histogram_area,
         corner_buttons,
+        preview_marker,
         capture_enabled: Cell::new(true),
         histogram: RefCell::new(None),
         refresh_source: RefCell::new(None),

@@ -1,0 +1,465 @@
+// Gamepad Shell - Quick Access Menu (QAM) overlay
+//
+// UI_UX_POLISH_PLAN.md §3's "quick access" panel, Phase 2 scope only: a
+// narrow slide-in-style panel over a dimmed but still-visible running
+// game, for the handful of things worth adjusting without leaving play -
+// brightness, volume, Wi-Fi/Bluetooth radios, and the performance HUD.
+// TDP/fan/GPU-clock control (§3.2, deferred - see that section) has no
+// backend anywhere in this codebase yet and is not attempted here.
+//
+// Lives in the same Stack as Home/Switcher/Settings (see
+// build_overlay_window()/activate_main_ui() in main.rs) rather than a
+// second layer-shell window: reusing that window's existing exclusive
+// keyboard/gamepad grab (sync_gamepad_grab()) means opening the QAM
+// pauses game input the same way opening Home already does, with no new
+// grab logic needed. The "still visible, dimmed" game frame comes from
+// this page's own content being mostly transparent (see the
+// ".qam-scrim" / ".qam-panel" split in style.css and build_qam_page()
+// below) rather than the window itself - hud.rs's corner HUD already
+// proves this compositor alpha-blends a translucent layer-shell surface
+// over a live game, the same mechanism this relies on.
+//
+// Reached via a Guide+A chord (see on_pad_button()'s Guide+A handling in
+// main.rs), mirroring Guide+Y's existing HUD toggle - both are handled
+// ahead of Guide's own tap/hold meaning for the same reason.
+//
+// Bin-private (`mod qam_ui;` in main.rs), not part of the gp_shell lib
+// crate: unlike settings_*_ui.rs, this page has no standalone
+// visual-regression harness need, and it reaches into main.rs's own
+// hud/hint-bar helpers (crate::hud, crate::build_hint_bar,
+// crate::build_volume_step_button) as a sibling bin module rather than
+// pulling them into the library.
+//
+// Copyright (C) 2026 Canonical Ltd.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::rc::Rc;
+
+use gio::prelude::*;
+use gtk4 as gtk;
+use gtk::prelude::*;
+
+use gp_shell::bluetooth_manager::BluetoothManagerClient;
+use gp_shell::gamepad::{PadButton, PadKind};
+use gp_shell::network_manager::NetworkManagerClient;
+use gp_shell::settings_perf_ui::Corner;
+use gp_shell::{backlight_manager, volume_manager};
+
+use crate::hud::{self, Hud};
+use crate::{build_hint_bar, build_volume_step_button};
+
+const TABS: &[&str] = &["Quick Settings", "Performance"];
+const PANEL_WIDTH: i32 = 360;
+
+pub struct QamPageState {
+    root: gtk::Widget,
+    content: gtk::Stack,
+    tab_buttons: Vec<gtk::Button>,
+    hint_glyphs: Vec<(gtk::Label, PadButton)>,
+
+    hud: Rc<Hud>,
+    hud_settings: Option<gio::Settings>,
+    hud_toggle_button: gtk::Button,
+    /// One button per Corner::ALL, same order - a compact copy of
+    /// settings_perf_ui.rs's own picker (that page's state is
+    /// bin-private to the Settings sidebar and cannot be reused directly
+    /// here - see this module's doc comment on why the QAM is a separate
+    /// Stack page rather than routing into Settings itself).
+    corner_buttons: Vec<gtk::Button>,
+
+    brightness_label: gtk::Label,
+    volume_label: gtk::Label,
+
+    nm: NetworkManagerClient,
+    wifi_button: gtk::Button,
+
+    bt: BluetoothManagerClient,
+    bt_button: gtk::Button,
+}
+
+#[derive(PartialEq, Eq)]
+pub enum QamAction {
+    Handled,
+    RequestClose,
+}
+
+pub fn widget(state: &Rc<QamPageState>) -> gtk::Widget {
+    state.root.clone()
+}
+
+pub fn hint_glyphs(state: &QamPageState) -> Vec<(gtk::Label, PadButton)> {
+    state.hint_glyphs.clone()
+}
+
+fn tab_name(index: usize) -> &'static str {
+    match index {
+        0 => "quick",
+        _ => "performance",
+    }
+}
+
+fn tab_index(name: &str) -> usize {
+    match name {
+        "quick" => 0,
+        _ => 1,
+    }
+}
+
+fn select_tab(state: &Rc<QamPageState>, index: usize) {
+    state.content.set_visible_child_name(tab_name(index));
+    for (i, button) in state.tab_buttons.iter().enumerate() {
+        if i == index {
+            button.add_css_class("current");
+        } else {
+            button.remove_css_class("current");
+        }
+    }
+}
+
+/// LB/RB one-touch tab switching - same "works from anywhere in the
+/// view" idiom as settings_ui.rs's step_category().
+fn step_tab(state: &Rc<QamPageState>, delta: i32) {
+    let current = tab_index(state.content.visible_child_name().as_deref().unwrap_or("quick")) as i32;
+    let next = (current + delta).rem_euclid(TABS.len() as i32) as usize;
+    select_tab(state, next);
+    state.tab_buttons[next].grab_focus();
+}
+
+/// Re-reads every live value this page shows - called once at
+/// construction and again every time the page is shown (see main.rs's
+/// show_overlay()), the same "refresh on open, not on a poll timer"
+/// idiom the top bar's own volume/power popovers already use (nothing
+/// else on this single-purpose appliance changes these out from under
+/// the shell between one open and the next).
+pub fn on_show(state: &Rc<QamPageState>) {
+    refresh_brightness(state);
+    refresh_volume(state);
+    refresh_wifi(state);
+    refresh_bluetooth(state);
+    refresh_hud(state);
+}
+
+fn refresh_brightness(state: &Rc<QamPageState>) {
+    state.brightness_label.set_text(&match backlight_manager::current_percent() {
+        Some(percent) => format!("{percent}%"),
+        None => "Unavailable".to_string(),
+    });
+}
+
+fn refresh_volume(state: &Rc<QamPageState>) {
+    state.volume_label.set_text(&match volume_manager::current() {
+        Some(volume) if volume.muted => "Muted".to_string(),
+        Some(volume) => format!("{}%", volume.percent),
+        None => "Unavailable".to_string(),
+    });
+}
+
+fn refresh_wifi(state: &Rc<QamPageState>) {
+    let available = state.nm.is_available();
+    state.wifi_button.set_sensitive(available);
+    let enabled = available && state.nm.wireless_enabled();
+    state.wifi_button.set_label(if enabled { "Wi-Fi: On" } else { "Wi-Fi: Off" });
+    if enabled {
+        state.wifi_button.add_css_class("current");
+    } else {
+        state.wifi_button.remove_css_class("current");
+    }
+}
+
+fn refresh_bluetooth(state: &Rc<QamPageState>) {
+    let available = state.bt.is_available();
+    state.bt_button.set_sensitive(available);
+    let powered = available && state.bt.powered();
+    state.bt_button.set_label(if powered { "Bluetooth: On" } else { "Bluetooth: Off" });
+    if powered {
+        state.bt_button.add_css_class("current");
+    } else {
+        state.bt_button.remove_css_class("current");
+    }
+}
+
+fn refresh_hud(state: &Rc<QamPageState>) {
+    let visible = hud::is_visible(&state.hud);
+    state.hud_toggle_button.set_label(if visible { "Performance HUD: On" } else { "Performance HUD: Off" });
+    if visible {
+        state.hud_toggle_button.add_css_class("current");
+    } else {
+        state.hud_toggle_button.remove_css_class("current");
+    }
+
+    let selected = state.hud_settings.as_ref().map(|s| Corner::from_nick(&s.string("hud-corner"))).unwrap_or(Corner::TopLeft);
+    for (corner, button) in Corner::ALL.into_iter().zip(state.corner_buttons.iter()) {
+        if corner == selected {
+            button.add_css_class("current");
+        } else {
+            button.remove_css_class("current");
+        }
+    }
+}
+
+pub fn focus_default(state: &Rc<QamPageState>) {
+    select_tab(state, 0);
+    state.tab_buttons[0].grab_focus();
+}
+
+pub fn handle_button(state: &Rc<QamPageState>, root_window: &gtk::Window, button: PadButton) -> QamAction {
+    match button {
+        PadButton::Up => {
+            state.root.child_focus(gtk::DirectionType::Up);
+        }
+        PadButton::Down => {
+            state.root.child_focus(gtk::DirectionType::Down);
+        }
+        PadButton::Left => {
+            state.root.child_focus(gtk::DirectionType::Left);
+        }
+        PadButton::Right => {
+            state.root.child_focus(gtk::DirectionType::Right);
+        }
+        PadButton::L1 => step_tab(state, -1),
+        PadButton::R1 => step_tab(state, 1),
+        PadButton::A => {
+            if let Some(focus) = gtk::prelude::GtkWindowExt::focus(root_window) {
+                // Not focus.activate() - see settings_ui.rs's identical
+                // PadButton::A handling for why gtk_widget_activate() is
+                // a no-op for buttons on this GTK version.
+                if let Some(button) = focus.downcast_ref::<gtk::Button>() {
+                    button.emit_clicked();
+                }
+            }
+        }
+        // A single press always closes - no tile-row-vs-content distinction
+        // to back out of first the way Settings has, since this page is
+        // meant for a quick glance back at the game, not a page you linger
+        // in the way Settings's own multi-level B handling assumes.
+        PadButton::B => return QamAction::RequestClose,
+        _ => {}
+    }
+
+    QamAction::Handled
+}
+
+fn build_toggle_row(label: &str) -> gtk::Button {
+    let button = gtk::Button::with_label(label);
+    button.add_css_class("settings-option-row");
+    button
+}
+
+fn build_stepped_row(title: &str, down_tooltip: &str, up_tooltip: &str) -> (gtk::Widget, gtk::Label, gtk::Button, gtk::Button) {
+    let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
+
+    let title_label = gtk::Label::new(Some(title));
+    title_label.add_css_class("settings-option-description");
+    title_label.set_halign(gtk::Align::Start);
+    row.append(&title_label);
+
+    let controls = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let down_button = build_volume_step_button("value-decrease-symbolic", down_tooltip);
+    let level_label = gtk::Label::new(Some(""));
+    level_label.add_css_class("qam-level-label");
+    level_label.set_hexpand(true);
+    level_label.set_halign(gtk::Align::Center);
+    let up_button = build_volume_step_button("value-increase-symbolic", up_tooltip);
+    controls.append(&down_button);
+    controls.append(&level_label);
+    controls.append(&up_button);
+    row.append(&controls);
+
+    (row.into(), level_label, down_button, up_button)
+}
+
+pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
+    let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    root.add_css_class("qam-root");
+
+    // The dimmed spacer that lets the running game show through on the
+    // left - see this module's doc comment.
+    let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    scrim.add_css_class("qam-scrim");
+    scrim.set_hexpand(true);
+    scrim.set_vexpand(true);
+    scrim.set_can_focus(false);
+    root.append(&scrim);
+
+    let panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    panel.add_css_class("qam-panel");
+    panel.set_vexpand(true);
+    panel.set_size_request(PANEL_WIDTH, -1);
+
+    let tab_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    tab_row.add_css_class("qam-tab-row");
+    let mut tab_buttons = Vec::new();
+    for name in TABS {
+        let button = gtk::Button::with_label(name);
+        button.add_css_class("qam-tab-button");
+        button.set_hexpand(true);
+        tab_row.append(&button);
+        tab_buttons.push(button);
+    }
+    panel.append(&tab_row);
+
+    let content = gtk::Stack::new();
+    content.set_vexpand(true);
+    content.set_transition_type(gtk::StackTransitionType::Crossfade);
+
+    // ---- Quick Settings tab ----
+    let quick_page = gtk::Box::new(gtk::Orientation::Vertical, 18);
+    quick_page.add_css_class("qam-tab-page");
+
+    let (brightness_row, brightness_label, brightness_down, brightness_up) = build_stepped_row("Brightness", "Brightness Down", "Brightness Up");
+    quick_page.append(&brightness_row);
+
+    let (volume_row, volume_label, volume_down, volume_up) = build_stepped_row("Volume", "Volume Down", "Volume Up");
+    quick_page.append(&volume_row);
+
+    let wifi_button = build_toggle_row("Wi-Fi");
+    quick_page.append(&wifi_button);
+
+    let bt_button = build_toggle_row("Bluetooth");
+    quick_page.append(&bt_button);
+
+    content.add_named(&quick_page, Some("quick"));
+
+    // ---- Performance tab ----
+    let perf_page = gtk::Box::new(gtk::Orientation::Vertical, 18);
+    perf_page.add_css_class("qam-tab-page");
+
+    let hud_toggle_button = build_toggle_row("Performance HUD");
+    perf_page.append(&hud_toggle_button);
+
+    let corner_title = gtk::Label::new(Some("HUD Position"));
+    corner_title.add_css_class("settings-option-description");
+    corner_title.set_halign(gtk::Align::Start);
+    perf_page.append(&corner_title);
+
+    let corner_grid = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let mut corner_buttons = Vec::new();
+    for corner in Corner::ALL {
+        let button = gtk::Button::with_label(corner.label());
+        button.add_css_class("settings-option-row");
+        corner_grid.append(&button);
+        corner_buttons.push(button);
+    }
+    perf_page.append(&corner_grid);
+
+    content.add_named(&perf_page, Some("performance"));
+
+    panel.append(&content);
+
+    let kind = PadKind::Xbox; // relabeled by main.rs's refresh_hint_glyphs() once a real controller is known
+    let hints = [
+        (PadButton::L1, "Prev tab"),
+        (PadButton::R1, "Next tab"),
+        (PadButton::A, "Select"),
+        (PadButton::B, "Close"),
+    ];
+    let hint_bar = build_hint_bar(kind, &hints);
+    // build_hint_bar()'s 28px inter-hint spacing is tuned for the
+    // full-width Home/Switcher/Settings bar it was designed for - too
+    // wide for four hints in this panel's 360px width (see PANEL_WIDTH),
+    // and not reachable from CSS (GtkBox spacing is a widget property,
+    // not a style one).
+    if let Some(bar_box) = hint_bar.widget.downcast_ref::<gtk::Box>() {
+        bar_box.set_spacing(10);
+    }
+    panel.append(&hint_bar.widget);
+
+    root.append(&panel);
+
+    let (nm, _nm_events) = NetworkManagerClient::new();
+    let (bt, _bt_events) = BluetoothManagerClient::new();
+
+    let hud_settings = gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup("com.ubuntu.Gamepad", true))
+        .map(|_| gio::Settings::new("com.ubuntu.Gamepad"));
+
+    let state = Rc::new(QamPageState {
+        root: root.into(),
+        content,
+        tab_buttons,
+        hint_glyphs: hint_bar.glyphs,
+        hud,
+        hud_settings,
+        hud_toggle_button,
+        corner_buttons,
+        brightness_label,
+        volume_label,
+        nm,
+        wifi_button,
+        bt,
+        bt_button,
+    });
+
+    select_tab(&state, 0);
+
+    for (index, button) in state.tab_buttons.iter().enumerate() {
+        let state = state.clone();
+        button.connect_clicked(move |_| select_tab(&state, index));
+    }
+
+    {
+        let state = state.clone();
+        brightness_down.connect_clicked(move |_| {
+            backlight_manager::adjust(-10);
+            refresh_brightness(&state);
+        });
+    }
+    {
+        let state = state.clone();
+        brightness_up.connect_clicked(move |_| {
+            backlight_manager::adjust(10);
+            refresh_brightness(&state);
+        });
+    }
+    {
+        let state = state.clone();
+        volume_down.connect_clicked(move |_| {
+            volume_manager::adjust(-5);
+            refresh_volume(&state);
+        });
+    }
+    {
+        let state = state.clone();
+        volume_up.connect_clicked(move |_| {
+            volume_manager::adjust(5);
+            refresh_volume(&state);
+        });
+    }
+    {
+        let wifi_button = state.wifi_button.clone();
+        let state = state.clone();
+        wifi_button.connect_clicked(move |_| {
+            state.nm.set_wireless_enabled(!state.nm.wireless_enabled());
+            refresh_wifi(&state);
+        });
+    }
+    {
+        let bt_button = state.bt_button.clone();
+        let state = state.clone();
+        bt_button.connect_clicked(move |_| {
+            state.bt.set_powered(!state.bt.powered());
+            refresh_bluetooth(&state);
+        });
+    }
+    {
+        let hud_toggle_button = state.hud_toggle_button.clone();
+        let state = state.clone();
+        hud_toggle_button.connect_clicked(move |_| {
+            hud::toggle(&state.hud);
+            refresh_hud(&state);
+        });
+    }
+    for (corner, button) in Corner::ALL.into_iter().zip(state.corner_buttons.clone()) {
+        let state = state.clone();
+        button.connect_clicked(move |_| {
+            if let Some(settings) = &state.hud_settings {
+                let _ = settings.set_string("hud-corner", corner.nick());
+            }
+            refresh_hud(&state);
+        });
+    }
+
+    on_show(&state);
+
+    state
+}

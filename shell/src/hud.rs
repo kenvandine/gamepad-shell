@@ -101,6 +101,13 @@ pub fn handle_ipc_command(hud: &Rc<Hud>, command: &str) {
     }
 }
 
+/// Whether the HUD is currently showing - the Quick Access Menu's
+/// Performance tab (qam_ui.rs) uses this to render its own "Performance
+/// HUD: On/Off" toggle in the right starting state.
+pub fn is_visible(hud: &Rc<Hud>) -> bool {
+    hud.window.is_visible()
+}
+
 /// Shows/hides the HUD and starts/stops its own poll timer to match -
 /// nothing needs polling the compositor for data while nobody can see it.
 pub fn toggle(hud: &Rc<Hud>) {

@@ -639,6 +639,32 @@ impl NetworkManagerClient {
     pub fn set_ethernet_static(&self, address: &str, prefix: u32, gateway: Option<&str>, dns: Option<&str>) {
         self.apply_ethernet_ip4("manual", Some(address), prefix, gateway, dns);
     }
+
+    /// The Quick Access Menu's Wi-Fi radio toggle (UI_UX_POLISH_PLAN.md
+    /// §3.1) - the global `WirelessEnabled` property on the root
+    /// NetworkManager object, not a per-device setting, same as
+    /// `nmcli radio wifi`.
+    pub fn wireless_enabled(&self) -> bool {
+        self.root.as_ref().is_some_and(|proxy| proxy.cached_property("WirelessEnabled").and_then(|v| v.get::<bool>()).unwrap_or(false))
+    }
+
+    pub fn set_wireless_enabled(&self, enabled: bool) {
+        let Some(root) = &self.root else { return };
+        let tx = self.changed_tx.clone();
+        root.call(
+            "org.freedesktop.DBus.Properties.Set",
+            Some(&(NM_IFACE, "WirelessEnabled", enabled.to_variant()).to_variant()),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+            move |result| match result {
+                Ok(_) => {
+                    let _ = tx.try_send(());
+                }
+                Err(error) => tracing::warn!(%error, "could not set WirelessEnabled"),
+            },
+        );
+    }
 }
 
 #[cfg(test)]

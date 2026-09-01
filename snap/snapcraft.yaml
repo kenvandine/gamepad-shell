@@ -175,6 +175,30 @@ plugs:
     read:
       - $HOME/.local/share/applications
       - $HOME/.local/share/icons
+  # backlight_manager.rs's brightness control (Quick Access Menu ->
+  # Quick Settings, UI_UX_POLISH_PLAN.md Phase 2) writes
+  # /sys/class/backlight/<device>/brightness directly - readable by
+  # anyone by default, but the write is root-only without a grant.
+  # There is no dedicated snapd interface for it (unlike, say,
+  # leds-control for /sys/class/leds) - system-files is the same
+  # "no interface bridges this" escape hatch steam-shortcuts above uses
+  # for $HOME paths, just for a non-$HOME one instead. The device
+  # directory name is hardware-specific (amdgpu_bl1, intel_backlight,
+  # acpi_video0, ...) and not known at packaging time, and
+  # personal-files/system-files path entries take exact paths, not
+  # globs - granting the parent covers every device recursively the
+  # same way steam-shortcuts' own directory entries already do above.
+  #
+  # UNLIKE every other interface grant in this file, this one has NOT
+  # been confirmed on a real boot yet (no handheld with a backlight was
+  # available while adding it) - test brightness actually changing
+  # after `snap connect gamepad-shell:backlight-control` before
+  # trusting this comment the way the rest of this file's comments can
+  # be trusted.
+  backlight-control:
+    interface: system-files
+    write:
+      - /sys/class/backlight
   # A plug and a slot cannot share a bare interface name within one snap
   # (`snapcraft pack` refuses to validate it: "cannot have plug and slot
   # with the same name: wayland" - confirmed live) - the `screenshot`/
@@ -380,6 +404,8 @@ apps:
       - timeserver-control
       - time-control
       - steam-shortcuts
+      # See the backlight-control plug's own comment above.
+      - backlight-control
       # Mir's own peer-identification (logged as "Successfully resolved
       # app id from snap") reads a connecting Wayland client's AppArmor
       # label via ptrace on /proc/<pid>/attr/current - denied under
