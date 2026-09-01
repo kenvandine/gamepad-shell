@@ -661,12 +661,21 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
     }
 }
 
-/// Acquires a systemd-logind `handle-power-key` delay inhibitor lock and
-/// returns the file descriptor that keeps it alive.  While held, logind will
-/// wait for the shell to close the fd before applying its own power-key
-/// action, giving the shell a window to present the power-action popover.
+/// Acquires a systemd-logind `handle-power-key` *block* inhibitor lock and
+/// returns the file descriptor that keeps it alive. `"block"`, not
+/// `"delay"`: confirmed live (systemd rejects the request outright with
+/// "Delay inhibitors only supported for shutdown and sleep" otherwise) -
+/// logind only allows delaying its own `shutdown`/`sleep` actions, never
+/// the `handle-*-key` ones. `"block"` instead permanently disables
+/// logind's own handling of the power key for as long as the fd is held
+/// (i.e. the shell's whole lifetime - see `run()`'s own comment), which is
+/// exactly what is wanted here: the shell's `GamepadEvent::PowerButton`
+/// popover (driven by its own independent evdev read of the same key, see
+/// `poll_devices()`) is meant to fully replace logind's default
+/// `HandlePowerKey=poweroff` action, not just buy a few seconds before it
+/// still happens anyway.
 /// Returns `None` on failure (the shell still works, but logind may race
-/// the shell and power off/suspend the machine).
+/// the shell and power off/suspend the machine on power-key press).
 fn acquire_power_key_inhibitor() -> Option<OwnedFd> {
     let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
         .inspect_err(|error| tracing::warn!(%error, "cannot reach system bus for logind power-key inhibitor"))
@@ -676,7 +685,7 @@ fn acquire_power_key_inhibitor() -> Option<OwnedFd> {
         "handle-power-key",
         "gamepad-shell",
         "Shell presents power-action popover on power-key press",
-        "delay",
+        "block",
     ));
 
     let (reply, fd_list) = connection
@@ -710,10 +719,10 @@ fn acquire_power_key_inhibitor() -> Option<OwnedFd> {
 }
 
 fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_kind: Arc<Mutex<PadKind>>) {
-    // Acquire a logind power-key delay inhibitor so that the shell has a
-    // window to present the power-action popover before logind acts.  Drop
-    // the fd only when the thread exits (i.e. hold it for the shell
-    // lifetime).
+    // Acquire a logind power-key block inhibitor so logind never acts on
+    // the power key itself - see acquire_power_key_inhibitor()'s own doc
+    // comment for why "block", not "delay". Drop the fd only when the
+    // thread exits (i.e. hold it for the shell lifetime).
     let _power_key_inhibitor = acquire_power_key_inhibitor();
 
     let host_kind = detect_handheld();
