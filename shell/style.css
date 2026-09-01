@@ -946,3 +946,46 @@ button.settings-apply-button:focus {
   font-size: 15px;
   font-weight: 700;
 }
+
+/* -------------------------------------------------------- volume OSD */
+
+/* Auto-dismissing bottom-centre overlay shown when a hardware volume
+ * key fires - see volume_osd.rs.  Same translucent-panel language as
+ * .perf-hud-panel, at a wider, bottom-anchored scale. */
+window.volume-osd {
+  background-color: transparent;
+}
+
+.volume-osd-panel {
+  padding: 14px 20px;
+  border-radius: 20px;
+  border: 1px solid alpha(#FFFFFF, 0.10);
+  background-color: alpha(#1B0D16, 0.85);
+  box-shadow: 0 2px 16px alpha(#000000, 0.5);
+}
+
+.volume-osd-panel image {
+  color: @shell_fg;
+}
+
+.volume-osd-bar {
+  min-height: 10px;
+}
+
+.volume-osd-bar trough {
+  border-radius: 5px;
+  background-color: alpha(#FFFFFF, 0.20);
+  min-height: 10px;
+}
+
+.volume-osd-bar progress {
+  border-radius: 5px;
+  background-color: @ubuntu_orange;
+  min-height: 10px;
+}
+
+.volume-osd-label {
+  color: @shell_fg;
+  font-size: 13px;
+  font-weight: 600;
+}

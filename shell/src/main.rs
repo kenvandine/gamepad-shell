@@ -18,6 +18,7 @@ mod hud;
 mod network_info_ui;
 mod settings_ui;
 mod status_ui;
+mod volume_osd;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -234,6 +235,10 @@ struct ShellState {
     /// The corner performance HUD - see hud.rs. Toggled by the Guide+Y
     /// chord in handle_guide_button()/handle_gamepad_event().
     hud: Rc<hud::Hud>,
+    /// Volume on-screen display - see volume_osd.rs. Shown whenever a
+    /// hardware volume key fires (VolumeUp/VolumeDown/VolumeMute events
+    /// from gamepad.rs's keyboard listener).
+    volume_osd: Rc<volume_osd::VolumeOsd>,
     /// Tracks whether Guide is currently held, so Y (or a future chord
     /// button) can tell "this press is part of a Guide chord" apart from
     /// its own normal tap/hold meaning - see handle_guide_button().
@@ -435,6 +440,7 @@ fn activate_main_ui(app: &adw::Application) {
     let overlay = build_overlay_window(app, &catalog, ipc.clone());
     let osk_window = build_osk_window(app);
     let hud = hud::build(app, ipc.clone());
+    let volume_osd = volume_osd::build(app);
 
     // Must come after the windows exist: binding either protocol needs
     // a display, and the toplevel manager immediately reports any
@@ -512,6 +518,7 @@ fn activate_main_ui(app: &adw::Application) {
         list_monitor: RefCell::new(None),
         list_reload_source: RefCell::new(None),
         hud,
+        volume_osd,
         guide_down: Cell::new(false),
         guide_chord_consumed: Cell::new(false),
     });
@@ -736,6 +743,51 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
             return;
         }
         GamepadEvent::DevicesChanged => return,
+        GamepadEvent::VolumeUp => {
+            let new_state = gp_shell::volume_manager::adjust(5)
+                .or_else(gp_shell::volume_manager::current);
+            if let Some(vs) = new_state {
+                volume_osd::show(&state.volume_osd, &vs);
+                status_ui::update_volume(&state.volume_button);
+            }
+            return;
+        }
+        GamepadEvent::VolumeDown => {
+            let new_state = gp_shell::volume_manager::adjust(-5)
+                .or_else(gp_shell::volume_manager::current);
+            if let Some(vs) = new_state {
+                volume_osd::show(&state.volume_osd, &vs);
+                status_ui::update_volume(&state.volume_button);
+            }
+            return;
+        }
+        GamepadEvent::VolumeMute => {
+            let new_state = gp_shell::volume_manager::toggle_mute()
+                .or_else(gp_shell::volume_manager::current);
+            if let Some(vs) = new_state {
+                volume_osd::show(&state.volume_osd, &vs);
+                status_ui::update_volume(&state.volume_button);
+            }
+            return;
+        }
+        GamepadEvent::PowerButton => {
+            // Wake the display first in case it was blanked, then show
+            // the overlay (so the popover's parent widget is visible) and
+            // open the power dialog.  Mirrors the top-bar power-button
+            // click handler exactly, but also ensures the overlay is up
+            // so the popover has a visible anchor.
+            wake_display(state);
+            if !state.overlay_visible.get() {
+                show_overlay(state, View::Home);
+            }
+            if state.power_popover.is_visible() {
+                state.power_popover.popdown();
+            } else {
+                state.power_popover.popup();
+                state.reboot_button.grab_focus();
+            }
+            return;
+        }
     };
 
     if pressed {
@@ -2501,6 +2553,18 @@ fn button_glyph(kind: PadKind, button: PadButton) -> &'static str {
             PadButton::L1 => return "L1",
             PadButton::R1 => return "R1",
             PadButton::Guide => return "PS",
+            _ => {}
+        }
+    }
+
+    // MSI Claw, Legion Go S, and ROG Ally all use Xbox face-button labels
+    // (A/B/X/Y, LB/RB) but each has a distinct Guide-button label that
+    // matches the physical marking on the device.
+    if let PadButton::Guide = button {
+        match kind {
+            PadKind::MsiClaw => return "MSI",
+            PadKind::LegionGoS => return "Legion",
+            PadKind::RogAlly => return "Armory",
             _ => {}
         }
     }

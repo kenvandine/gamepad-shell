@@ -31,7 +31,14 @@ use crate::status::{compute_battery_display, compute_network_display, BatteryDis
 const UPOWER_BUS_NAME: &str = "org.freedesktop.UPower";
 const UPOWER_IFACE: &str = "org.freedesktop.UPower.Device";
 const UPOWER_DISPLAY_DEVICE_PATH: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
-const UPOWER_BATTERY_BAT0_PATH: &str = "/org/freedesktop/UPower/devices/battery_BAT0";
+/// Fallback battery paths tried in order when DisplayDevice has no Percentage.
+/// BAT0 is the most common; BAT1 appears on some Lenovo Legion devices and
+/// dual-battery ThinkPads; CMB0 is used by several ASUS / MSI designs.
+const UPOWER_BATTERY_PATHS: &[&str] = &[
+    "/org/freedesktop/UPower/devices/battery_BAT0",
+    "/org/freedesktop/UPower/devices/battery_BAT1",
+    "/org/freedesktop/UPower/devices/battery_CMB0",
+];
 
 fn new_proxy_sync(connection: &gio::DBusConnection, bus_name: &str, path: &str, iface: &str) -> Option<gio::DBusProxy> {
     gio::DBusProxy::new_sync(
@@ -151,8 +158,10 @@ fn watch(proxy: &Option<gio::DBusProxy>, changed_tx: &SyncSender<()>) {
 
 /// DisplayDevice is the aggregate UPower publishes for exactly this "one
 /// battery icon" use case, but some systems do not populate its
-/// Percentage - fall back
-/// to the first real battery device when that happens.
+/// Percentage - fall back to the first real battery device that reports a
+/// Percentage when that happens.  Multiple paths are tried in order so
+/// that handheld devices that register their battery under BAT1 or CMB0
+/// (rather than the most common BAT0) are still found.
 fn find_upower_device(connection: &gio::DBusConnection) -> Option<gio::DBusProxy> {
     if let Some(proxy) = new_proxy_sync(connection, UPOWER_BUS_NAME, UPOWER_DISPLAY_DEVICE_PATH, UPOWER_IFACE) {
         if proxy.cached_property("Percentage").is_some() {
@@ -160,5 +169,13 @@ fn find_upower_device(connection: &gio::DBusConnection) -> Option<gio::DBusProxy
         }
     }
 
-    new_proxy_sync(connection, UPOWER_BUS_NAME, UPOWER_BATTERY_BAT0_PATH, UPOWER_IFACE)
+    for path in UPOWER_BATTERY_PATHS {
+        if let Some(proxy) = new_proxy_sync(connection, UPOWER_BUS_NAME, path, UPOWER_IFACE) {
+            if proxy.cached_property("Percentage").is_some() {
+                return Some(proxy);
+            }
+        }
+    }
+
+    None
 }
