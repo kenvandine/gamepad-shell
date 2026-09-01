@@ -155,6 +155,30 @@ specific game will too, or vice versa.
       (reacts to any `snap.*` runtime dir, not a Steam-specific
       allowlist), but that genericness itself has only been verified
       with a synthetic test directory, never a second real app.
+- [ ] **Bluetooth audio (A2DP)**: not yet tested against a real
+      Bluetooth speaker/headset - no such device was available on this
+      Claw during development. Everything short of an actual pairing
+      is confirmed on-device: `bluez` is `snap connect`ed to
+      `pipewire:bluez`, the bluez5 SPA plugin and every major codec
+      (aptX/LDAC/LC3/SBC) are staged under
+      `/snap/pipewire/current/usr/lib/x86_64-linux-gnu/spa-0.2/bluez5/`,
+      `wireplumber.conf` enables `monitor.bluez` by default (no local
+      override needed), and its bundled
+      `autoswitch-bluetooth-profile.lua` auto-selects the A2DP sink
+      profile for playback. Settings > Bluetooth's pairing flow
+      (`btinputd`'s `ListDevices`/`Pair`/`Connect`, see
+      `btinputd/src/api.rs`) is generic BlueZ device handling, not
+      filtered to game controllers (`device_is_unpaired_controller()`
+      and friends are used only for the *auto-reconnect* convenience
+      path, not to hide other device classes from the list) - so
+      pairing a headset works the same way as pairing a controller. And
+      the QAM's new Output row (`volume_manager::list_sinks()`) reads
+      whatever `pactl list sinks` reports with no BT-specific code, so
+      a `bluez_output.*` sink should appear and be selectable the same
+      as any other once one exists. What's unverified: that a real
+      device actually completes pairing through this flow, that a
+      `bluez_output.*` sink actually appears once connected, and that
+      audio is actually audible through it.
 
 ## Wake/suspend
 
