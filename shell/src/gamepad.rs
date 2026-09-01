@@ -15,9 +15,11 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use evdev::{AbsInfo, AbsoluteAxisCode, Device, EventSummary, KeyCode};
-use inotify::{Inotify, WatchMask};
+use evdev::{AbsInfo, AbsoluteAxisCode, BusType, Device, EventSummary, KeyCode};
+use inotify::{EventMask, Inotify, WatchMask};
 use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
+
+use crate::handheld::{detect_handheld, HandheldKind};
 
 const DEVICE_DIR: &str = "/dev/input";
 
@@ -287,7 +289,7 @@ impl DeviceState {
     }
 }
 
-fn try_open_device(path: &Path) -> Option<DeviceState> {
+fn try_open_device(path: &Path, host_kind: HandheldKind) -> Option<DeviceState> {
     let device = Device::open(path).ok()?;
 
     let has_btn_south = device
@@ -308,7 +310,28 @@ fn try_open_device(path: &Path) -> Option<DeviceState> {
     let abs_x = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_X).map(|(_, info)| *info);
     let abs_y = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_Y).map(|(_, info)| *info);
 
-    let kind = pad_kind_for_device(device.input_id().vendor(), device.input_id().product());
+    let evdev_kind = pad_kind_for_device(device.input_id().vendor(), device.input_id().product());
+    let kind = if evdev_kind == PadKind::Xbox {
+        // evdev VID/PID didn't identify a specific built-in controller.
+        // Apply the DMI-detected host model as a fallback *only* for
+        // non-USB/Bluetooth devices (i.e. controllers wired over I2C, SPI,
+        // or another internal bus) so that an external Xbox pad plugged into
+        // a handheld is not incorrectly labelled as the built-in controller.
+        let bus = device.input_id().bus_type();
+        let is_external = bus == BusType::BUS_USB || bus == BusType::BUS_BLUETOOTH;
+        if is_external {
+            PadKind::Xbox
+        } else {
+            match host_kind {
+                HandheldKind::MsiClaw => PadKind::MsiClaw,
+                HandheldKind::LegionGoS => PadKind::LegionGoS,
+                HandheldKind::RogAlly => PadKind::RogAlly,
+                HandheldKind::Unknown => PadKind::Xbox,
+            }
+        }
+    } else {
+        evdev_kind
+    };
 
     tracing::info!(name = device.name().unwrap_or("unknown"), path = %path.display(), "controller connected");
 
@@ -391,14 +414,20 @@ struct Runtime {
     /// `try_open_keyboard` on a previous scan - skipped on future scans
     /// to avoid redundant `Device::open` calls for every non-gamepad,
     /// non-volume-key input device (mice, touchpads, …) on every inotify
-    /// CREATE wakeup.  Cleared entirely whenever a new device does appear
-    /// so that a device replugged at the same path is retried.
+    /// CREATE wakeup.  Entries are removed individually via inotify DELETE
+    /// or CREATE events so that a device replugged at the same path is
+    /// retried without invalidating the whole cache.
     skipped: HashSet<PathBuf>,
+    /// The handheld model detected at startup via DMI, used as a fallback
+    /// kind for controllers whose evdev VID/PID does not match a known
+    /// built-in gamepad entry (e.g. a new variant that exposes a generic
+    /// Xbox VID/PID).
+    host_kind: HandheldKind,
 }
 
 impl Runtime {
-    fn new(shared_kind: Arc<Mutex<PadKind>>) -> Self {
-        Self { devices: HashMap::new(), order: Vec::new(), primary: None, grabbed: false, shared_kind, keyboards: HashMap::new(), skipped: HashSet::new() }
+    fn new(shared_kind: Arc<Mutex<PadKind>>, host_kind: HandheldKind) -> Self {
+        Self { devices: HashMap::new(), order: Vec::new(), primary: None, grabbed: false, shared_kind, keyboards: HashMap::new(), skipped: HashSet::new(), host_kind }
     }
 
     fn current_kind(&self) -> PadKind {
@@ -449,7 +478,7 @@ impl Runtime {
                 continue;
             }
 
-            if let Some(mut state) = try_open_device(&path) {
+            if let Some(mut state) = try_open_device(&path, self.host_kind) {
                 if self.grabbed {
                     let _ = state.device.grab();
                 }
@@ -457,10 +486,6 @@ impl Runtime {
                 self.devices.insert(path.clone(), state);
                 self.set_primary(Some(path), events);
                 any_new = true;
-                // Clear the skipped set when a new real device is found so
-                // that any device replugged at a previously-skipped path is
-                // retried on the next scan.
-                self.skipped.clear();
                 continue;
             }
 
@@ -469,7 +494,6 @@ impl Runtime {
             // listener.
             if let Some(kbd) = try_open_keyboard(&path) {
                 self.keyboards.insert(path.clone(), kbd);
-                self.skipped.clear(); // same "new real device" reasoning above
                 continue;
             }
 
@@ -637,7 +661,8 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
 }
 
 fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_kind: Arc<Mutex<PadKind>>) {
-    let mut runtime = Runtime::new(shared_kind);
+    let host_kind = detect_handheld();
+    let mut runtime = Runtime::new(shared_kind, host_kind);
     runtime.scan(&events);
 
     if runtime.devices.is_empty() {
@@ -652,7 +677,7 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
         }
     };
     if let Some(inotify) = &mut inotify {
-        if let Err(error) = inotify.watches().add(DEVICE_DIR, WatchMask::CREATE) {
+        if let Err(error) = inotify.watches().add(DEVICE_DIR, WatchMask::CREATE | WatchMask::DELETE) {
             tracing::warn!(%error, "cannot watch {DEVICE_DIR} for controller hotplug");
         }
     }
@@ -705,7 +730,30 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
         if inotify_ready {
             if let Some(inotify) = &mut inotify {
                 let mut buffer = [0u8; 4096];
-                if inotify.read_events(&mut buffer).is_ok() {
+                if let Ok(inotify_events) = inotify.read_events(&mut buffer) {
+                    // Collect (path, is_delete) pairs before dropping the
+                    // iterator, which borrows `buffer`.
+                    let changed: Vec<(PathBuf, bool)> = inotify_events
+                        .filter_map(|ev| {
+                            ev.name.map(|n| {
+                                let path = std::path::Path::new(DEVICE_DIR).join(n);
+                                let is_delete = ev.mask.contains(EventMask::DELETE);
+                                (path, is_delete)
+                            })
+                        })
+                        .collect();
+                    for (path, is_delete) in &changed {
+                        // Always invalidate this path in `skipped` so a
+                        // device reconnected at the same eventN number is
+                        // retried on the next scan.
+                        runtime.skipped.remove(path);
+                        // For DELETE events on tracked devices, proactively
+                        // clean up rather than waiting for the fd to signal
+                        // disconnect on the next readable wakeup.
+                        if *is_delete {
+                            runtime.remove(path, &events);
+                        }
+                    }
                     runtime.scan(&events);
                 }
             }
@@ -724,7 +772,7 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
             }
         }
         for path in disconnected_keyboards {
-            runtime.keyboards.remove(&path);
+            runtime.remove(&path, &events);
         }
 
         for (path, ready) in device_paths.iter().zip(device_ready) {

@@ -362,6 +362,7 @@ apps:
       - opengl
       - joystick
       - raw-usb
+      - raw-input
       - login-session-control
       - hardware-observe
       - upower-observe

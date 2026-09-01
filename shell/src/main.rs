@@ -780,12 +780,8 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
             if !state.overlay_visible.get() {
                 show_overlay(state, View::Home);
             }
-            if state.power_popover.is_visible() {
-                state.power_popover.popdown();
-            } else {
-                state.power_popover.popup();
-                state.reboot_button.grab_focus();
-            }
+            state.power_popover.popup();
+            state.reboot_button.grab_focus();
             return;
         }
     };
