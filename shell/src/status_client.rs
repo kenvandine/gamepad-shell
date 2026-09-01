@@ -261,6 +261,51 @@ fn sysfs_battery() -> Option<(bool, u32, f64, u32)> {
     None
 }
 
+/// Instantaneous battery power draw in Watts, read straight from the
+/// kernel's `power_supply` sysfs class - deliberately not routed through
+/// UPower like `battery()` above. The OSD HUD's Detailed tier (see
+/// hud.rs) polls this every 500ms while visible, and standing up a
+/// second D-Bus proxy just for one property on that cadence is not
+/// worth it when the kernel ABI itself is already what UPower reads
+/// from underneath. `power_now` (µW) is used when the platform exposes
+/// it directly; falls back to `current_now` (µA) * `voltage_now` (µV)
+/// for batteries that only expose that pair - confirmed true of this
+/// Claw's own BAT1 via a real `ssh` session (no `power_now` file, but
+/// `current_now`/`voltage_now` both present and sane: ~0.68A * ~12.1V
+/// while idle-discharging). `None` while charging/full/unknown, or on
+/// any platform exposing neither.
+pub fn battery_discharge_watts() -> Option<f64> {
+    let entries = std::fs::read_dir(SYSFS_POWER_SUPPLY_DIR).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let read = |leaf: &str| -> Option<String> {
+            std::fs::read_to_string(path.join(leaf)).ok().map(|s| s.trim().to_string())
+        };
+        if read("type").as_deref() != Some("Battery") {
+            continue;
+        }
+        return parse_battery_discharge_watts(
+            read("status").as_deref(),
+            read("power_now").as_deref(),
+            read("current_now").as_deref(),
+            read("voltage_now").as_deref(),
+        );
+    }
+    None
+}
+
+fn parse_battery_discharge_watts(status: Option<&str>, power_now: Option<&str>, current_now: Option<&str>, voltage_now: Option<&str>) -> Option<f64> {
+    if status != Some("Discharging") {
+        return None;
+    }
+    if let Some(power_now) = power_now.and_then(|s| s.parse::<f64>().ok()) {
+        return Some(power_now / 1_000_000.0);
+    }
+    let current = current_now?.parse::<f64>().ok()?;
+    let voltage = voltage_now?.parse::<f64>().ok()?;
+    Some((current * voltage) / 1_000_000_000_000.0)
+}
+
 /// Maps the kernel `power_supply` class's plain-text `status` attribute
 /// (`Charging`/`Discharging`/`Full`/`Not charging`/`Unknown`) onto
 /// UPower's own `Device.State` codes, so `compute_battery_display()` -
@@ -296,5 +341,24 @@ mod tests {
             assert_ne!(state, UPOWER_STATE_CHARGING);
             assert_ne!(state, UPOWER_STATE_FULLY_CHARGED);
         }
+    }
+
+    #[test]
+    fn discharge_watts_prefers_power_now_when_present() {
+        assert_eq!(parse_battery_discharge_watts(Some("Discharging"), Some("8500000"), None, None), Some(8.5));
+    }
+
+    #[test]
+    fn discharge_watts_falls_back_to_current_times_voltage() {
+        // Real values read from this Claw's own BAT1, which has no power_now.
+        let watts = parse_battery_discharge_watts(Some("Discharging"), None, Some("678000"), Some("12133000")).unwrap();
+        assert!((watts - 8.226).abs() < 0.001, "watts = {watts}");
+    }
+
+    #[test]
+    fn discharge_watts_none_while_charging_or_missing_fields() {
+        assert_eq!(parse_battery_discharge_watts(Some("Charging"), Some("8500000"), None, None), None);
+        assert_eq!(parse_battery_discharge_watts(Some("Discharging"), None, None, None), None);
+        assert_eq!(parse_battery_discharge_watts(Some("Discharging"), None, Some("678000"), None), None);
     }
 }

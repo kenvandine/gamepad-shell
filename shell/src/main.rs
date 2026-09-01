@@ -928,7 +928,8 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     // handling here, ahead of the press-only switch below, the same
     // reason Guide does.
     if button == PadButton::Y {
-        // Guide+Y: raise/dismiss the performance HUD. Checked first, ahead
+        // Guide+Y: cycle the performance HUD's level (Off -> Simple ->
+        // Detailed -> Off, see hud.rs's HudLevel). Checked first, ahead
         // of Y's own tap/hold meaning below, and cancels Guide's pending
         // hold-timer so the switcher does not *also* open once Guide is
         // eventually released - see handle_guide_button()'s
@@ -938,7 +939,7 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
             if let Some(source) = state.guide_hold_source.borrow_mut().take() {
                 source.remove();
             }
-            hud::toggle(&state.hud);
+            hud::cycle_level(&state.hud);
             return;
         }
 

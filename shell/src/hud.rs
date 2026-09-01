@@ -20,7 +20,7 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -32,6 +32,62 @@ use libadwaita as adw;
 
 use gp_shell::ipc::IpcHandle;
 use gp_shell::settings_perf_ui::{self, Corner, Histogram};
+use gp_shell::system_info::{self, CpuTicks};
+use gp_shell::status_client;
+
+/// Off hides the HUD entirely. Simple shows FPS only (the original,
+/// pre-tiering behavior). Detailed adds the frame-time histogram, CPU/GPU
+/// load, and battery discharge rate - see UI_UX_POLISH_PLAN.md §3's
+/// "OSD HUD Level" line. Persisted as `hud-level` in the same
+/// com.ubuntu.Gamepad schema hud-corner already uses, and the single
+/// source of truth for both "is the HUD visible" and "how much does it
+/// show" - no separate on/off flag to drift out of sync with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HudLevel {
+    Off,
+    Simple,
+    Detailed,
+}
+
+impl HudLevel {
+    /// Matches the gschema's <choice> values, same fallback convention as
+    /// Corner::from_nick() just above (a corrupted/unknown dconf value
+    /// falls back to the documented default rather than failing to
+    /// build).
+    pub fn from_nick(nick: &str) -> HudLevel {
+        match nick {
+            "simple" => HudLevel::Simple,
+            "detailed" => HudLevel::Detailed,
+            _ => HudLevel::Off,
+        }
+    }
+
+    pub fn nick(self) -> &'static str {
+        match self {
+            HudLevel::Off => "off",
+            HudLevel::Simple => "simple",
+            HudLevel::Detailed => "detailed",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            HudLevel::Off => "Off",
+            HudLevel::Simple => "Simple",
+            HudLevel::Detailed => "Detailed",
+        }
+    }
+
+    /// Off -> Simple -> Detailed -> Off - what both Guide+Y and the QAM's
+    /// tap-to-cycle "HUD Level" row call.
+    pub fn next(self) -> HudLevel {
+        match self {
+            HudLevel::Off => HudLevel::Simple,
+            HudLevel::Simple => HudLevel::Detailed,
+            HudLevel::Detailed => HudLevel::Off,
+        }
+    }
+}
 
 const HUD_POLL: Duration = Duration::from_millis(500);
 const HUD_MARGIN: i32 = 24;
@@ -65,18 +121,57 @@ pub struct Hud {
     fps_label: gtk::Label,
     histogram_area: gtk::DrawingArea,
     histogram: RefCell<Option<Histogram>>,
+    /// Detailed tier only - CPU/GPU load and battery discharge rate.
+    /// Hidden (not just empty) at Simple/Off, so the panel shrinks back
+    /// down to just the FPS line rather than showing stale "--" text.
+    detail_box: gtk::Box,
+    cpu_gpu_label: gtk::Label,
+    battery_label: gtk::Label,
+    /// Previous `/proc/stat` snapshot for `cpu_usage_percent()`'s delta
+    /// calculation - `None` right after entering Detailed (nothing to
+    /// diff against yet), which `refresh_detail_metrics()` shows as "--%"
+    /// rather than a misleading 0%/100% first reading.
+    prev_cpu_ticks: Cell<Option<CpuTicks>>,
+    level: Cell<HudLevel>,
     poll_source: RefCell<Option<glib::SourceId>>,
-    /// `None` when com.ubuntu.Gamepad's schema is not installed -
-    /// see build()'s doc comment. Kept alive for the process lifetime so
+    /// `None` when com.ubuntu.Gamepad's schema is not installed - see
+    /// build()'s doc comment. Level cycling still works in that case
+    /// (the `level` Cell above is the real source of truth), it just
+    /// does not survive a restart. Kept alive for the process lifetime so
     /// its "changed::hud-corner" subscription (wired in build()) keeps
     /// firing.
-    #[allow(dead_code)]
     settings: Option<gio::Settings>,
 }
 
 fn request_refresh(hud: &Rc<Hud>) {
     hud.ipc.send("perf-report");
     hud.ipc.send("perf-histogram");
+    if hud.level.get() == HudLevel::Detailed {
+        refresh_detail_metrics(hud);
+    }
+}
+
+/// CPU/GPU load and battery discharge rate - all local sysfs reads
+/// (system_info.rs/status_client.rs), unlike FPS/frame-time which comes
+/// from the compositor over IPC (see this module's doc comment for why).
+fn refresh_detail_metrics(hud: &Rc<Hud>) {
+    let current_ticks = system_info::cpu_ticks_snapshot();
+    let cpu_text = match (hud.prev_cpu_ticks.get(), current_ticks) {
+        (Some(previous), Some(current)) => format!("{:.0}%", system_info::cpu_usage_percent(previous, current)),
+        _ => "--%".to_string(),
+    };
+    if current_ticks.is_some() {
+        hud.prev_cpu_ticks.set(current_ticks);
+    }
+
+    // amdgpu only - see gpu_usage_percent()'s own doc comment. "--%" on
+    // this Claw's own i915/xe hardware is the honest answer, not a bug.
+    let gpu_text = system_info::gpu_usage_percent().map(|percent| format!("{percent:.0}%")).unwrap_or_else(|| "--%".to_string());
+    hud.cpu_gpu_label.set_text(&format!("CPU {cpu_text}  ·  GPU {gpu_text}"));
+
+    let battery_text =
+        status_client::battery_discharge_watts().map(|watts| format!("{watts:.1} W")).unwrap_or_else(|| "--".to_string());
+    hud.battery_label.set_text(&format!("Battery: {battery_text}"));
 }
 
 /// Direct fan-out target for main.rs's IPC dispatch, alongside
@@ -101,27 +196,43 @@ pub fn handle_ipc_command(hud: &Rc<Hud>, command: &str) {
     }
 }
 
-/// Whether the HUD is currently showing - the Quick Access Menu's
-/// Performance tab (qam_ui.rs) uses this to render its own "Performance
-/// HUD: On/Off" toggle in the right starting state.
-pub fn is_visible(hud: &Rc<Hud>) -> bool {
-    hud.window.is_visible()
+/// Current HUD tier - the Quick Access Menu's Performance tab (qam_ui.rs)
+/// uses this to render its own tap-to-cycle "HUD Level" row in the right
+/// starting state.
+pub fn current_level(hud: &Rc<Hud>) -> HudLevel {
+    hud.level.get()
 }
 
-/// Shows/hides the HUD and starts/stops its own poll timer to match -
-/// nothing needs polling the compositor for data while nobody can see it.
-pub fn toggle(hud: &Rc<Hud>) {
-    if hud.window.is_visible() {
-        hud.window.set_visible(false);
-        if let Some(source) = hud.poll_source.borrow_mut().take() {
-            source.remove();
-        }
+/// Off -> Simple -> Detailed -> Off. What Guide+Y (main.rs) and the QAM's
+/// "HUD Level" row both call - one shared cycle order so either control
+/// always lands on the state the other would show next.
+pub fn cycle_level(hud: &Rc<Hud>) {
+    set_level(hud, hud.level.get().next());
+}
+
+/// Applies a level: persists it (when the schema is installed), shows or
+/// hides the window and the Detailed-only metrics row, and starts/stops
+/// the poll timer to match - nothing needs polling the compositor (or
+/// reading sysfs) for data while nobody can see it.
+pub fn set_level(hud: &Rc<Hud>, level: HudLevel) {
+    hud.level.set(level);
+    if let Some(settings) = &hud.settings {
+        let _ = settings.set_string("hud-level", level.nick());
+    }
+
+    hud.detail_box.set_visible(level == HudLevel::Detailed);
+
+    if let Some(source) = hud.poll_source.borrow_mut().take() {
+        source.remove();
+    }
+
+    let visible = level != HudLevel::Off;
+    hud.window.set_visible(visible);
+    if !visible {
         return;
     }
 
-    hud.window.set_visible(true);
     request_refresh(hud);
-
     let poll_hud = hud.clone();
     let source = glib::source::timeout_add_local(HUD_POLL, move || {
         request_refresh(&poll_hud);
@@ -167,9 +278,23 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
     histogram_area.set_content_height(48);
     root.append(&histogram_area);
 
+    let detail_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let cpu_gpu_label = gtk::Label::new(Some("CPU --%  ·  GPU --%"));
+    cpu_gpu_label.add_css_class("perf-hud-detail");
+    cpu_gpu_label.set_halign(gtk::Align::Start);
+    detail_box.append(&cpu_gpu_label);
+    let battery_label = gtk::Label::new(Some("Battery: --"));
+    battery_label.add_css_class("perf-hud-detail");
+    battery_label.set_halign(gtk::Align::Start);
+    detail_box.append(&battery_label);
+    detail_box.set_visible(false);
+    root.append(&detail_box);
+
     window.set_child(Some(&root));
     window.set_visible(false);
     app.add_window(&window);
+
+    let level = settings.as_ref().map(|s| HudLevel::from_nick(&s.string("hud-level"))).unwrap_or(HudLevel::Off);
 
     let hud = Rc::new(Hud {
         window,
@@ -177,6 +302,11 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
         fps_label,
         histogram_area,
         histogram: RefCell::new(None),
+        detail_box,
+        cpu_gpu_label,
+        battery_label,
+        prev_cpu_ticks: Cell::new(None),
+        level: Cell::new(level),
         poll_source: RefCell::new(None),
         settings,
     });
@@ -205,5 +335,49 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
         });
     }
 
+    // Same live-sync for hud-level - lets the QAM's "HUD Level" row (or
+    // Settings > Performance, or a raw `dconf write`) change what this
+    // window itself is showing without going through cycle_level(), which
+    // would double-write the setting it just read.
+    if let Some(settings) = &hud.settings {
+        let level_hud = hud.clone();
+        settings.connect_changed(Some("hud-level"), move |settings, _key| {
+            let new_level = HudLevel::from_nick(&settings.string("hud-level"));
+            if new_level != level_hud.level.get() {
+                set_level(&level_hud, new_level);
+            }
+        });
+    }
+
+    // Restores whatever level was last persisted (a game left running at
+    // Detailed should still show Detailed after a shell restart) - a
+    // fresh install's 'off' default leaves the window hidden exactly like
+    // before this level existed.
+    set_level(&hud, hud.level.get());
+
     hud
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn level_cycles_off_simple_detailed_off() {
+        assert_eq!(HudLevel::Off.next(), HudLevel::Simple);
+        assert_eq!(HudLevel::Simple.next(), HudLevel::Detailed);
+        assert_eq!(HudLevel::Detailed.next(), HudLevel::Off);
+    }
+
+    #[test]
+    fn level_nick_round_trips() {
+        for level in [HudLevel::Off, HudLevel::Simple, HudLevel::Detailed] {
+            assert_eq!(HudLevel::from_nick(level.nick()), level);
+        }
+    }
+
+    #[test]
+    fn unrecognized_nick_falls_back_to_off() {
+        assert_eq!(HudLevel::from_nick("bogus"), HudLevel::Off);
+    }
 }

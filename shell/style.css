@@ -1046,6 +1046,14 @@ button.settings-apply-button:focus {
   font-weight: 700;
 }
 
+/* Detailed tier only (see hud.rs's HudLevel) - CPU/GPU load and battery
+ * discharge rate, quieter than the FPS line since they're secondary. */
+.perf-hud-detail {
+  color: alpha(@shell_fg, 0.75);
+  font-size: 12px;
+  font-weight: 500;
+}
+
 /* -------------------------------------------------------- volume OSD */
 
 /* Auto-dismissing bottom-centre overlay shown when a hardware volume

@@ -1,11 +1,10 @@
 // Gamepad Shell - Quick Access Menu (QAM) overlay
 //
-// UI_UX_POLISH_PLAN.md §3's "quick access" panel, Phase 2 scope only: a
-// narrow slide-in-style panel over a dimmed but still-visible running
-// game, for the handful of things worth adjusting without leaving play -
-// brightness, volume, Wi-Fi/Bluetooth radios, and the performance HUD.
-// TDP/fan/GPU-clock control (§3.2, deferred - see that section) has no
-// backend anywhere in this codebase yet and is not attempted here.
+// UI_UX_POLISH_PLAN.md §3's "quick access" panel: a narrow slide-in-style
+// panel over a dimmed but still-visible running game, for the handful of
+// things worth adjusting without leaving play - brightness, volume,
+// output sink, Wi-Fi/Bluetooth radios and Airplane Mode, TDP, and the
+// performance HUD's level.
 //
 // Lives in the same Stack as Home/Switcher/Settings (see
 // build_overlay_window()/activate_main_ui() in main.rs) rather than a
@@ -279,12 +278,12 @@ fn refresh_bluetooth(state: &Rc<QamPageState>) {
 }
 
 fn refresh_hud(state: &Rc<QamPageState>) {
-    let visible = hud::is_visible(&state.hud);
-    state.hud_toggle_button.set_label(if visible { "Performance HUD: On" } else { "Performance HUD: Off" });
-    if visible {
-        state.hud_toggle_button.add_css_class("current");
-    } else {
+    let level = hud::current_level(&state.hud);
+    state.hud_toggle_button.set_label(&format!("HUD Level: {}", level.label()));
+    if level == hud::HudLevel::Off {
         state.hud_toggle_button.remove_css_class("current");
+    } else {
+        state.hud_toggle_button.add_css_class("current");
     }
 
     let selected = state.hud_settings.as_ref().map(|s| Corner::from_nick(&s.string("hud-corner"))).unwrap_or(Corner::TopLeft);
@@ -470,7 +469,7 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     let (tdp_row, tdp_level_label, tdp_down, tdp_up) = build_stepped_row("TDP Limit", "TDP Down", "TDP Up");
     perf_page.append(&tdp_row);
 
-    let hud_toggle_button = build_toggle_row("Performance HUD");
+    let hud_toggle_button = build_toggle_row("HUD Level");
     perf_page.append(&hud_toggle_button);
 
     let corner_title = gtk::Label::new(Some("HUD Position"));
@@ -614,7 +613,7 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
         let hud_toggle_button = state.hud_toggle_button.clone();
         let state = state.clone();
         hud_toggle_button.connect_clicked(move |_| {
-            hud::toggle(&state.hud);
+            hud::cycle_level(&state.hud);
             refresh_hud(&state);
         });
     }

@@ -71,5 +71,21 @@
       </description>
     </key>
 
+    <key name="hud-level" type="s">
+      <choices>
+        <choice value="off"/>
+        <choice value="simple"/>
+        <choice value="detailed"/>
+      </choices>
+      <default>'off'</default>
+      <summary>Performance HUD detail level</summary>
+      <description>
+        'off' hides the HUD entirely. 'simple' shows FPS only. 'detailed'
+        adds the frame-time histogram, CPU/GPU load, and battery discharge
+        rate. Cycled via Guide + Y, Settings &gt; Performance, or the Quick
+        Access Menu's Performance tab.
+      </description>
+    </key>
+
   </schema>
 </schemalist>
