@@ -93,6 +93,69 @@ pub fn toggle_mute() -> Option<VolumeState> {
     current()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SinkInfo {
+    pub name: String,
+    pub description: String,
+}
+
+/// Every real output PipeWire currently knows about - the built-in
+/// speakers, a 3.5mm jack if the panel has one, and any Bluetooth A2DP
+/// device once paired via Settings > Bluetooth (PipeWire/WirePlumber
+/// auto-create a sink for it the same way they do for the built-in
+/// speakers, no separate wiring needed on this side - confirmed the
+/// bluez5 SPA plugin and every major codec (aptX/LDAC/LC3/SBC) are
+/// staged in the sibling pipewire snap, though not confirmed against a
+/// real paired Bluetooth speaker, which was not available while writing
+/// this). Hand-parsed from `pactl list sinks`' plain-text output rather
+/// than `--format=json`, matching parse_volume_percent()/parse_mute()'s
+/// own style just above - this snap has no JSON crate vendored, and
+/// vendoring one just for this would mean regenerating vendor/ (see
+/// .cargo/config.toml's offline-build comment) for a handful of fields
+/// this text format already gives cleanly.
+pub fn list_sinks() -> Vec<SinkInfo> {
+    let Some(output) = pactl(&["list", "sinks"]) else { return Vec::new() };
+    parse_sink_list(&output)
+}
+
+fn parse_sink_list(output: &str) -> Vec<SinkInfo> {
+    let mut sinks = Vec::new();
+    let mut pending_name: Option<String> = None;
+
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Some(name) = trimmed.strip_prefix("Name: ") {
+            pending_name = Some(name.to_string());
+        } else if let Some(description) = trimmed.strip_prefix("Description: ") {
+            if let Some(name) = pending_name.take() {
+                sinks.push(SinkInfo { name, description: description.to_string() });
+            }
+        }
+    }
+
+    sinks
+}
+
+pub fn default_sink_name() -> Option<String> {
+    pactl(&["get-default-sink"]).map(|output| output.trim().to_string())
+}
+
+/// Moves both the system default *and* every currently-playing stream
+/// onto `name` - `set-default-sink` alone only affects new streams, so
+/// switching output while a game's audio is already running would
+/// otherwise leave it stuck on the old sink until the app reopens its
+/// stream. `pactl list short sink-inputs` (index, sink, client, driver,
+/// format - see this module's own parse_volume_percent()-style plain-
+/// text parsing) gives the running stream indices to redirect.
+pub fn set_default_sink(name: &str) {
+    pactl(&["set-default-sink", name]);
+    let Some(sink_inputs) = pactl(&["list", "short", "sink-inputs"]) else { return };
+    for line in sink_inputs.lines() {
+        let Some(index) = line.split('\t').next() else { continue };
+        pactl(&["move-sink-input", index, name]);
+    }
+}
+
 /// `Volume: front-left: 45875 /  70% / -10.86 dB, ...` -> 70. Takes the
 /// first channel's percentage - channels can drift apart after
 /// independent adjustment (not something this single-slider UI ever
@@ -126,6 +189,36 @@ mod tests {
     fn parses_volume_percent_from_pactl_output() {
         let output = "Volume: front-left: 45875 /  70% / -10.86 dB,   front-right: 45875 /  70% / -10.86 dB\n        balance 0.00\n";
         assert_eq!(parse_volume_percent(output), Some(70));
+    }
+
+    #[test]
+    fn parses_sink_list_from_real_pactl_output() {
+        // Trimmed to the two fields parse_sink_list() actually reads -
+        // real `pactl list sinks` output for each block is much longer
+        // (Driver/Sample Specification/Properties/Ports/... - see
+        // list_sinks()'s own doc comment), captured live from a real
+        // Claw with two sinks present.
+        let output = "Sink #44\n\
+             \tState: SUSPENDED\n\
+             \tName: alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.stereo-fallback\n\
+             \tDescription: Meteor Lake-P HD Audio Controller Stereo\n\
+             \tDriver: PipeWire\n\
+             \n\
+             Sink #52\n\
+             \tState: RUNNING\n\
+             \tName: bluez_output.AA_BB_CC_DD_EE_FF.1\n\
+             \tDescription: WH-1000XM4\n\
+             \tDriver: PipeWire\n";
+        assert_eq!(
+            parse_sink_list(output),
+            vec![
+                SinkInfo {
+                    name: "alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.stereo-fallback".to_string(),
+                    description: "Meteor Lake-P HD Audio Controller Stereo".to_string(),
+                },
+                SinkInfo { name: "bluez_output.AA_BB_CC_DD_EE_FF.1".to_string(), description: "WH-1000XM4".to_string() },
+            ]
+        );
     }
 
     #[test]

@@ -82,6 +82,11 @@ pub struct QamPageState {
 
     bt: BluetoothManagerClient,
     bt_button: gtk::Button,
+
+    output_label: gtk::Label,
+    output_button: gtk::Button,
+
+    airplane_button: gtk::Button,
 }
 
 #[derive(PartialEq, Eq)]
@@ -141,8 +146,10 @@ fn step_tab(state: &Rc<QamPageState>, delta: i32) {
 pub fn on_show(state: &Rc<QamPageState>) {
     refresh_brightness(state);
     refresh_volume(state);
+    refresh_output(state);
     refresh_wifi(state);
     refresh_bluetooth(state);
+    refresh_airplane(state);
     refresh_hud(state);
     refresh_tdp(state);
 }
@@ -160,6 +167,91 @@ fn refresh_volume(state: &Rc<QamPageState>) {
         Some(volume) => format!("{}%", volume.percent),
         None => "Unavailable".to_string(),
     });
+}
+
+/// Shows the *currently selected* output's description (e.g. "Meteor
+/// Lake-P HD Audio Controller" or a paired headset's own name) - see
+/// volume_manager.rs's list_sinks()/set_default_sink() doc comments for
+/// why a Bluetooth device just appears in this same list once paired,
+/// with no separate Bluetooth-audio-specific code needed here.
+fn refresh_output(state: &Rc<QamPageState>) {
+    let sinks = volume_manager::list_sinks();
+    let default_name = volume_manager::default_sink_name();
+    let current = default_name.as_deref().and_then(|name| sinks.iter().find(|sink| sink.name == name));
+
+    match current {
+        Some(sink) => {
+            state.output_label.set_text(&sink.description);
+            state.output_button.set_sensitive(sinks.len() > 1);
+        }
+        None if sinks.is_empty() => {
+            state.output_label.set_text("Unavailable");
+            state.output_button.set_sensitive(false);
+        }
+        None => {
+            // A default is set but didn't match anything list_sinks()
+            // just returned (e.g. a Bluetooth device that disconnected
+            // between the two calls) - name only, better than nothing.
+            state.output_label.set_text(default_name.as_deref().unwrap_or("Unknown"));
+            state.output_button.set_sensitive(sinks.len() > 1);
+        }
+    }
+}
+
+/// Cycles to the next sink in `list_sinks()`'s own order, wrapping - the
+/// same "tap to advance" idiom as the Performance tab's corner picker,
+/// chosen for the same reason: a gamepad has no pointer to drive an
+/// open-ended dropdown with, and there are rarely more than 2-3 real
+/// outputs (speakers, headphone jack, one paired Bluetooth device) to
+/// cycle through.
+fn cycle_output(state: &Rc<QamPageState>) {
+    let sinks = volume_manager::list_sinks();
+    if sinks.len() < 2 {
+        return;
+    }
+    let current_index = volume_manager::default_sink_name().and_then(|name| sinks.iter().position(|sink| sink.name == name));
+    let next_index = current_index.map(|index| (index + 1) % sinks.len()).unwrap_or(0);
+    volume_manager::set_default_sink(&sinks[next_index].name);
+    refresh_output(state);
+}
+
+/// "On" means both radios are off - there is no separate persisted
+/// airplane-mode flag, this just reads the two radios' own current
+/// state, the same way settings_bluetooth_ui.rs/settings_network_ui.rs
+/// already do for their own toggles.
+fn airplane_mode_enabled(state: &Rc<QamPageState>) -> bool {
+    let wifi_off = !state.nm.is_available() || !state.nm.wireless_enabled();
+    let bt_off = !state.bt.is_available() || !state.bt.powered();
+    wifi_off && bt_off
+}
+
+fn refresh_airplane(state: &Rc<QamPageState>) {
+    let enabled = airplane_mode_enabled(state);
+    state.airplane_button.set_label(if enabled { "Airplane Mode: On" } else { "Airplane Mode: Off" });
+    if enabled {
+        state.airplane_button.add_css_class("current");
+    } else {
+        state.airplane_button.remove_css_class("current");
+    }
+}
+
+/// Toggling engages both radios off, or restores both on - a real
+/// per-radio "was it on before airplane mode" memory would need
+/// persisted state for a control meant to be a quick, reversible
+/// all-off switch; every phone/desktop airplane-mode toggle already
+/// works this simpler bidirectional way (off/off <-> on/on), not a
+/// snapshot-and-restore.
+fn toggle_airplane_mode(state: &Rc<QamPageState>) {
+    let turning_on = !airplane_mode_enabled(state);
+    if state.nm.is_available() {
+        state.nm.set_wireless_enabled(!turning_on);
+    }
+    if state.bt.is_available() {
+        state.bt.set_powered(!turning_on);
+    }
+    refresh_wifi(state);
+    refresh_bluetooth(state);
+    refresh_airplane(state);
 }
 
 fn refresh_wifi(state: &Rc<QamPageState>) {
@@ -350,11 +442,24 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     let (volume_row, volume_label, volume_down, volume_up) = build_stepped_row("Volume", "Volume Down", "Volume Up");
     quick_page.append(&volume_row);
 
+    let output_title = gtk::Label::new(Some("Output"));
+    output_title.add_css_class("settings-option-description");
+    output_title.set_halign(gtk::Align::Start);
+    quick_page.append(&output_title);
+    let output_button = gtk::Button::new();
+    let output_label = gtk::Label::new(Some(""));
+    output_button.set_child(Some(&output_label));
+    output_button.add_css_class("settings-option-row");
+    quick_page.append(&output_button);
+
     let wifi_button = build_toggle_row("Wi-Fi");
     quick_page.append(&wifi_button);
 
     let bt_button = build_toggle_row("Bluetooth");
     quick_page.append(&bt_button);
+
+    let airplane_button = build_toggle_row("Airplane Mode");
+    quick_page.append(&airplane_button);
 
     content.add_named(&quick_page, Some("quick"));
 
@@ -433,6 +538,9 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
         wifi_button,
         bt,
         bt_button,
+        output_label,
+        output_button,
+        airplane_button,
     });
 
     select_tab(&state, 0);
@@ -476,6 +584,7 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
         wifi_button.connect_clicked(move |_| {
             state.nm.set_wireless_enabled(!state.nm.wireless_enabled());
             refresh_wifi(&state);
+            refresh_airplane(&state);
         });
     }
     {
@@ -484,6 +593,21 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
         bt_button.connect_clicked(move |_| {
             state.bt.set_powered(!state.bt.powered());
             refresh_bluetooth(&state);
+            refresh_airplane(&state);
+        });
+    }
+    {
+        let output_button = state.output_button.clone();
+        let state = state.clone();
+        output_button.connect_clicked(move |_| {
+            cycle_output(&state);
+        });
+    }
+    {
+        let airplane_button = state.airplane_button.clone();
+        let state = state.clone();
+        airplane_button.connect_clicked(move |_| {
+            toggle_airplane_mode(&state);
         });
     }
     {
