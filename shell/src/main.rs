@@ -77,7 +77,7 @@ const LAUNCH_WATCH_INTERVAL: Duration = Duration::from_millis(500);
 /// progress.
 const SEEDING_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum View {
     Home,
     Switcher,
@@ -824,7 +824,10 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     }
 
     let (button, pressed) = match event {
-        GamepadEvent::Button { button, pressed } => (button, pressed),
+        GamepadEvent::Button { button, pressed } => {
+            tracing::info!(?button, pressed, overlay_visible = state.overlay_visible.get(), "DIAG raw button event");
+            (button, pressed)
+        }
         GamepadEvent::StickMotion { dx, dy } => {
             on_stick_motion(state, dx, dy);
             return;
@@ -1140,6 +1143,13 @@ fn same_widget(a: Option<&gtk::Widget>, b: Option<&gtk::Widget>) -> bool {
 /// D-pad navigation: routes to the switcher or power popover if either is
 /// showing, otherwise moves plain GTK focus.
 fn navigate(state: &Rc<ShellState>, direction: gtk::DirectionType) {
+    let focus_now = gtk::prelude::GtkWindowExt::focus(&state.overlay_window);
+    tracing::info!(
+        ?direction,
+        view = ?state.view.get(),
+        focus_widget = focus_now.as_ref().map(|w| w.type_().name()).unwrap_or("<none>"),
+        "DIAG navigate"
+    );
     if state.view.get() == View::Switcher {
         if direction == gtk::DirectionType::Left {
             step_switcher(state, -1);
@@ -1215,7 +1225,14 @@ fn activate_focused(state: &Rc<ShellState>) {
         return;
     }
 
-    match gtk::prelude::GtkWindowExt::focus(&state.overlay_window) {
+    let focus_now = gtk::prelude::GtkWindowExt::focus(&state.overlay_window);
+    tracing::info!(
+        view = ?state.view.get(),
+        focus_widget = focus_now.as_ref().map(|w| w.type_().name()).unwrap_or("<none>"),
+        "DIAG activate_focused"
+    );
+
+    match focus_now {
         Some(widget) => {
             // Not widget.activate() - confirmed live (a standalone
             // gtk4-rs repro against this exact GTK 4.22 build) that
@@ -1600,6 +1617,22 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
         state.overlay_window.present();
         state.overlay_visible.set(true);
         sync_gamepad_grab(state);
+        // wake_display()'s own doc comment: pointer motion is the *only*
+        // path gamepad input has into Mir at all - D-pad/face buttons are
+        // consumed entirely as shell-internal navigation and never reach
+        // Mir's own input dispatch. Reported live: d-pad/button
+        // navigation (including this same focus_first_app() call just
+        // below) had no visible effect at all until the stick was moved
+        // at least once, after which it worked reliably from then on -
+        // consistent with Mir not granting this surface real input focus
+        // until *something* reaches its own dispatch, which only ever
+        // happens via a pointer motion. Previously that motion only ever
+        // came reactively, from the user's very first button press (see
+        // handle_gamepad_event()'s own `wake_display()` call) - too late
+        // for GTK's focus_first_app() call below to already be usable.
+        // Sending it here, proactively, the moment the window actually
+        // becomes visible, closes that gap.
+        wake_display(state);
     }
 
     if view == View::Home {

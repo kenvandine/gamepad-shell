@@ -298,7 +298,52 @@ struct DeviceState {
     repeating: Option<PadButton>,
     /// When the next repeat event for `repeating` is due.
     repeat_deadline: Option<Instant>,
+
+    /// Consecutive `fetch_events()` batches that contained nothing but
+    /// `ForceFeedback`/`Synchronization` noise - no `Key`/`AbsoluteAxis`
+    /// progress at all. See `quiet_until`'s own doc comment for why this
+    /// exists.
+    garbage_streak: u32,
+    /// How many throttle cooldowns in a row this device has needed,
+    /// back to back with no real event seen in between - what
+    /// `record_batch()` doubles `quiet_until`'s duration against, so a
+    /// device that never clears up stops being re-checked every tick.
+    quiet_cycles: u32,
+    /// Set once `garbage_streak` crosses `GARBAGE_STREAK_THRESHOLD`:
+    /// this device's fd is left out of the poll set entirely until this
+    /// deadline, rather than re-checked on every tick. Confirmed live on
+    /// a real MSI Claw: this controller's kernel driver can get stuck
+    /// endlessly re-delivering one stale FF/SYN_REPORT pair forever (no
+    /// disconnect, no error) - `poll()` reports the fd readable on every
+    /// single tick, and a tight per-tick loop busy-spins reading the
+    /// same garbage instead of ever blocking, which was silently
+    /// starving real Key/AbsoluteAxis processing on this exact device
+    /// (the d-pad went dead this way while the same reading loop still
+    /// serviced everything else fine). `clear_stuck_ff_effects()` clears
+    /// the *known* trigger at open time, but the same state has been
+    /// observed recurring later in a session (this shell is not the
+    /// only opener of this device - a game's own native gamepad support
+    /// opens it too, and can retrigger whatever kernel-side condition
+    /// causes this) - this is the backstop for whenever that happens
+    /// again, not a replacement for the startup clear.
+    quiet_until: Option<Instant>,
 }
+
+/// How many consecutive garbage-only batches from one device before it
+/// gets throttled - low enough to react quickly once the real stuck-loop
+/// pattern starts (which repeats on literally every tick, so this fires
+/// within a handful of milliseconds), high enough that a device
+/// legitimately quiet for a few ticks (nobody touching it) never trips
+/// it by accident.
+const GARBAGE_STREAK_THRESHOLD: u32 = 5;
+/// Initial throttle cooldown once `GARBAGE_STREAK_THRESHOLD` is crossed;
+/// doubles (see `handle_device_readable()`) each time the device is
+/// still garbage-only immediately after a cooldown expires, capped at
+/// `MAX_QUIET`, so a device that clears up starts responding again
+/// within a tick or two, while one that never clears up (the case
+/// actually observed) stops wasting CPU re-discovering that every 16ms.
+const INITIAL_QUIET: Duration = Duration::from_millis(200);
+const MAX_QUIET: Duration = Duration::from_secs(2);
 
 impl DeviceState {
     fn stop_repeat(&mut self) {
@@ -310,10 +355,68 @@ impl DeviceState {
         self.repeating = Some(button);
         self.repeat_deadline = Some(Instant::now() + REPEAT_DELAY);
     }
+
+    /// Called once per `fetch_events()` batch with whether it contained
+    /// any real `Key`/`AbsoluteAxis` progress - see `quiet_until`'s own
+    /// doc comment for what this is defending against.
+    fn record_batch(&mut self, had_real_event: bool) {
+        if had_real_event {
+            self.garbage_streak = 0;
+            self.quiet_cycles = 0;
+            self.quiet_until = None;
+            return;
+        }
+
+        self.garbage_streak += 1;
+        if self.garbage_streak < GARBAGE_STREAK_THRESHOLD {
+            return;
+        }
+
+        if self.garbage_streak == GARBAGE_STREAK_THRESHOLD {
+            tracing::warn!(path = %self.path.display(), "gamepad device stuck delivering only FF/sync noise; throttling reads");
+        }
+        let quiet_for = (INITIAL_QUIET * (1 << self.quiet_cycles.min(4))).min(MAX_QUIET);
+        self.quiet_cycles += 1;
+        self.quiet_until = Some(Instant::now() + quiet_for);
+    }
+
+    fn is_quiet(&self) -> bool {
+        self.quiet_until.is_some_and(|until| Instant::now() < until)
+    }
+}
+
+// `EVIOCRMFF` - `_IOW('E', 0x81, int)` in the kernel's own
+// linux/input.h, the same request evdev's own (private) sys.rs issues
+// internally for `Device::erase_effect()`. Redefined locally since that
+// module is not exported - this is stable kernel UAPI, safe to redefine.
+nix::ioctl_write_int!(eviocrmff, b'E', 0x81);
+
+/// Removes every uploaded FF (force-feedback/rumble) effect slot on
+/// `device`, ignoring errors (an empty slot just errors harmlessly -
+/// this is a best-effort clear, not a required step, and requires no
+/// write access beyond the ioctl itself). Confirmed live: this Claw's
+/// built-in controller can get stuck permanently re-delivering a stale
+/// FF/SYN_REPORT pair on every `poll()` wakeup, forever, drowning out
+/// every real Key/AbsoluteAxis event behind it (d-pad, buttons, sticks)
+/// with no crash and no disconnect - exactly the "controller looks
+/// fully connected but nothing responds" symptom this was chased
+/// through for hours. This shell has no rumble feature and never
+/// uploads an effect itself, so whatever is stuck in these slots was
+/// left there by something else entirely (Windows/MSI Center, at some
+/// point in this unit's history) - clearing it here, once, before this
+/// device is ever treated as "the" gamepad, costs nothing on hardware
+/// that was never stuck in the first place.
+fn clear_stuck_ff_effects(device: &Device) {
+    use std::os::fd::AsRawFd;
+    let slots = device.max_ff_effects().max(16);
+    for effect_id in 0..slots as u64 {
+        let _ = unsafe { eviocrmff(device.as_raw_fd(), effect_id) };
+    }
 }
 
 fn try_open_device(path: &Path, host_kind: HandheldKind) -> Option<DeviceState> {
     let device = Device::open(path).ok()?;
+    clear_stuck_ff_effects(&device);
 
     let has_btn_south = device
         .supported_keys()
@@ -370,6 +473,9 @@ fn try_open_device(path: &Path, host_kind: HandheldKind) -> Option<DeviceState> 
         stick_ay: 0.0,
         repeating: None,
         repeat_deadline: None,
+        garbage_streak: 0,
+        quiet_cycles: 0,
+        quiet_until: None,
     })
 }
 
@@ -637,6 +743,8 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
 
     let Some(state) = runtime.devices.get_mut(path) else { return };
 
+    let had_real_event = summaries.iter().any(|summary| matches!(summary, EventSummary::Key(..) | EventSummary::AbsoluteAxis(..)));
+
     for summary in summaries {
         match summary {
             EventSummary::Key(_, code, value) => {
@@ -681,6 +789,8 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
             _ => {}
         }
     }
+
+    state.record_batch(had_real_event);
 }
 
 /// Acquires a systemd-logind `handle-power-key` *block* inhibitor lock and
@@ -793,7 +903,12 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
         if let Some(fd) = inotify_fd {
             fds.push(PollFd::new(fd, PollFlags::POLLIN));
         }
-        let device_paths: Vec<PathBuf> = runtime.order.clone();
+        // Excludes any device currently throttled by `DeviceState::is_quiet()`
+        // (see that field's own doc comment) - filtered out of
+        // `device_paths` itself, not just skipped when building `fds`, so
+        // the two stay index-aligned for the `device_ready` lookup below.
+        let device_paths: Vec<PathBuf> =
+            runtime.order.iter().filter(|path| runtime.devices.get(*path).is_some_and(|state| !state.is_quiet())).cloned().collect();
         for path in &device_paths {
             if let Some(state) = runtime.devices.get(path) {
                 fds.push(PollFd::new(state.device.as_fd(), PollFlags::POLLIN));
