@@ -76,6 +76,12 @@ const LAUNCH_WATCH_INTERVAL: Duration = Duration::from_millis(500);
 /// `snapd.seeded.service` while first-boot snap seeding is still in
 /// progress.
 const SEEDING_POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// How often `prime_overlay_focus()` retries waking the display and
+/// re-focusing the Home grid after the overlay's very first show, and how
+/// many times it tries before giving up - see that function's own doc
+/// comment for why one shot at this isn't reliable.
+const OVERLAY_FOCUS_PRIME_INTERVAL: Duration = Duration::from_millis(150);
+const OVERLAY_FOCUS_PRIME_ATTEMPTS: u32 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum View {
@@ -807,6 +813,49 @@ fn wake_display(state: &Rc<ShellState>) {
     };
     let (width, height) = output_size(&state.overlay_window);
     vpointer.send_motion_absolute(state.pointer_x.get(), state.pointer_y.get(), width, height);
+}
+
+/// Backstop for `show_overlay()`'s own proactive `wake_display()` call on
+/// the overlay's very first show. That single call is a race, not a fix:
+/// `present()`/`set_visible()` only *request* Mir map the freshly-created
+/// layer-shell surface, acking that is a separate async round trip, and a
+/// synthetic pointer motion sent before Mir finishes it has nothing to
+/// land on. Reported live on a real cold boot even with that call in
+/// place: d-pad stayed dead in the Home grid until an unrelated button
+/// that happens to emit a real hardware key event reached Mir's dispatch
+/// first - i.e. exactly the class of event `wake_display()` was already
+/// trying to synthesize, just arriving later, by accident, from something
+/// else.
+///
+/// Turns the one shot into a short retry instead of waiting on the user
+/// to supply that second event themselves: resends the wake pulse and
+/// retries `focus_first_app()` every `OVERLAY_FOCUS_PRIME_INTERVAL` until
+/// real GTK focus has landed in the grid, the overlay isn't on Home
+/// anymore (e.g. the Switcher opened via its own real key event in the
+/// meantime - see DPAD_DEBUG_NOTES.md - which this must not fight), or it
+/// has been hidden again, capped at `OVERLAY_FOCUS_PRIME_ATTEMPTS` tries so a
+/// permanently-unmapped surface doesn't retry forever.
+fn prime_overlay_focus(state: &Rc<ShellState>) {
+    let attempts_left = Cell::new(OVERLAY_FOCUS_PRIME_ATTEMPTS);
+    let state = state.clone();
+    glib::source::timeout_add_local(OVERLAY_FOCUS_PRIME_INTERVAL, move || {
+        let focus = gtk::prelude::GtkWindowExt::focus(&state.overlay_window);
+        let in_grid = focus.as_ref().is_some_and(|w| w.is_ancestor(&state.app_grid));
+
+        if !state.overlay_visible.get() || state.view.get() != View::Home || in_grid {
+            return glib::ControlFlow::Break;
+        }
+
+        wake_display(&state);
+        focus_first_app(&state);
+
+        attempts_left.set(attempts_left.get() - 1);
+        if attempts_left.get() == 0 {
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
+        }
+    });
 }
 
 /// Subset of on_pad_button(): D-pad/A/B/L1/R1 navigate the Home grid and
@@ -1631,8 +1680,22 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
         // handle_gamepad_event()'s own `wake_display()` call) - too late
         // for GTK's focus_first_app() call below to already be usable.
         // Sending it here, proactively, the moment the window actually
-        // becomes visible, closes that gap.
+        // becomes visible, closes that gap - except reported live *again*
+        // on a real cold boot: this single, synchronous call still races
+        // Mir actually finishing mapping the freshly-presented layer-shell
+        // surface (present()/set_visible() only *request* the map - Mir
+        // acking it is a separate, asynchronous round trip), so it can
+        // still fire before there is anything for it to wake. Confirmed by
+        // the user working around it live: tapping an unrelated button
+        // that happens to send a real hardware key (see
+        // DPAD_DEBUG_NOTES.md's "which physical button is Guide" thread)
+        // is what actually reached Mir's dispatch and unstuck focus - a
+        // second, genuine Mir-routed input event, same class as this one,
+        // just later. prime_overlay_focus() below turns this from a single
+        // shot into a short retry so the shell no longer depends on the
+        // user supplying that second event by accident.
         wake_display(state);
+        prime_overlay_focus(state);
     }
 
     if view == View::Home {

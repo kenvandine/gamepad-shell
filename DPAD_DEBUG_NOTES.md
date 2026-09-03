@@ -193,6 +193,65 @@ look before committing - the diagnostic tracing especially should
 probably be gated or removed before this ever ships, but is left as-is
 for tomorrow's continued live debugging.
 
+## 2026-09-03: focus-priming fix + a likely explanation for the "it started working" reports
+
+New user report, gathered with a clean head (no FF-busy-loop symptoms
+this time): on a cold boot, d-pad does nothing in the Home launcher, but
+tapping "the button below Guide" on the MSI Claw makes the launcher
+*appear* to gain d-pad focus - Left/Right moves between "items" - but A
+never activates anything, and Up never reaches the top bar (Settings/
+Power).
+
+That specific combination (Left/Right works, Up/Down and A don't) is not
+Home grid behavior at all - it is `navigate()`'s `View::Switcher` early
+return (`shell/src/main.rs`'s `navigate()`, the first `if` in the
+function): in the Switcher, only Left/Right are wired
+(`step_switcher()`), Up/Down do nothing, and `activate_switcher_selection()`
+only does anything if a real running app is selected. So the "button
+below Guide" is very likely triggering the Switcher (`step_switcher()`
+via `"switcher-next"`/`"switcher-prev"` IPC, or a Guide-hold), not
+actually fixing Home's own d-pad focus - the user was navigating the
+Switcher the whole time, not the launcher. Worth confirming directly
+next time: check `state.view.get()` (or the DIAG tracing) at the moment
+d-pad "starts working" - if it reads `Switcher`, this theory is
+confirmed and the Home-grid bug is still completely unfixed by that
+button press. This may also be the missing piece of "which physical
+button is Guide" (see item 6 above): a button that lands you in the
+Switcher and responds to Left/Right is consistent with
+`compositor/window_manager.cpp`'s Alt+Tab-style keyboard shortcut path
+(`switcher-next`/`switcher-prev`/`switcher-commit` over IPC) rather than
+the gamepad's own `BTN_MODE` → `PadButton::Guide` path in `gamepad.rs` -
+i.e. the Claw's extra button may be emitting a real keyboard combo
+picked up by the compositor, not a gamepad button at all.
+
+Separately, actually fixed this session: `show_overlay()`'s proactive
+`wake_display()` call (added earlier the same day, see the
+`896170e` commit) was still not reliable on a real cold boot.
+That call is a single, synchronous pointer-motion send made right after
+`present()`/`set_visible(true)` - but those only *request* Mir map the
+freshly-created layer-shell surface; Mir acking that is a separate,
+async round trip, so the single synthetic motion can still be sent
+before there is anything for it to land on. `prime_overlay_focus()`
+(new function, called right after `wake_display()` in the same
+`!was_visible` branch) turns that one shot into a short retry -
+resending the wake pulse and re-attempting `focus_first_app()` every
+`OVERLAY_FOCUS_PRIME_INTERVAL` (150ms) for up to
+`OVERLAY_FOCUS_PRIME_ATTEMPTS` (10) tries, stopping as soon as real GTK
+focus lands in the grid, the view moves off Home (e.g. the Switcher
+mystery button above), or the overlay is hidden again. This is a
+mitigation for the timing race, not a fix for whatever in Mir requires a
+real routed input event before it will let this surface actually behave
+(still not root-caused - see "next steps" below).
+
+**Still unverified (no real hardware in this environment to test
+against):** whether this retry actually closes the gap on the Claw. Next
+session with hardware access should confirm on a real cold boot, with
+the DIAG tracing (`"DIAG navigate"`/`"DIAG activate_focused"`) still in
+place, that: (1) Home's own d-pad focus now works without touching any
+other button first, and (2) if it still doesn't, capture what
+`state.view.get()` reads when the "other button" is pressed, to confirm
+or rule out the Switcher-confusion theory above.
+
 ## Earlier in this same session (unrelated, already committed/shipped)
 
 For context, before any of the above, this session also
