@@ -138,6 +138,12 @@ pub enum GamepadEvent {
     /// main.rs opens the power dialog in response - same UI as clicking
     /// the top-bar power button, so no separate dialog is needed.
     PowerButton,
+    /// Candidate MSI Claw Desktop-Mode drift signal - see
+    /// `record_msi_claw_drift_signal()`'s own doc comment for exactly
+    /// what this is (and is not) evidence of. Fires at most once per
+    /// debounced streak-crossing; `main.rs` owns all further rate-
+    /// limiting and the actual decision to request a fix.
+    MsiClawDriftDetected,
 }
 
 pub enum GamepadCommand {
@@ -382,6 +388,17 @@ struct DeviceState {
     /// causes this) - this is the backstop for whenever that happens
     /// again, not a replacement for the startup clear.
     quiet_until: Option<Instant>,
+
+    /// When `try_open_device()` opened this device - see
+    /// `MSI_DRIFT_WARMUP_AFTER_OPEN`.
+    opened_at: Instant,
+    /// Consecutive-ish (see `MSI_DRIFT_SIGNAL_WINDOW`) dpad presses
+    /// reaching `update_direction()` on a `PadKind::MsiClaw` device -
+    /// see `record_msi_claw_drift_signal()`'s own doc comment for what
+    /// this counts and why.
+    msi_drift_streak: u32,
+    /// When `msi_drift_streak` was last incremented.
+    msi_drift_last_signal: Option<Instant>,
 }
 
 /// How many consecutive garbage-only batches from one device before it
@@ -399,6 +416,29 @@ const GARBAGE_STREAK_THRESHOLD: u32 = 5;
 /// actually observed) stops wasting CPU re-discovering that every 16ms.
 const INITIAL_QUIET: Duration = Duration::from_millis(200);
 const MAX_QUIET: Duration = Duration::from_secs(2);
+
+/// How many dpad presses reaching `update_direction()` on a
+/// `PadKind::MsiClaw` device, within `MSI_DRIFT_SIGNAL_WINDOW` of each
+/// other, before `record_msi_claw_drift_signal()` sends
+/// `GamepadEvent::MsiClawDriftDetected` - see that function's own doc
+/// comment for the evidence behind why this path firing at all is
+/// already anomalous for this specific `PadKind`. Debounced (more than
+/// one) for the same reason `GARBAGE_STREAK_THRESHOLD` is: react to a
+/// real, repeating pattern, not a single spurious edge.
+const MSI_DRIFT_STREAK_THRESHOLD: u32 = 3;
+/// A press arriving more than this long after the previous one restarts
+/// the streak at 1 rather than continuing to accumulate - an old,
+/// unrelated press from long ago should not combine with a new one to
+/// cross the threshold.
+const MSI_DRIFT_SIGNAL_WINDOW: Duration = Duration::from_secs(30);
+/// Suppresses drift detection for this long after `try_open_device()`
+/// opens the device. Defensive, **not confirmed live**: a freshly
+/// (re)opened device replaying stale hat/button state on its very
+/// first read is a plausible false-positive source, the same general
+/// class of "device-reopen transient" `clear_stuck_ff_effects()`
+/// already takes seriously for the unrelated FF-noise problem above -
+/// but nobody has deliberately tested that this specific path needs it.
+const MSI_DRIFT_WARMUP_AFTER_OPEN: Duration = Duration::from_secs(5);
 
 impl DeviceState {
     fn stop_repeat(&mut self) {
@@ -437,6 +477,76 @@ impl DeviceState {
 
     fn is_quiet(&self) -> bool {
         self.quiet_until.is_some_and(|until| Instant::now() < until)
+    }
+
+    /// Called from `update_direction()`'s press branch, only for
+    /// `PadKind::MsiClaw` devices, on every dpad press that reaches this
+    /// function at all. Live captures earlier this project's own
+    /// debugging session (see DPAD_DEBUG_NOTES.md) already established
+    /// that while this controller is correctly in its firmware "Desktop
+    /// Mode" - the mode this shell's own dpad-as-arrow-keys Home
+    /// navigation is built against - a dpad press produces **zero**
+    /// events on this evdev node at all; the dpad instead reports as
+    /// keyboard arrow scancodes on a completely different HID interface
+    /// this module never opens for that purpose. So a press reaching
+    /// this function, for this one `PadKind`, is already anomalous by
+    /// this project's own confirmed evidence - no new evdev read, no new
+    /// device open, just tagging an already-running code path.
+    ///
+    /// **Not confirmed**: what this same node reports once the
+    /// controller has genuinely drifted into Gamepad/XInput mode -
+    /// inferred from the HID descriptor's declared `ABS_HAT0X`
+    /// capability and standard XInput convention, never directly
+    /// captured. If a real drift recurrence is ever caught by this
+    /// signal firing with the fix left disabled (see
+    /// `GAMEPAD_MSI_DRIFT_AUTOFIX` in `main.rs`) - or, just as tellingly,
+    /// if a real recurrence happens and this signal never fires - that
+    /// is what needs revisiting here, not the debounce/window constants.
+    ///
+    /// Debounced via `MSI_DRIFT_STREAK_THRESHOLD` or a real repeating
+    /// pattern, not a single press - and via `MSI_DRIFT_SIGNAL_WINDOW`,
+    /// old presses long separated from a new one restart the streak
+    /// rather than combining with it. Deliberately does *not* reset on
+    /// dpad release: `update_direction()` fires on both press and
+    /// release, so resetting there would make the threshold practically
+    /// unreachable for normal press-then-release dpad use (streak would
+    /// go 0->1->0 every single time) - caught during this feature's own
+    /// design, worth remembering if this function is ever touched again.
+    fn record_msi_claw_drift_signal(&mut self, events: &Sender<GamepadEvent>) {
+        if self.opened_at.elapsed() < MSI_DRIFT_WARMUP_AFTER_OPEN {
+            return;
+        }
+
+        let (streak, last_signal, fired) = msi_claw_drift_streak_update(self.msi_drift_streak, self.msi_drift_last_signal, Instant::now());
+        self.msi_drift_streak = streak;
+        self.msi_drift_last_signal = last_signal;
+
+        if fired {
+            tracing::warn!(path = %self.path.display(), "MSI Claw: candidate Desktop-Mode drift signal");
+            let _ = events.send(GamepadEvent::MsiClawDriftDetected);
+        }
+    }
+}
+
+/// Pure streak-update logic behind `record_msi_claw_drift_signal()` -
+/// split out so it is directly unit-testable without a real
+/// `evdev::Device` (this file's existing convention: only free "pure
+/// logic" functions like `trigger_pressed()`/`axis_analog()` above get
+/// direct unit tests, since a `DeviceState` needs a real opened device
+/// to construct at all). Given the current `(streak, last_signal)` and
+/// `now`, returns the updated pair plus whether the threshold was just
+/// crossed - the caller sends `GamepadEvent::MsiClawDriftDetected`
+/// exactly when this is `true`. A crossing resets the returned streak
+/// to 0 (not left sitting at the threshold) so a later, independent
+/// drift episode in the same session can still be detected fresh.
+fn msi_claw_drift_streak_update(streak: u32, last_signal: Option<Instant>, now: Instant) -> (u32, Option<Instant>, bool) {
+    let stale = last_signal.is_none_or(|last| now.duration_since(last) > MSI_DRIFT_SIGNAL_WINDOW);
+    let streak = if stale { 1 } else { streak + 1 };
+
+    if streak == MSI_DRIFT_STREAK_THRESHOLD {
+        (0, Some(now), true)
+    } else {
+        (streak, Some(now), false)
     }
 }
 
@@ -537,6 +647,9 @@ fn try_open_device(path: &Path, host_kind: HandheldKind) -> Option<DeviceState> 
         garbage_streak: 0,
         quiet_cycles: 0,
         quiet_until: None,
+        opened_at: Instant::now(),
+        msi_drift_streak: 0,
+        msi_drift_last_signal: None,
     })
 }
 
@@ -775,6 +888,10 @@ fn update_direction(path: &Path, state: &mut DeviceState, events: &Sender<Gamepa
     if let Some(button) = button {
         let _ = events.send(GamepadEvent::Button { button, pressed: true });
         state.start_repeat(button);
+
+        if state.kind == PadKind::MsiClaw {
+            state.record_msi_claw_drift_signal(events);
+        }
     }
 
     let _ = path; // kept for symmetry/debugging; not otherwise needed here
@@ -1163,6 +1280,53 @@ mod tests {
     fn trigger_pressed_degenerate_range_keeps_prior_state() {
         assert!(!trigger_pressed(&absinfo(0, 0), 0, false));
         assert!(trigger_pressed(&absinfo(0, 0), 0, true));
+    }
+
+    #[test]
+    fn msi_claw_drift_streak_below_threshold_does_not_fire() {
+        let now = Instant::now();
+        let (streak, _, fired) = msi_claw_drift_streak_update(0, None, now);
+        assert_eq!(streak, 1);
+        assert!(!fired);
+
+        let (streak, last, fired) = msi_claw_drift_streak_update(streak, Some(now), now);
+        assert_eq!(streak, 2);
+        assert!(!fired);
+        assert_eq!(last, Some(now));
+    }
+
+    #[test]
+    fn msi_claw_drift_streak_fires_exactly_at_threshold() {
+        let now = Instant::now();
+        let (streak, _, fired) = msi_claw_drift_streak_update(0, None, now);
+        assert!(!fired);
+        let (streak, _, fired) = msi_claw_drift_streak_update(streak, Some(now), now);
+        assert!(!fired);
+        let (streak, _, fired) = msi_claw_drift_streak_update(streak, Some(now), now);
+        assert_eq!(streak, 0, "a crossing resets the streak so a later episode starts fresh");
+        assert!(fired, "the third consecutive press should cross MSI_DRIFT_STREAK_THRESHOLD");
+    }
+
+    #[test]
+    fn msi_claw_drift_streak_does_not_immediately_refire() {
+        let now = Instant::now();
+        let (streak, _, _) = msi_claw_drift_streak_update(0, None, now);
+        let (streak, _, _) = msi_claw_drift_streak_update(streak, Some(now), now);
+        let (streak, _, fired) = msi_claw_drift_streak_update(streak, Some(now), now);
+        assert!(fired);
+        // Streak was reset to 0 by the crossing above - a fourth press
+        // right after starts a fresh count, not an immediate second fire.
+        let (_, _, fired_again) = msi_claw_drift_streak_update(streak, Some(now), now);
+        assert!(!fired_again);
+    }
+
+    #[test]
+    fn msi_claw_drift_streak_restarts_after_the_signal_window() {
+        let t0 = Instant::now();
+        let t1 = t0 + MSI_DRIFT_SIGNAL_WINDOW + Duration::from_millis(1);
+        let (streak, _, fired) = msi_claw_drift_streak_update(2, Some(t0), t1);
+        assert_eq!(streak, 1, "a press this long after the last one should restart the streak, not continue it");
+        assert!(!fired);
     }
 
     #[test]

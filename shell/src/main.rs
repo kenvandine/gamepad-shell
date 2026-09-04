@@ -62,6 +62,22 @@ const GUIDE_HOLD: Duration = Duration::from_millis(380);
 /// - 20s is long enough that it cannot plausibly be an accidental grip,
 /// unlike GUIDE_HOLD's 380ms.
 const CONTROLLER_FIX_HOLD: Duration = Duration::from_secs(20);
+/// Shell-side cooldown between automatic `FixControllerModeLive` calls -
+/// see `handle_msi_claw_drift_detected()`. Defense-in-depth alongside
+/// gamepad-powerd's own `MIN_AUTO_FIX_INTERVAL`: this one avoids even
+/// attempting the D-Bus call too often; that one protects the hidraw
+/// write itself if some other caller is ever added.
+const MSI_DRIFT_FIX_MIN_INTERVAL: Duration = Duration::from_secs(300);
+/// Hard cap on automatic drift-fix attempts per `gamepad-shell` process
+/// lifetime - modeled explicitly on a proposal already considered and
+/// rejected earlier in this project's own debugging history
+/// (DPAD_DEBUG_NOTES.md): auto-fix-then-auto-reboot on every single
+/// cold boot, forever, with no way to tell an actually-fixed device from
+/// one that keeps drifting. An unresolved underlying cause should
+/// degrade to "stop trying automatically, tell the operator to use the
+/// chord or gamepad-shell.msi-mode-reset" rather than loop forever. A
+/// fresh process (next `snap refresh` or reboot) gets a fresh counter.
+const MSI_DRIFT_FIX_MAX_ATTEMPTS_PER_SESSION: u32 = 2;
 /// How long the stick-driven pointer sits still before it tucks itself
 /// away - see `park_pointer_offscreen()` and `on_stick_motion()`.
 const POINTER_IDLE_HIDE: Duration = Duration::from_millis(3000);
@@ -234,6 +250,15 @@ struct ShellState {
     controller_fix_r1_down: Cell<bool>,
     controller_fix_l2_down: Cell<bool>,
     controller_fix_r2_down: Cell<bool>,
+    /// Whether `handle_msi_claw_drift_detected()` is allowed to actually
+    /// request a live fix, or only log the detection - see that
+    /// function's own doc comment and DPAD_DEBUG_NOTES.md's continuous-
+    /// drift-detection entry for the staged-rollout reasoning. Read once
+    /// at startup from `GAMEPAD_MSI_DRIFT_AUTOFIX` (snap/snapcraft.yaml
+    /// ships it `"0"` by default).
+    drift_autofix_enabled: bool,
+    last_msi_drift_fix: Cell<Option<Instant>>,
+    msi_drift_fix_attempts: Cell<u32>,
     /// `Some` unless the compositor did not offer
     /// zwp_virtual_keyboard_manager_v1 - see `VkbdClient::new()`. When
     /// absent, the on-screen keyboard still shows (so its Settings-entry
@@ -593,6 +618,9 @@ fn activate_main_ui(app: &adw::Application) {
         controller_fix_r1_down: Cell::new(false),
         controller_fix_l2_down: Cell::new(false),
         controller_fix_r2_down: Cell::new(false),
+        drift_autofix_enabled: std::env::var("GAMEPAD_MSI_DRIFT_AUTOFIX").as_deref() == Ok("1"),
+        last_msi_drift_fix: Cell::new(None),
+        msi_drift_fix_attempts: Cell::new(0),
         vkbd,
         passthrough_keycode: Cell::new(None),
         osk_window: osk_window.window,
@@ -903,10 +931,14 @@ fn prime_overlay_focus(state: &Rc<ShellState>) {
 /// passthrough are deferred to when those modules land (task 29+) - there
 /// is nothing for them to act on yet.
 fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
-    // Every one of these (bar the two device-bookkeeping events below,
-    // which are not user activity) is real input - see
-    // `reset_auto_suspend_timer()`'s own doc comment.
-    if !matches!(event, GamepadEvent::KindChanged | GamepadEvent::DevicesChanged) {
+    // Every one of these (bar the device-bookkeeping events and the MSI
+    // Claw drift signal below, none of which are user activity) is real
+    // input - see `reset_auto_suspend_timer()`'s own doc comment.
+    // MsiClawDriftDetected is a hardware-condition signal derived from a
+    // dpad press already counted as real input when it first arrived
+    // (see `record_msi_claw_drift_signal()`), not a second, independent
+    // one - counting it again here would just double-reset the timer.
+    if !matches!(event, GamepadEvent::KindChanged | GamepadEvent::DevicesChanged | GamepadEvent::MsiClawDriftDetected) {
         reset_auto_suspend_timer(state);
     }
 
@@ -924,6 +956,10 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
             return;
         }
         GamepadEvent::DevicesChanged => return,
+        GamepadEvent::MsiClawDriftDetected => {
+            handle_msi_claw_drift_detected(state);
+            return;
+        }
         GamepadEvent::VolumeUp => {
             let new_state = gp_shell::volume_manager::adjust(5)
                 .or_else(gp_shell::volume_manager::current);
@@ -1256,6 +1292,51 @@ fn trigger_controller_fix(state: &Rc<ShellState>) {
     state.launch_banner_spinner.set_spinning(true);
     state.controller_fix_client.try_reconnect();
     state.controller_fix_client.fix_controller_mode();
+}
+
+/// Handles `GamepadEvent::MsiClawDriftDetected` - see
+/// `record_msi_claw_drift_signal()`'s own doc comment for what the
+/// signal actually is (and is not) evidence of, and
+/// DPAD_DEBUG_NOTES.md's continuous-drift-detection entry for why this
+/// exists as a *live, no-reboot* sibling of `trigger_controller_fix()`
+/// rather than reusing that chord's own path: this may fire during
+/// active gameplay, where `trigger_controller_fix()`'s visible banner +
+/// unconditional reboot would be a serious regression on a false
+/// positive, not just an inconvenience.
+///
+/// Deliberately silent (no banner, no UI) even when it does act -
+/// `fix_controller_mode_live()` does not reboot, so there is nothing for
+/// a banner to explain or wait out.
+fn handle_msi_claw_drift_detected(state: &Rc<ShellState>) {
+    if !state.drift_autofix_enabled {
+        // Observe-only rollout phase (GAMEPAD_MSI_DRIFT_AUTOFIX unset/
+        // "0", the shipped default) - log the candidate signal so a
+        // burn-in period can confirm zero false positives during
+        // ordinary use before this is ever allowed to act on its own.
+        tracing::warn!("MSI Claw drift signal observed (auto-fix disabled; GAMEPAD_MSI_DRIFT_AUTOFIX=1 to enable)");
+        return;
+    }
+
+    if let Some(last) = state.last_msi_drift_fix.get() {
+        if last.elapsed() < MSI_DRIFT_FIX_MIN_INTERVAL {
+            tracing::warn!("MSI Claw drift signal observed, but within the cooldown of the last auto-fix; skipping");
+            return;
+        }
+    }
+
+    if state.msi_drift_fix_attempts.get() >= MSI_DRIFT_FIX_MAX_ATTEMPTS_PER_SESSION {
+        tracing::warn!(
+            attempts = state.msi_drift_fix_attempts.get(),
+            "MSI Claw drift signal observed, but this session already used its automatic-fix attempts - use the L1+L2+R1+R2 chord or gamepad-shell.msi-mode-reset"
+        );
+        return;
+    }
+
+    tracing::warn!("MSI Claw drift signal observed; requesting live mode fix (no reboot)");
+    state.last_msi_drift_fix.set(Some(Instant::now()));
+    state.msi_drift_fix_attempts.set(state.msi_drift_fix_attempts.get() + 1);
+    state.controller_fix_client.try_reconnect();
+    state.controller_fix_client.fix_controller_mode_live();
 }
 
 /// True when the currently focused app should keep the Guide/PS/Xbox

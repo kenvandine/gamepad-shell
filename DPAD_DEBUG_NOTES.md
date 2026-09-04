@@ -1009,3 +1009,119 @@ own firmware not being fully initialized yet at the point
 `gamepad-powerd` happens to start? Worth instrumenting with a real
 timestamp/uptime log line before the next automation attempt, not
 just re-trying the same unconditional call a fourth time.
+
+## Continuous MSI Claw Desktop-Mode drift detection (planned, then implemented)
+
+Asked directly whether to bundle HHD itself into this snap and let it
+own the fix, given HHD supports this device and switches its mode live.
+Researched HHD's actual architecture (its `pyproject.toml`, `__main__.py`,
+`src/hhd/device/claw/base.py`, its `adjustor` TDP/RGB plugin, and its
+own uinput virtual-controller layer) before answering rather than
+guessing. **Decision: don't bundle it** - same conclusion this file
+already recorded once before, re-confirmed with more evidence this time:
+the target device has zero Python anywhere in its runtime image today
+(confirmed repeatedly, live, elsewhere in this project's own gadget/
+model repos - not just a build-environment note), HHD wants its own
+`/etc/hhd` config, its own HTTP server, and its own virtual uinput
+controller, and none of `gamepad-shell` (evdev/joystick/raw-input) or
+`gamepad-powerd` (hidraw-msi-claw) currently plugs `uinput` at all -
+adding all of that would create a second process racing
+`gamepad-powerd` for ownership of the same hardware, the exact
+conflict this file already flagged as the real reason not to bundle,
+not a packaging detail. What HHD actually has worth taking is not its
+code but its *architecture idea*: `controller_loop()` never does a
+one-shot resend at process startup at all - it runs continuously in a
+background thread for the life of the session, checking for a drift
+signal on every iteration and correcting immediately if seen. Ported
+that idea to Rust instead, targeting the opposite steady state HHD does
+(this project wants Desktop Mode; HHD avoids it entirely, remapping in
+its own uinput layer instead - reworking this project's whole input
+architecture to match is a separate, bigger, still-deferred question).
+
+**Detection signal, and why it's trustworthy enough to build on**:
+`shell/src/gamepad.rs`'s `update_direction()` is the one function every
+dpad press/release already funnels through, for every `PadKind`. This
+file's own live captures already proved that while the MSI Claw is
+correctly in Desktop Mode, this exact path produces *zero* events for a
+dpad press - the dpad instead reports as keyboard arrow scancodes on a
+completely different HID interface `gamepad.rs` never opens. So a real
+`PadButton::Up/Down/Left/Right` reaching this function for a
+`PadKind::MsiClaw` device is already anomalous by this project's own
+confirmed evidence - no new evdev read, no new device open, just
+tagging an already-running, already-audited code path. **Still
+unconfirmed**: what this same node reports once genuinely drifted into
+Gamepad/XInput mode (inferred from the HID descriptor's `ABS_HAT0X`
+capability and standard XInput convention, never directly captured) -
+if a real recurrence is ever caught with the fix disabled and this
+signal does *not* fire, that is what needs revisiting, not the rate
+limits below.
+
+**Where detection vs. correction live**: detection in `gamepad-shell`
+(already has evdev access, already runs this exact path continuously,
+no plug changes needed); correction in `gamepad-powerd` (already root,
+already holds `hidraw-msi-claw`), reached via a **new method on the
+already-declared** `com.ubuntu.Gamepad.Power1` D-Bus interface
+(`FixControllerModeLive` - adding a method needs no new snap interface,
+since `dbus` covers the whole bus name, not individual methods). This
+satisfies "no new snap interfaces at all" while keeping the same
+privilege-separation rationale `msi_claw.rs` already documents.
+
+**Why this doesn't repeat incidents 1-3 above**: not tied to process/
+daemon startup in any way - can't race a `snap refresh` restart
+(incident 1), doesn't care whether the boot was cold (incident 2, which
+still failed anyway), and doesn't touch `gamepad-powerd`'s startup path
+at all (the actual cause of incident 3 was never identified, so this
+deliberately doesn't guess at it again). It reproduces exactly the one
+scenario this file's own testing *did* confirm safe: a live resend,
+mid-session, no reboot, controller already in active use.
+
+**Caught during design, before it shipped**: the first draft (from a
+planning sub-agent) proposed resetting the drift streak counter on
+every dpad *release* as well as incrementing it on press. Checked
+against the real `update_direction()`: it fires on both press *and*
+release, so a press-then-release cycle (completely normal dpad use)
+would have gone streak 0->1->0 every single time, making the threshold
+practically unreachable. Fixed before implementing: only increment on
+press; a separate time-window check (`MSI_DRIFT_SIGNAL_WINDOW`, 30s)
+restarts a stale streak instead, and a firing resets it to 0 for a
+later independent episode. Extracted the actual streak math into a
+pure, free function (`msi_claw_drift_streak_update()`) rather than a
+`DeviceState` method, specifically so it could be unit-tested at all -
+this file's own convention (confirmed by inspecting the existing FF-
+noise throttle, `record_batch()`) is that `DeviceState` methods don't
+get direct unit tests, since building one needs a real opened
+`evdev::Device`; only free "pure logic" functions do.
+
+**Safety rails, layered deliberately** (modeled explicitly on a
+proposal already considered and rejected earlier tonight - auto-fix-
+then-auto-reboot on every single cold boot, forever, with no way to
+tell an actually-fixed device from one that keeps drifting):
+- `gamepad-powerd`'s `FixControllerModeLive` never reboots (unlike the
+  chord's `FixControllerMode`) and is rate-limited to once per 5 minutes
+  server-side (`MIN_AUTO_FIX_INTERVAL`).
+- `gamepad-shell`'s own caller applies an independent 5-minute cooldown
+  (`MSI_DRIFT_FIX_MIN_INTERVAL`) plus a hard cap of 2 automatic attempts
+  per process lifetime (`MSI_DRIFT_FIX_MAX_ATTEMPTS_PER_SESSION`) -
+  after that, it stops trying and logs that the chord or
+  `gamepad-shell.msi-mode-reset` are needed instead. A fresh process
+  (next refresh or reboot) gets a fresh counter.
+- A staged opt-in, `GAMEPAD_MSI_DRIFT_AUTOFIX` (snapcraft.yaml ships it
+  `"0"`), gates whether a detection actually requests a fix or only logs
+  it - the observe-before-automate step every one of the three earlier
+  incidents skipped. Ships disabled; flip to `"1"` only after a clean
+  burn-in period (cold boot, `snap refresh`, and an extended in-game
+  session, all with zero false-positive log lines) - not yet done as of
+  this entry, since this landed as source only tonight.
+
+Implemented: `shell/src/gamepad.rs` (the detector + tests),
+`shell/src/main.rs` (`handle_msi_claw_drift_detected()`, the two rate-
+limit fields/constants), `shell/src/tdp_manager.rs`
+(`fix_controller_mode_live()`), `powerd/src/api.rs`
+(`fix_controller_mode_live()`, the daemon-side rate limit),
+`powerd/src/msi_claw.rs` (doc comment only - no logic change),
+`snap/snapcraft.yaml` (the `GAMEPAD_MSI_DRIFT_AUTOFIX` environment
+variable). All compiled, all existing + new unit tests pass. Not yet
+built into a snap or run on real hardware - see this entry's own
+Phase 1/2/3 rollout plan (observe-only burn-in, then one controlled
+live test with the chord/`msi-mode-reset` fallbacks intact, then trust
+for unattended use) before flipping the env var on a real device.

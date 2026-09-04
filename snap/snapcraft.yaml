@@ -440,6 +440,18 @@ apps:
       # own documented non-recompile fix for exactly this
       # (github.com/wmww/gtk4-layer-shell/blob/main/linking.md).
       LD_PRELOAD: $SNAP/usr/lib/x86_64-linux-gnu/libgtk4-layer-shell.so.0
+      # Staged rollout switch for gamepad.rs's continuous MSI Claw
+      # Desktop-Mode drift detector (record_msi_claw_drift_signal()) -
+      # see DPAD_DEBUG_NOTES.md's continuous-drift-detection entry.
+      # Ships "0" (observe-only: detections are logged, never acted on)
+      # so a burn-in period across ordinary sessions - cold boot, snap
+      # refresh, extended gameplay - can confirm zero false positives
+      # before this is ever allowed to request a live fix on its own.
+      # Flip to "1" only after that burn-in is clean; this project's own
+      # history is that automatic controller-mode fixes have looked fine
+      # briefly before failing three separate times, so treat one clean
+      # run at "0" as a prerequisite, not as sign-off on "1" itself.
+      GAMEPAD_MSI_DRIFT_AUTOFIX: "0"
     plugs:
       - audio-playback
       - audio-record

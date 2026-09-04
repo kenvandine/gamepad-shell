@@ -40,11 +40,29 @@
 //! See DPAD_DEBUG_NOTES.md's chord-trigger entry and the two after it
 //! for the full history of all three incidents.
 //!
+//! **Still not called automatically at process startup** - that specific
+//! shape (resend once when `gamepad-powerd` starts) is what failed all
+//! three times above and stays retired. A fourth, structurally different
+//! caller was added later, though: `api.rs`'s `fix_controller_mode_live()`,
+//! triggered by `gamepad-shell`'s own continuous evdev-based drift
+//! detector (`shell/src/gamepad.rs`'s `record_msi_claw_drift_signal()`)
+//! rather than by anything happening at daemon startup - see
+//! DPAD_DEBUG_NOTES.md's continuous-drift-detection entry for the full
+//! reasoning on why that shape was judged safe to try where the startup
+//! shape was not (it reproduces the one scenario tonight's testing did
+//! confirm safe: a live resend, mid-session, no reboot), and its own
+//! rate limits/attempt cap for why it still can't turn into a fourth
+//! unbounded-resend incident even if the detector's signal turns out to
+//! be noisier than hoped.
+//!
 //! `send_switch_to_desktop_mode()` is reachable through `api.rs`'s
-//! `FixControllerMode` D-Bus method (the shell's chord) and directly
-//! via `gamepad-shell.msi-mode-reset` (see that binary's own doc
-//! comment) - both manual, on-demand, run by a person who can see
-//! whether it actually helped.
+//! `FixControllerMode` D-Bus method (the shell's chord, always reboots),
+//! `fix_controller_mode_live()` (the drift detector, never reboots), and
+//! directly via `gamepad-shell.msi-mode-reset` (see that binary's own
+//! doc comment) - the first and third are manual, on-demand, run by a
+//! person who can see whether it actually helped; the second is the one
+//! exception, rate-limited and capped specifically because nobody is
+//! watching it fire.
 //!
 //! Lives here rather than in gamepad-shell itself because `/dev/hidraw*`
 //! nodes are root:root 0600 by default, with no udev rule granting the

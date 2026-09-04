@@ -184,4 +184,25 @@ impl TdpManagerClient {
             }
         });
     }
+
+    /// Fires gamepad-powerd's `FixControllerModeLive` - the same
+    /// switch-to-Desktop-Mode resend as `fix_controller_mode()`, but
+    /// **no reboot** and independently rate-limited on the daemon side
+    /// (see `FixControllerModeLive`'s own doc comment in
+    /// powerd/src/api.rs). Only ever called from
+    /// `main.rs::handle_msi_claw_drift_detected()`, itself gated behind
+    /// `GAMEPAD_MSI_DRIFT_AUTOFIX` and its own cooldown/attempt cap - see
+    /// that function's doc comment. Expected to run unattended (unlike
+    /// the chord), so failures here just log at `warn!`; the caller owns
+    /// any further consequence.
+    pub fn fix_controller_mode_live(&self) {
+        let borrowed = self.proxy.borrow();
+        let Some(proxy) = borrowed.as_ref() else { return };
+        tracing::info!("requesting FixControllerModeLive (drift-detector-triggered)");
+        proxy.call("FixControllerModeLive", None, gio::DBusCallFlags::NONE, -1, gio::Cancellable::NONE, |result| {
+            if let Err(error) = result {
+                tracing::warn!(%error, "FixControllerModeLive failed");
+            }
+        });
+    }
 }

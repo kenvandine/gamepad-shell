@@ -41,6 +41,16 @@ const REGISTER_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 /// its own safety margin is thinner than RAPL's).
 const MIN_SET_INTERVAL: Duration = Duration::from_millis(500);
 
+/// Refuses a second `FixControllerModeLive` call within this long of the
+/// last one - much longer than `MIN_SET_INTERVAL` deliberately: unlike a
+/// routine TDP/GPU write, this is a corrective action with real
+/// historical risk (see `msi_claw.rs`'s own doc comment for the three
+/// live incidents already caused by resending this command
+/// automatically) - a caller hammering this method is exactly the
+/// pattern most likely to turn a real drift into another live incident,
+/// not a benign rapid-click the way `MIN_SET_INTERVAL` guards against.
+const MIN_AUTO_FIX_INTERVAL: Duration = Duration::from_secs(300);
+
 pub struct PowerApi {
     backend: Arc<Backend>,
     vendor: Vendor,
@@ -49,6 +59,15 @@ pub struct PowerApi {
     /// doc comment.
     gpu: Option<Arc<XeGpu>>,
     last_gpu_set: Arc<Mutex<Option<Instant>>>,
+    /// Rate limit for `fix_controller_mode_live()` - independent of
+    /// `fix_controller_mode()`'s own lack of one (that method is gated
+    /// by the shell's 20-second chord hold instead, a human already
+    /// having waited that long; this one can be called automatically by
+    /// `gamepad-shell`'s own drift detector with no human pacing it at
+    /// all, so the rate limit has to live here too, not just shell-side -
+    /// defense in depth, see that client's own `MSI_DRIFT_FIX_MIN_
+    /// INTERVAL` doc comment).
+    last_auto_fix: Arc<Mutex<Option<Instant>>>,
     /// The same system-bus connection `run()` registers this object on -
     /// cheap to clone (an `Arc` under the hood, per zbus's own docs), kept
     /// here so `fix_controller_mode()` can call `org.freedesktop.login1`
@@ -145,6 +164,10 @@ impl PowerApi {
     /// module doc comment for why this is deliberately not something
     /// that runs on its own any more, and DPAD_DEBUG_NOTES.md's
     /// chord-trigger entry for the two live incidents that led here.
+    /// See `fix_controller_mode_live()` just below for this method's
+    /// no-reboot sibling, called automatically by the shell's own
+    /// continuous drift detector rather than a deliberate human hold -
+    /// the two exist for callers with very different risk postures.
     ///
     /// Always reboots, whether or not
     /// `msi_claw::send_switch_to_desktop_mode()` found a matching hidraw
@@ -169,6 +192,52 @@ impl PowerApi {
 
         Ok(())
     }
+
+    /// The no-reboot sibling of `fix_controller_mode()` - called
+    /// automatically by `gamepad-shell`'s own continuous evdev-based
+    /// drift detector (`shell/src/gamepad.rs`'s
+    /// `record_msi_claw_drift_signal()`, via
+    /// `shell/src/main.rs`'s `handle_msi_claw_drift_detected()` and
+    /// `TdpManagerClient::fix_controller_mode_live()`), not a deliberate
+    /// human action - see DPAD_DEBUG_NOTES.md's continuous-drift-
+    /// detection entry for the full reasoning.
+    ///
+    /// Resends `msi_claw::send_switch_to_desktop_mode()` - the identical
+    /// write `fix_controller_mode()` uses - but does **not** reboot:
+    /// this may fire mid-session, possibly mid-game, where an
+    /// unconditional reboot on a false-positive drift signal (the signal
+    /// is explicitly flagged as unverified in `gamepad.rs`'s own doc
+    /// comment) would be a serious regression, not an acceptable cost
+    /// the way it is for the chord (where a human has already
+    /// deliberately waited 20 seconds because something is visibly
+    /// wrong). Rate-limited via `last_auto_fix`/`MIN_AUTO_FIX_INTERVAL`
+    /// - much longer than `MIN_SET_INTERVAL`, since this is a corrective
+    /// action with real historical risk (see `msi_claw.rs`'s own doc
+    /// comment on the three live incidents already caused by automatic
+    /// resends), not a routine settings write. The shell's own caller
+    /// applies a second, independent cooldown plus a hard per-session
+    /// attempt cap before ever reaching this method at all - see
+    /// `handle_msi_claw_drift_detected()`'s doc comment - this daemon-
+    /// side limit is defense in depth, not the only one.
+    ///
+    /// Returns whether `send_switch_to_desktop_mode()` found a matching
+    /// hidraw node at all (not whether the write was actually accepted -
+    /// see that function's own doc comment for why no more precise
+    /// signal is available), so the caller can log the outcome.
+    async fn fix_controller_mode_live(&self) -> zbus::fdo::Result<bool> {
+        {
+            let mut last_auto_fix = self.last_auto_fix.lock().expect("last_auto_fix mutex poisoned");
+            if let Some(last) = *last_auto_fix {
+                if last.elapsed() < MIN_AUTO_FIX_INTERVAL {
+                    return Err(zbus::fdo::Error::LimitsExceeded("controller mode auto-fix is rate-limited".to_string()));
+                }
+            }
+            *last_auto_fix = Some(Instant::now());
+        }
+
+        tracing::info!("FixControllerModeLive requested (drift-detector-triggered)");
+        Ok(gamepad_powerd::msi_claw::send_switch_to_desktop_mode())
+    }
 }
 
 async fn register(conn: &zbus::Connection, api: PowerApi) -> zbus::Result<()> {
@@ -191,6 +260,7 @@ pub async fn run(conn: zbus::Connection) {
     let gpu = XeGpu::detect().map(Arc::new);
     tracing::info!(gpu_available = gpu.is_some(), "GPU clock scaling backend detected");
     let last_gpu_set = Arc::new(Mutex::new(None));
+    let last_auto_fix = Arc::new(Mutex::new(None));
 
     loop {
         let api = PowerApi {
@@ -199,6 +269,7 @@ pub async fn run(conn: zbus::Connection) {
             last_set: last_set.clone(),
             gpu: gpu.clone(),
             last_gpu_set: last_gpu_set.clone(),
+            last_auto_fix: last_auto_fix.clone(),
             conn: conn.clone(),
         };
         match register(&conn, api).await {
