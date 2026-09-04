@@ -970,3 +970,42 @@ has the controller open (only "just the launcher" and "nothing, cold
 boot" have been tried). Both are more demanding than tonight's single
 manual test in different ways worth checking before trusting this
 completely.
+
+### Reverted within the hour: a third live incident, plain reboot this time
+
+The untested cases flagged just above didn't even get the chance to be
+the ones that failed. A **plain reboot** - no `snap refresh`, no live
+resend, nothing else in flight - came up with the controller dead
+again. Recovered by running `sudo gamepad-shell.msi-mode-reset` by
+hand, which worked immediately (log confirms the by-now-familiar
+pattern: `hidraw4` rejects with `EPIPE`, `hidraw3` accepts).
+
+This is a third distinct failure mode across three different
+automation strategies now: unconditional-every-startup broke on a
+`snap refresh` race, cold-boot-gated broke on a clean cold boot, and
+now unconditional-again (with the report-size fix) broke on a plain
+reboot with nothing else happening at all. The report-size fix is not
+retracted - it demonstrably helped the specific live, already-in-use
+case tested a section above, a real result, not nothing - but it is
+now clearly not sufficient on its own to make *automatic* resending
+safe. Something else about *this specific moment* (early in a fresh
+boot, apparently) is still capable of going wrong in a way tonight's
+one successful manual test never exercised.
+
+Reverted the automatic call in `main.rs` back out. `msi_claw.rs`'s own
+top-level doc comment now carries the full three-incident history in
+one place rather than spread across entries, specifically so a future
+session sees the whole track record before trying a fourth automation
+strategy. Current state, and the one to leave alone until there is a
+real theory for *why* boot-time resends keep finding new ways to fail:
+manual-only, via the shell's chord or `gamepad-shell.msi-mode-reset`.
+
+Genuinely open question for next time, not guessed at here: what is
+different about "freshly booted, gamepad-powerd's very first
+`send_switch_to_desktop_mode()` call this boot" that a manual call
+later in the same boot (working reliably every time it's been tried
+tonight) does not share? Kernel module load ordering? The controller's
+own firmware not being fully initialized yet at the point
+`gamepad-powerd` happens to start? Worth instrumenting with a real
+timestamp/uptime log line before the next automation attempt, not
+just re-trying the same unconditional call a fourth time.

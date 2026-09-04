@@ -12,35 +12,39 @@
 //! (writing the same vendor HID command this module sends, straight to
 //! the matching hidraw node).
 //!
-//! **Called automatically at every `gamepad-powerd` startup again**
-//! (`main.rs`), after a real back-and-forth worth knowing about before
-//! touching this file again. An earlier version called
-//! `send_switch_to_desktop_mode()` unconditionally at every startup,
-//! then (after that caused a live incident) only on what looked like a
-//! genuine cold boot, then (after a *second* live incident, even on a
-//! clean cold boot with nothing racing it) not at all - reachable only
-//! through `api.rs`'s `FixControllerMode` D-Bus method, itself only
-//! ever called from the shell's own L1+L2+R1+R2-held-for-20s chord. The
-//! actual root cause turned out to be `switch_to_desktop_mode_report()`
-//! sending a short, unpadded write against a field this device's own
-//! HID descriptor declares as 64 bytes (see that function's own doc
-//! comment) - not a fundamental problem with resending live at all.
-//! Once fixed, a live resend was confirmed working (no reboot needed)
-//! in the exact scenario that broke things before (compositor already
-//! holding the controller's evdev nodes), so the automatic call was
-//! restored, unconditional, no cold-boot gate. See
-//! DPAD_DEBUG_NOTES.md's chord-trigger entry and the one after it for
-//! the full back-and-forth - if a *third* live incident ever happens
-//! after this, the report size was not the whole story and the
-//! automatic call is the first thing to remove again.
+//! **Not called automatically anywhere in this crate**, after three
+//! separate live incidents across as many different automation
+//! strategies - read this before adding a fourth. In order:
+//! 1. Unconditional at every `gamepad-powerd` startup - broke input
+//!    when a `snap refresh` restarted this daemon while the compositor
+//!    already had the controller's evdev nodes grabbed.
+//! 2. Only on what looked like a genuine cold boot (a `/proc/uptime`
+//!    guard) - broke input even on a clean cold boot with nothing
+//!    racing it.
+//! 3. Not automatic at all - reachable only through `api.rs`'s
+//!    `FixControllerMode` (the shell's L1+L2+R1+R2 chord) and
+//!    `gamepad-shell.msi-mode-reset`. Investigating incident 2 found a
+//!    real bug - `switch_to_desktop_mode_report()` was sending a short,
+//!    unpadded write against a field this device's own HID descriptor
+//!    declares as 64 bytes (see that function's own doc comment) - and
+//!    a live test with the fix survived incident 1's exact scenario
+//!    (resend while the compositor already held the device). On that
+//!    strength, tried unconditional-at-startup again - and hit a
+//!    *third* live incident, a plain reboot leaving the controller dead
+//!    with no snap refresh, no live resend, nothing racing it. Reverted
+//!    to manual-only again, here, for good this time unless someone has
+//!    real evidence the underlying cause (still not understood - the
+//!    report-size fix stays, since it demonstrably helped incident 1's
+//!    scenario, but it was not the whole story) is actually fixed.
 //!
-//! `send_switch_to_desktop_mode()` is also still reachable through
-//! `api.rs`'s `FixControllerMode` D-Bus method (the shell's chord) and
-//! directly via `gamepad-shell.msi-mode-reset` (see that binary's own
-//! doc comment) - both kept as fallbacks for whenever the controller
-//! needs a kick outside of a fresh `gamepad-powerd` startup, or the
-//! automatic call above gets disabled again for some hardware this fix
-//! does not cover.
+//! See DPAD_DEBUG_NOTES.md's chord-trigger entry and the two after it
+//! for the full history of all three incidents.
+//!
+//! `send_switch_to_desktop_mode()` is reachable through `api.rs`'s
+//! `FixControllerMode` D-Bus method (the shell's chord) and directly
+//! via `gamepad-shell.msi-mode-reset` (see that binary's own doc
+//! comment) - both manual, on-demand, run by a person who can see
+//! whether it actually helped.
 //!
 //! Lives here rather than in gamepad-shell itself because `/dev/hidraw*`
 //! nodes are root:root 0600 by default, with no udev rule granting the
@@ -136,21 +140,21 @@ fn hid_id_from_uevent(uevent: &str) -> Option<(u16, u16)> {
 /// write itself succeeded on every one of them - a hidraw node that
 /// does not accept this report, e.g. a different HID interface of the
 /// same composite USB device, just fails the write harmlessly; every
-/// attempt is logged either way). Four call sites, each with a
-/// different idea of what to do with that return value: `main.rs` (an
-/// automatic call at every startup, return value unused - see this
-/// module's own top-level doc comment) doesn't reboot at all, `api.rs`'s
+/// attempt is logged either way). Two manual call sites, each with a
+/// different idea of what to do with that return value: `api.rs`'s
 /// `FixControllerMode` reboots unconditionally regardless of this
 /// return value (see that method's own doc comment for why), and
 /// `msi-mode-reset` just reports it to whoever is at the terminal to
-/// decide for themselves.
+/// decide for themselves. No automatic caller any more - see this
+/// module's own top-level doc comment for the three separate live
+/// incidents that led here.
 ///
-/// No DMI vendor/model gate - every current caller either already knows
-/// this is an MSI Claw (the shell's own `PadKind::MsiClaw`-gated chord)
-/// or is fine running unconditionally on any hardware (`main.rs`'s
-/// automatic call, `msi-mode-reset`'s manual one), and the hidraw
-/// vendor/product match below is itself already a strict enough gate
-/// that nothing on non-Claw hardware would ever match it regardless.
+/// No DMI vendor/model gate - the shell's own chord already knows this
+/// is an MSI Claw (`PadKind::MsiClaw`-gated), and `msi-mode-reset` is
+/// fine running unconditionally on any hardware since a person is
+/// choosing to run it - the hidraw vendor/product match below is itself
+/// already a strict enough gate that nothing on non-Claw hardware would
+/// ever match it regardless.
 pub fn send_switch_to_desktop_mode() -> bool {
     let Ok(entries) = std::fs::read_dir(HIDRAW_CLASS_DIR) else {
         tracing::warn!(dir = HIDRAW_CLASS_DIR, "cannot list hidraw devices; skipping MSI Claw mode fix");

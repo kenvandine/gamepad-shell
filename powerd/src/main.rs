@@ -43,21 +43,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
     tracing::info!("gamepad-powerd starting");
 
-    // Automatic MSI Claw mode-fixup, restored - see msi_claw.rs's own
-    // top-level doc comment for the full history: two earlier live
-    // incidents (unconditional, then cold-boot-gated) made input worse,
-    // not better, which turned out to be a real bug in the command this
-    // was sending (a short, unpadded report against a field the
-    // device's own HID descriptor declares as 64 bytes - see
-    // switch_to_desktop_mode_report()), not a fundamental problem with
-    // resending live. Confirmed live with the corrected report: a
-    // resend while the compositor already had the controller's evdev
-    // nodes grabbed (the exact scenario that broke things before) left
-    // input working, no reboot needed. Unconditional again, no uptime
-    // gate - that gate was compensating for the report-size bug, not a
-    // separate real constraint, so it added complexity without an
-    // ongoing reason to keep it now that the actual cause is fixed.
-    gamepad_powerd::msi_claw::send_switch_to_desktop_mode();
+    // No automatic MSI Claw mode-fixup call here - see msi_claw.rs's own
+    // top-level doc comment for the full back-and-forth. Briefly
+    // restored after the 64-byte report-size fix looked like it had
+    // solved the underlying problem (confirmed live: a resend survived
+    // the exact live, already-in-use scenario that broke things twice
+    // before) - reverted again after a *third* live incident, a plain
+    // reboot leaving the controller dead, recovered only by running
+    // gamepad-shell.msi-mode-reset by hand. Whatever is actually going
+    // on here, the report-size fix was not the whole story, and
+    // automatic-on-every-startup has now failed three separate ways.
+    // send_switch_to_desktop_mode() stays reachable through api.rs's
+    // FixControllerMode (the shell's chord) and gamepad-shell.
+    // msi-mode-reset - manual, on-demand only, until this is understood
+    // better than "sometimes works."
 
     let conn = zbus::Connection::system().await?;
 
