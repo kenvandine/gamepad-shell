@@ -935,3 +935,38 @@ mode on this hardware (see that entry: "not `BTN_DPAD_*`/`ABS_HAT0X/Y`
 the way a plain joystick reports it") - it may work in DInput mode
 specifically, which 09-01 never tried. Real potential upside, real
 unknowns, not a today problem.
+
+### Confirmed live the same night: the fix actually holds
+
+Sent the corrected 64-byte report by hand (not through the snap - the
+size fix hadn't been rebuilt/installed yet, so this was a raw `dd`/
+`printf` write matching exactly what `switch_to_desktop_mode_report()`
+now builds) to both `hidraw3` and `hidraw4` **live, no reboot** -
+deliberately the single most demanding case in this entire file: every
+previous live-switch attempt with the old short report broke input
+until reboot, no exceptions. Both nodes accepted the write this time
+(previously `hidraw4` always rejected the short version with `EPIPE`/
+"Broken pipe" - accepting the correctly-sized one too is itself a good
+sign the device is actually parsing it now, not just tolerating a
+truncated report). Controller kept working, confirmed by the user
+immediately after, no reboot needed.
+
+On the strength of that, restored the automatic call
+(`gamepad-powerd`'s `main()` calls `send_switch_to_desktop_mode()`
+again at every startup, unconditional - see `msi_claw.rs`'s own
+top-level doc comment, updated in place rather than re-litigated here).
+Deliberately did **not** re-add the cold-boot uptime gate from two
+entries back: that gate was compensating for the report-size bug
+specifically, and keeping it now would just be unexplained complexity
+with no live evidence it is still needed. If a third live incident
+happens after this, it means the report size was not the whole
+explanation after all, and un-restoring this automatic call is the
+first thing to do, not tune the gate again.
+
+Not yet tested: a real `snap refresh` after rebuilding with this fix
+(the scenario that produced the *first* live incident two entries back,
+racing the compositor's own startup) and a resend while an actual game
+has the controller open (only "just the launcher" and "nothing, cold
+boot" have been tried). Both are more demanding than tonight's single
+manual test in different ways worth checking before trusting this
+completely.

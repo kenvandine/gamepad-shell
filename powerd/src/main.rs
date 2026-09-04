@@ -43,13 +43,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
     tracing::info!("gamepad-powerd starting");
 
-    // No automatic MSI Claw mode-fixup call here any more - see
-    // msi_claw.rs's own top-level doc comment for why: two separate live
-    // incidents of an automatic resend (unconditional, then cold-boot-
-    // gated) making dpad/stick-as-pointer input worse, not better.
-    // send_switch_to_desktop_mode() is only ever called from api.rs's
-    // FixControllerMode method now, itself only reachable via the
-    // shell's own deliberate hold-chord.
+    // Automatic MSI Claw mode-fixup, restored - see msi_claw.rs's own
+    // top-level doc comment for the full history: two earlier live
+    // incidents (unconditional, then cold-boot-gated) made input worse,
+    // not better, which turned out to be a real bug in the command this
+    // was sending (a short, unpadded report against a field the
+    // device's own HID descriptor declares as 64 bytes - see
+    // switch_to_desktop_mode_report()), not a fundamental problem with
+    // resending live. Confirmed live with the corrected report: a
+    // resend while the compositor already had the controller's evdev
+    // nodes grabbed (the exact scenario that broke things before) left
+    // input working, no reboot needed. Unconditional again, no uptime
+    // gate - that gate was compensating for the report-size bug, not a
+    // separate real constraint, so it added complexity without an
+    // ongoing reason to keep it now that the actual cause is fixed.
+    gamepad_powerd::msi_claw::send_switch_to_desktop_mode();
 
     let conn = zbus::Connection::system().await?;
 
