@@ -29,11 +29,23 @@
 //! `/snap/bin/gamepad-shell.msi-mode-reset` alias.
 
 fn main() {
-    // Plain stderr, not init_logging()'s journald-or-fmt fallback in
+    // Plain stdout, not init_logging()'s journald-or-fmt fallback in
     // main.rs - this always runs interactively at an SSH prompt, never
     // under systemd, so there is no journal to prefer over the terminal
-    // that is already right there.
-    tracing_subscriber::fmt::init();
+    // that is already right there. Needs the same explicit "info"
+    // fallback init_logging() uses, though: confirmed live that a bare
+    // `tracing_subscriber::fmt::init()` produces no output at all for
+    // msi_claw.rs's tracing::info!/warn! calls when RUST_LOG is unset
+    // (the normal case here) - this crate is built with the env-filter
+    // feature enabled (see Cargo.toml, needed for init_logging()'s own
+    // use of it), which makes fmt::init() implicitly filter by RUST_LOG
+    // rather than showing everything by default, and an unset RUST_LOG
+    // filters out info/warn entirely rather than falling back to "show
+    // everything" - the plain println!s below still appeared (they
+    // don't go through tracing at all), which is what made this only
+    // look like a "no log output" oddity rather than a hard failure.
+    let env_filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::fmt().with_env_filter(env_filter).init();
 
     let found = gamepad_powerd::msi_claw::send_switch_to_desktop_mode();
     if found {
