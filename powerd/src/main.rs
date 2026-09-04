@@ -16,6 +16,7 @@
 mod api;
 mod backend;
 mod gpu;
+mod msi_claw;
 mod rapl;
 mod ryzenadj;
 
@@ -37,6 +38,11 @@ fn init_logging() {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
     tracing::info!("gamepad-powerd starting");
+
+    // Blocking sysfs/hidraw I/O, done once before the async D-Bus API
+    // starts - see msi_claw.rs's own doc comment for why this lives
+    // here rather than in gamepad-shell itself.
+    msi_claw::ensure_desktop_mode();
 
     let conn = zbus::Connection::system().await?;
 

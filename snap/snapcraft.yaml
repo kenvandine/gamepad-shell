@@ -239,6 +239,20 @@ plugs:
       - /dev/cpu
     write:
       - /dev/cpu
+  # powerd/src/msi_claw.rs's ensure_desktop_mode() writes the MSI Claw's
+  # vendor "switch controller mode" HID command to /dev/hidraw*. Granted
+  # to the powerd app below, not gamepad-shell - see that module's own
+  # doc comment for why (root vs. hidraw's default 0600 permissions).
+  # Neither raw-usb (only /dev/bus/usb/**) nor raw-input (only
+  # /dev/input/*, this project's own custom interface - see ../snapd)
+  # covers hidraw nodes - confirmed against snapd's own interface source
+  # for both. The slot side of the built-in `hidraw` interface can only
+  # be provided by `core` or a gadget snap, so the actual slots (one per
+  # USB product ID this controller ships under) live in
+  # pc-gamepad-gadget's own snapcraft.yaml/gadget.yaml instead, wired to
+  # this one plug there.
+  hidraw-msi-claw:
+    interface: hidraw
   # A plug and a slot cannot share a bare interface name within one snap
   # (`snapcraft pack` refuses to validate it: "cannot have plug and slot
   # with the same name: wayland" - confirmed live) - the `screenshot`/
@@ -582,6 +596,12 @@ apps:
     plugs:
       - rapl-control
       - msr-control
+      # See the hidraw-msi-claw plug's own comment above - granted here,
+      # not to the gamepad-shell app, because /dev/hidraw* nodes are
+      # root:root 0600 with no uaccess-style udev rule the way joystick
+      # evdev nodes have, and this app (unlike gamepad-shell, daemon-
+      # scope: user) already runs as real root.
+      - hidraw-msi-claw
     slots:
       - dbus-power
 

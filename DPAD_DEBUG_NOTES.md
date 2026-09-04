@@ -392,3 +392,92 @@ unrelated to the real problem - worth reconsidering once the actual
 Guide button is identified, since that fix's own reasoning (about the
 380ms hold-timer racing a slow chord press) may still be valid for
 whichever button turns out to be the real one.
+
+## 2026-09-04: controller drifted out of Desktop Mode again
+
+Real recurrence of the "wrong mode" failure this file already flagged
+as a risk above: this unit came up in a mode other than Desktop Mode
+again (previously assumed, per the notes above, to persist reliably
+across every cold boot - it does not). Fixed live the same way as last
+time - writing the vendor "switch mode" command straight to the
+matching hidraw node - but that was a manual, one-off recovery with
+nothing to stop it from being needed again after the next drift.
+
+First attempt put this in `shell/src/gamepad.rs` (an
+`ensure_msi_claw_desktop_mode()` called at gamepad-thread startup) -
+**wrong layer, moved before landing**: `/dev/hidraw*` nodes are
+root:root 0600 by default with no uaccess-style udev rule the way
+joystick-class `/dev/input/event*` nodes get one (`ID_INPUT_JOYSTICK`
+-> `TAG+="uaccess"` in `70-uaccess.rules`, confirmed on a real
+machine), and gamepad-shell's own app runs as the logged-in session
+user (`daemon-scope: user`), not root - it would hit `EACCES` opening
+the node regardless of the snap interface connection below. Adding a
+udev rule to fix that would need to ship through
+`pc-gamepad-gadget`'s `content:` role, which is provisioning-time-only
+(that repo's own `gadget-amd64.yaml` says so explicitly - "content:
+placement does not retroactively apply") and so would never reach an
+already-provisioned device via a plain snap refresh anyway.
+
+Landed instead as `powerd/src/msi_claw.rs`'s `ensure_desktop_mode()`,
+called once at the top of `gamepad-powerd`'s `main()` before the D-Bus
+API starts - that daemon already runs as real root (same reason it
+needs to for RAPL/MSR access), so neither problem above applies. It
+finds every hidraw node this device exposes (scanning
+`/sys/class/hidraw/*/device/uevent` for the MSI vendor/Claw product
+IDs also used for evdev matching in `shell/src/gamepad.rs` - duplicated
+rather than shared, since `powerd` is a standalone cargo package, not
+a member of the shell's workspace) and unconditionally resends the
+same 8-byte switch-to-Desktop-Mode report used to fix this by hand:
+report ID `0x0F`, command byte `0x24` ("switch mode" - the same pair
+already confirmed live above), target mode `0x04` ("desktop"). Byte
+layout cross-checked against the in-progress `hid-msi-claw` kernel
+driver's own `msi_claw_write_cmd()`/`gamepad_mode` enum
+(github.com/SteamFork/hid-msi-claw), not just the two bytes this file
+had already confirmed live.
+
+Deliberately unconditional rather than trying to read back the
+current mode first: that same reference driver's own "read mode"
+code path is unused by anything in it (its `msi_claw_read()` is never
+actually called, and the write helper the intended read sequence
+needs silently ignores the command-type argument meant to select
+between "switch" and "read", so the two-step "ask, then GET_REPORT"
+dance it looks like it was meant to do never actually happens) - not
+proof a bare feature-report GET_REPORT on 0x0F would fail, just that
+nothing here exercises or documents one, and guessing at the response
+byte layout without hardware to test against felt like the wrong
+place to take a risk. Chose to keep resending unconditionally instead
+of building that guess.
+
+Worth being precise about what "safe" actually rests on here, since
+an earlier draft of this note overstated it: what's confirmed is that
+switching the controller *away* from Desktop Mode while it was
+actively in use broke stick-as-pointer input until reboot (see the
+2026-09-01 section above) - that's a mode *change*, not a resend of
+the mode already active. Resending the same target mode the device is
+already in has NOT specifically been stress-tested here beyond the
+one manual recovery send that started this section; treating it as
+safe rests on the inference that a vendor mode-*set* command is
+idempotent (set-to-X twice does what set-to-X once does), not on a
+repeated-send test actually being run. That inference is reasonable
+enough to ship on - it's also functionally what already happens
+implicitly on every normal cold boot, since the device already comes
+up in Desktop Mode most of the time - but if a future session ever
+sees this resend itself cause a glitch (not just fail to fix a
+drifted mode), that assumption is the first thing to revisit.
+
+The `hidraw` interface connection this needs (`gamepad-shell:
+hidraw-msi-claw` <-> two slots declared in `pc-gamepad-gadget`'s
+`gadget/gadget-amd64.yaml`, one per USB product ID - see that repo)
+*is* live snapd state, not a provisioning-time file, so it should take
+effect on a plain refresh of both snaps, unlike the udev-rule route
+above - but this has only been checked by reading snapd's own
+interface source, not confirmed against a real `snap connections`
+after an actual refresh. Not yet confirmed against a live recurrence
+either (this unit has been back in Desktop Mode, via the manual fix,
+since this landed). Next time: check `snap connections gamepad-shell |
+grep hidraw` first to confirm the connection actually took (manually
+`snap connect gamepad-shell:hidraw-msi-claw pc-gamepad:hidraw-msi-claw-a`
+/ `-b` if not), then gamepad-powerd's own log (`sent MSI Claw
+switch-to-Desktop-Mode command` / `no matching hidraw node was found` /
+an AppArmor DENIED for `/dev/hidraw*`) before reaching for a manual
+hidraw write.
