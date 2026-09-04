@@ -551,3 +551,71 @@ still the right first move, but now also worth checking whether the
 `plugs:` entry, only `snap run --shell gamepad-shell.powerd -c 'cat
 /proc/self/attr/current'` or a fresh AppArmor DENIED in the journal
 will.
+
+## 2026-09-04 (later the same day): the fix above worked, and broke something worse
+
+Rebuilt and refreshed the `gamepad-shell` snap (`x1` -> `x2`) with both
+fixes from the entry above. Confirmed live via `journalctl` this time:
+no DMI `DENIED`, `hidraw` connected, `sent MSI Claw
+switch-to-Desktop-Mode command` logged cleanly - the two bugs from the
+morning's entry really were the whole story for *that* symptom.
+
+But the user's very next report wasn't "dpad still wrong", it was
+worse: **dpad AND stick-as-pointer both completely dead, everywhere**,
+right after that refresh - not the narrow "dead in Home only, works
+in-game" symptom from 09-01, an actual total loss of controller input
+needing a reboot to clear. This is exactly the risk this module's own
+doc comment already named and left unverified: "Resending the same
+target mode the device is already in has NOT specifically been
+stress-tested here ... if a future session ever sees this resend
+itself cause a glitch (not just fail to fix a drifted mode), that
+assumption is the first thing to revisit." It just happened, for real,
+on a real device.
+
+Root cause (inferred, not directly instrumented - no reasonable way to
+prove it live without risking the same breakage again on purpose):
+`gamepad-powerd` is `daemon: simple`, so `snap refresh
+gamepad-shell` restarts it - and restarts the compositor/shell app in
+the same snap at close to the same time. On a genuine cold boot,
+`ensure_desktop_mode()` runs long before the compositor exists to grab
+any evdev node with, so a resend there is genuinely a no-op if the
+controller's already in the right mode. On a refresh of an
+already-running system, the compositor may have already grabbed the
+controller's evdev nodes by the time powerd's resend lands - and
+unlike a cold-boot resend, that one seems to reset/re-enumerate the
+composite USB device's active HID interfaces (switching modes
+necessarily does this, even switching to the mode already active,
+since there's no confirmed way to no-op a same-mode switch - see this
+module's own read-mode discussion above) out from under whatever file
+descriptors the compositor already had open, orphaning them until a
+full reboot restarts everything in the right order again.
+
+**Fix applied**: `ensure_desktop_mode()` now reads `/proc/uptime`
+(`system_uptime_secs()`) and skips the resend entirely - logging at
+debug, not attempting anything - if the system has been up longer than
+`COLD_BOOT_UPTIME_THRESHOLD_SECS` (90s, generous headroom above any
+real cold-boot startup time observed on this hardware). Confirmed live
+`/proc/uptime` is readable with zero extra snap interface needed, even
+under strict confinement (`snap run --shell gamepad-shell.powerd -c
+'cat /proc/uptime'` succeeded, no AppArmor DENIED anywhere in the
+journal for it) - it's part of snapd's unconditional default template,
+not gated behind hardware-observe or anything else this app plugs.
+
+This trades away the fixup's ability to correct a controller that
+drifts into the wrong mode *while already running* (a snap refresh no
+longer resends in that case) for no longer being able to break an
+already-working session outright - net safer, since the original
+"drifted mode" symptom this whole file is about has only ever been
+observed *between* boots (i.e. the controller comes up wrong, not that
+it drifts while already correctly running and already in active use),
+never mid-session. If a future session ever finds a live drift-while-
+running case this new guard is now blocking the fix for, that's the
+first assumption to revisit - same spirit as the assumption it just
+replaced.
+
+Not yet confirmed: a real `snap refresh` after this landed, to verify
+the guard actually prevents the resend (and the breakage) rather than
+just prevents it in theory. Next time: watch for `"system has been up
+a while ... skipping MSI Claw mode resend"` in `gamepad-powerd`'s log
+right after a refresh, and confirm dpad/stick-as-pointer both survive
+the refresh without needing a reboot.

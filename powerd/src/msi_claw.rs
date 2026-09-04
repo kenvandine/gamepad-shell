@@ -67,6 +67,30 @@ fn running_on_msi_claw() -> bool {
     (vendor.contains("micro-star") || vendor.contains("msi")) && product.trim().starts_with("claw")
 }
 
+/// How long after boot a resend of the switch-mode command is still
+/// considered safe - see `ensure_desktop_mode()`'s own doc comment for
+/// the live-confirmed reason this guard exists at all: past this point,
+/// a call is assumed to be a service restart (e.g. from a `snap
+/// refresh`) racing an already-running compositor that has already
+/// grabbed the controller's input nodes, not a genuine cold boot where
+/// nothing has touched them yet. Chosen generously above any real
+/// cold-boot startup time observed on this hardware (systemd reaching
+/// a user session with `enable-linger` takes well under a minute) so
+/// this only ever skips a same-system-already-running restart, never
+/// an actual early boot.
+const COLD_BOOT_UPTIME_THRESHOLD_SECS: f64 = 90.0;
+
+/// Reads `/proc/uptime`'s first field (seconds since boot, as a
+/// monotonic count that does not reset on suspend/resume - see
+/// `proc_uptime(5)`). Returns `None` if the file is missing, denied, or
+/// unparseable - callers treat that as "proceed anyway" rather than
+/// "assume a fresh boot", since a read failure here says nothing about
+/// which case this actually is.
+fn system_uptime_secs() -> Option<f64> {
+    let raw = std::fs::read_to_string("/proc/uptime").ok()?;
+    raw.split_whitespace().next()?.parse().ok()
+}
+
 /// Parses a hidraw `device/uevent` file's `HID_ID=` line into
 /// `(vendor, product)`. Returns `None` if the line is missing or
 /// malformed.
@@ -80,15 +104,26 @@ fn hid_id_from_uevent(uevent: &str) -> Option<(u16, u16)> {
 }
 
 /// Writes the switch-to-Desktop-Mode command to every hidraw node the
-/// MSI Claw's built-in controller exposes, if this machine is one.
-/// Idempotent and safe to call unconditionally on every startup: a
-/// harmless no-op resend on the common case (this unit has been
-/// observed coming up in Desktop Mode on every normal cold boot), and
-/// the actual fix on the rare one where it has drifted into another
-/// mode. A hidraw node that does not accept this report (e.g. a
-/// different HID interface of the same composite USB device) just
-/// fails the write harmlessly; every attempt is logged, never treated
-/// as fatal.
+/// MSI Claw's built-in controller exposes, if this machine is one -
+/// but ONLY on what looks like a genuine cold boot (see
+/// `system_uptime_secs()`'s own doc comment). Previously documented
+/// here as "idempotent and safe to call unconditionally on every
+/// startup" - confirmed live on a real device that claim was wrong:
+/// `gamepad-powerd` gets restarted by every `snap refresh` of this
+/// snap (normal snapd behavior for a `daemon: simple` app), which
+/// races the compositor/shell restarting at close to the same time.
+/// When this resend lands on a controller whose evdev nodes the
+/// compositor has *already* grabbed, it does not just harmlessly
+/// no-op the way a resend during early boot does - it broke dpad AND
+/// stick-as-pointer input entirely, requiring a full reboot to
+/// recover. This is exactly the risk this module's own doc comment
+/// already flagged as unverified ("if a future session ever sees this
+/// resend itself cause a glitch ... that assumption is the first
+/// thing to revisit") - see DPAD_DEBUG_NOTES.md's 2026-09-04 entry for
+/// the live recurrence that revisited it. A hidraw node that does not
+/// accept this report (e.g. a different HID interface of the same
+/// composite USB device) just fails the write harmlessly; every
+/// attempt is logged, never treated as fatal.
 pub fn ensure_desktop_mode() {
     if !running_on_msi_claw() {
         // Confirmed live this early return can also fire on real MSI
@@ -103,6 +138,20 @@ pub fn ensure_desktop_mode() {
         // the expected, silent path on every non-Claw machine.
         tracing::debug!("not running on an MSI Claw (DMI vendor/product mismatch, or DMI read denied); skipping mode check");
         return;
+    }
+
+    match system_uptime_secs() {
+        Some(uptime) if uptime > COLD_BOOT_UPTIME_THRESHOLD_SECS => {
+            tracing::debug!(
+                uptime,
+                "system has been up a while (this is a service restart, e.g. from a snap refresh, not a cold boot) - skipping MSI Claw mode resend to avoid glitching an already-active controller"
+            );
+            return;
+        }
+        Some(_) => {}
+        None => {
+            tracing::warn!("cannot read /proc/uptime; proceeding with MSI Claw mode resend anyway");
+        }
     }
 
     let Ok(entries) = std::fs::read_dir(HIDRAW_CLASS_DIR) else {
