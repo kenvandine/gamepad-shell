@@ -64,23 +64,49 @@ const PRODUCT_MSI_CLAW_B: u16 = 0x1902;
 /// for a Logitech keyboard.
 const HIDRAW_CLASS_DIR: &str = "/sys/class/hidraw";
 
-/// MSI Claw vendor "switch controller mode" feature report - byte-for-
-/// byte the protocol the in-progress `hid-msi-claw` kernel driver
-/// (github.com/SteamFork/hid-msi-claw, referenced in DPAD_DEBUG_NOTES.md)
-/// uses: report ID `0x0F`, a fixed `00 00 3c` header, command byte
-/// `0x24` (that driver's `MSI_CLAW_COMMAND_TYPE_SWITCH_MODE`), then the
-/// target mode (`0x04` = that driver's `MSI_CLAW_GAMEPAD_MODE_DESKTOP`)
-/// and the "mkeys function" byte (`0x00` = its `MSI_CLAW_MKEY_FUNCTION_MACRO`
-/// default). Report ID and command byte match what was already
-/// confirmed live against this exact hardware in an earlier debugging
-/// session (see DPAD_DEBUG_NOTES.md) - only the target mode/mkeys bytes
-/// are new here. Confirmed against the driver's own report descriptor
-/// too (dumped live via HIDIOCGRDESC - see DPAD_DEBUG_NOTES.md's
-/// chord-trigger entry): report ID `0x0f` is declared Output-only on the
-/// hidraw interface that accepts this write, which is also why reading
-/// the current mode back is not possible at all on this hardware (no
-/// Feature-type report exists anywhere in that descriptor).
-const SWITCH_TO_DESKTOP_MODE: [u8; 8] = [0x0f, 0x00, 0x00, 0x3c, 0x24, 0x04, 0x00, 0x00];
+/// MSI Claw vendor "switch controller mode" command - report ID `0x0F`,
+/// a fixed `00 00 3c` header, command byte `0x24` ("switch mode"), then
+/// the target mode (`0x04` = Desktop Mode) and a trailing "mkeys
+/// function" byte (`0x00` = macro, the default). Cross-checked against
+/// **two** independent sources, not just the one this project started
+/// from: the in-progress `hid-msi-claw` kernel driver
+/// (github.com/SteamFork/hid-msi-claw) and, more importantly, HHD -
+/// Handheld Daemon (github.com/hhd-dev/hhd,
+/// `src/hhd/device/claw/base.py`'s `CLAW_SET_DESKTOP`) - a real,
+/// actively maintained project people run this exact command against in
+/// production, unlike the kernel driver (which this module's own git
+/// history already found has a real bug in its own read-mode path).
+///
+/// HHD's version of this command is 7 bytes, one shorter than what this
+/// module sent before - see `HID_REPORT_SIZE`'s doc comment for why
+/// that discrepancy (and the missing padding) turned out to matter.
+const SWITCH_TO_DESKTOP_MODE_PREFIX: [u8; 7] = [0x0f, 0x00, 0x00, 0x3c, 0x24, 0x04, 0x00];
+
+/// This device's own HID report descriptor (dumped live via
+/// `HIDIOCGRDESC` - see DPAD_DEBUG_NOTES.md's chord-trigger entry)
+/// declares report ID `0x0f` as a 63-byte Output report (`95 3f` Report
+/// Count, `75 08` Report Size) - 64 bytes total with the leading report
+/// ID byte. This module sent only `SWITCH_TO_DESKTOP_MODE_PREFIX`'s 7
+/// (previously 8) bytes for the entire history of this file, a short
+/// write against a report the device's own descriptor declares as 64
+/// bytes - the same size HHD independently pads every one of its
+/// commands to (`self.dev.write(cmd + bytes([0x00] * (64 - len(cmd))))`
+/// in its own `ClawDInputHidraw.write()`). A short/malformed report is
+/// a highly plausible explanation for everything this session's entries
+/// above struggled with: the command consistently being "accepted" (no
+/// I/O error - hidraw does not reject a short write outright) while
+/// leaving the device needing a reboot to recover, sometimes not even
+/// then. Not yet re-confirmed live against a real recurrence (see
+/// DPAD_DEBUG_NOTES.md's newest entry) - if a future session finds this
+/// *still* needs a reboot even at the correct size, the size was not
+/// the whole story and this comment should be revisited.
+const HID_REPORT_SIZE: usize = 64;
+
+fn switch_to_desktop_mode_report() -> [u8; HID_REPORT_SIZE] {
+    let mut report = [0u8; HID_REPORT_SIZE];
+    report[..SWITCH_TO_DESKTOP_MODE_PREFIX.len()].copy_from_slice(&SWITCH_TO_DESKTOP_MODE_PREFIX);
+    report
+}
 
 /// Parses a hidraw `device/uevent` file's `HID_ID=` line into
 /// `(vendor, product)`. Returns `None` if the line is missing or
@@ -134,7 +160,7 @@ pub fn send_switch_to_desktop_mode() -> bool {
 
         let node_path = Path::new("/dev").join(&name);
         match std::fs::OpenOptions::new().write(true).open(&node_path) {
-            Ok(mut node) => match node.write_all(&SWITCH_TO_DESKTOP_MODE) {
+            Ok(mut node) => match node.write_all(&switch_to_desktop_mode_report()) {
                 Ok(()) => tracing::info!(path = %node_path.display(), "sent MSI Claw switch-to-Desktop-Mode command"),
                 Err(error) => tracing::warn!(path = %node_path.display(), %error, "MSI Claw hidraw node did not accept switch-mode command"),
             },
@@ -179,5 +205,24 @@ mod tests {
     #[test]
     fn hid_id_from_uevent_malformed_line_is_none() {
         assert_eq!(hid_id_from_uevent("HID_ID=not-a-real-id\n"), None);
+    }
+
+    #[test]
+    fn switch_to_desktop_mode_report_is_64_bytes() {
+        assert_eq!(switch_to_desktop_mode_report().len(), HID_REPORT_SIZE);
+    }
+
+    #[test]
+    fn switch_to_desktop_mode_report_starts_with_hhd_prefix() {
+        // Matches HHD's CLAW_SET_DESKTOP byte-for-byte - see
+        // SWITCH_TO_DESKTOP_MODE_PREFIX's own doc comment.
+        let report = switch_to_desktop_mode_report();
+        assert_eq!(&report[..7], &[0x0f, 0x00, 0x00, 0x3c, 0x24, 0x04, 0x00]);
+    }
+
+    #[test]
+    fn switch_to_desktop_mode_report_is_zero_padded() {
+        let report = switch_to_desktop_mode_report();
+        assert!(report[7..].iter().all(|&b| b == 0));
     }
 }

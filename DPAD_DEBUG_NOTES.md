@@ -833,3 +833,105 @@ gamepad-shell.msi-mode-reset`, watch its own stderr output directly
 journald-via-init_logging() the way the daemon does, since this always
 runs at an interactive terminal) rather than reaching for `journalctl`
 first.
+
+## 2026-09-04 (night): retracted the "hardware is bricked" theory - it was never dead, and the report was the wrong size the whole time
+
+Two corrections to the entries above, both from the user directly:
+
+1. **The controller was never actually broken.** It has worked in-game,
+   every single time, throughout this entire file's history - the
+   "zero bytes, even after a full power-off" finding a few entries up
+   was real (confirmed again live: sending the switch-mode command
+   *live*, no reboot, immediately breaks input everywhere, games
+   included, until reboot - this is the exact live-switch risk this
+   file warned about as far back as 09-01), but it was never evidence
+   of dead hardware. It was evidence that this session's tests kept
+   landing in the "just switched live, not yet rebooted" state, which
+   looks identical to a dead controller until the reboot that always
+   was the fix. Retracted the RMA/power-off-doesn't-help conclusion
+   entirely - it was a misread of a real but different phenomenon.
+
+2. **The report has been the wrong size this whole file.** Prompted by
+   the user relaying that HHD (Handheld Daemon,
+   github.com/hhd-dev/hhd) supports this device and switches its mode
+   live. Fetched HHD's actual MSI Claw driver
+   (`src/hhd/device/claw/base.py`) rather than taking that at face
+   value, and found two things:
+   - `CLAW_SET_DESKTOP = bytes([0x0F, 0x00, 0x00, 0x3C, 0x24, 0x04, 0x00])`
+     - 7 bytes, matching this module's own bytes exactly except for
+     one extra trailing `0x00` this file's version had.
+   - Every command HHD sends gets padded to a full 64 bytes before the
+     write: `self.dev.write(cmd + bytes([0x00] * (64 - len(cmd))))`.
+     This module has sent a plain 8-byte (now known to be 7 meaningful
+     bytes) write, unpadded, for its entire history - and this
+     device's own HID report descriptor (dumped live earlier this same
+     file, via HIDIOCGRDESC) declares report ID `0x0f` as a 63-byte
+     Output report - 64 bytes total including the leading report-ID
+     byte. Every switch-mode write this project has ever sent has been
+     a short, malformed report against a 64-byte field.
+
+   This is a much better explanation for the actual observed pattern
+   than anything considered so far: a malformed report being silently
+   "accepted" (hidraw does not reject a short write) while leaving the
+   device in a state that needs a reboot to recover, *inconsistently*
+   - exactly what a partially-parsed command would produce, and exactly
+   what every session in this file has actually seen, rather than a
+   device that is simply broken.
+
+   Fixed: `msi_claw.rs` now sends `SWITCH_TO_DESKTOP_MODE_PREFIX` (the
+   corrected 7-byte sequence) zero-padded out to `HID_REPORT_SIZE = 64`
+   via `switch_to_desktop_mode_report()`. Added tests confirming the
+   report is exactly 64 bytes, zero-padded, and starts with HHD's exact
+   prefix. Not yet re-tested live against a real recurrence - the
+   session ended here for the night. Next time: if this *still* needs
+   a reboot even at the correct size, the size was not the whole
+   story, and it's worth trying HHD's own approach of reading back an
+   ack (commented out in HHD's own code, `# Receive ack` in `write()` -
+   even HHD does not currently rely on it) or matching HHD's own
+   spacing (`time.sleep(...)` between commands in its `init` sequence)
+   in case timing between commands matters, not just their size.
+
+### On bundling vs. referencing HHD
+
+Asked directly whether to bundle HHD itself into this snap, or just
+use its code as a reference. Went with **reference only**, not
+bundling, for reasons worth recording so a future session does not
+re-litigate this from scratch:
+
+- HHD is a full alternative controller-management daemon (Python,
+  builds its own virtual `uinput` device, does RGB, and its `adjustor`
+  plugin does TDP control) - installing it alongside gamepad-powerd's
+  existing Rust RAPL/ryzenadj backend and gamepad-shell's own
+  gamepad.rs would mean two independent processes fighting over the
+  same hardware (TDP writes racing each other, two different processes
+  each trying to own the controller's mode), not a clean addition.
+- It would also be a large new dependency surface (a Python runtime,
+  its own hidraw/evdev/uinput libraries) to bring into a strict-
+  confinement snap that currently has none of that.
+- The specific, valuable thing HHD has that this project didn't - a
+  correct, production-tested byte-for-byte protocol - is now captured
+  directly in `msi_claw.rs`'s own doc comments and the fix above,
+  which is all that was actually needed.
+
+**Worth revisiting later, as a real architectural question, not
+today's fix:** HHD's own approach doesn't force the controller into
+Desktop Mode at all - `set_controller_mode()` only ever sends XInput
+or DInput, and its `controller_loop()` actively watches for the
+controller *drifting into* Desktop Mode on its own and switches it
+straight back to XInput/DInput live, every time it's detected
+(`src/hhd/device/claw/base.py` lines ~578-588). HHD gets keyboard/
+mouse-style navigation entirely in software (its own uinput virtual
+device + button remapping), never by relying on the physical
+controller's own firmware-level Desktop Mode redirection the way this
+project's entire Desktop-Mode-dependent architecture does. That is a
+fundamentally different, probably more robust design - it sidesteps
+every single incident in this file, since none of them exist without
+Desktop Mode in the picture - but adopting it here would mean
+reworking gamepad.rs's own dpad handling to read the joystick's raw
+`ABS_HAT0X/Y` (or DInput's own report layout) directly instead of
+depending on keyboard-emulated arrow keys, which is exactly the thing
+the 09-01 session originally tried and found does not work in XInput
+mode on this hardware (see that entry: "not `BTN_DPAD_*`/`ABS_HAT0X/Y`
+the way a plain joystick reports it") - it may work in DInput mode
+specifically, which 09-01 never tried. Real potential upside, real
+unknowns, not a today problem.
