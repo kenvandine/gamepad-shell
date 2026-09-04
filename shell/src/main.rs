@@ -40,6 +40,7 @@ use gp_shell::ipc::{self, IpcHandle};
 use gp_shell::native_gamepad;
 use gp_shell::osk;
 use gp_shell::power;
+use gp_shell::tdp_manager::TdpManagerClient;
 use gp_shell::timedate_manager::TimedateManagerClient;
 use gp_shell::toplevels::{self, ToplevelClient};
 use gp_shell::vkbd::VkbdClient;
@@ -51,6 +52,16 @@ const FALLBACK_WALLPAPER: &str = "/usr/share/backgrounds/ubuntu-wallpaper-d.png"
 /// How long Guide must be held before it summons the switcher instead of
 /// just toggling Home - see handle_gamepad_event()'s Guide handling.
 const GUIDE_HOLD: Duration = Duration::from_millis(380);
+/// How long L1+L2+R1+R2 must be held together, with only our own launcher
+/// on screen, before `trigger_controller_fix()` fires - see
+/// `track_controller_fix_chord()` and DPAD_DEBUG_NOTES.md's chord-trigger
+/// entry for why this exists and why it is a long, deliberate hold rather
+/// than a quick chord like Guide+Y above: this ends in an unconditional
+/// reboot, and there is no way to read the controller's actual mode first
+/// to confirm the reboot is even needed (see gamepad-powerd's msi_claw.rs)
+/// - 20s is long enough that it cannot plausibly be an accidental grip,
+/// unlike GUIDE_HOLD's 380ms.
+const CONTROLLER_FIX_HOLD: Duration = Duration::from_secs(20);
 /// How long the stick-driven pointer sits still before it tucks itself
 /// away - see `park_pointer_offscreen()` and `on_stick_motion()`.
 const POINTER_IDLE_HIDE: Duration = Duration::from_millis(3000);
@@ -210,6 +221,19 @@ struct ShellState {
     /// handling.
     guide_hold_source: RefCell<Option<glib::SourceId>>,
     guide_handled: Cell<bool>,
+    /// L1+L2+R1+R2 held-together timer for the MSI Claw controller-mode
+    /// fix chord - see `track_controller_fix_chord()`. A dedicated
+    /// `TdpManagerClient` rather than sharing settings_perf_ui's own (that
+    /// one is only constructed lazily when the Settings page is first
+    /// built, and this chord must work even if Settings has never been
+    /// opened) - cheap to hold a second idle instance, see that type's own
+    /// doc comment on `try_reconnect()` being safe to call often.
+    controller_fix_client: TdpManagerClient,
+    controller_fix_hold_source: RefCell<Option<glib::SourceId>>,
+    controller_fix_l1_down: Cell<bool>,
+    controller_fix_r1_down: Cell<bool>,
+    controller_fix_l2_down: Cell<bool>,
+    controller_fix_r2_down: Cell<bool>,
     /// `Some` unless the compositor did not offer
     /// zwp_virtual_keyboard_manager_v1 - see `VkbdClient::new()`. When
     /// absent, the on-screen keyboard still shows (so its Settings-entry
@@ -563,6 +587,12 @@ fn activate_main_ui(app: &adw::Application) {
         selected: RefCell::new(None),
         guide_hold_source: RefCell::new(None),
         guide_handled: Cell::new(false),
+        controller_fix_client: TdpManagerClient::new(),
+        controller_fix_hold_source: RefCell::new(None),
+        controller_fix_l1_down: Cell::new(false),
+        controller_fix_r1_down: Cell::new(false),
+        controller_fix_l2_down: Cell::new(false),
+        controller_fix_r2_down: Cell::new(false),
         vkbd,
         passthrough_keycode: Cell::new(None),
         osk_window: osk_window.window,
@@ -941,6 +971,8 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
         wake_display(state);
     }
 
+    track_controller_fix_chord(state, button, pressed);
+
     if button == PadButton::Guide {
         handle_guide_button(state, pressed);
         return;
@@ -1141,6 +1173,89 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
     // overlay/OSK is up - see sync_gamepad_grab()) can open its own menu
     // without our Home toggle racing it. A hold above still reaches the
     // switcher regardless, via guide_handled above.
+}
+
+/// Tracks L1+L2+R1+R2 held together for `CONTROLLER_FIX_HOLD` - the MSI
+/// Claw's manual controller-mode-fix chord. See
+/// DPAD_DEBUG_NOTES.md's chord-trigger entry for why this exists: with no
+/// reliable way to read the controller's actual mode
+/// (gamepad-powerd/src/msi_claw.rs), and two separate live incidents of
+/// an *automatic* resend making things worse, the least risky option left
+/// is a mechanism that only ever fires when someone deliberately holds
+/// four buttons for a full 20 seconds - not a game control chord anyone
+/// would hit by accident, and unlike a QAM/touch action, still reachable
+/// even with the dpad and stick-as-pointer completely dead, since L1/R1/
+/// L2/R2 arrive through the joystick's own evdev node (`event13`/`js0` in
+/// the case this was diagnosed against), a wholly separate USB interface
+/// from whichever one is stuck.
+///
+/// Called unconditionally on every `Button` event (not just L1/L2/R1/R2 -
+/// the early `_ => return` below filters those out) so releasing any one
+/// of the four always reaches this and cancels a pending timer, even if
+/// something else later in `handle_gamepad_event()` would otherwise have
+/// swallowed the event first (Guide, OSK, an open overlay, ...).
+fn track_controller_fix_chord(state: &Rc<ShellState>, button: PadButton, pressed: bool) {
+    match button {
+        PadButton::L1 => state.controller_fix_l1_down.set(pressed),
+        PadButton::R1 => state.controller_fix_r1_down.set(pressed),
+        PadButton::L2 => state.controller_fix_l2_down.set(pressed),
+        PadButton::R2 => state.controller_fix_r2_down.set(pressed),
+        _ => return,
+    }
+
+    let all_held = state.controller_fix_l1_down.get()
+        && state.controller_fix_r1_down.get()
+        && state.controller_fix_l2_down.get()
+        && state.controller_fix_r2_down.get();
+
+    // Only on the MSI Claw (see PadKind::MsiClaw) - this whole mechanism
+    // exists for one specific hardware quirk, and there is no reason to
+    // let four shoulder/trigger buttons held for 20s do anything at all
+    // on a controller this fix does not apply to.
+    let is_msi_claw = state.gamepad.kind() == PadKind::MsiClaw;
+
+    if all_held && is_msi_claw && !state.apps_running.get() {
+        if state.controller_fix_hold_source.borrow().is_none() {
+            let held_state = state.clone();
+            let source = glib::source::timeout_add_local_once(CONTROLLER_FIX_HOLD, move || {
+                held_state.controller_fix_hold_source.borrow_mut().take();
+                // Re-check everything rather than trusting the state this
+                // closure captured 20 seconds ago: a button may have
+                // released right at the deadline (the `else` branch below
+                // would have cancelled a *later* tick's timer, not this
+                // one, which was already armed and in flight), or a game
+                // may have launched during the hold.
+                let still_held = held_state.controller_fix_l1_down.get()
+                    && held_state.controller_fix_r1_down.get()
+                    && held_state.controller_fix_l2_down.get()
+                    && held_state.controller_fix_r2_down.get();
+                if still_held && held_state.gamepad.kind() == PadKind::MsiClaw && !held_state.apps_running.get() {
+                    trigger_controller_fix(&held_state);
+                }
+            });
+            *state.controller_fix_hold_source.borrow_mut() = Some(source);
+        }
+    } else if let Some(source) = state.controller_fix_hold_source.borrow_mut().take() {
+        source.remove();
+    }
+}
+
+/// Fires once `track_controller_fix_chord()`'s 20-second hold completes:
+/// reuses the launch banner's label/spinner widgets directly (not
+/// `show_launch_banner()` itself - that wraps the text as "Starting
+/// {name}…" and arms `watch_pending_launch()`'s window-watchdog, neither
+/// of which fits "the whole machine is about to reboot") so someone
+/// holding four buttons blind for 20 seconds gets *some* on-screen
+/// confirmation before the reboot cuts it off, then asks gamepad-powerd
+/// to resend the switch-mode command and reboot - fire-and-forget, same
+/// as every other TdpManagerClient call.
+fn trigger_controller_fix(state: &Rc<ShellState>) {
+    tracing::info!("controller-fix chord completed; requesting mode fix + reboot");
+    state.launch_banner_label.set_text("Fixing controller, rebooting…");
+    state.launch_banner.set_visible(true);
+    state.launch_banner_spinner.set_spinning(true);
+    state.controller_fix_client.try_reconnect();
+    state.controller_fix_client.fix_controller_mode();
 }
 
 /// True when the currently focused app should keep the Guide/PS/Xbox

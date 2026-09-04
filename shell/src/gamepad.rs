@@ -72,6 +72,13 @@ pub enum PadButton {
     Y,
     L1,
     R1,
+    /// Left analog trigger, thresholded from `ABS_Z` into a digital
+    /// press/release - see `trigger_pressed()`. Only emitted for the
+    /// controller-fix chord (`main.rs`'s `track_controller_fix_chord()`);
+    /// nothing else in the shell's own navigation currently reacts to it.
+    L2,
+    /// Right analog trigger, thresholded from `ABS_RZ` - see `L2`.
+    R2,
     Start,
     Select,
     Guide,
@@ -91,6 +98,8 @@ impl PadButton {
             PadButton::Y => "y",
             PadButton::L1 => "l1",
             PadButton::R1 => "r1",
+            PadButton::L2 => "l2",
+            PadButton::R2 => "r2",
             PadButton::Start => "start",
             PadButton::Select => "select",
             PadButton::Guide => "guide",
@@ -192,6 +201,28 @@ pub fn axis_analog(info: &AbsInfo, value: i32) -> f64 {
     }
 
     ((normalised - POINTER_DEADZONE.copysign(normalised)) / (1.0 - POINTER_DEADZONE)).clamp(-1.0, 1.0)
+}
+
+/// Thresholds an analog trigger's raw `ABS_Z`/`ABS_RZ` value into a
+/// digital press/release, with hysteresis so a value sitting near the
+/// threshold does not chatter between `GamepadEvent::Button` sends -
+/// `was_pressed` is the caller's own last-reported state (`DeviceState`'s
+/// `l2_pressed`/`r2_pressed`), fed back in so the two thresholds (60% to
+/// press, 40% to release) straddle each other rather than one shared
+/// value. Unlike `axis_analog()`, triggers rest at `info.minimum()` (0 on
+/// every xpad-driven controller seen so far) rather than centred - a
+/// plain `[0, 1]` fraction of the full range, no deadzone.
+pub fn trigger_pressed(info: &AbsInfo, value: i32, was_pressed: bool) -> bool {
+    let range = (info.maximum() - info.minimum()) as f64;
+    if range <= 0.0 {
+        return was_pressed;
+    }
+    let fraction = (value - info.minimum()) as f64 / range;
+    if was_pressed {
+        fraction > 0.4
+    } else {
+        fraction > 0.6
+    }
 }
 
 /// evdev's HID and xpad drivers already normalise face buttons to these
@@ -302,12 +333,22 @@ struct DeviceState {
     device: Device,
     abs_x: Option<AbsInfo>,
     abs_y: Option<AbsInfo>,
+    /// Left/right analog trigger axes - `None` on a device that does not
+    /// report them (only used for the controller-fix chord, see
+    /// `trigger_pressed()`; absent on anything not shaped like an
+    /// xpad-driven Xbox360-compatible pad).
+    abs_z: Option<AbsInfo>,
+    abs_rz: Option<AbsInfo>,
     kind: PadKind,
 
     hat_x: i32,
     hat_y: i32,
     stick_ax: f64,
     stick_ay: f64,
+    /// Last-reported digital state of each trigger - see
+    /// `trigger_pressed()`'s `was_pressed` parameter.
+    l2_pressed: bool,
+    r2_pressed: bool,
 
     repeating: Option<PadButton>,
     /// When the next repeat event for `repeating` is due.
@@ -449,6 +490,8 @@ fn try_open_device(path: &Path, host_kind: HandheldKind) -> Option<DeviceState> 
     let all_abs: Vec<(AbsoluteAxisCode, AbsInfo)> = device.get_absinfo().map(Iterator::collect).unwrap_or_default();
     let abs_x = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_X).map(|(_, info)| *info);
     let abs_y = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_Y).map(|(_, info)| *info);
+    let abs_z = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_Z).map(|(_, info)| *info);
+    let abs_rz = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_RZ).map(|(_, info)| *info);
 
     let evdev_kind = pad_kind_for_device(device.input_id().vendor(), device.input_id().product());
     let kind = if evdev_kind == PadKind::Xbox {
@@ -480,11 +523,15 @@ fn try_open_device(path: &Path, host_kind: HandheldKind) -> Option<DeviceState> 
         device,
         abs_x,
         abs_y,
+        abs_z,
+        abs_rz,
         kind,
         hat_x: 0,
         hat_y: 0,
         stick_ax: 0.0,
         stick_ay: 0.0,
+        l2_pressed: false,
+        r2_pressed: false,
         repeating: None,
         repeat_deadline: None,
         garbage_streak: 0,
@@ -800,6 +847,24 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
                 state.hat_y = value.signum();
                 update_direction(path, state, events);
             }
+            EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_Z, value) => {
+                if let Some(info) = state.abs_z {
+                    let now_pressed = trigger_pressed(&info, value, state.l2_pressed);
+                    if now_pressed != state.l2_pressed {
+                        state.l2_pressed = now_pressed;
+                        let _ = events.send(GamepadEvent::Button { button: PadButton::L2, pressed: now_pressed });
+                    }
+                }
+            }
+            EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_RZ, value) => {
+                if let Some(info) = state.abs_rz {
+                    let now_pressed = trigger_pressed(&info, value, state.r2_pressed);
+                    if now_pressed != state.r2_pressed {
+                        state.r2_pressed = now_pressed;
+                        let _ = events.send(GamepadEvent::Button { button: PadButton::R2, pressed: now_pressed });
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -1073,6 +1138,31 @@ mod tests {
     #[test]
     fn axis_analog_degenerate_range_is_zero() {
         assert_eq!(axis_analog(&absinfo(0, 0), 0), 0.0);
+    }
+
+    #[test]
+    fn trigger_pressed_at_rest_is_false() {
+        assert!(!trigger_pressed(&absinfo(0, 255), 0, false));
+    }
+
+    #[test]
+    fn trigger_pressed_full_pull_is_true() {
+        assert!(trigger_pressed(&absinfo(0, 255), 255, false));
+    }
+
+    #[test]
+    fn trigger_pressed_has_hysteresis() {
+        let info = absinfo(0, 255);
+        // 50% crosses neither threshold (0.6 to press, 0.4 to release) -
+        // whichever state the caller already reported stays put.
+        assert!(!trigger_pressed(&info, 128, false));
+        assert!(trigger_pressed(&info, 128, true));
+    }
+
+    #[test]
+    fn trigger_pressed_degenerate_range_keeps_prior_state() {
+        assert!(!trigger_pressed(&absinfo(0, 0), 0, false));
+        assert!(trigger_pressed(&absinfo(0, 0), 0, true));
     }
 
     #[test]

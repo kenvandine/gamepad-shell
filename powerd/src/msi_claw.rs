@@ -3,14 +3,34 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Forces the MSI Claw's built-in controller back into "Desktop Mode"
-//! at startup - see DPAD_DEBUG_NOTES.md in the source tree root for the
-//! debugging history this is fixing: gamepad-shell's own MsiClaw-
-//! specific input handling was written and confirmed against the
-//! controller running in that mode, and this unit has been observed
-//! drifting into another mode occasionally, previously only recoverable
-//! by hand (writing the same vendor HID command this module sends,
-//! straight to the matching hidraw node).
+//! Forces the MSI Claw's built-in controller back into "Desktop Mode" -
+//! see DPAD_DEBUG_NOTES.md in the source tree root for the debugging
+//! history this exists to fix: gamepad-shell's own MsiClaw-specific
+//! input handling was written and confirmed against the controller
+//! running in that mode, and this unit has been observed drifting into
+//! another mode occasionally, previously only recoverable by hand
+//! (writing the same vendor HID command this module sends, straight to
+//! the matching hidraw node).
+//!
+//! **Not called automatically anywhere in this crate** - an earlier
+//! version of this module did call `send_switch_to_desktop_mode()`
+//! unconditionally at every `gamepad-powerd` startup (and, after that
+//! caused a live incident, only on what looked like a genuine cold
+//! boot). Both were reverted after a *second* live incident: even a
+//! clean cold-boot resend, with nothing racing it, was followed by
+//! dpad-and-stick-as-pointer dead until reboot - see
+//! DPAD_DEBUG_NOTES.md's chord-trigger entry for the full writeup.
+//! There is no reliable way to read this controller's actual current
+//! mode first (see that same entry for the live HID protocol probe that
+//! confirmed it), so every automatic path here was, at best, a coin
+//! flip between "silently fixes a real drift" and "breaks a
+//! working session outright" - with no way to tell which in advance.
+//! `send_switch_to_desktop_mode()` now only runs from
+//! `api.rs`'s `FixControllerMode` D-Bus method, itself only ever called
+//! from the shell's own L1+L2+R1+R2-held-for-20s chord
+//! (`shell/src/main.rs`'s `track_controller_fix_chord()`) - a
+//! deliberate, rarely-reached human action, immediately followed by an
+//! unconditional reboot rather than a hope-it-worked resend.
 //!
 //! Lives here rather than in gamepad-shell itself because `/dev/hidraw*`
 //! nodes are root:root 0600 by default, with no udev rule granting the
@@ -54,42 +74,13 @@ const HIDRAW_CLASS_DIR: &str = "/sys/class/hidraw";
 /// default). Report ID and command byte match what was already
 /// confirmed live against this exact hardware in an earlier debugging
 /// session (see DPAD_DEBUG_NOTES.md) - only the target mode/mkeys bytes
-/// are new here.
+/// are new here. Confirmed against the driver's own report descriptor
+/// too (dumped live via HIDIOCGRDESC - see DPAD_DEBUG_NOTES.md's
+/// chord-trigger entry): report ID `0x0f` is declared Output-only on the
+/// hidraw interface that accepts this write, which is also why reading
+/// the current mode back is not possible at all on this hardware (no
+/// Feature-type report exists anywhere in that descriptor).
 const SWITCH_TO_DESKTOP_MODE: [u8; 8] = [0x0f, 0x00, 0x00, 0x3c, 0x24, 0x04, 0x00, 0x00];
-
-/// Reads `/sys/class/dmi/id/sys_vendor` and `/sys/class/dmi/id/product_name`
-/// to check whether this machine is an MSI Claw - same match rule as
-/// `shell/src/handheld.rs`'s `detect_from_strings()`.
-fn running_on_msi_claw() -> bool {
-    let read = |leaf: &str| std::fs::read_to_string(format!("/sys/class/dmi/id/{leaf}")).unwrap_or_default();
-    let vendor = read("sys_vendor").to_ascii_lowercase();
-    let product = read("product_name").to_ascii_lowercase();
-    (vendor.contains("micro-star") || vendor.contains("msi")) && product.trim().starts_with("claw")
-}
-
-/// How long after boot a resend of the switch-mode command is still
-/// considered safe - see `ensure_desktop_mode()`'s own doc comment for
-/// the live-confirmed reason this guard exists at all: past this point,
-/// a call is assumed to be a service restart (e.g. from a `snap
-/// refresh`) racing an already-running compositor that has already
-/// grabbed the controller's input nodes, not a genuine cold boot where
-/// nothing has touched them yet. Chosen generously above any real
-/// cold-boot startup time observed on this hardware (systemd reaching
-/// a user session with `enable-linger` takes well under a minute) so
-/// this only ever skips a same-system-already-running restart, never
-/// an actual early boot.
-const COLD_BOOT_UPTIME_THRESHOLD_SECS: f64 = 90.0;
-
-/// Reads `/proc/uptime`'s first field (seconds since boot, as a
-/// monotonic count that does not reset on suspend/resume - see
-/// `proc_uptime(5)`). Returns `None` if the file is missing, denied, or
-/// unparseable - callers treat that as "proceed anyway" rather than
-/// "assume a fresh boot", since a read failure here says nothing about
-/// which case this actually is.
-fn system_uptime_secs() -> Option<f64> {
-    let raw = std::fs::read_to_string("/proc/uptime").ok()?;
-    raw.split_whitespace().next()?.parse().ok()
-}
 
 /// Parses a hidraw `device/uevent` file's `HID_ID=` line into
 /// `(vendor, product)`. Returns `None` if the line is missing or
@@ -103,60 +94,28 @@ fn hid_id_from_uevent(uevent: &str) -> Option<(u16, u16)> {
     Some((vendor, product))
 }
 
-/// Writes the switch-to-Desktop-Mode command to every hidraw node the
-/// MSI Claw's built-in controller exposes, if this machine is one -
-/// but ONLY on what looks like a genuine cold boot (see
-/// `system_uptime_secs()`'s own doc comment). Previously documented
-/// here as "idempotent and safe to call unconditionally on every
-/// startup" - confirmed live on a real device that claim was wrong:
-/// `gamepad-powerd` gets restarted by every `snap refresh` of this
-/// snap (normal snapd behavior for a `daemon: simple` app), which
-/// races the compositor/shell restarting at close to the same time.
-/// When this resend lands on a controller whose evdev nodes the
-/// compositor has *already* grabbed, it does not just harmlessly
-/// no-op the way a resend during early boot does - it broke dpad AND
-/// stick-as-pointer input entirely, requiring a full reboot to
-/// recover. This is exactly the risk this module's own doc comment
-/// already flagged as unverified ("if a future session ever sees this
-/// resend itself cause a glitch ... that assumption is the first
-/// thing to revisit") - see DPAD_DEBUG_NOTES.md's 2026-09-04 entry for
-/// the live recurrence that revisited it. A hidraw node that does not
-/// accept this report (e.g. a different HID interface of the same
-/// composite USB device) just fails the write harmlessly; every
-/// attempt is logged, never treated as fatal.
-pub fn ensure_desktop_mode() {
-    if !running_on_msi_claw() {
-        // Confirmed live this early return can also fire on real MSI
-        // Claw hardware, not just other machines: running_on_msi_claw()
-        // silently reads as "" on an AppArmor DENIED (unwrap_or_default()
-        // in the read closure), which is indistinguishable from an
-        // actually-non-Claw machine without this line - the whole rest
-        // of this function's fixup was skipped with zero log output for
-        // that reason on a real device (powerd's own plugs: list in
-        // snap/snapcraft.yaml was missing hardware-observe, needed to
-        // read /sys/devices/virtual/dmi/id/*). debug, not warn: this is
-        // the expected, silent path on every non-Claw machine.
-        tracing::debug!("not running on an MSI Claw (DMI vendor/product mismatch, or DMI read denied); skipping mode check");
-        return;
-    }
-
-    match system_uptime_secs() {
-        Some(uptime) if uptime > COLD_BOOT_UPTIME_THRESHOLD_SECS => {
-            tracing::debug!(
-                uptime,
-                "system has been up a while (this is a service restart, e.g. from a snap refresh, not a cold boot) - skipping MSI Claw mode resend to avoid glitching an already-active controller"
-            );
-            return;
-        }
-        Some(_) => {}
-        None => {
-            tracing::warn!("cannot read /proc/uptime; proceeding with MSI Claw mode resend anyway");
-        }
-    }
-
+/// Writes the switch-to-Desktop-Mode command to every hidraw node
+/// exposing the MSI Claw's built-in controller's vendor/product IDs.
+/// Returns whether any such node was found at all (not whether the
+/// write itself succeeded on every one of them - a hidraw node that
+/// does not accept this report, e.g. a different HID interface of the
+/// same composite USB device, just fails the write harmlessly; every
+/// attempt is logged either way, and the caller reboots regardless of
+/// this return value - see this module's own top-level doc comment for
+/// why there is no more nuanced "did it actually work" signal available
+/// on this hardware).
+///
+/// No DMI vendor/model gate here (unlike this module's now-removed
+/// automatic paths) - deliberately called only from a place that
+/// already knows this is an MSI Claw (`api.rs`'s `FixControllerMode`,
+/// itself only reachable via the shell's own `PadKind::MsiClaw`-gated
+/// chord), and the hidraw vendor/product match below is itself already
+/// a strict enough gate that nothing on non-Claw hardware would ever
+/// match it regardless.
+pub fn send_switch_to_desktop_mode() -> bool {
     let Ok(entries) = std::fs::read_dir(HIDRAW_CLASS_DIR) else {
-        tracing::warn!(dir = HIDRAW_CLASS_DIR, "cannot list hidraw devices; skipping MSI Claw mode check");
-        return;
+        tracing::warn!(dir = HIDRAW_CLASS_DIR, "cannot list hidraw devices; skipping MSI Claw mode fix");
+        return false;
     };
 
     let mut matched_any = false;
@@ -184,8 +143,10 @@ pub fn ensure_desktop_mode() {
     }
 
     if !matched_any {
-        tracing::warn!("MSI Claw detected via DMI but no matching hidraw node was found");
+        tracing::warn!("FixControllerMode requested but no MSI Claw hidraw node was found");
     }
+
+    matched_any
 }
 
 #[cfg(test)]

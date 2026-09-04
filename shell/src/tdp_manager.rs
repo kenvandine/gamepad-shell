@@ -165,4 +165,23 @@ impl TdpManagerClient {
             },
         );
     }
+
+    /// Fires gamepad-powerd's `FixControllerMode` - see that method's own
+    /// doc comment in powerd/src/api.rs for what it actually does
+    /// (resend the MSI Claw's switch-to-Desktop-Mode command, then reboot
+    /// unconditionally). Only ever called from
+    /// `main.rs::track_controller_fix_chord()`'s 20-second hold timer -
+    /// see DPAD_DEBUG_NOTES.md's chord-trigger entry for why this exists
+    /// as a deliberate, rarely-reached action rather than something run
+    /// automatically.
+    pub fn fix_controller_mode(&self) {
+        let borrowed = self.proxy.borrow();
+        let Some(proxy) = borrowed.as_ref() else { return };
+        tracing::info!("requesting FixControllerMode (chord-triggered)");
+        proxy.call("FixControllerMode", None, gio::DBusCallFlags::NONE, -1, gio::Cancellable::NONE, |result| {
+            if let Err(error) = result {
+                tracing::warn!(%error, "FixControllerMode failed");
+            }
+        });
+    }
 }

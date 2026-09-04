@@ -49,6 +49,11 @@ pub struct PowerApi {
     /// doc comment.
     gpu: Option<Arc<XeGpu>>,
     last_gpu_set: Arc<Mutex<Option<Instant>>>,
+    /// The same system-bus connection `run()` registers this object on -
+    /// cheap to clone (an `Arc` under the hood, per zbus's own docs), kept
+    /// here so `fix_controller_mode()` can call `org.freedesktop.login1`
+    /// directly rather than opening a second connection just for that.
+    conn: zbus::Connection,
 }
 
 #[interface(name = "com.ubuntu.Gamepad.Power1")]
@@ -132,6 +137,38 @@ impl PowerApi {
         tracing::info!(profile = profile.as_str(), "setting GPU clock profile");
         gpu.set_profile(profile).map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
     }
+
+    /// The MSI Claw controller-mode fix, only ever called from the
+    /// shell's own L1+L2+R1+R2-held-for-20s chord
+    /// (`shell/src/main.rs`'s `track_controller_fix_chord()`) via
+    /// `TdpManagerClient::fix_controller_mode()` - see msi_claw.rs's
+    /// module doc comment for why this is deliberately not something
+    /// that runs on its own any more, and DPAD_DEBUG_NOTES.md's
+    /// chord-trigger entry for the two live incidents that led here.
+    ///
+    /// Always reboots, whether or not
+    /// `msi_claw::send_switch_to_desktop_mode()` found a matching hidraw
+    /// node - there is no reliable way to read the controller's actual
+    /// mode to decide whether the reboot is actually necessary (see that
+    /// function's own doc comment), and this is only ever reached after
+    /// someone has already deliberately held the chord for a full 20
+    /// seconds specifically because something is visibly wrong, so a
+    /// "did nothing, but rebooted anyway" outcome is an acceptable cost
+    /// next to leaving them stuck.
+    async fn fix_controller_mode(&self) -> zbus::fdo::Result<()> {
+        tracing::info!("FixControllerMode requested (chord-triggered)");
+        crate::msi_claw::send_switch_to_desktop_mode();
+
+        self.conn
+            .call_method(Some("org.freedesktop.login1"), "/org/freedesktop/login1", Some("org.freedesktop.login1.Manager"), "Reboot", &(true,))
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "FixControllerMode: logind Reboot call failed");
+                zbus::fdo::Error::Failed(format!("reboot request failed: {error}"))
+            })?;
+
+        Ok(())
+    }
 }
 
 async fn register(conn: &zbus::Connection, api: PowerApi) -> zbus::Result<()> {
@@ -156,8 +193,14 @@ pub async fn run(conn: zbus::Connection) {
     let last_gpu_set = Arc::new(Mutex::new(None));
 
     loop {
-        let api =
-            PowerApi { backend: backend.clone(), vendor, last_set: last_set.clone(), gpu: gpu.clone(), last_gpu_set: last_gpu_set.clone() };
+        let api = PowerApi {
+            backend: backend.clone(),
+            vendor,
+            last_set: last_set.clone(),
+            gpu: gpu.clone(),
+            last_gpu_set: last_gpu_set.clone(),
+            conn: conn.clone(),
+        };
         match register(&conn, api).await {
             Ok(()) => break,
             Err(error) => {

@@ -619,3 +619,122 @@ just prevents it in theory. Next time: watch for `"system has been up
 a while ... skipping MSI Claw mode resend"` in `gamepad-powerd`'s log
 right after a refresh, and confirm dpad/stick-as-pointer both survive
 the refresh without needing a reboot.
+
+## 2026-09-04 (later still): even a clean cold-boot resend broke it - automatic fixup removed, replaced with a chord
+
+The 90s-uptime guard above did not hold up. A device rebuilt with it
+still came up with dpad **and** stick-as-pointer completely dead after
+a plain reboot - not a `snap refresh` racing the compositor this time,
+a genuine cold boot with the resend firing early and cleanly (confirmed
+in `journalctl`: `sent MSI Claw switch-to-Desktop-Mode command` logged
+right at boot, nothing else running yet). The user's own read on it,
+which the rest of this entry bears out: the controller may simply need
+a reboot *every* time the switch-mode command is sent at all, cold boot
+or not, not just when something else is already using it.
+
+### Settling the "can we read the mode instead" question for good
+
+Asked directly whether reading current mode first (only writing when
+actually wrong) was possible. Pulled the real `hid-msi-claw` kernel
+driver source (github.com/SteamFork/hid-msi-claw, `hid-msi-claw.c`) to
+check properly this time, rather than relying on the earlier session's
+inference:
+
+- `msi_claw_write_cmd()` takes an `enum msi_claw_command_type` parameter
+  it never actually uses - the parameter has no name at all in the
+  function signature (`enum msi_claw_command_type,` with nothing after
+  the comma), and the report bytes it builds hardcode
+  `MSI_CLAW_COMMAND_TYPE_SWITCH_MODE` regardless of what the caller
+  passed. `msi_claw_switch_gamepad_mode()`'s second call, meant to be a
+  "read gamepad mode" request, is therefore actually a second *switch*-
+  mode write - this reference driver's own read path is genuinely
+  broken as shipped, confirming what the original 2026-09-04 morning
+  entry above already suspected from reading it once.
+- The *real* read mechanism the driver defines, `msi_claw_read()`, uses
+  `hid_hw_raw_request(..., HID_FEATURE_REPORT, HID_REQ_GET_REPORT)` - a
+  GET_FEATURE control transfer, not an output-report write. It is only
+  ever reached through a debug-only sysfs file
+  (`debug_read_show`/`dev_attr_debug_read`), never through the mode-
+  switch path.
+
+Tested this live rather than trusting the driver source alone: wrote a
+tiny standalone static Rust binary (`rustc -C target-feature=+crt-static`,
+no cargo/cross toolchain needed, copied over scp and run directly as
+root - no snap confinement in the way) that issues the same
+`HIDIOCGFEATURE` ioctl `msi_claw_read()` uses, against report IDs
+`0x0f` and `0x06` on both of the Claw's `hid-generic`-bound hidraw
+nodes. Every combination came back `EPIPE` ("Broken pipe") - a real USB
+control-endpoint stall, the device firmware itself refusing the
+request, not a bug in the probe.
+
+Confirmed *why* with a second tiny static binary dumping each
+interface's raw HID report descriptor (`HIDIOCGRDESCSIZE` +
+`HIDIOCGRDESC`, also read-only, also standard hidraw ioctls): report ID
+`0x0f` on the hidraw node that *does* accept the switch-mode write is
+declared **Output-only** (`91 02` - `Input (Data,Var,Abs)`'s sibling
+main-item tag, not `Feature`). There is no Feature-type report
+anywhere in either interface's descriptor at all. This is not "the
+driver doesn't implement a read" - the hardware's own HID descriptor
+has nothing to read. **Reading current mode is not possible on this
+controller by any standard HID mechanism**, confirmed at the protocol
+level, not inferred from an incomplete driver.
+
+(The 63-byte Input report at ID `0x10`, also on the vendor-specific
+interface, is the only other candidate - unsolicited telemetry rather
+than a queryable Feature report, undecoded, and decoding it would need
+exactly the kind of live switch-and-diff experiment this whole entry
+is trying to avoid triggering more of. Left alone.)
+
+### Decision: no more automatic fixup, a deliberate chord instead
+
+With reading ruled out and two separate live incidents of the
+*automatic* write itself causing worse breakage than the drift it was
+meant to fix, kept weighing "when should this auto-resend fire" was no
+longer the right question - a proposal to keep some form of it (auto-
+fix-then-auto-reboot on every cold boot, doubling every boot's time
+forever) was raised and explicitly rejected in favor of something that
+only ever runs when a person deliberately asks for it.
+
+Landed: `gamepad-powerd`'s `msi_claw::ensure_desktop_mode()` and its
+call from `main()` are gone entirely - `send_switch_to_desktop_mode()`
+(the renamed, DMI-check-free, uptime-guard-free hidraw-write loop) is
+now reachable only from a new `FixControllerMode` D-Bus method
+(`powerd/src/api.rs`), which sends the command and then *always*
+reboots via `org.freedesktop.login1.Manager.Reboot` (no attempt to
+infer whether the reboot was actually needed - there is no signal
+available to base that on, see above). That method is in turn only
+ever called from a new chord in the shell itself
+(`shell/src/main.rs`'s `track_controller_fix_chord()`/
+`trigger_controller_fix()`): **L1+L2+R1+R2 held together for 20
+seconds, only while nothing but the shell's own launcher is on screen
+(`!apps_running`), and only on `PadKind::MsiClaw`**. Chosen specifically
+because it stays reachable even with dpad and stick-as-pointer
+completely dead: L1/R1 (`BTN_TL`/`BTN_TR`) and the two trigger axes
+(`ABS_Z`/`ABS_RZ`, newly read in `gamepad.rs` for this - previously
+unread by this codebase entirely) all arrive through the joystick's own
+evdev node (`xpad`-driven, no hidraw at all - a completely separate
+kernel driver from the two `hid-generic`-bound interfaces that mediate
+Desktop Mode's keyboard/mouse emulation and the vendor command
+channel), so a stuck dpad/pointer should not - as far as this session's
+own reasoning goes, not yet stress-tested against a real stuck
+recurrence - also take the shoulder buttons/triggers down with it.
+
+20 seconds specifically so it cannot plausibly be an accidental hold
+(`GUIDE_HOLD` above is 380ms, by contrast, for a chord meant to be
+reachable quickly and on purpose); the visible feedback while holding
+reuses the existing "Starting…" launch-banner *widgets* directly
+(label/spinner), not `show_launch_banner()` itself, since that
+function's own text wrapping and `watch_pending_launch()` window-
+watchdog are both wrong for "the whole machine is about to reboot."
+
+Not yet confirmed live: a real chord-triggered fix + reboot end to end
+on real hardware (this landed as source only - see the corresponding
+commits). Next time this needs debugging: `journalctl` for
+`gamepad-powerd`'s `"FixControllerMode requested"` / `"sent MSI Claw
+switch-to-Desktop-Mode command"` / `"logind Reboot call failed"` lines,
+and confirm `snap connections gamepad-shell | grep hidraw` and the new
+`shutdown` plug (added to `powerd`'s own `plugs:` list in
+`snap/snapcraft.yaml`, needed for the `Reboot` D-Bus call - see that
+plug's own comment for why `hardware-observe` was removed from the same
+app at the same time, now that nothing in it reads DMI any more) both
+actually took effect on whatever build is running.

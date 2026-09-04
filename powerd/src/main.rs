@@ -39,10 +39,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
     tracing::info!("gamepad-powerd starting");
 
-    // Blocking sysfs/hidraw I/O, done once before the async D-Bus API
-    // starts - see msi_claw.rs's own doc comment for why this lives
-    // here rather than in gamepad-shell itself.
-    msi_claw::ensure_desktop_mode();
+    // No automatic MSI Claw mode-fixup call here any more - see
+    // msi_claw.rs's own top-level doc comment for why: two separate live
+    // incidents of an automatic resend (unconditional, then cold-boot-
+    // gated) making dpad/stick-as-pointer input worse, not better.
+    // send_switch_to_desktop_mode() is only ever called from api.rs's
+    // FixControllerMode method now, itself only reachable via the
+    // shell's own deliberate hold-chord.
 
     let conn = zbus::Connection::system().await?;
 
