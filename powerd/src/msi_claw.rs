@@ -91,6 +91,17 @@ fn hid_id_from_uevent(uevent: &str) -> Option<(u16, u16)> {
 /// as fatal.
 pub fn ensure_desktop_mode() {
     if !running_on_msi_claw() {
+        // Confirmed live this early return can also fire on real MSI
+        // Claw hardware, not just other machines: running_on_msi_claw()
+        // silently reads as "" on an AppArmor DENIED (unwrap_or_default()
+        // in the read closure), which is indistinguishable from an
+        // actually-non-Claw machine without this line - the whole rest
+        // of this function's fixup was skipped with zero log output for
+        // that reason on a real device (powerd's own plugs: list in
+        // snap/snapcraft.yaml was missing hardware-observe, needed to
+        // read /sys/devices/virtual/dmi/id/*). debug, not warn: this is
+        // the expected, silent path on every non-Claw machine.
+        tracing::debug!("not running on an MSI Claw (DMI vendor/product mismatch, or DMI read denied); skipping mode check");
         return;
     }
 

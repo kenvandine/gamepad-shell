@@ -602,6 +602,17 @@ apps:
       # evdev nodes have, and this app (unlike gamepad-shell, daemon-
       # scope: user) already runs as real root.
       - hidraw-msi-claw
+      # msi_claw.rs's running_on_msi_claw() reads
+      # /sys/devices/virtual/dmi/id/{sys_vendor,product_name} before it
+      # ever touches hidraw - confirmed live this app's own AppArmor
+      # profile denied both reads (a per-app plugs: list only picks up
+      # the interfaces it names here, even though gamepad-shell:
+      # hardware-observe was already connected snap-wide for the main
+      # app), so running_on_msi_claw() always returned false and
+      # ensure_desktop_mode() returned silently - no log line at all,
+      # since that early return logs nothing - leaving the controller
+      # stuck in whatever mode it booted in with no visible error.
+      - hardware-observe
     slots:
       - dbus-power
 

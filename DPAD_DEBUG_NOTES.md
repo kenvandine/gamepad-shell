@@ -481,3 +481,73 @@ grep hidraw` first to confirm the connection actually took (manually
 switch-to-Desktop-Mode command` / `no matching hidraw node was found` /
 an AppArmor DENIED for `/dev/hidraw*`) before reaching for a manual
 hidraw write.
+
+## 2026-09-04: recurrence on a freshly reimaged device - both open questions above were the answer
+
+A device that had never had the manual fix applied before (freshly
+reimaged, not a drifted-after-uptime case like 09-01/09-04 above) came
+up with the dpad broken. Following the "next time" checklist just above
+found both things it told this session to check, and both were wrong -
+not one or the other:
+
+1. `snap connections gamepad-shell | grep hidraw` showed a bare `-` in
+   the Slot column, exactly as the checklist predicted. Confirmed
+   `gadget.yaml`'s `connections:` section - the only place
+   `hidraw-msi-claw` was ever wired up - genuinely never applies on
+   this grade: dangerous model (same root cause already documented
+   throughout this project for every other gadget connection). Neither
+   connect script (`pc-gamepad-gadget`'s `install-device` hook nor
+   `gamepad-model`'s injected `gamepad-connect-setup.sh`) had an
+   explicit `connect gamepad-shell:hidraw-msi-claw ...` call to cover
+   it, unlike every other interface this appliance needs - simply
+   missed when this plug was added, not a regression.
+
+2. New, not predicted by the checklist: `gamepad-powerd`'s own journal
+   had zero MSI-Claw-related output at all, not even a "no matching
+   hidraw node was found" warning - meaning `ensure_desktop_mode()`
+   returned at its very first line, `running_on_msi_claw()`, without
+   ever reaching the hidraw code the checklist above was written
+   around. Root cause: `running_on_msi_claw()` reads
+   `/sys/devices/virtual/dmi/id/{sys_vendor,product_name}` through a
+   closure that does `.unwrap_or_default()` on the read, so an
+   AppArmor `DENIED` looks identical to "these files were empty" -
+   confirmed live via `journalctl -b` showing exactly that denial for
+   `gamepad-powerd`. Cause: `snap/snapcraft.yaml`'s `powerd:` app only
+   plugs `rapl-control`, `msr-control`, `hidraw-msi-claw` - never
+   `hardware-observe`, which is what actually grants
+   `/sys/devices/virtual/dmi/id/**` read. `gamepad-shell:
+   hardware-observe` *was* already connected (confirmed via `snap
+   connections gamepad-shell`) - it just doesn't matter, because
+   snapcraft's per-app `plugs:` list is what determines which
+   connected interfaces make it into a given app's own AppArmor
+   profile, and powerd's list never named it. The main `gamepad-shell`
+   app plugs `hardware-observe` for unrelated reasons (see that plug's
+   own connect() call in both connect scripts), which is almost
+   certainly why this was never caught before - it looks connected at
+   the snap level.
+
+Fixed on the live device by hand: `snap connect
+gamepad-shell:hidraw-msi-claw pc-gamepad:hidraw-msi-claw-a` (and `-b`),
+then manually replaying the same 8-byte `SWITCH_TO_DESKTOP_MODE` report
+this file already documented, straight to the matching hidraw node.
+Fixed at the source for future flashes/refreshes: added
+`hardware-observe` to `powerd:`'s `plugs:` list in
+`snap/snapcraft.yaml`, added the `connect gamepad-shell:hidraw-msi-claw
+pc-gamepad:hidraw-msi-claw-a`/`-b` calls to both connect scripts
+(`pc-gamepad-gadget`'s `install-device` hook and `gamepad-model`'s
+`inject_gamepad_connect`), and gave `running_on_msi_claw()`'s early
+return a `tracing::debug!` line so a DMI-read denial is distinguishable
+from genuinely-not-a-Claw the next time this needs debugging, without
+resorting to `journalctl` archaeology for AppArmor denials the way this
+session had to.
+
+Not yet confirmed: a real reboot/refresh of a device carrying all three
+fixes together, only the live device get everything applied by hand.
+Next time this recurs (if it does): the earlier checklist's `snap
+connections gamepad-shell | grep hidraw` and `journalctl` checks are
+still the right first move, but now also worth checking whether the
+*build* actually picked up the `snap/snapcraft.yaml` plugs: change -
+`snap connections gamepad-shell` alone won't show a missing per-app
+`plugs:` entry, only `snap run --shell gamepad-shell.powerd -c 'cat
+/proc/self/attr/current'` or a fresh AppArmor DENIED in the journal
+will.
