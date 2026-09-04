@@ -88,6 +88,21 @@ fn set_osk_entry(state: &Rc<BluetoothPageState>, entry: Option<gtk::Editable>) {
     *state.osk_local_entry.borrow_mut() = entry;
 }
 
+/// See `settings_network_ui.rs`'s `attach_osk_on_focus()` for the full
+/// reasoning - same fix, same shape, this page's own OSK state instead.
+fn attach_osk_on_focus(state: &Rc<BluetoothPageState>, entry: &gtk::Entry) {
+    let controller = gtk::EventControllerFocus::new();
+    let state = state.clone();
+    let entry_for_closure = entry.clone();
+    controller.connect_enter(move |_| {
+        set_osk_entry(&state, Some(entry_for_closure.clone().upcast()));
+        set_osk_shift(&state, false);
+        state.osk_first_key.grab_focus();
+        state.osk_widget.set_visible(true);
+    });
+    entry.add_controller(controller);
+}
+
 fn set_osk_shift(state: &Rc<BluetoothPageState>, active: bool) {
     state.osk_shift_active.set(active);
     if active {
@@ -388,6 +403,8 @@ pub fn build_bluetooth_settings_page() -> (gtk::Widget, BluetoothOskHandle) {
         let state = state.clone();
         button.connect_clicked(move |_| press_osk_key(&state, kind, ch));
     }
+
+    attach_osk_on_focus(&state, &state.filter_entry.clone());
 
     {
         let power_button = state.power_button.clone();

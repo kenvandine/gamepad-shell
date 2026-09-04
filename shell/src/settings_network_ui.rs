@@ -132,6 +132,29 @@ fn set_osk_entry(state: &Rc<NetworkPageState>, entry: Option<gtk::Editable>) {
     *state.osk_local_entry.borrow_mut() = entry;
 }
 
+/// Pops this page's embedded OSK open the moment `entry` gains real
+/// keyboard focus, rather than waiting for a gamepad A-press on it
+/// (`settings_ui.rs`'s `PadButton::A` branch) - that press never arrives
+/// on a controller whose d-pad/A report as plain arrow keys/a mouse
+/// click instead of real `PadButton` events (see DPAD_DEBUG_NOTES.md):
+/// A there is a literal left-click whichever GTK widget happens to be
+/// under the pointer, not "activate whatever the d-pad/keyboard just
+/// focused" the way a real gamepad's A is. Arrow-key/Tab navigation
+/// landing real GTK keyboard focus on the entry is the one signal this
+/// class of controller can still reliably produce.
+fn attach_osk_on_focus(state: &Rc<NetworkPageState>, entry: &gtk::Entry) {
+    let controller = gtk::EventControllerFocus::new();
+    let state = state.clone();
+    let entry_for_closure = entry.clone();
+    controller.connect_enter(move |_| {
+        set_osk_entry(&state, Some(entry_for_closure.clone().upcast()));
+        set_osk_shift(&state, false);
+        state.osk_first_key.grab_focus();
+        state.osk_widget.set_visible(true);
+    });
+    entry.add_controller(controller);
+}
+
 fn set_osk_shift(state: &Rc<NetworkPageState>, active: bool) {
     state.osk_shift_active.set(active);
     if active {
@@ -684,6 +707,13 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
         let state = state.clone();
         button.connect_clicked(move |_| press_osk_key(&state, kind, ch));
     }
+
+    attach_osk_on_focus(&state, &state.wifi_filter_entry.clone());
+    attach_osk_on_focus(&state, &state.wifi_password_entry.clone());
+    attach_osk_on_focus(&state, &state.eth_address_entry.clone());
+    attach_osk_on_focus(&state, &state.eth_prefix_entry.clone());
+    attach_osk_on_focus(&state, &state.eth_gateway_entry.clone());
+    attach_osk_on_focus(&state, &state.eth_dns_entry.clone());
 
     {
         let wifi_filter_entry = state.wifi_filter_entry.clone();
