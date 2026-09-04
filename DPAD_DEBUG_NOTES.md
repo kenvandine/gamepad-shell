@@ -252,6 +252,132 @@ other button first, and (2) if it still doesn't, capture what
 `state.view.get()` reads when the "other button" is pressed, to confirm
 or rule out the Switcher-confusion theory above.
 
+## 2026-09-03 (later, with live hardware access): root cause found - real Mir keyboard focus, not a GTK/pointer race
+
+Live access to the actual device (SSH, journalctl -f, and raw evdev
+capture while the user pressed buttons in real time) finally settled
+this. The `prime_overlay_focus()` fix from earlier today (commit
+`ec80f47`) did **not** fix the reported symptom - confirmed by
+reproducing the exact same "d-pad dead in Home until the button below
+Guide is pressed, and even then only Left/Right work, not A or Up"
+behavior on a fresh cold boot with that fix installed.
+
+**Hard evidence, in order gathered:**
+
+1. `journalctl` with `_SYSTEMD_USER_UNIT=snap.gamepad-shell.gamepad-shell.service`
+   showed **zero** `"DIAG raw button event"` lines across an entire
+   boot, even while the user was actively mashing the d-pad and A in
+   the Home launcher. That log line fires unconditionally for every
+   `GamepadEvent::Button` `handle_gamepad_event()` receives - zero
+   means `gamepad.rs`'s own evdev reading never produced a button
+   event for these presses at all, not a GTK-focus problem downstream
+   of it.
+2. Raw kernel-level capture (`sudo cat /dev/input/eventN | wc -c` run
+   in parallel across every input device node while the user pressed
+   buttons) showed **zero bytes ever on `/dev/input/event8`** - the
+   "Micro Star International Xbox360 Controller for Windows" joystick
+   interface that `gamepad.rs`'s `try_open_device()` opens and treats
+   as "the" controller. All activity landed on `/dev/input/event5` and
+   `event6` instead - the same physical device's separate "Xbox360
+   Controller for Windows Keyboard"/"...Mouse" HID interfaces, which
+   Mir's own `input-hub` already owns as ordinary system
+   keyboard/mouse devices (`capabilities={keyboard}`/`{pointer}`).
+3. Decoding the raw captured bytes from `event5` (24-byte
+   `struct input_event` records: `<qqHHi` sec/usec/type/code/value)
+   showed literal `EV_KEY` events with `code=105/106/108` - i.e.
+   `KEY_LEFT`/`KEY_RIGHT`/`KEY_DOWN`. **This controller's d-pad sends
+   real keyboard arrow-key scancodes, not `BTN_DPAD_*`/`ABS_HAT0X/Y`
+   on the joystick interface.**
+
+So the whole premise behind `gamepad.rs` treating d-pad input as
+"read raw evdev, bypass Mir's focus entirely" (see `wake_display()`'s
+now-superseded doc comment) is wrong for this hardware/mode: the
+physical d-pad's events go through Mir's completely ordinary
+Wayland keyboard-focus-dependent path (`on_overlay_key()` in
+`shell/src/main.rs`), exactly like a real keyboard would. That path
+only works when the overlay's layer-shell surface actually holds real
+Mir keyboard focus.
+
+Checking `compositor/window_manager.cpp` explains why it usually
+doesn't, on a cold boot specifically: `advise_new_window()` explicitly
+calls `tools.select_active_window()` for application windows (line
+~179, already fixed once before for an *identical*-shaped bug - Steam
+Input not seeing a clean focus transition without it) but does nothing
+of the kind for the shell's own layer-shell surfaces (wallpaper,
+launcher overlay, OSK) - it just returns. The overlay's own
+`KeyboardMode::Exclusive` request (`shell/src/main.rs`, `show_overlay()`)
+is a client-side layer-shell protocol ask, not a guarantee, and
+evidently isn't enough on its own for the very first surface Mir ever
+maps. `handle_global_event()`'s own doc comment already half-documents
+this design gap: "on a handheld a fullscreen app always has focus" -
+true once a game is running, but nothing has ever explicitly given the
+shell overlay real focus either, so with no application window yet
+(fresh boot, Home only) real keyboard focus is left to whatever Mir's
+default/last-known policy happens to be. Alt-Tab (the "button below
+Guide" mystery button - matches `handle_global_event()`'s
+`XKB_KEY_Tab`/`Alt` handling exactly) is the one thing in this
+codebase that already does an *explicit* Mir focus change, which is
+why pressing it appears to "fix" d-pad navigation - it's actually
+just the first time anything ever gave the overlay real focus, and
+only Left/Right of that navigation is real Home-grid behavior working
+correctly; the rest (A, Up not working) is because that focus grant
+lands while `state.view` is `Switcher`, not `Home` (opening the
+Switcher is what Alt-Tab does), so Home's own d-pad focus is still
+never actually exercised by this workaround.
+
+**Fix applied and confirmed live**: added an explicit
+`tools.select_active_window(window_info.window())` call in
+`advise_new_window()` for the `!is_application_window` branch (shell
+surfaces), mirroring the existing application-window fix immediately
+below it for the same reason. Verified on a real cold boot (rev x4,
+compositor actually recompiled - the first attempt at x3 silently
+reused a cached, unfixed `compositor` part; `snapcraft clean
+compositor` before rebuilding was required to pick the source change
+up): **Home's own d-pad now works immediately on a fresh boot,
+Up/Down/Left/Right and A, with no need to touch Alt-Tab/the mystery
+button first.**
+
+Also confirmed, and worth remembering for next time this comes up: the
+controller was in the Claw's own **"Desktop Mode"** (a real MSI
+firmware feature, normally toggled via MSI Center on Windows) for this
+entire debugging arc, not "Gamepad/XInput Mode" - explaining the
+KEY_LEFT/RIGHT/DOWN and BTN_LEFT/RIGHT scancodes directly (Desktop
+Mode's whole purpose is exactly this: report d-pad as arrow keys and
+A/B as mouse clicks, for navigating a desktop OS with no gamepad
+support). A reverse-engineered vendor HID command exists to force
+Gamepad/XInput Mode (report ID `0x0F`, command byte `0x24`
+"switch mode", to `/dev/hidraw0` for this device - see the in-progress
+upstream `hid-msi-claw` kernel driver, github.com/SteamFork/hid-msi-claw)
+but sending it live on this session temporarily broke stick-as-pointer
+input until a reboot reverted it back to Desktop Mode - **not
+recommended**: unreliable, reverse-engineered, and unnecessary now
+that Desktop Mode works correctly with the focus fix above. No trigger
+for an *unwanted* mode change was found this session; the controller
+came up in Desktop Mode on every cold boot observed, consistently,
+both before and after all of this - it appears to simply be this
+unit's persistent firmware-side state (Ubuntu Core has no MSI Center
+equivalent to have ever asked it to switch), not something flipping at
+random. Decided **not** to pursue bundling InputPlumber/HHD to force
+Gamepad Mode - see git log / conversation for the reasoning.
+
+**Left in place, still true and still useful:** the FF busy-loop fix
+(`896170e`, `shell/src/gamepad.rs`'s `clear_stuck_ff_effects()` and
+`garbage_streak`/`quiet_until` throttle) is a real, separate, correctly
+scoped fix - it stops a different failure mode (the whole controller
+going deaf after its kernel driver gets stuck re-delivering stale
+FF/SYN noise) and should stay. `prime_overlay_focus()` (`ec80f47`) is
+probably not doing useful work given the above (it retries a synthetic
+*pointer* motion and a GTK-internal `focus_first_app()`, neither of
+which is Mir keyboard focus), but is harmless to leave in place unless
+it turns out to mask or interfere with the real fix above.
+
+**Still open:** which exact key(s) `A` and the mystery-button-when-not-
+Alt-Tab send was not captured this session (the `event6`/mouse-HID
+capture came back empty in the run where `A` was pressed) - worth
+confirming once the focus fix above is verified, so `on_overlay_key()`
+is known to handle every button this controller can actually send
+this way, not just the d-pad.
+
 ## Earlier in this same session (unrelated, already committed/shipped)
 
 For context, before any of the above, this session also

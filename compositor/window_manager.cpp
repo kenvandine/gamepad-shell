@@ -227,7 +227,27 @@ void gp::WindowManager::advise_new_window(WindowInfo const& window_info)
     }
 
     if (!is_application_window(window_info))
+    {
+        // Shell layer-shell surfaces (wallpaper, launcher overlay, OSK) -
+        // same explicit focus transition as application windows get just
+        // below, and for the identical reason: confirmed live on a real
+        // MSI Claw that the very first layer-shell surface Mir ever maps
+        // (the launcher overlay, on a cold boot before any game has run)
+        // does not reliably receive real Wayland keyboard focus on its
+        // own, even though it requests KeyboardMode::Exclusive. This
+        // controller reports its d-pad as plain KEY_LEFT/RIGHT/UP/DOWN
+        // scancodes over a separate keyboard HID interface (confirmed via
+        // raw evdev capture - not BTN_DPAD/ABS_HAT on the joystick
+        // interface gamepad.rs reads), so without real focus those key
+        // events have nowhere to go and are silently dropped - matching
+        // exactly the "d-pad dead in the launcher until some unrelated
+        // button is pressed" reports in DPAD_DEBUG_NOTES.md, since
+        // Alt-Tab is the one thing already doing its own explicit focus
+        // change (see handle_window_ready's own comment on this same
+        // shape of bug for application windows).
+        tools.select_active_window(window_info.window());
         return;
+    }
 
     auto const was_empty = app_windows.empty();
     app_windows.insert(window_info.window());
