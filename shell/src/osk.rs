@@ -44,40 +44,43 @@ pub const ROW_DIGITS: &[KeySpec] = &[
     key("0", '0'),
 ];
 
+// Letter labels are lower case by default, like every mobile keyboard -
+// `set_char_button_labels()` below is what flips them to upper case while
+// shift is armed, and back down again once it isn't.
 pub const ROW_QWERTY: &[KeySpec] = &[
-    key("Q", 'q'),
-    key("W", 'w'),
-    key("E", 'e'),
-    key("R", 'r'),
-    key("T", 't'),
-    key("Y", 'y'),
-    key("U", 'u'),
-    key("I", 'i'),
-    key("O", 'o'),
-    key("P", 'p'),
+    key("q", 'q'),
+    key("w", 'w'),
+    key("e", 'e'),
+    key("r", 'r'),
+    key("t", 't'),
+    key("y", 'y'),
+    key("u", 'u'),
+    key("i", 'i'),
+    key("o", 'o'),
+    key("p", 'p'),
 ];
 
 pub const ROW_HOME: &[KeySpec] = &[
-    key("A", 'a'),
-    key("S", 's'),
-    key("D", 'd'),
-    key("F", 'f'),
-    key("G", 'g'),
-    key("H", 'h'),
-    key("J", 'j'),
-    key("K", 'k'),
-    key("L", 'l'),
+    key("a", 'a'),
+    key("s", 's'),
+    key("d", 'd'),
+    key("f", 'f'),
+    key("g", 'g'),
+    key("h", 'h'),
+    key("j", 'j'),
+    key("k", 'k'),
+    key("l", 'l'),
 ];
 
 pub const ROW_BOTTOM: &[KeySpec] = &[
     KeySpec { label: "\u{21e7}", kind: KeyKind::Shift, ch: '\0' }, // ⇧
-    key("Z", 'z'),
-    key("X", 'x'),
-    key("C", 'c'),
-    key("V", 'v'),
-    key("B", 'b'),
-    key("N", 'n'),
-    key("M", 'm'),
+    key("z", 'z'),
+    key("x", 'x'),
+    key("c", 'c'),
+    key("v", 'v'),
+    key("b", 'b'),
+    key("n", 'n'),
+    key("m", 'm'),
     KeySpec { label: "\u{232b}", kind: KeyKind::Backspace, ch: '\0' }, // ⌫
 ];
 
@@ -139,6 +142,28 @@ pub fn build_osk_grid() -> (gtk::Widget, gtk::Widget, gtk::Button, Vec<(gtk::But
         all_buttons.iter().find(|(_, kind, _)| *kind == KeyKind::Shift).expect("osk has a shift key").0.clone();
 
     (root.into(), first_key, shift_button, all_buttons)
+}
+
+/// Narrows `build_osk_grid()`'s full button list down to just the
+/// letter/digit/punctuation keys - the ones whose case `set_char_button_labels()`
+/// redraws on every shift toggle. Every page that owns an OSK grid keeps
+/// this list around (see e.g. `settings_network_ui.rs`'s `osk_char_buttons`)
+/// since `set_osk_shift()` needs it every time shift latches or drops.
+pub fn char_buttons(all: &[(gtk::Button, KeyKind, char)]) -> Vec<(gtk::Button, char)> {
+    all.iter().filter(|(_, kind, _)| *kind == KeyKind::Char).map(|(button, _, ch)| (button.clone(), *ch)).collect()
+}
+
+/// Redraws every `Char` key's label for the given shift state - lower
+/// case unshifted, upper case while shift is armed, then back down once a
+/// letter is typed (shift is single-shot, like a mobile keyboard - see
+/// each page's `press_osk_key()`). Digits and punctuation are unaffected:
+/// `to_ascii_uppercase()` is a no-op for them, so their label just doesn't
+/// change.
+pub fn set_char_button_labels(buttons: &[(gtk::Button, char)], shift_active: bool) {
+    for (button, ch) in buttons {
+        let shown = if shift_active { ch.to_ascii_uppercase() } else { *ch };
+        button.set_label(&shown.to_string());
+    }
 }
 
 #[cfg(test)]

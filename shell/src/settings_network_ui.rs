@@ -69,6 +69,9 @@ struct NetworkPageState {
     osk_widget: gtk::Widget,
     osk_first_key: gtk::Widget,
     osk_shift_button: gtk::Button,
+    /// Letter/digit/punctuation key buttons only - what `set_osk_shift()`
+    /// redraws (lower/upper case) on every shift toggle.
+    osk_char_buttons: Vec<(gtk::Button, char)>,
     osk_shift_active: Cell<bool>,
     osk_local_entry: RefCell<Option<gtk::Editable>>,
 }
@@ -132,27 +135,38 @@ fn set_osk_entry(state: &Rc<NetworkPageState>, entry: Option<gtk::Editable>) {
     *state.osk_local_entry.borrow_mut() = entry;
 }
 
-/// Pops this page's embedded OSK open the moment `entry` gains real
-/// keyboard focus, rather than waiting for a gamepad A-press on it
-/// (`settings_ui.rs`'s `PadButton::A` branch) - that press never arrives
-/// on a controller whose d-pad/A report as plain arrow keys/a mouse
-/// click instead of real `PadButton` events (see DPAD_DEBUG_NOTES.md):
-/// A there is a literal left-click whichever GTK widget happens to be
-/// under the pointer, not "activate whatever the d-pad/keyboard just
-/// focused" the way a real gamepad's A is. Arrow-key/Tab navigation
-/// landing real GTK keyboard focus on the entry is the one signal this
-/// class of controller can still reliably produce.
-fn attach_osk_on_focus(state: &Rc<NetworkPageState>, entry: &gtk::Entry) {
-    let controller = gtk::EventControllerFocus::new();
+/// Pops this page's embedded OSK open when `entry` is actually tapped
+/// (a real mouse/touch click) - not merely because keyboard/d-pad
+/// navigation happened to pass real GTK keyboard focus through it on the
+/// way to something else. An earlier version of this wired off
+/// `GtkEventControllerFocus`'s focus-enter instead, on the theory that a
+/// controller whose d-pad/A report as plain arrow keys/a mouse click
+/// instead of real `PadButton` events (see DPAD_DEBUG_NOTES.md) needed
+/// *some* reliable "landed here" signal, since its A is a literal
+/// left-click under the pointer, not "activate whatever the d-pad just
+/// focused" the way a real gamepad's A is. In practice that fired on
+/// every focus change, including ones this page makes itself -
+/// `show_wifi_list()`'s own `wifi_filter_entry.grab_focus()` popped the
+/// OSK immediately on every visit to the Wi-Fi list, hijacking the very
+/// next Down press (which the OSK, once visible, intercepts for its own
+/// grid navigation instead of letting it reach the AP list below the
+/// search box). A `GtkGestureClick` fixes this while still covering both
+/// input styles: a real tap/click (mouse, touch, or the d-pad-as-keys
+/// controller's A, which *is* a literal click) fires it directly, and a
+/// real gamepad's A on a focused-but-unclicked entry still reaches it via
+/// `settings_ui.rs`'s `PadButton::A` branch (`show_for_editable()`) -
+/// arrow-key navigation alone no longer does.
+fn attach_osk_on_tap(state: &Rc<NetworkPageState>, entry: &gtk::Entry) {
+    let gesture = gtk::GestureClick::new();
     let state = state.clone();
     let entry_for_closure = entry.clone();
-    controller.connect_enter(move |_| {
+    gesture.connect_pressed(move |_, _, _, _| {
         set_osk_entry(&state, Some(entry_for_closure.clone().upcast()));
         set_osk_shift(&state, false);
         state.osk_first_key.grab_focus();
         state.osk_widget.set_visible(true);
     });
-    entry.add_controller(controller);
+    entry.add_controller(gesture);
 }
 
 fn set_osk_shift(state: &Rc<NetworkPageState>, active: bool) {
@@ -162,6 +176,7 @@ fn set_osk_shift(state: &Rc<NetworkPageState>, active: bool) {
     } else {
         state.osk_shift_button.remove_css_class("active");
     }
+    osk::set_char_button_labels(&state.osk_char_buttons, active);
 }
 
 fn osk_backspace(state: &Rc<NetworkPageState>) {
@@ -670,6 +685,7 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
     let (osk_root, osk_first_key, osk_shift_button, osk_key_buttons) = build_osk_grid();
     osk_root.set_visible(false);
     root.append(&osk_root);
+    let osk_char_buttons = osk::char_buttons(&osk_key_buttons);
 
     let (nm, changed_rx) = NetworkManagerClient::new();
 
@@ -698,6 +714,7 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
         osk_widget: osk_root,
         osk_first_key,
         osk_shift_button,
+        osk_char_buttons,
         osk_shift_active: Cell::new(false),
         osk_local_entry: RefCell::new(None),
     });
@@ -708,12 +725,12 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
         button.connect_clicked(move |_| press_osk_key(&state, kind, ch));
     }
 
-    attach_osk_on_focus(&state, &state.wifi_filter_entry.clone());
-    attach_osk_on_focus(&state, &state.wifi_password_entry.clone());
-    attach_osk_on_focus(&state, &state.eth_address_entry.clone());
-    attach_osk_on_focus(&state, &state.eth_prefix_entry.clone());
-    attach_osk_on_focus(&state, &state.eth_gateway_entry.clone());
-    attach_osk_on_focus(&state, &state.eth_dns_entry.clone());
+    attach_osk_on_tap(&state, &state.wifi_filter_entry.clone());
+    attach_osk_on_tap(&state, &state.wifi_password_entry.clone());
+    attach_osk_on_tap(&state, &state.eth_address_entry.clone());
+    attach_osk_on_tap(&state, &state.eth_prefix_entry.clone());
+    attach_osk_on_tap(&state, &state.eth_gateway_entry.clone());
+    attach_osk_on_tap(&state, &state.eth_dns_entry.clone());
 
     {
         let wifi_filter_entry = state.wifi_filter_entry.clone();

@@ -224,6 +224,10 @@ struct ShellState {
     osk_root: gtk::Widget,
     osk_first_key: gtk::Widget,
     osk_shift_button: gtk::Button,
+    /// Letter/digit/punctuation key buttons only - what `set_osk_shift()`
+    /// redraws (lower/upper case) on every shift toggle, via
+    /// `osk::set_char_button_labels()`.
+    osk_char_buttons: Vec<(gtk::Button, char)>,
     osk_visible: Cell<bool>,
     osk_shift_active: Cell<bool>,
     /// `Some` unless the compositor did not offer
@@ -514,6 +518,8 @@ fn activate_main_ui(app: &adw::Application) {
     hint_glyphs.extend(osk_window.hint_glyphs);
     hint_glyphs.extend(qam_ui::hint_glyphs(&qam));
 
+    let osk_char_buttons = osk::char_buttons(&osk_window.key_buttons);
+
     let state = Rc::new(ShellState {
         overlay_window: overlay.window,
         stack: overlay.stack,
@@ -563,6 +569,7 @@ fn activate_main_ui(app: &adw::Application) {
         osk_root: osk_window.root,
         osk_first_key: osk_window.first_key,
         osk_shift_button: osk_window.shift_button,
+        osk_char_buttons,
         osk_visible: Cell::new(false),
         osk_shift_active: Cell::new(false),
         vpointer,
@@ -1551,6 +1558,7 @@ fn set_osk_shift(state: &Rc<ShellState>, active: bool) {
     } else {
         state.osk_shift_button.remove_css_class("active");
     }
+    osk::set_char_button_labels(&state.osk_char_buttons, active);
 }
 
 fn osk_backspace(state: &Rc<ShellState>) {

@@ -53,6 +53,9 @@ struct TimePageState {
     osk_widget: gtk::Widget,
     osk_first_key: gtk::Widget,
     osk_shift_button: gtk::Button,
+    /// Letter/digit/punctuation key buttons only - what `set_osk_shift()`
+    /// redraws (lower/upper case) on every shift toggle.
+    osk_char_buttons: Vec<(gtk::Button, char)>,
     osk_shift_active: Cell<bool>,
     osk_local_entry: RefCell<Option<gtk::Editable>>,
 }
@@ -107,19 +110,19 @@ fn set_osk_entry(state: &Rc<TimePageState>, entry: Option<gtk::Editable>) {
     *state.osk_local_entry.borrow_mut() = entry;
 }
 
-/// See `settings_network_ui.rs`'s `attach_osk_on_focus()` for the full
+/// See `settings_network_ui.rs`'s `attach_osk_on_tap()` for the full
 /// reasoning - same fix, same shape, this page's own OSK state instead.
-fn attach_osk_on_focus(state: &Rc<TimePageState>, entry: &gtk::Entry) {
-    let controller = gtk::EventControllerFocus::new();
+fn attach_osk_on_tap(state: &Rc<TimePageState>, entry: &gtk::Entry) {
+    let gesture = gtk::GestureClick::new();
     let state = state.clone();
     let entry_for_closure = entry.clone();
-    controller.connect_enter(move |_| {
+    gesture.connect_pressed(move |_, _, _, _| {
         set_osk_entry(&state, Some(entry_for_closure.clone().upcast()));
         set_osk_shift(&state, false);
         state.osk_first_key.grab_focus();
         state.osk_widget.set_visible(true);
     });
-    entry.add_controller(controller);
+    entry.add_controller(gesture);
 }
 
 fn set_osk_shift(state: &Rc<TimePageState>, active: bool) {
@@ -129,6 +132,7 @@ fn set_osk_shift(state: &Rc<TimePageState>, active: bool) {
     } else {
         state.osk_shift_button.remove_css_class("active");
     }
+    osk::set_char_button_labels(&state.osk_char_buttons, active);
 }
 
 fn osk_backspace(state: &Rc<TimePageState>) {
@@ -385,6 +389,7 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
     let (osk_root, osk_first_key, osk_shift_button, osk_key_buttons) = build_osk_grid();
     osk_root.set_visible(false);
     root.append(&osk_root);
+    let osk_char_buttons = osk::char_buttons(&osk_key_buttons);
 
     let interface_settings = gio::SettingsSchemaSource::default()
         .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
@@ -414,6 +419,7 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
         osk_widget: osk_root,
         osk_first_key,
         osk_shift_button,
+        osk_char_buttons,
         osk_shift_active: Cell::new(false),
         osk_local_entry: RefCell::new(None),
     });
@@ -423,9 +429,9 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
         button.connect_clicked(move |_| press_osk_key(&state, kind, ch));
     }
 
-    attach_osk_on_focus(&state, &state.date_entry.clone());
-    attach_osk_on_focus(&state, &state.time_entry.clone());
-    attach_osk_on_focus(&state, &state.tz_filter_entry.clone());
+    attach_osk_on_tap(&state, &state.date_entry.clone());
+    attach_osk_on_tap(&state, &state.time_entry.clone());
+    attach_osk_on_tap(&state, &state.tz_filter_entry.clone());
 
     {
         let ntp_button = state.ntp_button.clone();
