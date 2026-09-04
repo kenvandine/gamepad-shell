@@ -235,6 +235,20 @@ pub fn correct_for_kind(kind: PadKind, button: PadButton) -> PadButton {
     match (kind, button) {
         (PadKind::MsiClaw, PadButton::X) => PadButton::Y,
         (PadKind::MsiClaw, PadButton::Y) => PadButton::X,
+        // The Claw's real centre Guide/MSI-Center button reports as
+        // BTN_START on this joystick interface, not BTN_MODE - confirmed
+        // live (DIAG raw button event traced `PadButton::Start` for a
+        // press of that exact physical button, nothing else). Left
+        // uncorrected, it fell through as a genuine Start press instead:
+        // step_switcher() while the shell's own overlay was up, or
+        // show_osk() over a running app - the latter colliding directly
+        // with Steam's own use of the same physical button as its guide/
+        // Steam-button. Routing it to PadButton::Guide instead restores
+        // handle_guide_button()'s already-existing tap/hold semantics
+        // (Home toggle / switcher) *and* active_app_owns_guide_tap()'s
+        // existing "leave a Steam-owned guide tap alone" carve-out - both
+        // were simply never reached for this button before, not missing.
+        (PadKind::MsiClaw, PadButton::Start) => PadButton::Guide,
         _ => button,
     }
 }
@@ -1090,6 +1104,14 @@ mod tests {
         assert_eq!(correct_for_kind(PadKind::Xbox, PadButton::Y), PadButton::Y);
         assert_eq!(correct_for_kind(PadKind::PlayStation, PadButton::X), PadButton::X);
         assert_eq!(correct_for_kind(PadKind::RogAlly, PadButton::Y), PadButton::Y);
+    }
+
+    #[test]
+    fn correct_for_kind_maps_start_to_guide_on_msi_claw_only() {
+        assert_eq!(correct_for_kind(PadKind::MsiClaw, PadButton::Start), PadButton::Guide);
+        assert_eq!(correct_for_kind(PadKind::Xbox, PadButton::Start), PadButton::Start);
+        assert_eq!(correct_for_kind(PadKind::PlayStation, PadButton::Start), PadButton::Start);
+        assert_eq!(correct_for_kind(PadKind::RogAlly, PadButton::Start), PadButton::Start);
     }
 
     #[test]
