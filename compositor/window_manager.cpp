@@ -376,6 +376,32 @@ bool gp::WindowManager::handle_global_event(MirEvent const* raw_event)
             ipc.send((modifiers & mir_input_event_modifier_shift) ? "switcher-prev" : "switcher-next");
             return true;
         }
+
+        // Ctrl-Tab: the keyboard twin of the controller's Guide+A chord
+        // (qam_ui.rs's Quick Access Menu). Needs a *global* binding, not a
+        // shell-side key handler like Escape/Up/Down get: the QAM's whole
+        // point is opening over a running game, whose window - not the
+        // shell's own overlay - holds keyboard focus at that point, so
+        // only this prepended filter (see this function's own doc
+        // comment) ever sees the keypress at all.
+        if (modifiers & mir_input_event_modifier_ctrl)
+        {
+            ipc.send("qam-toggle");
+            return true;
+        }
+    }
+
+    // The Claw's own second "Menu/View"-style button (not the one already
+    // wired to Alt-Tab above) - confirmed live with GAMEPAD_DEBUG_KEYS=1
+    // while the controller is in its "Desktop Mode" (see
+    // DPAD_DEBUG_NOTES.md): sends this single vendor key, unclaimed by
+    // anything else here, no modifier needed. A real button beats
+    // Ctrl-Tab above for this controller specifically, since Desktop Mode
+    // has no way to hold two keys from one physical press.
+    if (keysym == XKB_KEY_XF86Launch6)
+    {
+        ipc.send("qam-toggle");
+        return true;
     }
 
     // The Super key is "home" on a desktop keyboard, mirroring the guide

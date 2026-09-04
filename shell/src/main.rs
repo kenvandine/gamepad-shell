@@ -771,6 +771,7 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
         "switcher-next" => step_switcher(state, 1),
         "switcher-prev" => step_switcher(state, -1),
         "switcher-commit" => activate_switcher_selection(state),
+        "qam-toggle" => toggle_qam(state),
         "apps-present" => set_apps_running(state, true),
         "apps-empty" => set_apps_running(state, false),
         "quit-request" => {
