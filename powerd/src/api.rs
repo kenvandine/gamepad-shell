@@ -157,7 +157,7 @@ impl PowerApi {
     /// next to leaving them stuck.
     async fn fix_controller_mode(&self) -> zbus::fdo::Result<()> {
         tracing::info!("FixControllerMode requested (chord-triggered)");
-        crate::msi_claw::send_switch_to_desktop_mode();
+        gamepad_powerd::msi_claw::send_switch_to_desktop_mode();
 
         self.conn
             .call_method(Some("org.freedesktop.login1"), "/org/freedesktop/login1", Some("org.freedesktop.login1.Manager"), "Reboot", &(true,))

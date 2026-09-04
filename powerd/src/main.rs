@@ -16,9 +16,13 @@
 mod api;
 mod backend;
 mod gpu;
-mod msi_claw;
 mod rapl;
 mod ryzenadj;
+
+// msi_claw is a lib.rs module now (gamepad_powerd::msi_claw), not a
+// private mod here - see lib.rs's own doc comment for why: src/bin/
+// msi-mode-reset.rs needs to reuse it too, and a plain `mod` in this
+// binary's own crate root is invisible to a separate binary crate.
 
 fn init_logging() {
     use tracing_subscriber::prelude::*;

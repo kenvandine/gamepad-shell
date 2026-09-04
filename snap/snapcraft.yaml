@@ -616,6 +616,29 @@ apps:
     slots:
       - dbus-power
 
+  # `sudo snap run gamepad-shell.msi-mode-reset` - a plain SSH/CLI
+  # equivalent of powerd's FixControllerMode D-Bus method, for when the
+  # controller is dead enough that the shell's own chord
+  # (shell/src/main.rs's track_controller_fix_chord()) can't be reached
+  # either - see powerd/src/bin/msi-mode-reset.rs's own doc comment and
+  # DPAD_DEBUG_NOTES.md's chord-trigger entry for why that gap turned
+  # out to matter live: a real incident where the controller stopped
+  # sending any HID input at all, on every interface, so nothing short
+  # of an already-open SSH session could reach it.
+  #
+  # No daemon: (a plain one-shot command, not a service) and no
+  # dbus-power slot (it calls msi_claw.rs's hidraw-write logic directly,
+  # in-process - no D-Bus round trip to the running gamepad-powerd
+  # needed, and deliberately does not reboot on its own either, unlike
+  # FixControllerMode - see that file's doc comment for why). Runs as
+  # whichever uid invokes `snap run` (root, via sudo) - snapd does not
+  # force a plain command: app to any particular user the way daemon:
+  # apps can be.
+  msi-mode-reset:
+    command: usr/libexec/msi-mode-reset
+    plugs:
+      - hidraw-msi-claw
+
 parts:
   # Builds gamepad-compositor (C++/MirAL) and installs every data/ file
   # meson.build owns (session script, .desktop, gschema, polkit rules,
@@ -810,6 +833,13 @@ parts:
           "$CRAFT_PART_INSTALL/usr/libexec/gamepad-btinputd"
       install -D -m0755 powerd/target/release/gamepad-powerd \
           "$CRAFT_PART_INSTALL/usr/libexec/gamepad-powerd"
+      # msi-mode-reset app (see that app entry's own comment) - a second
+      # bin target in the same powerd/ package (src/bin/msi-mode-reset.rs),
+      # already built by the `cargo build --release --manifest-path
+      # powerd/Cargo.toml` line above (cargo builds every bin target in a
+      # package by default, not just the one matching the package name).
+      install -D -m0755 powerd/target/release/msi-mode-reset \
+          "$CRAFT_PART_INSTALL/usr/libexec/msi-mode-reset"
       install -D -m0755 target/release/gamepad-shell \
           "$CRAFT_PART_INSTALL/usr/bin/gamepad-shell"
       install -D -m0755 target/release/gp-shot \

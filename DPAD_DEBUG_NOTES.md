@@ -738,3 +738,98 @@ and confirm `snap connections gamepad-shell | grep hidraw` and the new
 plug's own comment for why `hardware-observe` was removed from the same
 app at the same time, now that nothing in it reads DMI any more) both
 actually took effect on whatever build is running.
+
+## 2026-09-04 (evening): the chord's own fallback assumption failed too - the whole controller went deaf, not just dpad/pointer
+
+Confirmed live, on the rev-x3 build carrying everything above: the chord
+did not work. Not "wrong bytes" or "timer logic bug" - the shell never
+saw a single button event at all while the chord was being held.
+
+Debugged this properly rather than guessing at the shell-side logic
+first, since the earlier sessions on this file had already been burned
+more than once by assuming a Linux-side bug when the real cause was
+somewhere else entirely:
+
+1. `journalctl -f` while the user held L1+L2+R1+R2 for several seconds:
+   zero `"DIAG raw button event"` lines (that log line fires
+   unconditionally for every single `GamepadEvent::Button`, in
+   `handle_gamepad_event()` - see main.rs). Not a chord-detection bug -
+   the shell was never even told about a button press to detect a
+   chord out of.
+2. Went one layer lower: `sudo cat /dev/input/event12 | od -A x -t x1z`
+   (the joystick node itself, bypassing gamepad-shell's own process
+   entirely) for a full 20 seconds while the user pressed buttons. Zero
+   bytes. The **kernel** is not receiving anything from this device
+   right now, on any button, on the interface the whole chord design
+   was betting would stay alive.
+
+This directly disproves the assumption `track_controller_fix_chord()`'s
+own doc comment made explicit: that L1/R1/triggers would keep working
+through the joystick's separate (non-hidraw, `xpad`-driven) evdev
+interface even when the dpad/pointer's own HID interfaces are the ones
+stuck. That assumption held for the *original* 09-01 diagnosis (dpad
+dead in Home, everything else fine) - it does not hold for whatever
+state this unit is actually in after everything this file documents:
+here, the controller was accepting the switch-mode write at the USB
+control-transfer level (`hidraw3` again, no I/O error) while producing
+zero HID input reports on *any* interface. That looks like the
+controller's own firmware being genuinely wedged, not a Linux input-
+subsystem or gamepad-shell problem at all - a warm OS reboot does not
+necessarily power-cycle a handheld's internal controller MCU the way a
+real power-off might, which is consistent with "rebooting didn't fix
+it" being reported more than once now. Told the user to try a full
+power-off/power-on rather than another reboot; not yet confirmed
+whether that recovers it.
+
+**Consequence for the chord's own design**: it is not, and cannot be, a
+complete answer. It only ever helps the case where *something* on the
+controller still reports input - if the whole thing goes deaf the way
+it did this evening, no amount of clever evdev-side chord detection can
+reach it, because there is nothing left for evdev to detect. Worth
+being honest about this rather than pretending 20 seconds of shoulder
+buttons is a universal fix: it covers a real, previously-diagnosed
+failure mode (09-01) and may or may not cover whatever tonight's is.
+
+### Added: `gamepad-shell.msi-mode-reset`, an SSH-reachable escape hatch
+
+Per the user's own request once the chord's gap became clear: added a
+second binary to the `powerd/` package
+(`powerd/src/bin/msi-mode-reset.rs`, exposed as the
+`msi-mode-reset:` app in `snap/snapcraft.yaml`) that calls the exact
+same `msi_claw::send_switch_to_desktop_mode()` `FixControllerMode`
+already uses, but reachable directly as `sudo snap run
+gamepad-shell.msi-mode-reset` - no chord, no D-Bus, no dependency on
+the controller sending anything at all, since the only thing it needs
+working is SSH.
+
+Required promoting `msi_claw` from a private `mod` inside
+`powerd/src/main.rs` to a real `powerd/src/lib.rs` module
+(`gamepad_powerd::msi_claw`) - a second `src/bin/*.rs` binary in the
+same Cargo package cannot see another binary's own private modules,
+only the package's shared library target, if it has one. `api.rs`'s one
+call site updated from `crate::msi_claw::...` to
+`gamepad_powerd::msi_claw::...` accordingly; behavior unchanged, purely
+a visibility refactor. `snap/snapcraft.yaml`'s existing `cargo build
+--release --manifest-path powerd/Cargo.toml` line already builds both
+binaries with no changes needed there (cargo builds every `[[bin]]`/
+`src/bin/*.rs` target in a package by default) - only a second
+`install -D` line was needed to stage the new binary.
+
+Deliberately does **not** reboot on its own, unlike `FixControllerMode`
+- a person already at an SSH prompt can see the outcome for themselves
+and `sudo reboot` (or not) as they judge, unlike the chord's own case
+(someone stuck holding a controller with genuinely no other feedback
+channel). Uses the same `hidraw-msi-claw` plug already connected
+snap-wide for `powerd` - no new `snap connect` needed in either connect
+script, same lesson as `hardware-observe` two entries above but in the
+opposite direction (reusing an existing snap-level connection rather
+than needing a new one).
+
+Not yet confirmed live against tonight's actual dead-controller
+incident (this landed as source only, same as the chord itself - see
+the corresponding commit). Next time: `sudo snap run
+gamepad-shell.msi-mode-reset`, watch its own stderr output directly
+(it installs a plain `tracing_subscriber::fmt` layer, not
+journald-via-init_logging() the way the daemon does, since this always
+runs at an interactive terminal) rather than reaching for `journalctl`
+first.
