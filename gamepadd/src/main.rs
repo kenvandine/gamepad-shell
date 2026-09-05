@@ -21,7 +21,9 @@
 
 mod api;
 mod backend;
+mod battery;
 mod gpu;
+mod platform_profile;
 mod rapl;
 mod ryzenadj;
 

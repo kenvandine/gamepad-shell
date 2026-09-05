@@ -1266,3 +1266,77 @@ entries in this file describe, there is currently no automatic recovery
 - only the chord and `gamepad-shell.msi-mode-reset`, both manual. Worth
 watching for over the next several real boots before investing in a
 fourth automation attempt.
+
+## 2026-09-05 (later): re-evaluated HHD for other functionality worth porting
+
+Asked directly whether HHD - Handheld Daemon has other functionality
+worth building into `gamepadd`, beyond the controller-mode command this
+project already ported the idea of. Went through its plugin/device
+source (`src/hhd/plugins/`, `src/hhd/device/`, and the separate
+`adjustor` package - github.com/hhd-dev/adjustor - that actually owns
+TDP/battery/fan, not the confusingly-named `hhd/plugins/power` which
+turned out to be dual-boot/swap-subvolume management instead) to get past
+guessing from memory.
+
+**Ported this session** (same "port the idea to Rust, don't bundle"
+approach as the controller-mode fix - see the plan-mode entry above):
+
+- **Battery charge limit** (`gamepadd/src/battery.rs`) - the standard
+  kernel `charge_control_end_threshold` power_supply attribute, ported
+  from `adjustor/drivers/battery`. A single sysfs write, no vendor HID
+  quirks.
+- **`platform_profile`** (`gamepadd/src/platform_profile.rs`) - the
+  standard `/sys/firmware/acpi/platform_profile` ABI, ported from the
+  idea in `adjustor/core/platform.py`. Deliberately not a fixed Rust enum
+  the way `gpu.rs`'s `GpuProfile` is - the kernel's own vocabulary for
+  this file was never standardized across devices, so `PlatformProfile`
+  exposes whatever `platform_profile_choices` reports and validates
+  against that at write time instead.
+
+**Neither is confirmed on real hardware** - checked live on this
+project's own MSI Claw test unit: `/sys/class/power_supply/BAT1/` has no
+`charge_control_end_threshold`, and `/sys/firmware/acpi/platform_profile`
+does not exist at all on this unit's kernel. Both modules' own doc
+comments say so plainly, and both follow `gpu.rs`'s existing
+`detect() -> Option<Self>` graceful-degradation shape (same
+`*_available` D-Bus properties pattern as `gpu_available`) rather than
+assuming presence. Both are genuinely more likely to matter on other
+target hardware than on this one - `platform_profile` especially is a
+mainline ABI several other handheld vendors' drivers (asus-wmi,
+ideapad-laptop) already implement, directly relevant if this project
+ever runs on a Legion Go S or ROG Ally. Wired into `snap/snapcraft.yaml`
+via two new `system-files` plugs
+(`battery-charge-control`/`platform-profile-control`), same escape-hatch
+pattern as `rapl-control`/`backlight-control` - also carrying the same
+"not yet confirmed on a real boot" caveat those two already do.
+
+**Considered and deliberately not pursued this session** - each is a
+real, legitimate HHD feature, but represents a bigger scope decision
+than "make the built-in controller report correctly for our own UI",
+which is what `gamepadd`/`gamepad.rs` have been narrowly about all
+session:
+
+- **Back-paddle (M1/M2) remapping and RGB effects** - present on both
+  the Claw and Legion Go. Doing this properly means `gamepadd` becoming
+  a software remapping layer sitting between hardware and every game,
+  not just a controller-mode-and-power daemon. Worth a deliberate yes/no
+  from the project owner, not a default add riding on this session's
+  momentum.
+- **Gyro-to-mouse** - a real, popular feature, but an in-game aiming
+  feature, not something `gamepad-shell`'s own launcher UI needs. Same
+  scope question as paddle remapping.
+- **Legion Go's own mode-switch quirk** - its `readme.md` documents the
+  same class of problem just fixed for the Claw (XINPUT/DINPUT/DUAL/FPS
+  modes), and the original (non-S) Legion Go additionally has a
+  detach/reattach controller state machine on top of that. Unlike the
+  Claw fix, there is no first-hand evidence yet that a Legion Go S
+  actually needs this - worth confirming on real hardware before
+  assuming it does, not assumed from HHD's source alone.
+
+**Out of scope, not close calls**: HHD's dual-boot-Windows helper
+(`efibootmgr` boot-entry switching), btrfs swap-subvolume/hibernation
+management (`hhd/plugins/power`, despite the name, not TDP), and
+Decky-plugin-disabling are all Steam-Deck/dual-boot-specific and do not
+apply to a purpose-built Ubuntu Core appliance. HHD's own web UI/
+gamescope overlay is likewise moot - `gamepad-shell` already has its own
+Settings UI and QAM.

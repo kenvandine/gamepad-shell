@@ -25,7 +25,9 @@ use std::time::{Duration, Instant};
 use zbus::interface;
 
 use crate::backend::{Backend, Vendor};
+use crate::battery::Battery;
 use crate::gpu::{GpuProfile, XeGpu};
+use crate::platform_profile::PlatformProfile;
 
 const BUS_NAME: &str = "com.ubuntu.Gamepad.Daemon";
 const OBJECT_PATH: &str = "/com/ubuntu/Gamepad/Daemon";
@@ -63,6 +65,16 @@ pub struct PowerApi {
     /// doc comment.
     gpu: Option<Arc<XeGpu>>,
     last_gpu_set: Arc<Mutex<Option<Instant>>>,
+    /// `None` on hardware with no `charge_control_end_threshold` sysfs
+    /// attribute - see battery.rs's module doc comment (not present on
+    /// this project's own MSI Claw test unit).
+    battery: Option<Arc<Battery>>,
+    last_battery_set: Arc<Mutex<Option<Instant>>>,
+    /// `None` on hardware with no `/sys/firmware/acpi/platform_profile` -
+    /// see platform_profile.rs's module doc comment (not present on this
+    /// project's own MSI Claw test unit).
+    platform_profile: Option<Arc<PlatformProfile>>,
+    last_platform_profile_set: Arc<Mutex<Option<Instant>>>,
     /// Rate limit for `fix_controller_mode_live()` - independent of
     /// `fix_controller_mode()`'s own lack of one (that method is gated
     /// by the shell's 20-second chord hold instead, a human already
@@ -159,6 +171,80 @@ impl PowerApi {
 
         tracing::info!(profile = profile.as_str(), "setting GPU clock profile");
         gpu.set_profile(profile).map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    }
+
+    #[zbus(property)]
+    fn battery_charge_limit_available(&self) -> bool {
+        self.battery.is_some()
+    }
+
+    /// 0 if unavailable or unreadable - see `battery_charge_limit_available`
+    /// for whether to trust this, same "0 means don't trust it" convention
+    /// `min_watts()`/`max_watts()`/`tdp_watts()` already use.
+    #[zbus(property)]
+    fn battery_charge_limit_percent(&self) -> u8 {
+        self.battery.as_ref().and_then(|battery| battery.charge_limit_percent()).unwrap_or(0)
+    }
+
+    fn set_battery_charge_limit_percent(&self, percent: u8) -> zbus::fdo::Result<()> {
+        let Some(battery) = &self.battery else {
+            return Err(zbus::fdo::Error::Failed("no battery charge-limit backend on this hardware".to_string()));
+        };
+
+        {
+            let mut last_set = self.last_battery_set.lock().expect("last_battery_set mutex poisoned");
+            if let Some(last) = *last_set {
+                if last.elapsed() < MIN_SET_INTERVAL {
+                    return Err(zbus::fdo::Error::LimitsExceeded("battery charge-limit changes are rate-limited".to_string()));
+                }
+            }
+            *last_set = Some(Instant::now());
+        }
+
+        tracing::info!(percent, "setting battery charge limit");
+        battery.set_charge_limit_percent(percent).map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    }
+
+    #[zbus(property)]
+    fn platform_profile_available(&self) -> bool {
+        self.platform_profile.is_some()
+    }
+
+    /// This device's valid `set_platform_profile()` values - empty if
+    /// unavailable, see `PlatformProfile::choices()`'s own doc comment
+    /// for why there is no fixed vocabulary to fall back on.
+    #[zbus(property)]
+    fn platform_profile_choices(&self) -> Vec<String> {
+        self.platform_profile.as_ref().map(|profile| profile.choices()).unwrap_or_default()
+    }
+
+    /// "unknown" if unavailable or unreadable - same convention
+    /// `gpu_profile()` uses.
+    #[zbus(property)]
+    fn platform_profile(&self) -> String {
+        self.platform_profile
+            .as_ref()
+            .and_then(|profile| profile.current())
+            .unwrap_or_else(|| "unknown".to_string())
+    }
+
+    fn set_platform_profile(&self, profile: String) -> zbus::fdo::Result<()> {
+        let Some(platform_profile) = &self.platform_profile else {
+            return Err(zbus::fdo::Error::Failed("no platform_profile backend on this hardware".to_string()));
+        };
+
+        {
+            let mut last_set = self.last_platform_profile_set.lock().expect("last_platform_profile_set mutex poisoned");
+            if let Some(last) = *last_set {
+                if last.elapsed() < MIN_SET_INTERVAL {
+                    return Err(zbus::fdo::Error::LimitsExceeded("platform_profile changes are rate-limited".to_string()));
+                }
+            }
+            *last_set = Some(Instant::now());
+        }
+
+        tracing::info!(profile = profile.as_str(), "setting platform_profile");
+        platform_profile.set(&profile).map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
     }
 
     /// The MSI Claw controller-mode fix, only ever called from the
@@ -277,6 +363,14 @@ pub async fn run(conn: zbus::Connection) {
     let last_gpu_set = Arc::new(Mutex::new(None));
     let last_auto_fix = Arc::new(Mutex::new(None));
 
+    let battery = Battery::detect().map(Arc::new);
+    tracing::info!(battery_charge_limit_available = battery.is_some(), "battery charge-limit backend detected");
+    let last_battery_set = Arc::new(Mutex::new(None));
+
+    let platform_profile = PlatformProfile::detect().map(Arc::new);
+    tracing::info!(platform_profile_available = platform_profile.is_some(), "platform_profile backend detected");
+    let last_platform_profile_set = Arc::new(Mutex::new(None));
+
     loop {
         let api = PowerApi {
             backend: backend.clone(),
@@ -284,6 +378,10 @@ pub async fn run(conn: zbus::Connection) {
             last_set: last_set.clone(),
             gpu: gpu.clone(),
             last_gpu_set: last_gpu_set.clone(),
+            battery: battery.clone(),
+            last_battery_set: last_battery_set.clone(),
+            platform_profile: platform_profile.clone(),
+            last_platform_profile_set: last_platform_profile_set.clone(),
             last_auto_fix: last_auto_fix.clone(),
             conn: conn.clone(),
         };

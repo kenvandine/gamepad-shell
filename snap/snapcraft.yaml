@@ -219,6 +219,36 @@ plugs:
       - /sys/class/backlight
     write:
       - /sys/class/backlight
+  # gamepadd's battery charge-limit control (gamepadd/src/battery.rs) -
+  # same system-files escape hatch as backlight-control just above, and
+  # the same "battery node name (BAT0, BAT1, ...) is hardware-specific
+  # and not known at packaging time" reasoning for granting the parent
+  # directory rather than an exact path. NOT confirmed on a real boot:
+  # this project's own MSI Claw test unit does not expose
+  # charge_control_end_threshold at all (see battery.rs's own module
+  # doc comment) - test actually changing the limit on hardware that
+  # does expose it before trusting this comment.
+  battery-charge-control:
+    interface: system-files
+    read:
+      - /sys/class/power_supply
+    write:
+      - /sys/class/power_supply
+  # gamepadd's platform_profile control
+  # (gamepadd/src/platform_profile.rs) - same system-files escape hatch,
+  # but unlike battery-charge-control the exact paths are fixed and
+  # known (a single, non-hardware-specific kernel ABI location), so this
+  # grants those two files directly rather than their parent directory.
+  # Same "NOT confirmed on a real boot" caveat: this project's own MSI
+  # Claw test unit has no /sys/firmware/acpi/platform_profile at all
+  # (see that module's own doc comment).
+  platform-profile-control:
+    interface: system-files
+    read:
+      - /sys/firmware/acpi/platform_profile
+      - /sys/firmware/acpi/platform_profile_choices
+    write:
+      - /sys/firmware/acpi/platform_profile
   # gamepadd's TDP control (gamepadd/src/rapl.rs) - same
   # system-files escape hatch and same "not yet confirmed on a real
   # boot" caveat as backlight-control just above. Granted to the
@@ -614,6 +644,8 @@ apps:
     plugs:
       - rapl-control
       - msr-control
+      - battery-charge-control
+      - platform-profile-control
       # See the hidraw-msi-claw plug's own comment above - granted here,
       # not to the gamepad-shell app, because /dev/hidraw* nodes are
       # root:root 0600 with no uaccess-style udev rule the way joystick
