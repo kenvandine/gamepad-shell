@@ -536,6 +536,18 @@ fn build_wifi_page(state_slot: &Rc<RefCell<Option<Rc<NetworkPageState>>>>) -> Wi
     connect_page.append(&connect_buttons);
 
     let wifi_stack = gtk::Stack::new();
+    // Not homogeneous: with the default (homogeneous) sizing, the short
+    // "connect" page (title, one password row, one status line, two
+    // buttons) is forced to claim as much height as "list" ever does -
+    // which grows with however many APs the last scan found, easily
+    // taller than the whole password prompt needs. That reserved-but-
+    // unused height was exactly the "empty space above the OSK" this page
+    // showed while typing a Wi-Fi password: it pushed everything below
+    // (the Ethernet section, then the embedded OSK) down by the same
+    // amount, which is what shoved the OSK's bottom row off the bottom of
+    // the screen (see also this page's scroller's `set_min_content_height`
+    // below, which addresses the same overflow from the other side).
+    wifi_stack.set_vhomogeneous(false);
     wifi_stack.add_named(&page, Some("list"));
     wifi_stack.add_named(&connect_page, Some("connect"));
 
@@ -680,6 +692,15 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroller.set_child(Some(&content));
     scroller.set_vexpand(true);
+    // Without this, GtkScrolledWindow reports its own minimum height as
+    // its child's minimum height (a scrollbar only ever covers the gap
+    // between available space and *natural* size, never below the
+    // child's minimum) - so on a short screen the Wi-Fi/Ethernet content
+    // below could refuse to shrink at all, leaving nothing left to give
+    // the embedded OSK appended after it and pushing it off the bottom
+    // of the screen. Pinning it to 0 gives this scroller real slack to
+    // shrink into, so the OSK always gets the room it needs.
+    scroller.set_min_content_height(0);
     root.append(&scroller);
 
     let (osk_root, osk_first_key, osk_shift_button, osk_key_buttons) = build_osk_grid();
