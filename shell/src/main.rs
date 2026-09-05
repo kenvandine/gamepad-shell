@@ -1290,6 +1290,15 @@ fn trigger_controller_fix(state: &Rc<ShellState>) {
     state.launch_banner_label.set_text("Fixing controller, rebooting…");
     state.launch_banner.set_visible(true);
     state.launch_banner_spinner.set_spinning(true);
+
+    // Avoid leaving the UI stuck indefinitely if the reboot request can't be made.
+    let watch_state = state.clone();
+    glib::source::timeout_add_local_once(Duration::from_secs(30), move || {
+        if watch_state.launch_banner_label.text().as_str() == "Fixing controller, rebooting…" {
+            clear_launch_banner(&watch_state);
+        }
+    });
+
     state.controller_fix_client.try_reconnect();
     state.controller_fix_client.fix_controller_mode();
 }
