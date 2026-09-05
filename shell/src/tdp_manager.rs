@@ -166,9 +166,92 @@ impl TdpManagerClient {
         );
     }
 
+    /// `false` on hardware with no `charge_control_end_threshold` sysfs
+    /// attribute - see gamepadd/src/battery.rs's module doc comment (not
+    /// present on this project's own MSI Claw test unit).
+    pub fn battery_charge_limit_available(&self) -> bool {
+        self.proxy.borrow().as_ref().is_some_and(|proxy| {
+            proxy.cached_property("BatteryChargeLimitAvailable").and_then(|v| v.get::<bool>()).unwrap_or(false)
+        })
+    }
+
+    /// `None` if unavailable - see `battery_charge_limit_available()`.
+    pub fn battery_charge_limit_percent(&self) -> Option<u8> {
+        if !self.battery_charge_limit_available() {
+            return None;
+        }
+        self.proxy.borrow().as_ref()?.cached_property("BatteryChargeLimitPercent")?.get::<u8>()
+    }
+
+    pub fn set_battery_charge_limit_percent(&self, percent: u8) {
+        let borrowed = self.proxy.borrow();
+        let Some(proxy) = borrowed.as_ref() else { return };
+        proxy.call(
+            "SetBatteryChargeLimitPercent",
+            Some(&(percent,).to_variant()),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+            |result| {
+                if let Err(error) = result {
+                    tracing::warn!(%error, "SetBatteryChargeLimitPercent failed");
+                }
+            },
+        );
+    }
+
+    /// `false` on hardware with no `/sys/firmware/acpi/platform_profile` -
+    /// see gamepadd/src/platform_profile.rs's module doc comment (not
+    /// present on this project's own MSI Claw test unit).
+    pub fn platform_profile_available(&self) -> bool {
+        self.proxy.borrow().as_ref().is_some_and(|proxy| {
+            proxy.cached_property("PlatformProfileAvailable").and_then(|v| v.get::<bool>()).unwrap_or(false)
+        })
+    }
+
+    /// This device's valid `set_platform_profile()` values - empty if
+    /// unavailable, see `PlatformProfile::choices()`'s own doc comment in
+    /// gamepadd for why there is no fixed vocabulary to assume instead.
+    pub fn platform_profile_choices(&self) -> Vec<String> {
+        self.proxy
+            .borrow()
+            .as_ref()
+            .and_then(|proxy| proxy.cached_property("PlatformProfileChoices"))
+            .and_then(|v| v.get::<Vec<String>>())
+            .unwrap_or_default()
+    }
+
+    /// One of `platform_profile_choices()`'s values, or "unknown" - same
+    /// convention `gpu_profile()` uses.
+    pub fn platform_profile(&self) -> String {
+        self.proxy
+            .borrow()
+            .as_ref()
+            .and_then(|proxy| proxy.cached_property("PlatformProfile"))
+            .and_then(|v| v.get::<String>())
+            .unwrap_or_else(|| "unknown".to_string())
+    }
+
+    pub fn set_platform_profile(&self, profile: &str) {
+        let borrowed = self.proxy.borrow();
+        let Some(proxy) = borrowed.as_ref() else { return };
+        proxy.call(
+            "SetPlatformProfile",
+            Some(&(profile,).to_variant()),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+            |result| {
+                if let Err(error) = result {
+                    tracing::warn!(%error, "SetPlatformProfile failed");
+                }
+            },
+        );
+    }
+
     /// Fires gamepadd's `FixControllerMode` - see that method's own
     /// doc comment in gamepadd/src/api.rs for what it actually does
-    /// (resend the MSI Claw's switch-to-Desktop-Mode command, then reboot
+    /// (resend the MSI Claw's switch-to-XInput-Mode command, then reboot
     /// unconditionally). Only ever called from
     /// `main.rs::track_controller_fix_chord()`'s 20-second hold timer -
     /// see DPAD_DEBUG_NOTES.md's chord-trigger entry for why this exists

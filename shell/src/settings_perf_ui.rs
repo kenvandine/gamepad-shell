@@ -41,6 +41,23 @@ const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 /// handheld's ~5-30W range.
 const TDP_STEP_WATTS: u32 = 1;
 
+/// Battery charge-limit stepper's per-press increment - matches the
+/// granularity adjustor's own UI offers (70/80/85/90/95%), fine enough
+/// to reach any of those in one or two presses without needing a
+/// separate discrete-choice picker.
+const BATTERY_CHARGE_LIMIT_STEP_PERCENT: u8 = 5;
+
+/// Clamp range for the stepper - not gamepadd/src/battery.rs's own
+/// range (that module deliberately has none, letting the kernel driver
+/// reject out-of-range values - see its own doc comment), just a sane
+/// floor/ceiling for this UI control so it cannot be stepped down to a
+/// nonsensical single-digit percentage. 100 means "no limit" on every
+/// driver this was cross-checked against (adjustor's own "Unset" choice
+/// is a UI convenience for the same underlying value, not a separate
+/// kernel state).
+const BATTERY_CHARGE_LIMIT_MIN_PERCENT: u8 = 50;
+const BATTERY_CHARGE_LIMIT_MAX_PERCENT: u8 = 100;
+
 /// Parsed straight out of a "perf-histogram <bucket_width_ms>
 /// <count>,<count>,..." IPC line - see compositor/main.cpp's
 /// format_histogram().
@@ -115,6 +132,15 @@ pub struct PerfPageState {
     tdp_level_label: gtk::Label,
     tdp_down_button: gtk::Button,
     tdp_up_button: gtk::Button,
+
+    /// No separate client - battery.rs/platform_profile.rs are exposed
+    /// on the same Daemon1 API as TDP/GPU, so `tdp` above already covers
+    /// this; kept as a distinct UI section purely because it is a
+    /// separate, unrelated piece of hardware state.
+    battery_status_label: gtk::Label,
+    battery_level_label: gtk::Label,
+    battery_down_button: gtk::Button,
+    battery_up_button: gtk::Button,
 
     capture_enabled: Cell<bool>,
     histogram: RefCell<Option<Histogram>>,
@@ -273,6 +299,39 @@ fn adjust_tdp(state: &Rc<PerfPageState>, delta: i32) {
     state.tdp_level_label.set_text(&format!("{requested}W"));
     state.tdp_down_button.set_sensitive(requested > tdp.min_watts);
     state.tdp_up_button.set_sensitive(requested < tdp.max_watts);
+}
+
+/// Same shape as `refresh_tdp()` - see this page's own module doc
+/// comment on why gamepadd reports itself unavailable rather than the
+/// shell hiding the section outright.
+fn refresh_battery(state: &Rc<PerfPageState>) {
+    match state.tdp.battery_charge_limit_percent() {
+        Some(percent) => {
+            state.battery_status_label.set_text(&format!("{BATTERY_CHARGE_LIMIT_MIN_PERCENT}\u{2013}{BATTERY_CHARGE_LIMIT_MAX_PERCENT}% range \u{b7} 100% disables the limit"));
+            state.battery_status_label.set_visible(true);
+            state.battery_level_label.set_text(&format!("{percent}%"));
+            state.battery_down_button.set_sensitive(percent > BATTERY_CHARGE_LIMIT_MIN_PERCENT);
+            state.battery_up_button.set_sensitive(percent < BATTERY_CHARGE_LIMIT_MAX_PERCENT);
+        }
+        None => {
+            state.battery_status_label.set_text("Battery charge-limit control is not available on this hardware.");
+            state.battery_status_label.set_visible(true);
+            state.battery_level_label.set_text("\u{2014}");
+            state.battery_down_button.set_sensitive(false);
+            state.battery_up_button.set_sensitive(false);
+        }
+    }
+}
+
+fn adjust_battery_charge_limit(state: &Rc<PerfPageState>, delta: i32) {
+    let Some(current) = state.tdp.battery_charge_limit_percent() else { return };
+    let requested =
+        (current as i32 + delta).clamp(BATTERY_CHARGE_LIMIT_MIN_PERCENT as i32, BATTERY_CHARGE_LIMIT_MAX_PERCENT as i32) as u8;
+    state.tdp.set_battery_charge_limit_percent(requested);
+    // Optimistic, same tradeoff adjust_tdp() makes.
+    state.battery_level_label.set_text(&format!("{requested}%"));
+    state.battery_down_button.set_sensitive(requested > BATTERY_CHARGE_LIMIT_MIN_PERCENT);
+    state.battery_up_button.set_sensitive(requested < BATTERY_CHARGE_LIMIT_MAX_PERCENT);
 }
 
 fn build_step_button(icon_name: &str, tooltip: &str) -> gtk::Button {
@@ -472,6 +531,30 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     tdp_row.append(&tdp_up_button);
     root.append(&tdp_row);
 
+    // Battery charge limit - same "gamepadd reports itself unavailable,
+    // status label explains why" idiom as TDP just above.
+    let battery_title = gtk::Label::new(Some("Battery Charge Limit"));
+    battery_title.add_css_class("settings-section-title");
+    battery_title.set_halign(gtk::Align::Start);
+    root.append(&battery_title);
+
+    let battery_status_label = gtk::Label::new(Some(""));
+    battery_status_label.add_css_class("settings-option-description");
+    battery_status_label.set_halign(gtk::Align::Start);
+    root.append(&battery_status_label);
+
+    let battery_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let battery_down_button = build_step_button("value-decrease-symbolic", "Charge Limit Down");
+    let battery_level_label = gtk::Label::new(Some(""));
+    battery_level_label.add_css_class("volume-popover-level");
+    battery_level_label.set_hexpand(true);
+    battery_level_label.set_halign(gtk::Align::Center);
+    let battery_up_button = build_step_button("value-increase-symbolic", "Charge Limit Up");
+    battery_row.append(&battery_down_button);
+    battery_row.append(&battery_level_label);
+    battery_row.append(&battery_up_button);
+    root.append(&battery_row);
+
     let settings = gio::SettingsSchemaSource::default()
         .and_then(|source| source.lookup("com.ubuntu.Gamepad", true))
         .map(|_| gio::Settings::new("com.ubuntu.Gamepad"));
@@ -488,6 +571,10 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
         tdp_level_label,
         tdp_down_button,
         tdp_up_button,
+        battery_status_label,
+        battery_level_label,
+        battery_down_button,
+        battery_up_button,
         capture_enabled: Cell::new(true),
         histogram: RefCell::new(None),
         refresh_source: RefCell::new(None),
@@ -540,6 +627,16 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
         let state = state.clone();
         tdp_up_button.connect_clicked(move |_| adjust_tdp(&state, TDP_STEP_WATTS as i32));
     }
+    {
+        let battery_down_button = state.battery_down_button.clone();
+        let state = state.clone();
+        battery_down_button.connect_clicked(move |_| adjust_battery_charge_limit(&state, -(BATTERY_CHARGE_LIMIT_STEP_PERCENT as i32)));
+    }
+    {
+        let battery_up_button = state.battery_up_button.clone();
+        let state = state.clone();
+        battery_up_button.connect_clicked(move |_| adjust_battery_charge_limit(&state, BATTERY_CHARGE_LIMIT_STEP_PERCENT as i32));
+    }
 
     // Re-query on every map (opening the page, or coming back to it),
     // matching the Display/Network/Bluetooth pages' own re-query-on-map,
@@ -552,11 +649,13 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
             state.ipc.send("perf-capture-status");
             request_refresh(&state);
             refresh_tdp(&state);
+            refresh_battery(&state);
 
             let timer_state = state.clone();
             let source = glib::source::timeout_add_local(REFRESH_INTERVAL, move || {
                 request_refresh(&timer_state);
                 refresh_tdp(&timer_state);
+                refresh_battery(&timer_state);
                 glib::ControlFlow::Continue
             });
             *state.refresh_source.borrow_mut() = Some(source);
