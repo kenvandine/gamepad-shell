@@ -37,6 +37,7 @@ pub mod osk;
 pub mod power;
 pub mod seeding_gate;
 pub mod settings_about_ui;
+pub mod settings_audio_ui;
 pub mod settings_bluetooth_ui;
 pub mod settings_display;
 pub mod settings_display_ui;

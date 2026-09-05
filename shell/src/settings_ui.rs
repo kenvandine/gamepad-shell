@@ -12,12 +12,13 @@
 // top bar + grid. Category tiles are picked up by main.rs's existing
 // focus-highlight mechanism (the "settings-tile" CSS class).
 //
-// Wires together the five settings pages built by the sibling
-// settings_*_ui modules and routes gamepad input to whichever one is
-// showing - including forwarding to that page's own embedded OSK, via the
-// small `NetworkOskHandle`/`TimeOskHandle` types those two pages return
-// (see their module doc comments for why a page-owned OSK cannot just be
-// looked up generically).
+// Wires together the settings pages built by the sibling settings_*_ui
+// modules (see CATEGORIES below for the current list) and routes gamepad
+// input to whichever one is showing - including forwarding to that
+// page's own embedded OSK, via the small `NetworkOskHandle`/
+// `TimeOskHandle` types those two pages return (see their module doc
+// comments for why a page-owned OSK cannot just be looked up
+// generically).
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -39,7 +40,8 @@ use gp_shell::settings_network_ui::NetworkOskHandle;
 use gp_shell::settings_perf_ui::PerfPageState;
 use gp_shell::settings_time_ui::TimeOskHandle;
 use gp_shell::{
-    settings_about_ui, settings_bluetooth_ui, settings_display_ui, settings_network_ui, settings_perf_ui, settings_time_ui,
+    settings_about_ui, settings_audio_ui, settings_bluetooth_ui, settings_display_ui, settings_network_ui, settings_perf_ui,
+    settings_time_ui,
 };
 
 struct Category {
@@ -53,6 +55,7 @@ const CATEGORIES: &[Category] = &[
     Category { name: "network", label: "Network", icon: "network-wireless-symbolic" },
     Category { name: "bluetooth", label: "Bluetooth", icon: "bluetooth-active-symbolic" },
     Category { name: "display", label: "Display", icon: "video-display-symbolic" },
+    Category { name: "audio", label: "Audio", icon: "audio-speakers-symbolic" },
     Category { name: "time", label: "Time", icon: "preferences-system-time-symbolic" },
     // Not speedometer-symbolic: that's Yaru/breeze-specific, absent from
     // Adwaita - confirmed broken (missing-image glyph) live on the
@@ -448,6 +451,9 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     let (display_page, display_state) = settings_display_ui::build_display_settings_page(ipc.clone());
     content.add_named(&display_page, Some("display"));
 
+    let audio_page = settings_audio_ui::build_audio_settings_page();
+    content.add_named(&audio_page, Some("audio"));
+
     let (time_page, time_osk) = settings_time_ui::build_time_settings_page();
     content.add_named(&time_page, Some("time"));
 
@@ -459,6 +465,7 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         PageOsk::Network(network_osk),
         PageOsk::Bluetooth(bluetooth_osk),
         PageOsk::None, // display
+        PageOsk::None, // audio
         PageOsk::Time(time_osk),
         PageOsk::None, // performance
     ];

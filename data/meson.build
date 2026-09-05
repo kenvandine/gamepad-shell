@@ -19,6 +19,13 @@ install_data('apps.list', install_dir: pkgdatadir)
 install_data('keyboard-passthrough.list', install_dir: pkgdatadir)
 install_data('native-gamepad.list', install_dir: pkgdatadir)
 
+# A short 440Hz sine tone (0.6s, mono, 20ms fade in/out to avoid a click)
+# played by Settings > Audio's "Test Audio Output" button
+# (shell/src/settings_audio_ui.rs) via `paplay --device=<sink>` - see
+# that module's own doc comment for why a bundled asset was chosen over
+# generating a tone at runtime.
+install_data('test-tone.wav', install_dir: pkgdatadir)
+
 # Loaded at runtime by shell/src/main.rs's load_style() - see that
 # function's comment for the installed-vs-source-tree fallback.
 install_data('../shell/style.css', install_dir: pkgdatadir)
