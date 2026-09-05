@@ -52,6 +52,11 @@ const FALLBACK_WALLPAPER: &str = "/usr/share/backgrounds/ubuntu-wallpaper-d.png"
 /// How long Guide must be held before it summons the switcher instead of
 /// just toggling Home - see handle_gamepad_event()'s Guide handling.
 const GUIDE_HOLD: Duration = Duration::from_millis(380);
+/// The threshold used instead of `GUIDE_HOLD` when Steam (or a
+/// Steam-launched game) owns the tap - see `handle_guide_button()`'s doc
+/// comment for why a much longer, more deliberate hold is needed here
+/// specifically.
+const GUIDE_HOLD_STEAM_OWNED: Duration = Duration::from_millis(1500);
 /// How long L1+L2+R1+R2 must be held together, with only our own launcher
 /// on screen, before `trigger_controller_fix()` fires - see
 /// `track_controller_fix_chord()` and DPAD_DEBUG_NOTES.md's chord-trigger
@@ -1164,6 +1169,19 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
 /// A tap toggles Home, a hold past `GUIDE_HOLD` summons the switcher
 /// (landing on index 1 - "the app you were just in"), and releasing
 /// after a hold commits whatever is currently selected there.
+///
+/// While Steam (or a Steam-launched game) owns the tap, that hold
+/// threshold is widened to `GUIDE_HOLD_STEAM_OWNED` instead. Steam reads
+/// the same raw press independently of us (see `sync_gamepad_grab()`)
+/// and opens its own guide-button menu on an ordinary press - which,
+/// confirmed live, routinely runs past `GUIDE_HOLD`'s plain 380ms by the
+/// time the button is actually released. Left at 380ms here too, that
+/// meant every press meant for Steam's own menu *also* crossed our hold
+/// threshold and popped our switcher open right on top of it - the tap
+/// carve-out below only ever protected the release-triggered Home
+/// toggle, never this hold timer. A clearly longer, deliberate hold
+/// still reaches the switcher regardless (e.g. to escape a hung game),
+/// it just no longer fires from a normal Steam-menu press.
 fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
     state.guide_down.set(pressed);
 
@@ -1174,8 +1192,14 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
             source.remove();
         }
 
+        let hold = if !state.overlay_visible.get() && active_app_owns_guide_tap(state) {
+            GUIDE_HOLD_STEAM_OWNED
+        } else {
+            GUIDE_HOLD
+        };
+
         let held_state = state.clone();
-        let source = glib::source::timeout_add_local_once(GUIDE_HOLD, move || {
+        let source = glib::source::timeout_add_local_once(hold, move || {
             held_state.guide_hold_source.borrow_mut().take();
             held_state.guide_handled.set(true);
             step_switcher(&held_state, 1);
@@ -1207,8 +1231,10 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
     // guide-button hook (which sees the same raw press independently of
     // us, since the device is only exclusively grabbed while our own
     // overlay/OSK is up - see sync_gamepad_grab()) can open its own menu
-    // without our Home toggle racing it. A hold above still reaches the
-    // switcher regardless, via guide_handled above.
+    // without our Home toggle racing it. A deliberately long hold above
+    // still reaches the switcher regardless, via guide_handled above -
+    // just past GUIDE_HOLD_STEAM_OWNED rather than GUIDE_HOLD here, so an
+    // ordinary press-for-Steam's-own-menu no longer also triggers it.
 }
 
 /// Tracks L1+L2+R1+R2 held together for `CONTROLLER_FIX_HOLD` - the MSI
