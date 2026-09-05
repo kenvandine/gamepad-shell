@@ -118,7 +118,7 @@ slots:
   # drift detector talk to it for the MSI Claw controller-mode fixup,
   # same "daemon owns the privileged hardware access, the shell is just
   # a D-Bus client" split dbus-btinput above already established for
-  # Bluetooth. Named to match gamepadd's own rename from gamepadd
+  # Bluetooth. Named to match gamepadd's own rename from gamepad-powerd
   # (see that crate's main.rs doc comment) - it hosts more than power
   # control now. Same reasoning on why the client side
   # (dbus-gamepadd-client, under plugs: below) needs its own explicit
