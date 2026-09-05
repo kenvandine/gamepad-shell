@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `gamepad-shell.msi-mode-reset` - a plain command-line equivalent of
-//! `gamepad-powerd`'s `FixControllerMode` D-Bus method (see `api.rs`),
+//! `gamepadd`'s `FixControllerMode` D-Bus method (see `api.rs`),
 //! for when the controller is dead enough that the shell's own
 //! L1+L2+R1+R2 chord (`shell/src/main.rs`'s
 //! `track_controller_fix_chord()`) cannot be reached either - see
@@ -47,7 +47,7 @@ fn main() {
     let env_filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
     tracing_subscriber::fmt().with_env_filter(env_filter).init();
 
-    let found = gamepad_powerd::msi_claw::send_switch_to_desktop_mode();
+    let found = gamepadd::msi_claw::send_switch_to_desktop_mode();
     if found {
         println!("Sent the switch-to-Desktop-Mode command to the MSI Claw's hidraw node(s) - see the log lines above for which one(s) accepted it.");
         println!("A reboot is very likely still needed for this to actually take effect - see DPAD_DEBUG_NOTES.md's chord-trigger entry.");

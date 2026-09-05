@@ -1125,3 +1125,32 @@ built into a snap or run on real hardware - see this entry's own
 Phase 1/2/3 rollout plan (observe-only burn-in, then one controlled
 live test with the chord/`msi-mode-reset` fallbacks intact, then trust
 for unattended use) before flipping the env var on a real device.
+
+## Renamed: `gamepad-powerd` -> `gamepadd`
+
+Housekeeping, not a debugging entry, but recorded here since every entry
+above refers to the daemon this section renames by its old name and a
+future reader should know that's deliberate, not stale. Asked directly
+whether `gamepad-powerd` still only does power-related work, now that
+`msi_claw.rs`'s controller-mode fixup lives in it too (it landed there
+purely because it needs root for `/dev/hidraw*`, the same reason RAPL/
+MSR access needs root - nothing to do with power). It doesn't, so
+renamed it to `gamepadd` - a generic system-helper daemon name, not
+scoped to any one of the three things it now does (TDP, GPU clock
+scaling, MSI Claw HID fixes).
+
+Full rename, including the D-Bus name (`com.ubuntu.Gamepad.Power`/
+`Power1` -> `com.ubuntu.Gamepad.Daemon`/`Daemon1`) and the `dbus-power`/
+`dbus-power-client` snap interfaces (-> `dbus-gamepadd`/
+`dbus-gamepadd-client`) - that string is also a real runtime AppArmor
+policy filename (`/etc/dbus-1/system.d/com.ubuntu.Gamepad.Daemon.conf`
+now) written by both `pc-gamepad-gadget`'s `install-device` hook and
+`gamepad-model`'s `build.sh`, so both needed matching edits, not just
+this repo. `PowerApi`/`TdpManagerClient` (the internal struct names on
+each side of the API) were deliberately left alone - still accurate
+descriptions of what they mostly do, and renaming them added diff
+without changing anything externally visible.
+
+Every prior entry in this file that says "gamepad-powerd" is talking
+about what is now `gamepadd` - not rewritten, since this file's own
+convention throughout has been append-only, never edit history.

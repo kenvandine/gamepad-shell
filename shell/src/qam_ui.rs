@@ -308,7 +308,7 @@ fn refresh_hud(state: &Rc<QamPageState>) {
 }
 
 /// See settings_perf_ui.rs's identical refresh_tdp() - same
-/// gamepad-powerd-backed control, duplicated here rather than shared
+/// gamepadd-backed control, duplicated here rather than shared
 /// since that page's own state is bin-private to the Settings sidebar
 /// (see this module's doc comment on why the QAM is a separate Stack
 /// page rather than routing into Settings itself).
@@ -378,7 +378,7 @@ fn refresh_system(state: &Rc<QamPageState>) {
 }
 
 /// `(nick, display label)` pairs, tap-to-cycle order - see
-/// powerd/src/gpu.rs's GpuProfile for what each nick actually pins the
+/// gamepadd/src/gpu.rs's GpuProfile for what each nick actually pins the
 /// GT frequency range to.
 const GPU_PROFILES: &[(&str, &str)] = &[("battery-saver", "Battery Saver"), ("balanced", "Balanced"), ("performance", "Performance")];
 

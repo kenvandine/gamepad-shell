@@ -234,10 +234,10 @@ fn refresh_corner_buttons(state: &Rc<PerfPageState>, selected: Corner) {
 }
 
 /// UI_UX_POLISH_PLAN.md §3.2 "Performance & Power Tuning": TDP wattage
-/// control, backed by gamepad-powerd's Power1 API (see tdp_manager.rs).
+/// control, backed by gamepadd's Daemon1 API (see tdp_manager.rs).
 /// Called on page map and on every REFRESH_INTERVAL tick while visible,
 /// same as request_refresh() - also doubles as the retry point for
-/// gamepad-powerd's own startup race (see TdpManagerClient::
+/// gamepadd's own startup race (see TdpManagerClient::
 /// try_reconnect()'s doc comment), the same way Settings > Bluetooth
 /// retries btinputd on every tick.
 fn refresh_tdp(state: &Rc<PerfPageState>) {
@@ -444,7 +444,7 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     root.append(&preview_overlay);
 
     // UI_UX_POLISH_PLAN.md §3.2 "Performance & Power Tuning": TDP
-    // wattage control. gamepad-powerd reports itself unavailable rather
+    // wattage control. gamepadd reports itself unavailable rather
     // than the shell hiding this section outright - a status label
     // instead explains why the stepper is greyed out (no RAPL zone /
     // ryzenadj on this hardware, or the daemon is not reachable yet),

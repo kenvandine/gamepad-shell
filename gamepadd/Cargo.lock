@@ -319,7 +319,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "gamepad-powerd"
+name = "gamepadd"
 version = "0.1.0"
 dependencies = [
  "tokio",

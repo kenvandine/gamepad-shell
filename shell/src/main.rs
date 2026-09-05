@@ -58,13 +58,13 @@ const GUIDE_HOLD: Duration = Duration::from_millis(380);
 /// entry for why this exists and why it is a long, deliberate hold rather
 /// than a quick chord like Guide+Y above: this ends in an unconditional
 /// reboot, and there is no way to read the controller's actual mode first
-/// to confirm the reboot is even needed (see gamepad-powerd's msi_claw.rs)
+/// to confirm the reboot is even needed (see gamepadd's msi_claw.rs)
 /// - 20s is long enough that it cannot plausibly be an accidental grip,
 /// unlike GUIDE_HOLD's 380ms.
 const CONTROLLER_FIX_HOLD: Duration = Duration::from_secs(20);
 /// Shell-side cooldown between automatic `FixControllerModeLive` calls -
 /// see `handle_msi_claw_drift_detected()`. Defense-in-depth alongside
-/// gamepad-powerd's own `MIN_AUTO_FIX_INTERVAL`: this one avoids even
+/// gamepadd's own `MIN_AUTO_FIX_INTERVAL`: this one avoids even
 /// attempting the D-Bus call too often; that one protects the hidraw
 /// write itself if some other caller is ever added.
 const MSI_DRIFT_FIX_MIN_INTERVAL: Duration = Duration::from_secs(300);
@@ -1215,7 +1215,7 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
 /// Claw's manual controller-mode-fix chord. See
 /// DPAD_DEBUG_NOTES.md's chord-trigger entry for why this exists: with no
 /// reliable way to read the controller's actual mode
-/// (gamepad-powerd/src/msi_claw.rs), and two separate live incidents of
+/// (gamepadd/src/msi_claw.rs), and two separate live incidents of
 /// an *automatic* resend making things worse, the least risky option left
 /// is a mechanism that only ever fires when someone deliberately holds
 /// four buttons for a full 20 seconds - not a game control chord anyone
@@ -1282,7 +1282,7 @@ fn track_controller_fix_chord(state: &Rc<ShellState>, button: PadButton, pressed
 /// {name}…" and arms `watch_pending_launch()`'s window-watchdog, neither
 /// of which fits "the whole machine is about to reboot") so someone
 /// holding four buttons blind for 20 seconds gets *some* on-screen
-/// confirmation before the reboot cuts it off, then asks gamepad-powerd
+/// confirmation before the reboot cuts it off, then asks gamepadd
 /// to resend the switch-mode command and reboot - fire-and-forget, same
 /// as every other TdpManagerClient call.
 fn trigger_controller_fix(state: &Rc<ShellState>) {

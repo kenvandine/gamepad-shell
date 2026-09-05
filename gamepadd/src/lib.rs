@@ -1,4 +1,4 @@
-// Gamepad Shell - power daemon's shared library surface
+// Gamepad Shell - gamepadd's shared library surface
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -6,9 +6,9 @@
 //! Exists only so `src/bin/msi-mode-reset.rs` - a separate binary crate
 //! root under Cargo's own `src/bin/` convention, with no access to
 //! `src/main.rs`'s private `mod` declarations - can reuse `msi_claw.rs`'s
-//! hidraw-write logic instead of duplicating it. `gamepad-powerd` itself
+//! hidraw-write logic instead of duplicating it. `gamepadd` itself
 //! (`main.rs`/`api.rs`) also goes through this same library target now
-//! (`gamepad_powerd::msi_claw::...`) rather than keeping its own
+//! (`gamepadd::msi_claw::...`) rather than keeping its own
 //! separate private copy, so there is exactly one `msi_claw` module, not
 //! two that could drift.
 

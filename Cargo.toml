@@ -4,11 +4,12 @@
 [workspace]
 resolver = "2"
 members = ["compositor", "shell", "tools"]
-# btinputd/ and powerd/ are each built and packaged independently (see
-# debian/rules) and keep their own Cargo.lock - excluded, not members,
-# so joining this workspace does not fold their dependency resolution
-# into the shared one.
-exclude = ["btinputd", "powerd"]
+# btinputd/ and gamepadd/ (formerly powerd/ - see that crate's own
+# main.rs doc comment for the rename) are each built and packaged
+# independently (see debian/rules) and keep their own Cargo.lock -
+# excluded, not members, so joining this workspace does not fold their
+# dependency resolution into the shared one.
+exclude = ["btinputd", "gamepadd"]
 
 [workspace.package]
 version = "0.1.0"
