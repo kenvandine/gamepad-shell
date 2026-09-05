@@ -58,14 +58,14 @@ history covers (Quick Access Menu, TDP control).
       own UI, checking for texture corruption, tearing, or a frame-rate
       drop relative to `i915` on the same content.
 
-## TDP control (gamepad-powerd)
+## TDP control (gamepadd)
 
 - [ ] On real Intel hardware: confirm `gamepad-shell:rapl-control` is
       connected (`snap connections gamepad-shell`), then confirm the TDP
       stepper in Settings > Performance and the QAM's Performance tab
       both move `/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw`
       by the expected amount, clamped to whatever `constraint_0_min_power_uw`/
-      `constraint_0_max_power_uw` (or `powerd`'s 5-45W fallback) actually
+      `constraint_0_max_power_uw` (or `gamepadd`'s 5-45W fallback) actually
       allows.
 - [ ] On real AMD hardware: confirm `ryzenadj` actually builds and stages
       correctly (`snap/snapcraft.yaml`'s `ryzenadj` part - flagged in its
@@ -74,26 +74,27 @@ history covers (Quick Access Menu, TDP control).
       `SetTdpWatts` call actually changes real power draw (a power meter
       or `ryzenadj -i`'s own STAPM readback, cross-checked against what
       was requested). **Do this cautiously and incrementally** - start
-      near the daemon's default clamp (7-25W, see `powerd/src/
+      near the daemon's default clamp (7-25W, see `gamepadd/src/
       ryzenadj.rs`) rather than pushing straight to either bound, since
       that backend has no kernel/firmware backstop of its own.
-- [ ] Confirm `gamepad-powerd` actually starts and reaches `Available:
-      true` on both vendors (`journalctl -u snap.gamepad-shell.powerd`,
-      or the classic .deb's `systemctl status gamepad-powerd`) - and that
+- [ ] Confirm `gamepadd` actually starts and reaches `Available:
+      true` on both vendors (`journalctl -u snap.gamepad-shell.gamepadd`,
+      or the classic .deb's TDP daemon service, if that packaging still
+      uses the pre-rename unit name) - and that
       it reports `Available: false` cleanly (not a crash) on any other
       CPU.
 - [ ] Confirm the D-Bus policy files
-      (`/etc/dbus-1/system.d/com.ubuntu.Gamepad.Power.conf`) actually
-      land and that `gamepad-powerd` can `RequestName` successfully on a
+      (`/etc/dbus-1/system.d/com.ubuntu.Gamepad.Daemon.conf`) actually
+      land and that `gamepadd` can `RequestName` successfully on a
       fresh first boot, not just a warm one - this is exactly the kind
       of ordering race `com.ubuntu.Gamepad.BtInput.conf` already needed
       a retry loop for.
 
-## GPU clock scaling (gamepad-powerd, xe only)
+## GPU clock scaling (gamepadd, xe only)
 
 Implemented for the `xe` driver only (Intel Meteor Lake/Arc onward,
 see this Claw's own [driver switch](#gpu-driver-xe-vs-i915)) -
-`i915`/`amdgpu` are not implemented (see `powerd/src/gpu.rs`'s module
+`i915`/`amdgpu` are not implemented (see `gamepadd/src/gpu.rs`'s module
 doc comment), so `GpuAvailable` should read `false` on any device still
 on `i915` or on AMD hardware, not error.
 
@@ -106,7 +107,7 @@ on `i915` or on AMD hardware, not error.
       built and unit-tested against real values read from this Claw's
       own freq0 directory (`rpn_freq=800`, `rp0_freq=2250`,
       `rpe_freq=800`) but the actual writes have not been exercised
-      against the live kernel driver from within `gamepad-powerd`
+      against the live kernel driver from within `gamepadd`
       itself, only the pure profile/ordering logic in isolation.
 - [ ] Confirm `GpuAvailable` reads `false` (not a crash, not a stale
       "Battery Saver") on `i915`-driven hardware and on AMD hardware -
@@ -230,8 +231,8 @@ specific game will too, or vice versa.
 
 - [ ] Suspend (power button / QAM, once wired) and resume - confirm the
       compositor's Wayland socket, the shell's gamepad grab, and
-      `gamepad-powerd`'s D-Bus registration all survive or cleanly
-      re-establish. `gamepad-powerd` in particular has never been
+      `gamepadd`'s D-Bus registration all survive or cleanly
+      re-establish. `gamepadd` in particular has never been
       through a suspend/resume cycle - RAPL zones and MSR access have
       both been known (on other projects) to need re-initialization
       after a deep sleep on some hardware.
@@ -241,7 +242,7 @@ specific game will too, or vice versa.
 - [ ] Xbox, PS5 (DualSense), and Steam Controller each: pair, suspend/
       resume or physically disconnect and reconnect, and confirm
       `gamepad.rs`'s hotplug handling and `btinputd`'s reconnect logic
-      both still work with `gamepad-powerd` now also running as a third
+      both still work with `gamepadd` now also running as a third
       background daemon alongside `btinputd` - nothing in this change is
       expected to interact with controller input at all, but that
       expectation itself has not been checked live.
