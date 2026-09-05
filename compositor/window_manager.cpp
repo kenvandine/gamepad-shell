@@ -230,21 +230,33 @@ void gp::WindowManager::advise_new_window(WindowInfo const& window_info)
     {
         // Shell layer-shell surfaces (wallpaper, launcher overlay, OSK) -
         // same explicit focus transition as application windows get just
-        // below, and for the identical reason: confirmed live on a real
-        // MSI Claw that the very first layer-shell surface Mir ever maps
-        // (the launcher overlay, on a cold boot before any game has run)
-        // does not reliably receive real Wayland keyboard focus on its
-        // own, even though it requests KeyboardMode::Exclusive. This
-        // controller reports its d-pad as plain KEY_LEFT/RIGHT/UP/DOWN
-        // scancodes over a separate keyboard HID interface (confirmed via
-        // raw evdev capture - not BTN_DPAD/ABS_HAT on the joystick
-        // interface gamepad.rs reads), so without real focus those key
-        // events have nowhere to go and are silently dropped - matching
-        // exactly the "d-pad dead in the launcher until some unrelated
-        // button is pressed" reports in DPAD_DEBUG_NOTES.md, since
-        // Alt-Tab is the one thing already doing its own explicit focus
-        // change (see handle_window_ready's own comment on this same
-        // shape of bug for application windows).
+        // below, and originally added for the identical reason: an MSI
+        // Claw in its firmware "Desktop Mode" reports its d-pad as plain
+        // KEY_LEFT/RIGHT/UP/DOWN scancodes over a separate keyboard HID
+        // interface, and without real Wayland keyboard focus on this
+        // surface those events have nowhere to go.
+        //
+        // **2026-09-05: confirmed this does not actually fix that case.**
+        // A disciplined re-test (DIAG logging on both sides of the
+        // Wayland boundary - this call site, and shell/src/main.rs's
+        // on_overlay_key()) showed this branch and select_active_window()
+        // both running exactly as expected on every fresh Home overlay,
+        // while GTK's own EventControllerKey on that same window never
+        // saw a single key event. So select_active_window() does not
+        // reliably grant real Wayland keyboard focus to a layer-shell
+        // surface the way it does an xdg-toplevel application window - a
+        // genuine, still-unresolved Mir/miral-level gap, not something
+        // fixed here. gamepad-shell no longer depends on this for real
+        // MSI Claw input (gamepadd/src/msi_claw.rs now targets XInput
+        // Mode instead, where the controller's own joystick evdev node
+        // carries real d-pad/button data directly, bypassing Wayland
+        // keyboard focus entirely - see that module's own doc comment).
+        // This call is left in place since it is still harmless and may
+        // still help ordinary application windows/dialogs in ways this
+        // investigation didn't specifically test, but a laptop keyboard
+        // exercising on_overlay_key()'s own "keyboard equivalents for
+        // testing without a controller" path would hit this exact same
+        // unresolved gap.
         tools.select_active_window(window_info.window());
         return;
     }

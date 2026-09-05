@@ -1154,3 +1154,115 @@ without changing anything externally visible.
 Every prior entry in this file that says "gamepad-powerd" is talking
 about what is now `gamepadd` - not rewritten, since this file's own
 convention throughout has been append-only, never edit history.
+
+## 2026-09-05: target mode changed from Desktop Mode to XInput Mode
+
+A fresh image (both the rename above and the continuous-drift-detector
+PR built in) came up with the d-pad completely dead in the shell from
+the very first moment on Home - not just after visiting Settings, and
+also dead *inside* Settings (no d-pad nav, B didn't back out) - ruling
+out every theory from prior entries that assumed a Home-overlay-specific
+focus race.
+
+**Root cause, found by disciplined per-interface capture:** the MSI
+Claw's built-in controller was, as always, in its firmware "Desktop
+Mode". Capturing `/dev/input/event5` ("...Keyboard"), `event6`
+("...Mouse"), and the real joystick interface (`js0`) simultaneously
+while the user pressed d-pad/A/B showed real `KEY_UP/DOWN/LEFT/RIGHT`
+and `BTN_LEFT/RIGHT` events on the first two - the hardware and kernel
+were both working correctly - while the joystick interface
+`shell/src/gamepad.rs` actually reads produced **zero bytes**, across
+three separate well-synchronized capture windows. So the shell's own
+input-reading code was never the problem; the events it needed were
+simply never being generated on the node it reads, because Desktop Mode
+routes real button/d-pad data through the keyboard/mouse interfaces
+instead. (Aside, also confirmed this session: pressing A while in this
+state moves/clicks wherever the on-screen pointer happens to be sitting
+- literally `BTN_LEFT` at the mouse interface's last cursor position,
+not anything gamepad-shaped. The user testing in a game and seeing
+input "work" was that same keyboard+mouse emulation being consumed by a
+game that simply supports keyboard/mouse controls, not evidence the
+joystick interface was alive.)
+
+Before accepting that as final, re-verified the compositor's own
+Mir-focus fix from the 09-03 entry above (`advise_new_window()` calling
+`select_active_window()` for shell layer-shell surfaces) was actually
+present and running in the binary under test - it was (built after both
+commits that touch it, confirmed via `git log`). Added temporary DIAG
+logging on both sides of the Wayland boundary (this call site, and
+`on_overlay_key()`) to check directly: the compositor-side log fired
+exactly as expected on every fresh Home overlay, while GTK's own
+`EventControllerKey` never saw a single key event. So even a from-
+source-confirmed fix for the *Home-overlay-focus* problem does not
+actually solve the *Desktop-Mode-dependency* problem - `select_active_window()`
+does not reliably grant real Wayland keyboard focus to a layer-shell
+surface, a genuine Mir/miral-level gap this project does not control
+(see `compositor/window_manager.cpp`'s own updated comment on this
+call site). That DIAG logging has since been removed from both files -
+this project no longer depends on this path for real MSI Claw input.
+
+**The actual fix**: retarget the controller at **XInput Mode** instead
+of Desktop Mode entirely, so real button/d-pad data flows through the
+one joystick evdev interface `shell/src/gamepad.rs` already fully
+supports (`update_direction()`/`button_for_key()`, both already unit-
+tested), sidestepping the Wayland-keyboard-focus dependency altogether.
+Cross-checked against HHD - Handheld Daemon
+(github.com/hhd-dev/hhd, `src/hhd/device/claw/base.py`):
+`CLAW_SET_XINPUT` (target byte `0x01`, HHD's own default) vs.
+`CLAW_SET_DINPUT` (`0x02`) vs. `CLAW_SET_DESKTOP` (`0x04`, this
+project's mistaken target the whole time). Critically, HHD's own evdev
+reader applies its Claw-specific `DINPUT_BUTTON_MAP`/`DINPUT_AXIS_MAP`
+remapping *only* when reading DInput mode - XInput mode needs no
+special per-device mapping at all, the same generic `BTN_SOUTH`/
+`ABS_HAT0X/Y` shape a real Xbox controller or DS4 already reports
+natively via `xpad`/`hid-sony`. That makes XInput the one target that
+generalizes across the MSI Claw, Legion Go S, and plain Xbox/DS4
+controllers alike (not independently verified against real Legion Go S
+hardware this session - stated in good faith based on it shipping a
+native XInput-compatible gamepad mode by default, worth confirming
+directly next time one is available), where Desktop Mode was always a
+Claw-only detour.
+
+Confirmed live the same night: sent `CLAW_SET_XINPUT` by hand to the
+matching hidraw node (one accepted it, the sibling interface gave the
+same `EPIPE`/"Broken pipe" this project has seen every time only one of
+the two hidraw nodes actually parses a given command), then rebooted -
+exactly like every Desktop-Mode switch attempted all project long, the
+live resend alone stopped the *old* mode's keyboard/mouse routing
+immediately but did not itself bring the joystick interface up; a
+reboot was still needed. After reboot, real d-pad/button navigation
+worked immediately in the shell, confirmed by the user, with no other
+code change in place at the time.
+
+**Follow-up work landed the same session**: `gamepadd/src/msi_claw.rs`
+renamed and retargeted throughout (`send_switch_to_desktop_mode()` ->
+`send_switch_to_xinput_mode()`, `SWITCH_TO_DESKTOP_MODE_PREFIX` ->
+`SWITCH_TO_XINPUT_MODE_PREFIX` with the `0x01` target byte, tests
+renamed to match) - every caller (`api.rs`'s `FixControllerMode`/
+`fix_controller_mode_live()`, `msi-mode-reset`) updated accordingly.
+`shell/src/gamepad.rs`'s continuous drift detector
+(`record_msi_claw_drift_signal()`, from the entry two above this one)
+is now **disabled** - its signal (a d-pad press reaching
+`update_direction()`) was anomalous evidence of drift *away from*
+Desktop Mode, which is now backwards: under XInput Mode that same press
+is the *expected* behavior on every single press, so left firing it
+would spam false detections during completely normal play. Turned into
+a documented no-op rather than deleted - the streak-debounce machinery
+(`msi_claw_drift_streak_update()` and its unit tests, the
+`MSI_DRIFT_*` constants, the `DeviceState` fields) is still valid and
+kept (`#[allow(dead_code)]`) for whichever XInput-Mode-appropriate
+signal eventually replaces the old one - most likely the *reverse*:
+watching for d-pad presses turning up on the Desktop-Mode-only
+keyboard/mouse HID interfaces instead, which nothing in this project
+currently opens.
+
+**Not yet done, worth flagging for whoever picks this up next**: this
+project's controller-mode automation history (three separate failed
+attempts to resend a mode-switch command automatically at daemon
+startup, see `msi_claw.rs`'s own top-level doc comment) was all written
+against Desktop Mode and never revisited for XInput Mode. If this unit
+defaults back to Desktop Mode on some future cold boot the way prior
+entries in this file describe, there is currently no automatic recovery
+- only the chord and `gamepad-shell.msi-mode-reset`, both manual. Worth
+watching for over the next several real boots before investing in a
+fourth automation attempt.

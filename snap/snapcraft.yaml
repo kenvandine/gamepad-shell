@@ -243,7 +243,7 @@ plugs:
       - /dev/cpu
     write:
       - /dev/cpu
-  # gamepadd/src/msi_claw.rs's send_switch_to_desktop_mode() writes the MSI Claw's
+  # gamepadd/src/msi_claw.rs's send_switch_to_xinput_mode() writes the MSI Claw's
   # vendor "switch controller mode" HID command to /dev/hidraw*. Granted
   # to the gamepadd app below, not gamepad-shell - see that module's own
   # doc comment for why (root vs. hidraw's default 0600 permissions).
@@ -447,14 +447,16 @@ apps:
       # Staged rollout switch for gamepad.rs's continuous MSI Claw
       # Desktop-Mode drift detector (record_msi_claw_drift_signal()) -
       # see DPAD_DEBUG_NOTES.md's continuous-drift-detection entry.
-      # Ships "0" (observe-only: detections are logged, never acted on)
-      # so a burn-in period across ordinary sessions - cold boot, snap
-      # refresh, extended gameplay - can confirm zero false positives
-      # before this is ever allowed to request a live fix on its own.
-      # Flip to "1" only after that burn-in is clean; this project's own
-      # history is that automatic controller-mode fixes have looked fine
-      # briefly before failing three separate times, so treat one clean
-      # run at "0" as a prerequisite, not as sign-off on "1" itself.
+      # Has no effect right now: shell/src/gamepad.rs's
+      # record_msi_claw_drift_signal() (the only thing that would ever
+      # read this) was disabled 2026-09-05 - its signal was tuned for
+      # detecting drift away from Desktop Mode, which this project no
+      # longer targets (see gamepadd/src/msi_claw.rs's own doc comment
+      # for why XInput Mode replaced it). Left at "0" and left wired
+      # through main.rs/tdp_manager.rs/api.rs unchanged so a future
+      # XInput-Mode-appropriate signal can reuse the same staged-rollout
+      # plumbing (observe-only default, flip to "1" only after a clean
+      # burn-in) rather than rebuilding it from scratch.
       GAMEPAD_MSI_DRIFT_AUTOFIX: "0"
     plugs:
       - audio-playback

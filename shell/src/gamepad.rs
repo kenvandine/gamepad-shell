@@ -390,14 +390,19 @@ struct DeviceState {
     quiet_until: Option<Instant>,
 
     /// When `try_open_device()` opened this device - see
-    /// `MSI_DRIFT_WARMUP_AFTER_OPEN`.
+    /// `MSI_DRIFT_WARMUP_AFTER_OPEN`. Unread while
+    /// `record_msi_claw_drift_signal()` is disabled - see that
+    /// function's own doc comment.
+    #[allow(dead_code)]
     opened_at: Instant,
     /// Consecutive-ish (see `MSI_DRIFT_SIGNAL_WINDOW`) dpad presses
     /// reaching `update_direction()` on a `PadKind::MsiClaw` device -
     /// see `record_msi_claw_drift_signal()`'s own doc comment for what
-    /// this counts and why.
+    /// this counts and why, and why it's currently unread.
+    #[allow(dead_code)]
     msi_drift_streak: u32,
     /// When `msi_drift_streak` was last incremented.
+    #[allow(dead_code)]
     msi_drift_last_signal: Option<Instant>,
 }
 
@@ -425,11 +430,18 @@ const MAX_QUIET: Duration = Duration::from_secs(2);
 /// already anomalous for this specific `PadKind`. Debounced (more than
 /// one) for the same reason `GARBAGE_STREAK_THRESHOLD` is: react to a
 /// real, repeating pattern, not a single spurious edge.
+///
+/// Unused while `record_msi_claw_drift_signal()` is disabled (see that
+/// function's own doc comment) - kept, with `msi_claw_drift_streak_update()`
+/// and its unit tests below, as still-valid debounce machinery for
+/// whichever signal eventually replaces the old Desktop-Mode one.
+#[allow(dead_code)]
 const MSI_DRIFT_STREAK_THRESHOLD: u32 = 3;
 /// A press arriving more than this long after the previous one restarts
 /// the streak at 1 rather than continuing to accumulate - an old,
 /// unrelated press from long ago should not combine with a new one to
 /// cross the threshold.
+#[allow(dead_code)]
 const MSI_DRIFT_SIGNAL_WINDOW: Duration = Duration::from_secs(30);
 /// Suppresses drift detection for this long after `try_open_device()`
 /// opens the device. Defensive, **not confirmed live**: a freshly
@@ -438,6 +450,7 @@ const MSI_DRIFT_SIGNAL_WINDOW: Duration = Duration::from_secs(30);
 /// class of "device-reopen transient" `clear_stuck_ff_effects()`
 /// already takes seriously for the unrelated FF-noise problem above -
 /// but nobody has deliberately tested that this specific path needs it.
+#[allow(dead_code)]
 const MSI_DRIFT_WARMUP_AFTER_OPEN: Duration = Duration::from_secs(5);
 
 impl DeviceState {
@@ -481,51 +494,39 @@ impl DeviceState {
 
     /// Called from `update_direction()`'s press branch, only for
     /// `PadKind::MsiClaw` devices, on every dpad press that reaches this
-    /// function at all. Live captures earlier this project's own
-    /// debugging session (see DPAD_DEBUG_NOTES.md) already established
-    /// that while this controller is correctly in its firmware "Desktop
-    /// Mode" - the mode this shell's own dpad-as-arrow-keys Home
-    /// navigation is built against - a dpad press produces **zero**
-    /// events on this evdev node at all; the dpad instead reports as
-    /// keyboard arrow scancodes on a completely different HID interface
-    /// this module never opens for that purpose. So a press reaching
-    /// this function, for this one `PadKind`, is already anomalous by
-    /// this project's own confirmed evidence - no new evdev read, no new
-    /// device open, just tagging an already-running code path.
+    /// function at all.
     ///
-    /// **Not confirmed**: what this same node reports once the
-    /// controller has genuinely drifted into Gamepad/XInput mode -
-    /// inferred from the HID descriptor's declared `ABS_HAT0X`
-    /// capability and standard XInput convention, never directly
-    /// captured. If a real drift recurrence is ever caught by this
-    /// signal firing with the fix left disabled (see
-    /// `GAMEPAD_MSI_DRIFT_AUTOFIX` in `main.rs`) - or, just as tellingly,
-    /// if a real recurrence happens and this signal never fires - that
-    /// is what needs revisiting here, not the debounce/window constants.
-    ///
-    /// Debounced via `MSI_DRIFT_STREAK_THRESHOLD` or a real repeating
-    /// pattern, not a single press - and via `MSI_DRIFT_SIGNAL_WINDOW`,
-    /// old presses long separated from a new one restart the streak
-    /// rather than combining with it. Deliberately does *not* reset on
-    /// dpad release: `update_direction()` fires on both press and
-    /// release, so resetting there would make the threshold practically
-    /// unreachable for normal press-then-release dpad use (streak would
-    /// go 0->1->0 every single time) - caught during this feature's own
-    /// design, worth remembering if this function is ever touched again.
-    fn record_msi_claw_drift_signal(&mut self, events: &Sender<GamepadEvent>) {
-        if self.opened_at.elapsed() < MSI_DRIFT_WARMUP_AFTER_OPEN {
-            return;
-        }
-
-        let (streak, last_signal, fired) = msi_claw_drift_streak_update(self.msi_drift_streak, self.msi_drift_last_signal, Instant::now());
-        self.msi_drift_streak = streak;
-        self.msi_drift_last_signal = last_signal;
-
-        if fired {
-            tracing::warn!(path = %self.path.display(), "MSI Claw: candidate Desktop-Mode drift signal");
-            let _ = events.send(GamepadEvent::MsiClawDriftDetected);
-        }
-    }
+    /// **Disabled as of 2026-09-05 - this signal is now inverted, not
+    /// just unverified.** It was built on the premise (confirmed at the
+    /// time via live capture, see DPAD_DEBUG_NOTES.md) that while this
+    /// controller is correctly in its firmware "Desktop Mode", a dpad
+    /// press produces **zero** events on this evdev node - the dpad
+    /// instead reporting as keyboard arrow scancodes on a completely
+    /// different HID interface - making a press that *does* reach this
+    /// function anomalous. This project's target mode changed the same
+    /// night this was disabled: a from-scratch investigation found
+    /// Desktop Mode's keyboard/mouse-emulation path fundamentally
+    /// depends on Wayland/Mir keyboard focus that this compositor cannot
+    /// reliably grant to a layer-shell surface, and repointed
+    /// `gamepadd/src/msi_claw.rs` at XInput Mode instead (see that
+    /// module's own top-level doc comment for the full reasoning,
+    /// cross-checked against HHD). Under XInput Mode, a dpad press
+    /// reaching this exact function is the **correct, expected**
+    /// behavior on every single press - so the streak below would cross
+    /// its threshold within moments of any normal play session, not on a
+    /// genuine drift. Left as a no-op rather than deleted: the streak-
+    /// update state (`msi_drift_streak`/`msi_drift_last_signal` above)
+    /// and the pure `msi_claw_drift_streak_update()` function plus its
+    /// unit tests below are all still valid, debounced streak-tracking
+    /// machinery - what's missing is an XInput-Mode-appropriate *signal*
+    /// to feed it (most likely the reverse of the old one: dpad presses
+    /// reported as keyboard arrow scancodes on the Desktop-Mode-only
+    /// keyboard/mouse HID interfaces, which this module does not
+    /// currently open at all, would indicate the controller drifted
+    /// *into* Desktop Mode rather than out of XInput Mode). Whoever
+    /// designs that signal should reconnect it here rather than
+    /// resurrecting the old one.
+    fn record_msi_claw_drift_signal(&mut self, _events: &Sender<GamepadEvent>) {}
 }
 
 /// Pure streak-update logic behind `record_msi_claw_drift_signal()` -
@@ -539,6 +540,12 @@ impl DeviceState {
 /// exactly when this is `true`. A crossing resets the returned streak
 /// to 0 (not left sitting at the threshold) so a later, independent
 /// drift episode in the same session can still be detected fresh.
+///
+/// Unused in non-test code while `record_msi_claw_drift_signal()` is
+/// disabled - see that function's own doc comment. Kept, and still
+/// unit-tested below, as debounce machinery for whichever signal
+/// eventually replaces the old Desktop-Mode one.
+#[allow(dead_code)]
 fn msi_claw_drift_streak_update(streak: u32, last_signal: Option<Instant>, now: Instant) -> (u32, Option<Instant>, bool) {
     let stale = last_signal.is_none_or(|last| now.duration_since(last) > MSI_DRIFT_SIGNAL_WINDOW);
     let streak = if stale { 1 } else { streak + 1 };

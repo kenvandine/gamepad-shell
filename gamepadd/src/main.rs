@@ -59,7 +59,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // gamepad-shell.msi-mode-reset by hand. Whatever is actually going
     // on here, the report-size fix was not the whole story, and
     // automatic-on-every-startup has now failed three separate ways.
-    // send_switch_to_desktop_mode() stays reachable through api.rs's
+    // send_switch_to_xinput_mode() stays reachable through api.rs's
     // FixControllerMode (the shell's chord) and gamepad-shell.
     // msi-mode-reset - manual, on-demand only, until this is understood
     // better than "sometimes works."

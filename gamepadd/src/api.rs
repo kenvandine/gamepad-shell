@@ -174,7 +174,7 @@ impl PowerApi {
     /// the two exist for callers with very different risk postures.
     ///
     /// Always reboots, whether or not
-    /// `msi_claw::send_switch_to_desktop_mode()` found a matching hidraw
+    /// `msi_claw::send_switch_to_xinput_mode()` found a matching hidraw
     /// node - there is no reliable way to read the controller's actual
     /// mode to decide whether the reboot is actually necessary (see that
     /// function's own doc comment), and this is only ever reached after
@@ -184,7 +184,7 @@ impl PowerApi {
     /// next to leaving them stuck.
     async fn fix_controller_mode(&self) -> zbus::fdo::Result<()> {
         tracing::info!("FixControllerMode requested (chord-triggered)");
-        gamepadd::msi_claw::send_switch_to_desktop_mode();
+        gamepadd::msi_claw::send_switch_to_xinput_mode();
 
         self.conn
             .call_method(Some("org.freedesktop.login1"), "/org/freedesktop/login1", Some("org.freedesktop.login1.Manager"), "Reboot", &(true,))
@@ -197,16 +197,27 @@ impl PowerApi {
         Ok(())
     }
 
-    /// The no-reboot sibling of `fix_controller_mode()` - called
-    /// automatically by `gamepad-shell`'s own continuous evdev-based
-    /// drift detector (`shell/src/gamepad.rs`'s
+    /// The no-reboot sibling of `fix_controller_mode()` - intended to be
+    /// called automatically by `gamepad-shell`'s own continuous evdev-
+    /// based drift detector (`shell/src/gamepad.rs`'s
     /// `record_msi_claw_drift_signal()`, via
     /// `shell/src/main.rs`'s `handle_msi_claw_drift_detected()` and
     /// `TdpManagerClient::fix_controller_mode_live()`), not a deliberate
     /// human action - see DPAD_DEBUG_NOTES.md's continuous-drift-
     /// detection entry for the full reasoning.
     ///
-    /// Resends `msi_claw::send_switch_to_desktop_mode()` - the identical
+    /// **Currently unreachable in practice**: that detector's signal
+    /// (a d-pad press reaching `update_direction()`) was built when this
+    /// project's target mode was Desktop Mode, where such a press is
+    /// genuinely anomalous - now that the target is XInput Mode (see
+    /// `msi_claw.rs`'s 2026-09-05 doc comment), that exact press is the
+    /// *expected*, correct-mode behavior, so the detector's own doc
+    /// comment now disables it rather than have it fire constantly
+    /// during completely normal play. This method is left in place,
+    /// unchanged, for whatever XInput-Mode-appropriate signal eventually
+    /// replaces it.
+    ///
+    /// Resends `msi_claw::send_switch_to_xinput_mode()` - the identical
     /// write `fix_controller_mode()` uses - but does **not** reboot:
     /// this may fire mid-session, possibly mid-game, where an
     /// unconditional reboot on a false-positive drift signal (the signal
@@ -224,7 +235,7 @@ impl PowerApi {
     /// `handle_msi_claw_drift_detected()`'s doc comment - this daemon-
     /// side limit is defense in depth, not the only one.
     ///
-    /// Returns whether `send_switch_to_desktop_mode()` found a matching
+    /// Returns whether `send_switch_to_xinput_mode()` found a matching
     /// hidraw node at all (not whether the write was actually accepted -
     /// see that function's own doc comment for why no more precise
     /// signal is available), so the caller can log the outcome.
@@ -240,7 +251,7 @@ impl PowerApi {
         }
 
         tracing::info!("FixControllerModeLive requested (drift-detector-triggered)");
-        Ok(gamepadd::msi_claw::send_switch_to_desktop_mode())
+        Ok(gamepadd::msi_claw::send_switch_to_xinput_mode())
     }
 }
 
