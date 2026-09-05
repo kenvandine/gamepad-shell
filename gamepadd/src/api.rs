@@ -1,0 +1,396 @@
+// Gamepad Shell - gamepadd: D-Bus API
+//
+// The private `com.ubuntu.Gamepad.Daemon1` API the shell's Settings >
+// Performance page and Quick Access Menu talk to for TDP control (and,
+// since the controller-mode fixup landed, the L1+L2+R1+R2 chord and the
+// live drift detector talk to for that) - see backend.rs for the Intel
+// RAPL / AMD ryzenadj split the TDP half hides behind a single vendor-
+// agnostic surface. Named `Daemon1`, not `Power1` (its name until this
+// crate was `gamepad-powerd`) - see main.rs's own doc comment for why:
+// this API covers more than power now.
+//
+// Unlike btinputd's BtInput1 API, there is no external state to watch:
+// nothing else on this system changes the TDP limit out from under this
+// daemon (same "single writer" assumption the shell's own
+// volume_manager.rs/backlight_manager.rs already make), so this is a
+// plain synchronous-under-the-hood read/write surface with no
+// background watch loop or change signal.
+//
+// Copyright (C) 2026 Canonical Ltd.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use zbus::interface;
+
+use crate::backend::{Backend, Vendor};
+use crate::battery::Battery;
+use crate::gpu::{GpuProfile, XeGpu};
+use crate::platform_profile::PlatformProfile;
+
+const BUS_NAME: &str = "com.ubuntu.Gamepad.Daemon";
+const OBJECT_PATH: &str = "/com/ubuntu/Gamepad/Daemon";
+
+/// Same retry reasoning as btinputd's own register(): this daemon can
+/// start before gamepad-connect-setup.sh (see gamepad-model/build.sh)
+/// has written the matching dbus policy file and reloaded dbus.service,
+/// so an early request_name() is expected to fail at least once on a
+/// fresh boot.
+const REGISTER_RETRY_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Refuses a second SetTdpWatts call within this long of the last one -
+/// nothing on this appliance needs to change TDP faster than a human can
+/// press a button, and rapid re-writes are exactly the pattern most
+/// likely to upset a power controller with no debounce of its own (the
+/// ryzenadj backend especially - see that module's doc comment on why
+/// its own safety margin is thinner than RAPL's).
+const MIN_SET_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Refuses a second `FixControllerModeLive` call within this long of the
+/// last one - much longer than `MIN_SET_INTERVAL` deliberately: unlike a
+/// routine TDP/GPU write, this is a corrective action with real
+/// historical risk (see `msi_claw.rs`'s own doc comment for the three
+/// live incidents already caused by resending this command
+/// automatically) - a caller hammering this method is exactly the
+/// pattern most likely to turn a real drift into another live incident,
+/// not a benign rapid-click the way `MIN_SET_INTERVAL` guards against.
+const MIN_AUTO_FIX_INTERVAL: Duration = Duration::from_secs(300);
+
+pub struct PowerApi {
+    backend: Arc<Backend>,
+    vendor: Vendor,
+    last_set: Arc<Mutex<Option<Instant>>>,
+    /// `None` on anything but the verified xe path - see gpu.rs's module
+    /// doc comment.
+    gpu: Option<Arc<XeGpu>>,
+    last_gpu_set: Arc<Mutex<Option<Instant>>>,
+    /// `None` on hardware with no `charge_control_end_threshold` sysfs
+    /// attribute - see battery.rs's module doc comment (not present on
+    /// this project's own MSI Claw test unit).
+    battery: Option<Arc<Battery>>,
+    last_battery_set: Arc<Mutex<Option<Instant>>>,
+    /// `None` on hardware with no `/sys/firmware/acpi/platform_profile` -
+    /// see platform_profile.rs's module doc comment (not present on this
+    /// project's own MSI Claw test unit).
+    platform_profile: Option<Arc<PlatformProfile>>,
+    last_platform_profile_set: Arc<Mutex<Option<Instant>>>,
+    /// Rate limit for `fix_controller_mode_live()` - independent of
+    /// `fix_controller_mode()`'s own lack of one (that method is gated
+    /// by the shell's 20-second chord hold instead, a human already
+    /// having waited that long; this one can be called automatically by
+    /// `gamepad-shell`'s own drift detector with no human pacing it at
+    /// all, so the rate limit has to live here too, not just shell-side -
+    /// defense in depth, see that client's own `MSI_DRIFT_FIX_MIN_
+    /// INTERVAL` doc comment).
+    last_auto_fix: Arc<Mutex<Option<Instant>>>,
+    /// The same system-bus connection `run()` registers this object on -
+    /// cheap to clone (an `Arc` under the hood, per zbus's own docs), kept
+    /// here so `fix_controller_mode()` can call `org.freedesktop.login1`
+    /// directly rather than opening a second connection just for that.
+    conn: zbus::Connection,
+}
+
+#[interface(name = "com.ubuntu.Gamepad.Daemon1")]
+impl PowerApi {
+    #[zbus(property)]
+    fn vendor(&self) -> String {
+        self.vendor.as_str().to_string()
+    }
+
+    #[zbus(property)]
+    fn available(&self) -> bool {
+        !matches!(*self.backend, Backend::Unavailable)
+    }
+
+    #[zbus(property)]
+    fn min_watts(&self) -> u32 {
+        self.backend.bounds_watts().map(|(min, _)| min).unwrap_or(0)
+    }
+
+    #[zbus(property)]
+    fn max_watts(&self) -> u32 {
+        self.backend.bounds_watts().map(|(_, max)| max).unwrap_or(0)
+    }
+
+    #[zbus(property)]
+    fn tdp_watts(&self) -> u32 {
+        self.backend.current_watts().unwrap_or(0)
+    }
+
+    fn set_tdp_watts(&self, watts: u32) -> zbus::fdo::Result<()> {
+        {
+            let mut last_set = self.last_set.lock().expect("last_set mutex poisoned");
+            if let Some(last) = *last_set {
+                if last.elapsed() < MIN_SET_INTERVAL {
+                    return Err(zbus::fdo::Error::LimitsExceeded("TDP changes are rate-limited".to_string()));
+                }
+            }
+            *last_set = Some(Instant::now());
+        }
+
+        tracing::info!(watts, vendor = self.vendor.as_str(), "setting TDP");
+        self.backend.set_watts(watts).map_err(zbus::fdo::Error::Failed)
+    }
+
+    #[zbus(property)]
+    fn gpu_available(&self) -> bool {
+        self.gpu.is_some()
+    }
+
+    /// One of GpuProfile's nicks, or "unknown" - see
+    /// XeGpu::current_profile()'s own doc comment for when that happens
+    /// (not just "no backend"), and gpu.rs's module doc comment for why
+    /// there is no equivalent property at all on non-xe hardware.
+    #[zbus(property)]
+    fn gpu_profile(&self) -> String {
+        self.gpu
+            .as_ref()
+            .and_then(|gpu| gpu.current_profile())
+            .map(|profile| profile.as_str().to_string())
+            .unwrap_or_else(|| "unknown".to_string())
+    }
+
+    fn set_gpu_profile(&self, profile: String) -> zbus::fdo::Result<()> {
+        let Some(gpu) = &self.gpu else {
+            return Err(zbus::fdo::Error::Failed("no GPU clock scaling backend on this hardware".to_string()));
+        };
+        let Some(profile) = GpuProfile::from_str(&profile) else {
+            return Err(zbus::fdo::Error::InvalidArgs(format!("unknown GPU profile {profile:?}")));
+        };
+
+        {
+            let mut last_set = self.last_gpu_set.lock().expect("last_gpu_set mutex poisoned");
+            if let Some(last) = *last_set {
+                if last.elapsed() < MIN_SET_INTERVAL {
+                    return Err(zbus::fdo::Error::LimitsExceeded("GPU profile changes are rate-limited".to_string()));
+                }
+            }
+            *last_set = Some(Instant::now());
+        }
+
+        tracing::info!(profile = profile.as_str(), "setting GPU clock profile");
+        gpu.set_profile(profile).map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    }
+
+    #[zbus(property)]
+    fn battery_charge_limit_available(&self) -> bool {
+        self.battery.is_some()
+    }
+
+    /// 0 if unavailable or unreadable - see `battery_charge_limit_available`
+    /// for whether to trust this, same "0 means don't trust it" convention
+    /// `min_watts()`/`max_watts()`/`tdp_watts()` already use.
+    #[zbus(property)]
+    fn battery_charge_limit_percent(&self) -> u8 {
+        self.battery.as_ref().and_then(|battery| battery.charge_limit_percent()).unwrap_or(0)
+    }
+
+    fn set_battery_charge_limit_percent(&self, percent: u8) -> zbus::fdo::Result<()> {
+        let Some(battery) = &self.battery else {
+            return Err(zbus::fdo::Error::Failed("no battery charge-limit backend on this hardware".to_string()));
+        };
+
+        {
+            let mut last_set = self.last_battery_set.lock().expect("last_battery_set mutex poisoned");
+            if let Some(last) = *last_set {
+                if last.elapsed() < MIN_SET_INTERVAL {
+                    return Err(zbus::fdo::Error::LimitsExceeded("battery charge-limit changes are rate-limited".to_string()));
+                }
+            }
+            *last_set = Some(Instant::now());
+        }
+
+        tracing::info!(percent, "setting battery charge limit");
+        battery.set_charge_limit_percent(percent).map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    }
+
+    #[zbus(property)]
+    fn platform_profile_available(&self) -> bool {
+        self.platform_profile.is_some()
+    }
+
+    /// This device's valid `set_platform_profile()` values - empty if
+    /// unavailable, see `PlatformProfile::choices()`'s own doc comment
+    /// for why there is no fixed vocabulary to fall back on.
+    #[zbus(property)]
+    fn platform_profile_choices(&self) -> Vec<String> {
+        self.platform_profile.as_ref().map(|profile| profile.choices()).unwrap_or_default()
+    }
+
+    /// "unknown" if unavailable or unreadable - same convention
+    /// `gpu_profile()` uses.
+    #[zbus(property)]
+    fn platform_profile(&self) -> String {
+        self.platform_profile
+            .as_ref()
+            .and_then(|profile| profile.current())
+            .unwrap_or_else(|| "unknown".to_string())
+    }
+
+    fn set_platform_profile(&self, profile: String) -> zbus::fdo::Result<()> {
+        let Some(platform_profile) = &self.platform_profile else {
+            return Err(zbus::fdo::Error::Failed("no platform_profile backend on this hardware".to_string()));
+        };
+
+        {
+            let mut last_set = self.last_platform_profile_set.lock().expect("last_platform_profile_set mutex poisoned");
+            if let Some(last) = *last_set {
+                if last.elapsed() < MIN_SET_INTERVAL {
+                    return Err(zbus::fdo::Error::LimitsExceeded("platform_profile changes are rate-limited".to_string()));
+                }
+            }
+            *last_set = Some(Instant::now());
+        }
+
+        tracing::info!(profile = profile.as_str(), "setting platform_profile");
+        platform_profile.set(&profile).map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    }
+
+    /// The MSI Claw controller-mode fix, only ever called from the
+    /// shell's own L1+L2+R1+R2-held-for-20s chord
+    /// (`shell/src/main.rs`'s `track_controller_fix_chord()`) via
+    /// `TdpManagerClient::fix_controller_mode()` - see msi_claw.rs's
+    /// module doc comment for why this is deliberately not something
+    /// that runs on its own any more, and DPAD_DEBUG_NOTES.md's
+    /// chord-trigger entry for the two live incidents that led here.
+    /// See `fix_controller_mode_live()` just below for this method's
+    /// no-reboot sibling, called automatically by the shell's own
+    /// continuous drift detector rather than a deliberate human hold -
+    /// the two exist for callers with very different risk postures.
+    ///
+    /// Always reboots, whether or not
+    /// `msi_claw::send_switch_to_xinput_mode()` found a matching hidraw
+    /// node - there is no reliable way to read the controller's actual
+    /// mode to decide whether the reboot is actually necessary (see that
+    /// function's own doc comment), and this is only ever reached after
+    /// someone has already deliberately held the chord for a full 20
+    /// seconds specifically because something is visibly wrong, so a
+    /// "did nothing, but rebooted anyway" outcome is an acceptable cost
+    /// next to leaving them stuck.
+    async fn fix_controller_mode(&self) -> zbus::fdo::Result<()> {
+        tracing::info!("FixControllerMode requested (chord-triggered)");
+        gamepadd::msi_claw::send_switch_to_xinput_mode();
+
+        self.conn
+            .call_method(Some("org.freedesktop.login1"), "/org/freedesktop/login1", Some("org.freedesktop.login1.Manager"), "Reboot", &(true,))
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "FixControllerMode: logind Reboot call failed");
+                zbus::fdo::Error::Failed(format!("reboot request failed: {error}"))
+            })?;
+
+        Ok(())
+    }
+
+    /// The no-reboot sibling of `fix_controller_mode()` - intended to be
+    /// called automatically by `gamepad-shell`'s own continuous evdev-
+    /// based drift detector (`shell/src/gamepad.rs`'s
+    /// `record_msi_claw_drift_signal()`, via
+    /// `shell/src/main.rs`'s `handle_msi_claw_drift_detected()` and
+    /// `TdpManagerClient::fix_controller_mode_live()`), not a deliberate
+    /// human action - see DPAD_DEBUG_NOTES.md's continuous-drift-
+    /// detection entry for the full reasoning.
+    ///
+    /// **Currently unreachable in practice**: that detector's signal
+    /// (a d-pad press reaching `update_direction()`) was built when this
+    /// project's target mode was Desktop Mode, where such a press is
+    /// genuinely anomalous - now that the target is XInput Mode (see
+    /// `msi_claw.rs`'s 2026-09-05 doc comment), that exact press is the
+    /// *expected*, correct-mode behavior, so the detector's own doc
+    /// comment now disables it rather than have it fire constantly
+    /// during completely normal play. This method is left in place,
+    /// unchanged, for whatever XInput-Mode-appropriate signal eventually
+    /// replaces it.
+    ///
+    /// Resends `msi_claw::send_switch_to_xinput_mode()` - the identical
+    /// write `fix_controller_mode()` uses - but does **not** reboot:
+    /// this may fire mid-session, possibly mid-game, where an
+    /// unconditional reboot on a false-positive drift signal (the signal
+    /// is explicitly flagged as unverified in `gamepad.rs`'s own doc
+    /// comment) would be a serious regression, not an acceptable cost
+    /// the way it is for the chord (where a human has already
+    /// deliberately waited 20 seconds because something is visibly
+    /// wrong). Rate-limited via `last_auto_fix`/`MIN_AUTO_FIX_INTERVAL`
+    /// - much longer than `MIN_SET_INTERVAL`, since this is a corrective
+    /// action with real historical risk (see `msi_claw.rs`'s own doc
+    /// comment on the three live incidents already caused by automatic
+    /// resends), not a routine settings write. The shell's own caller
+    /// applies a second, independent cooldown plus a hard per-session
+    /// attempt cap before ever reaching this method at all - see
+    /// `handle_msi_claw_drift_detected()`'s doc comment - this daemon-
+    /// side limit is defense in depth, not the only one.
+    ///
+    /// Returns whether `send_switch_to_xinput_mode()` found a matching
+    /// hidraw node at all (not whether the write was actually accepted -
+    /// see that function's own doc comment for why no more precise
+    /// signal is available), so the caller can log the outcome.
+    async fn fix_controller_mode_live(&self) -> zbus::fdo::Result<bool> {
+        {
+            let mut last_auto_fix = self.last_auto_fix.lock().expect("last_auto_fix mutex poisoned");
+            if let Some(last) = *last_auto_fix {
+                if last.elapsed() < MIN_AUTO_FIX_INTERVAL {
+                    return Err(zbus::fdo::Error::LimitsExceeded("controller mode auto-fix is rate-limited".to_string()));
+                }
+            }
+            *last_auto_fix = Some(Instant::now());
+        }
+
+        tracing::info!("FixControllerModeLive requested (drift-detector-triggered)");
+        Ok(gamepadd::msi_claw::send_switch_to_xinput_mode())
+    }
+}
+
+async fn register(conn: &zbus::Connection, api: PowerApi) -> zbus::Result<()> {
+    conn.object_server().at(OBJECT_PATH, api).await?;
+    conn.request_name(BUS_NAME).await?;
+    tracing::info!(bus_name = BUS_NAME, path = OBJECT_PATH, "registered Daemon1 API");
+    Ok(())
+}
+
+/// Detects the backend once (hardware does not change at runtime) and
+/// retries registration until it succeeds - see REGISTER_RETRY_INTERVAL's
+/// doc comment for why a one-shot attempt is not enough on a fresh boot.
+pub async fn run(conn: zbus::Connection) {
+    let (vendor, backend) = Backend::detect();
+    tracing::info!(vendor = vendor.as_str(), available = !matches!(backend, Backend::Unavailable), "TDP backend detected");
+
+    let backend = Arc::new(backend);
+    let last_set = Arc::new(Mutex::new(None));
+
+    let gpu = XeGpu::detect().map(Arc::new);
+    tracing::info!(gpu_available = gpu.is_some(), "GPU clock scaling backend detected");
+    let last_gpu_set = Arc::new(Mutex::new(None));
+    let last_auto_fix = Arc::new(Mutex::new(None));
+
+    let battery = Battery::detect().map(Arc::new);
+    tracing::info!(battery_charge_limit_available = battery.is_some(), "battery charge-limit backend detected");
+    let last_battery_set = Arc::new(Mutex::new(None));
+
+    let platform_profile = PlatformProfile::detect().map(Arc::new);
+    tracing::info!(platform_profile_available = platform_profile.is_some(), "platform_profile backend detected");
+    let last_platform_profile_set = Arc::new(Mutex::new(None));
+
+    loop {
+        let api = PowerApi {
+            backend: backend.clone(),
+            vendor,
+            last_set: last_set.clone(),
+            gpu: gpu.clone(),
+            last_gpu_set: last_gpu_set.clone(),
+            battery: battery.clone(),
+            last_battery_set: last_battery_set.clone(),
+            platform_profile: platform_profile.clone(),
+            last_platform_profile_set: last_platform_profile_set.clone(),
+            last_auto_fix: last_auto_fix.clone(),
+            conn: conn.clone(),
+        };
+        match register(&conn, api).await {
+            Ok(()) => break,
+            Err(error) => {
+                tracing::warn!(%error, "failed to register Daemon1 API, retrying");
+                tokio::time::sleep(REGISTER_RETRY_INTERVAL).await;
+            }
+        }
+    }
+}

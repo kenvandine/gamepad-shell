@@ -1,11 +1,11 @@
-// Gamepad Shell - TDP control (via gamepad-powerd's private D-Bus API)
+// Gamepad Shell - TDP control (via gamepadd's private D-Bus API)
 //
-// A thin client of gamepad-powerd's `com.ubuntu.Gamepad.Power1` API
-// (system bus) - same reasoning as bluetooth_manager.rs being a thin
-// client of btinputd: the daemon owns the actual privileged hardware
-// access (RAPL on Intel, ryzenadj on AMD - see powerd/src/backend.rs),
-// this just reads its properties and calls SetTdpWatts. See
-// powerd/src/ryzenadj.rs's doc comment before trusting anything this
+// A thin client of gamepadd's `com.ubuntu.Gamepad.Daemon1` API (system
+// bus) - same reasoning as bluetooth_manager.rs being a thin client of
+// btinputd: the daemon owns the actual privileged hardware access (RAPL
+// on Intel, ryzenadj on AMD - see gamepadd/src/backend.rs), this just
+// reads its properties and calls SetTdpWatts. See
+// gamepadd/src/ryzenadj.rs's doc comment before trusting anything this
 // reports on AMD hardware - that backend is unverified against real
 // silicon.
 //
@@ -23,13 +23,13 @@ use std::time::{Duration, Instant};
 
 use gio::prelude::*;
 
-const POWER_BUS_NAME: &str = "com.ubuntu.Gamepad.Power";
-const POWER_PATH: &str = "/com/ubuntu/Gamepad/Power";
-const POWER_IFACE: &str = "com.ubuntu.Gamepad.Power1";
+const DAEMON_BUS_NAME: &str = "com.ubuntu.Gamepad.Daemon";
+const DAEMON_PATH: &str = "/com/ubuntu/Gamepad/Daemon";
+const DAEMON_IFACE: &str = "com.ubuntu.Gamepad.Daemon1";
 
 /// Same retry cadence as bluetooth_manager.rs's RECONNECT_RETRY_INTERVAL,
 /// for the identical reason: a real, observed-live startup race between
-/// this shell's own session and gamepad-powerd's (a separate system
+/// this shell's own session and gamepadd's (a separate system
 /// service).
 const RECONNECT_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -49,16 +49,16 @@ fn connect_proxy() -> Option<gio::DBusProxy> {
         &connection,
         gio::DBusProxyFlags::NONE,
         None,
-        Some(POWER_BUS_NAME),
-        POWER_PATH,
-        POWER_IFACE,
+        Some(DAEMON_BUS_NAME),
+        DAEMON_PATH,
+        DAEMON_IFACE,
         gio::Cancellable::NONE,
     )
-    .inspect_err(|error| tracing::debug!(%error, "no com.ubuntu.Gamepad.Power (gamepad-powerd not running?)"))
+    .inspect_err(|error| tracing::debug!(%error, "no com.ubuntu.Gamepad.Daemon (gamepadd not running?)"))
     .ok()
 }
 
-/// Live handle to gamepad-powerd's TDP API. `is_available()` is `false`
+/// Live handle to gamepadd's TDP API. `is_available()` is `false`
 /// (rather than this whole type being `Option`-wrapped) both when the
 /// daemon itself is not reachable on the system bus, and when it is
 /// reachable but reports its own `Available` property (no RAPL zone or
@@ -131,15 +131,15 @@ impl TdpManagerClient {
         );
     }
 
-    /// `false` on anything but the powerd's verified xe backend - see
-    /// powerd/src/gpu.rs's module doc comment for why i915/amdgpu are not
+    /// `false` on anything but gamepadd's verified xe backend - see
+    /// gamepadd/src/gpu.rs's module doc comment for why i915/amdgpu are not
     /// implemented there yet.
     pub fn gpu_available(&self) -> bool {
         self.proxy.borrow().as_ref().is_some_and(|proxy| proxy.cached_property("GpuAvailable").and_then(|v| v.get::<bool>()).unwrap_or(false))
     }
 
     /// One of "battery-saver"/"balanced"/"performance"/"unknown" - see
-    /// powerd's GpuProfile::as_str()/XeGpu::current_profile().
+    /// gamepadd's GpuProfile::as_str()/XeGpu::current_profile().
     pub fn gpu_profile(&self) -> String {
         self.proxy
             .borrow()
@@ -164,5 +164,128 @@ impl TdpManagerClient {
                 }
             },
         );
+    }
+
+    /// `false` on hardware with no `charge_control_end_threshold` sysfs
+    /// attribute - see gamepadd/src/battery.rs's module doc comment (not
+    /// present on this project's own MSI Claw test unit).
+    pub fn battery_charge_limit_available(&self) -> bool {
+        self.proxy.borrow().as_ref().is_some_and(|proxy| {
+            proxy.cached_property("BatteryChargeLimitAvailable").and_then(|v| v.get::<bool>()).unwrap_or(false)
+        })
+    }
+
+    /// `None` if unavailable - see `battery_charge_limit_available()`.
+    pub fn battery_charge_limit_percent(&self) -> Option<u8> {
+        if !self.battery_charge_limit_available() {
+            return None;
+        }
+        self.proxy.borrow().as_ref()?.cached_property("BatteryChargeLimitPercent")?.get::<u8>()
+    }
+
+    pub fn set_battery_charge_limit_percent(&self, percent: u8) {
+        let borrowed = self.proxy.borrow();
+        let Some(proxy) = borrowed.as_ref() else { return };
+        proxy.call(
+            "SetBatteryChargeLimitPercent",
+            Some(&(percent,).to_variant()),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+            |result| {
+                if let Err(error) = result {
+                    tracing::warn!(%error, "SetBatteryChargeLimitPercent failed");
+                }
+            },
+        );
+    }
+
+    /// `false` on hardware with no `/sys/firmware/acpi/platform_profile` -
+    /// see gamepadd/src/platform_profile.rs's module doc comment (not
+    /// present on this project's own MSI Claw test unit).
+    pub fn platform_profile_available(&self) -> bool {
+        self.proxy.borrow().as_ref().is_some_and(|proxy| {
+            proxy.cached_property("PlatformProfileAvailable").and_then(|v| v.get::<bool>()).unwrap_or(false)
+        })
+    }
+
+    /// This device's valid `set_platform_profile()` values - empty if
+    /// unavailable, see `PlatformProfile::choices()`'s own doc comment in
+    /// gamepadd for why there is no fixed vocabulary to assume instead.
+    pub fn platform_profile_choices(&self) -> Vec<String> {
+        self.proxy
+            .borrow()
+            .as_ref()
+            .and_then(|proxy| proxy.cached_property("PlatformProfileChoices"))
+            .and_then(|v| v.get::<Vec<String>>())
+            .unwrap_or_default()
+    }
+
+    /// One of `platform_profile_choices()`'s values, or "unknown" - same
+    /// convention `gpu_profile()` uses.
+    pub fn platform_profile(&self) -> String {
+        self.proxy
+            .borrow()
+            .as_ref()
+            .and_then(|proxy| proxy.cached_property("PlatformProfile"))
+            .and_then(|v| v.get::<String>())
+            .unwrap_or_else(|| "unknown".to_string())
+    }
+
+    pub fn set_platform_profile(&self, profile: &str) {
+        let borrowed = self.proxy.borrow();
+        let Some(proxy) = borrowed.as_ref() else { return };
+        proxy.call(
+            "SetPlatformProfile",
+            Some(&(profile,).to_variant()),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+            |result| {
+                if let Err(error) = result {
+                    tracing::warn!(%error, "SetPlatformProfile failed");
+                }
+            },
+        );
+    }
+
+    /// Fires gamepadd's `FixControllerMode` - see that method's own
+    /// doc comment in gamepadd/src/api.rs for what it actually does
+    /// (resend the MSI Claw's switch-to-XInput-Mode command, then reboot
+    /// unconditionally). Only ever called from
+    /// `main.rs::track_controller_fix_chord()`'s 20-second hold timer -
+    /// see DPAD_DEBUG_NOTES.md's chord-trigger entry for why this exists
+    /// as a deliberate, rarely-reached action rather than something run
+    /// automatically.
+    pub fn fix_controller_mode(&self) {
+        let borrowed = self.proxy.borrow();
+        let Some(proxy) = borrowed.as_ref() else { return };
+        tracing::info!("requesting FixControllerMode (chord-triggered)");
+        proxy.call("FixControllerMode", None, gio::DBusCallFlags::NONE, -1, gio::Cancellable::NONE, |result| {
+            if let Err(error) = result {
+                tracing::warn!(%error, "FixControllerMode failed");
+            }
+        });
+    }
+
+    /// Fires gamepadd's `FixControllerModeLive` - the same
+    /// switch-to-Desktop-Mode resend as `fix_controller_mode()`, but
+    /// **no reboot** and independently rate-limited on the daemon side
+    /// (see `FixControllerModeLive`'s own doc comment in
+    /// gamepadd/src/api.rs). Only ever called from
+    /// `main.rs::handle_msi_claw_drift_detected()`, itself gated behind
+    /// `GAMEPAD_MSI_DRIFT_AUTOFIX` and its own cooldown/attempt cap - see
+    /// that function's doc comment. Expected to run unattended (unlike
+    /// the chord), so failures here just log at `warn!`; the caller owns
+    /// any further consequence.
+    pub fn fix_controller_mode_live(&self) {
+        let borrowed = self.proxy.borrow();
+        let Some(proxy) = borrowed.as_ref() else { return };
+        tracing::info!("requesting FixControllerModeLive (drift-detector-triggered)");
+        proxy.call("FixControllerModeLive", None, gio::DBusCallFlags::NONE, -1, gio::Cancellable::NONE, |result| {
+            if let Err(error) = result {
+                tracing::warn!(%error, "FixControllerModeLive failed");
+            }
+        });
     }
 }

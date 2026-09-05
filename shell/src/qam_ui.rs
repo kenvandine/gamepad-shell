@@ -69,6 +69,7 @@ pub struct QamPageState {
     tdp_down_button: gtk::Button,
     tdp_up_button: gtk::Button,
     gpu_button: gtk::Button,
+    platform_profile_button: gtk::Button,
     /// One button per Corner::ALL, same order - a compact copy of
     /// settings_perf_ui.rs's own picker (that page's state is
     /// bin-private to the Settings sidebar and cannot be reused directly
@@ -161,6 +162,7 @@ pub fn on_show(state: &Rc<QamPageState>) {
     refresh_hud(state);
     refresh_tdp(state);
     refresh_gpu(state);
+    refresh_platform_profile(state);
     refresh_system(state);
 }
 
@@ -308,7 +310,7 @@ fn refresh_hud(state: &Rc<QamPageState>) {
 }
 
 /// See settings_perf_ui.rs's identical refresh_tdp() - same
-/// gamepad-powerd-backed control, duplicated here rather than shared
+/// gamepadd-backed control, duplicated here rather than shared
 /// since that page's own state is bin-private to the Settings sidebar
 /// (see this module's doc comment on why the QAM is a separate Stack
 /// page rather than routing into Settings itself).
@@ -378,7 +380,7 @@ fn refresh_system(state: &Rc<QamPageState>) {
 }
 
 /// `(nick, display label)` pairs, tap-to-cycle order - see
-/// powerd/src/gpu.rs's GpuProfile for what each nick actually pins the
+/// gamepadd/src/gpu.rs's GpuProfile for what each nick actually pins the
 /// GT frequency range to.
 const GPU_PROFILES: &[(&str, &str)] = &[("battery-saver", "Battery Saver"), ("balanced", "Balanced"), ("performance", "Performance")];
 
@@ -402,6 +404,46 @@ fn cycle_gpu_profile(state: &Rc<QamPageState>) {
     let (next_nick, _) = GPU_PROFILES[(index + 1) % GPU_PROFILES.len()];
     state.tdp.set_gpu_profile(next_nick);
     refresh_gpu(state);
+}
+
+/// Unlike `GPU_PROFILES`, `platform_profile`'s vocabulary is not fixed -
+/// see gamepadd/src/platform_profile.rs's own doc comment for why. This
+/// just title-cases the kernel's own hyphenated nick ("low-power" ->
+/// "Low Power") rather than assuming a lookup table covers every value
+/// a real device might report.
+fn platform_profile_label(nick: &str) -> String {
+    nick.split('-')
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn refresh_platform_profile(state: &Rc<QamPageState>) {
+    if !state.tdp.platform_profile_available() {
+        state.platform_profile_button.set_label("Power Profile: Unavailable");
+        state.platform_profile_button.set_sensitive(false);
+        return;
+    }
+    state.platform_profile_button.set_sensitive(true);
+    state.platform_profile_button.set_label(&format!("Power Profile: {}", platform_profile_label(&state.tdp.platform_profile())));
+}
+
+fn cycle_platform_profile(state: &Rc<QamPageState>) {
+    let choices = state.tdp.platform_profile_choices();
+    if choices.is_empty() {
+        return;
+    }
+    let current = state.tdp.platform_profile();
+    let index = choices.iter().position(|choice| choice == &current).unwrap_or(0);
+    let next = &choices[(index + 1) % choices.len()];
+    state.tdp.set_platform_profile(next);
+    refresh_platform_profile(state);
 }
 
 fn adjust_tdp(state: &Rc<QamPageState>, delta: i32) {
@@ -559,6 +601,9 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     let gpu_button = build_toggle_row("GPU Clock");
     perf_page.append(&gpu_button);
 
+    let platform_profile_button = build_toggle_row("Power Profile");
+    perf_page.append(&platform_profile_button);
+
     let hud_toggle_button = build_toggle_row("HUD Level");
     perf_page.append(&hud_toggle_button);
 
@@ -661,6 +706,7 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
         tdp_down_button: tdp_down,
         tdp_up_button: tdp_up,
         gpu_button,
+        platform_profile_button,
         corner_buttons,
         brightness_label,
         volume_label,
@@ -774,6 +820,11 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
         let gpu_button = state.gpu_button.clone();
         let state = state.clone();
         gpu_button.connect_clicked(move |_| cycle_gpu_profile(&state));
+    }
+    {
+        let platform_profile_button = state.platform_profile_button.clone();
+        let state = state.clone();
+        platform_profile_button.connect_clicked(move |_| cycle_platform_profile(&state));
     }
 
     on_show(&state);

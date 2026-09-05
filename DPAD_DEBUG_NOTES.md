@@ -619,3 +619,724 @@ just prevents it in theory. Next time: watch for `"system has been up
 a while ... skipping MSI Claw mode resend"` in `gamepad-powerd`'s log
 right after a refresh, and confirm dpad/stick-as-pointer both survive
 the refresh without needing a reboot.
+
+## 2026-09-04 (later still): even a clean cold-boot resend broke it - automatic fixup removed, replaced with a chord
+
+The 90s-uptime guard above did not hold up. A device rebuilt with it
+still came up with dpad **and** stick-as-pointer completely dead after
+a plain reboot - not a `snap refresh` racing the compositor this time,
+a genuine cold boot with the resend firing early and cleanly (confirmed
+in `journalctl`: `sent MSI Claw switch-to-Desktop-Mode command` logged
+right at boot, nothing else running yet). The user's own read on it,
+which the rest of this entry bears out: the controller may simply need
+a reboot *every* time the switch-mode command is sent at all, cold boot
+or not, not just when something else is already using it.
+
+### Settling the "can we read the mode instead" question for good
+
+Asked directly whether reading current mode first (only writing when
+actually wrong) was possible. Pulled the real `hid-msi-claw` kernel
+driver source (github.com/SteamFork/hid-msi-claw, `hid-msi-claw.c`) to
+check properly this time, rather than relying on the earlier session's
+inference:
+
+- `msi_claw_write_cmd()` takes an `enum msi_claw_command_type` parameter
+  it never actually uses - the parameter has no name at all in the
+  function signature (`enum msi_claw_command_type,` with nothing after
+  the comma), and the report bytes it builds hardcode
+  `MSI_CLAW_COMMAND_TYPE_SWITCH_MODE` regardless of what the caller
+  passed. `msi_claw_switch_gamepad_mode()`'s second call, meant to be a
+  "read gamepad mode" request, is therefore actually a second *switch*-
+  mode write - this reference driver's own read path is genuinely
+  broken as shipped, confirming what the original 2026-09-04 morning
+  entry above already suspected from reading it once.
+- The *real* read mechanism the driver defines, `msi_claw_read()`, uses
+  `hid_hw_raw_request(..., HID_FEATURE_REPORT, HID_REQ_GET_REPORT)` - a
+  GET_FEATURE control transfer, not an output-report write. It is only
+  ever reached through a debug-only sysfs file
+  (`debug_read_show`/`dev_attr_debug_read`), never through the mode-
+  switch path.
+
+Tested this live rather than trusting the driver source alone: wrote a
+tiny standalone static Rust binary (`rustc -C target-feature=+crt-static`,
+no cargo/cross toolchain needed, copied over scp and run directly as
+root - no snap confinement in the way) that issues the same
+`HIDIOCGFEATURE` ioctl `msi_claw_read()` uses, against report IDs
+`0x0f` and `0x06` on both of the Claw's `hid-generic`-bound hidraw
+nodes. Every combination came back `EPIPE` ("Broken pipe") - a real USB
+control-endpoint stall, the device firmware itself refusing the
+request, not a bug in the probe.
+
+Confirmed *why* with a second tiny static binary dumping each
+interface's raw HID report descriptor (`HIDIOCGRDESCSIZE` +
+`HIDIOCGRDESC`, also read-only, also standard hidraw ioctls): report ID
+`0x0f` on the hidraw node that *does* accept the switch-mode write is
+declared **Output-only** (`91 02` - `Input (Data,Var,Abs)`'s sibling
+main-item tag, not `Feature`). There is no Feature-type report
+anywhere in either interface's descriptor at all. This is not "the
+driver doesn't implement a read" - the hardware's own HID descriptor
+has nothing to read. **Reading current mode is not possible on this
+controller by any standard HID mechanism**, confirmed at the protocol
+level, not inferred from an incomplete driver.
+
+(The 63-byte Input report at ID `0x10`, also on the vendor-specific
+interface, is the only other candidate - unsolicited telemetry rather
+than a queryable Feature report, undecoded, and decoding it would need
+exactly the kind of live switch-and-diff experiment this whole entry
+is trying to avoid triggering more of. Left alone.)
+
+### Decision: no more automatic fixup, a deliberate chord instead
+
+With reading ruled out and two separate live incidents of the
+*automatic* write itself causing worse breakage than the drift it was
+meant to fix, kept weighing "when should this auto-resend fire" was no
+longer the right question - a proposal to keep some form of it (auto-
+fix-then-auto-reboot on every cold boot, doubling every boot's time
+forever) was raised and explicitly rejected in favor of something that
+only ever runs when a person deliberately asks for it.
+
+Landed: `gamepad-powerd`'s `msi_claw::ensure_desktop_mode()` and its
+call from `main()` are gone entirely - `send_switch_to_desktop_mode()`
+(the renamed, DMI-check-free, uptime-guard-free hidraw-write loop) is
+now reachable only from a new `FixControllerMode` D-Bus method
+(`powerd/src/api.rs`), which sends the command and then *always*
+reboots via `org.freedesktop.login1.Manager.Reboot` (no attempt to
+infer whether the reboot was actually needed - there is no signal
+available to base that on, see above). That method is in turn only
+ever called from a new chord in the shell itself
+(`shell/src/main.rs`'s `track_controller_fix_chord()`/
+`trigger_controller_fix()`): **L1+L2+R1+R2 held together for 20
+seconds, only while nothing but the shell's own launcher is on screen
+(`!apps_running`), and only on `PadKind::MsiClaw`**. Chosen specifically
+because it stays reachable even with dpad and stick-as-pointer
+completely dead: L1/R1 (`BTN_TL`/`BTN_TR`) and the two trigger axes
+(`ABS_Z`/`ABS_RZ`, newly read in `gamepad.rs` for this - previously
+unread by this codebase entirely) all arrive through the joystick's own
+evdev node (`xpad`-driven, no hidraw at all - a completely separate
+kernel driver from the two `hid-generic`-bound interfaces that mediate
+Desktop Mode's keyboard/mouse emulation and the vendor command
+channel), so a stuck dpad/pointer should not - as far as this session's
+own reasoning goes, not yet stress-tested against a real stuck
+recurrence - also take the shoulder buttons/triggers down with it.
+
+20 seconds specifically so it cannot plausibly be an accidental hold
+(`GUIDE_HOLD` above is 380ms, by contrast, for a chord meant to be
+reachable quickly and on purpose); the visible feedback while holding
+reuses the existing "Starting…" launch-banner *widgets* directly
+(label/spinner), not `show_launch_banner()` itself, since that
+function's own text wrapping and `watch_pending_launch()` window-
+watchdog are both wrong for "the whole machine is about to reboot."
+
+Not yet confirmed live: a real chord-triggered fix + reboot end to end
+on real hardware (this landed as source only - see the corresponding
+commits). Next time this needs debugging: `journalctl` for
+`gamepad-powerd`'s `"FixControllerMode requested"` / `"sent MSI Claw
+switch-to-Desktop-Mode command"` / `"logind Reboot call failed"` lines,
+and confirm `snap connections gamepad-shell | grep hidraw` and the new
+`shutdown` plug (added to `powerd`'s own `plugs:` list in
+`snap/snapcraft.yaml`, needed for the `Reboot` D-Bus call - see that
+plug's own comment for why `hardware-observe` was removed from the same
+app at the same time, now that nothing in it reads DMI any more) both
+actually took effect on whatever build is running.
+
+## 2026-09-04 (evening): the chord's own fallback assumption failed too - the whole controller went deaf, not just dpad/pointer
+
+Confirmed live, on the rev-x3 build carrying everything above: the chord
+did not work. Not "wrong bytes" or "timer logic bug" - the shell never
+saw a single button event at all while the chord was being held.
+
+Debugged this properly rather than guessing at the shell-side logic
+first, since the earlier sessions on this file had already been burned
+more than once by assuming a Linux-side bug when the real cause was
+somewhere else entirely:
+
+1. `journalctl -f` while the user held L1+L2+R1+R2 for several seconds:
+   zero `"DIAG raw button event"` lines (that log line fires
+   unconditionally for every single `GamepadEvent::Button`, in
+   `handle_gamepad_event()` - see main.rs). Not a chord-detection bug -
+   the shell was never even told about a button press to detect a
+   chord out of.
+2. Went one layer lower: `sudo cat /dev/input/event12 | od -A x -t x1z`
+   (the joystick node itself, bypassing gamepad-shell's own process
+   entirely) for a full 20 seconds while the user pressed buttons. Zero
+   bytes. The **kernel** is not receiving anything from this device
+   right now, on any button, on the interface the whole chord design
+   was betting would stay alive.
+
+This directly disproves the assumption `track_controller_fix_chord()`'s
+own doc comment made explicit: that L1/R1/triggers would keep working
+through the joystick's separate (non-hidraw, `xpad`-driven) evdev
+interface even when the dpad/pointer's own HID interfaces are the ones
+stuck. That assumption held for the *original* 09-01 diagnosis (dpad
+dead in Home, everything else fine) - it does not hold for whatever
+state this unit is actually in after everything this file documents:
+here, the controller was accepting the switch-mode write at the USB
+control-transfer level (`hidraw3` again, no I/O error) while producing
+zero HID input reports on *any* interface. That looks like the
+controller's own firmware being genuinely wedged, not a Linux input-
+subsystem or gamepad-shell problem at all - a warm OS reboot does not
+necessarily power-cycle a handheld's internal controller MCU the way a
+real power-off might, which is consistent with "rebooting didn't fix
+it" being reported more than once now. Told the user to try a full
+power-off/power-on rather than another reboot; not yet confirmed
+whether that recovers it.
+
+**Consequence for the chord's own design**: it is not, and cannot be, a
+complete answer. It only ever helps the case where *something* on the
+controller still reports input - if the whole thing goes deaf the way
+it did this evening, no amount of clever evdev-side chord detection can
+reach it, because there is nothing left for evdev to detect. Worth
+being honest about this rather than pretending 20 seconds of shoulder
+buttons is a universal fix: it covers a real, previously-diagnosed
+failure mode (09-01) and may or may not cover whatever tonight's is.
+
+### Added: `gamepad-shell.msi-mode-reset`, an SSH-reachable escape hatch
+
+Per the user's own request once the chord's gap became clear: added a
+second binary to the `powerd/` package
+(`powerd/src/bin/msi-mode-reset.rs`, exposed as the
+`msi-mode-reset:` app in `snap/snapcraft.yaml`) that calls the exact
+same `msi_claw::send_switch_to_desktop_mode()` `FixControllerMode`
+already uses, but reachable directly as `sudo snap run
+gamepad-shell.msi-mode-reset` - no chord, no D-Bus, no dependency on
+the controller sending anything at all, since the only thing it needs
+working is SSH.
+
+Required promoting `msi_claw` from a private `mod` inside
+`powerd/src/main.rs` to a real `powerd/src/lib.rs` module
+(`gamepad_powerd::msi_claw`) - a second `src/bin/*.rs` binary in the
+same Cargo package cannot see another binary's own private modules,
+only the package's shared library target, if it has one. `api.rs`'s one
+call site updated from `crate::msi_claw::...` to
+`gamepad_powerd::msi_claw::...` accordingly; behavior unchanged, purely
+a visibility refactor. `snap/snapcraft.yaml`'s existing `cargo build
+--release --manifest-path powerd/Cargo.toml` line already builds both
+binaries with no changes needed there (cargo builds every `[[bin]]`/
+`src/bin/*.rs` target in a package by default) - only a second
+`install -D` line was needed to stage the new binary.
+
+Deliberately does **not** reboot on its own, unlike `FixControllerMode`
+- a person already at an SSH prompt can see the outcome for themselves
+and `sudo reboot` (or not) as they judge, unlike the chord's own case
+(someone stuck holding a controller with genuinely no other feedback
+channel). Uses the same `hidraw-msi-claw` plug already connected
+snap-wide for `powerd` - no new `snap connect` needed in either connect
+script, same lesson as `hardware-observe` two entries above but in the
+opposite direction (reusing an existing snap-level connection rather
+than needing a new one).
+
+Not yet confirmed live against tonight's actual dead-controller
+incident (this landed as source only, same as the chord itself - see
+the corresponding commit). Next time: `sudo snap run
+gamepad-shell.msi-mode-reset`, watch its own stderr output directly
+(it installs a plain `tracing_subscriber::fmt` layer, not
+journald-via-init_logging() the way the daemon does, since this always
+runs at an interactive terminal) rather than reaching for `journalctl`
+first.
+
+## 2026-09-04 (night): retracted the "hardware is bricked" theory - it was never dead, and the report was the wrong size the whole time
+
+Two corrections to the entries above, both from the user directly:
+
+1. **The controller was never actually broken.** It has worked in-game,
+   every single time, throughout this entire file's history - the
+   "zero bytes, even after a full power-off" finding a few entries up
+   was real (confirmed again live: sending the switch-mode command
+   *live*, no reboot, immediately breaks input everywhere, games
+   included, until reboot - this is the exact live-switch risk this
+   file warned about as far back as 09-01), but it was never evidence
+   of dead hardware. It was evidence that this session's tests kept
+   landing in the "just switched live, not yet rebooted" state, which
+   looks identical to a dead controller until the reboot that always
+   was the fix. Retracted the RMA/power-off-doesn't-help conclusion
+   entirely - it was a misread of a real but different phenomenon.
+
+2. **The report has been the wrong size this whole file.** Prompted by
+   the user relaying that HHD (Handheld Daemon,
+   github.com/hhd-dev/hhd) supports this device and switches its mode
+   live. Fetched HHD's actual MSI Claw driver
+   (`src/hhd/device/claw/base.py`) rather than taking that at face
+   value, and found two things:
+   - `CLAW_SET_DESKTOP = bytes([0x0F, 0x00, 0x00, 0x3C, 0x24, 0x04, 0x00])`
+     - 7 bytes, matching this module's own bytes exactly except for
+     one extra trailing `0x00` this file's version had.
+   - Every command HHD sends gets padded to a full 64 bytes before the
+     write: `self.dev.write(cmd + bytes([0x00] * (64 - len(cmd))))`.
+     This module has sent a plain 8-byte (now known to be 7 meaningful
+     bytes) write, unpadded, for its entire history - and this
+     device's own HID report descriptor (dumped live earlier this same
+     file, via HIDIOCGRDESC) declares report ID `0x0f` as a 63-byte
+     Output report - 64 bytes total including the leading report-ID
+     byte. Every switch-mode write this project has ever sent has been
+     a short, malformed report against a 64-byte field.
+
+   This is a much better explanation for the actual observed pattern
+   than anything considered so far: a malformed report being silently
+   "accepted" (hidraw does not reject a short write) while leaving the
+   device in a state that needs a reboot to recover, *inconsistently*
+   - exactly what a partially-parsed command would produce, and exactly
+   what every session in this file has actually seen, rather than a
+   device that is simply broken.
+
+   Fixed: `msi_claw.rs` now sends `SWITCH_TO_DESKTOP_MODE_PREFIX` (the
+   corrected 7-byte sequence) zero-padded out to `HID_REPORT_SIZE = 64`
+   via `switch_to_desktop_mode_report()`. Added tests confirming the
+   report is exactly 64 bytes, zero-padded, and starts with HHD's exact
+   prefix. Not yet re-tested live against a real recurrence - the
+   session ended here for the night. Next time: if this *still* needs
+   a reboot even at the correct size, the size was not the whole
+   story, and it's worth trying HHD's own approach of reading back an
+   ack (commented out in HHD's own code, `# Receive ack` in `write()` -
+   even HHD does not currently rely on it) or matching HHD's own
+   spacing (`time.sleep(...)` between commands in its `init` sequence)
+   in case timing between commands matters, not just their size.
+
+### On bundling vs. referencing HHD
+
+Asked directly whether to bundle HHD itself into this snap, or just
+use its code as a reference. Went with **reference only**, not
+bundling, for reasons worth recording so a future session does not
+re-litigate this from scratch:
+
+- HHD is a full alternative controller-management daemon (Python,
+  builds its own virtual `uinput` device, does RGB, and its `adjustor`
+  plugin does TDP control) - installing it alongside gamepad-powerd's
+  existing Rust RAPL/ryzenadj backend and gamepad-shell's own
+  gamepad.rs would mean two independent processes fighting over the
+  same hardware (TDP writes racing each other, two different processes
+  each trying to own the controller's mode), not a clean addition.
+- It would also be a large new dependency surface (a Python runtime,
+  its own hidraw/evdev/uinput libraries) to bring into a strict-
+  confinement snap that currently has none of that.
+- The specific, valuable thing HHD has that this project didn't - a
+  correct, production-tested byte-for-byte protocol - is now captured
+  directly in `msi_claw.rs`'s own doc comments and the fix above,
+  which is all that was actually needed.
+
+**Worth revisiting later, as a real architectural question, not
+today's fix:** HHD's own approach doesn't force the controller into
+Desktop Mode at all - `set_controller_mode()` only ever sends XInput
+or DInput, and its `controller_loop()` actively watches for the
+controller *drifting into* Desktop Mode on its own and switches it
+straight back to XInput/DInput live, every time it's detected
+(`src/hhd/device/claw/base.py` lines ~578-588). HHD gets keyboard/
+mouse-style navigation entirely in software (its own uinput virtual
+device + button remapping), never by relying on the physical
+controller's own firmware-level Desktop Mode redirection the way this
+project's entire Desktop-Mode-dependent architecture does. That is a
+fundamentally different, probably more robust design - it sidesteps
+every single incident in this file, since none of them exist without
+Desktop Mode in the picture - but adopting it here would mean
+reworking gamepad.rs's own dpad handling to read the joystick's raw
+`ABS_HAT0X/Y` (or DInput's own report layout) directly instead of
+depending on keyboard-emulated arrow keys, which is exactly the thing
+the 09-01 session originally tried and found does not work in XInput
+mode on this hardware (see that entry: "not `BTN_DPAD_*`/`ABS_HAT0X/Y`
+the way a plain joystick reports it") - it may work in DInput mode
+specifically, which 09-01 never tried. Real potential upside, real
+unknowns, not a today problem.
+
+### Confirmed live the same night: the fix actually holds
+
+Sent the corrected 64-byte report by hand (not through the snap - the
+size fix hadn't been rebuilt/installed yet, so this was a raw `dd`/
+`printf` write matching exactly what `switch_to_desktop_mode_report()`
+now builds) to both `hidraw3` and `hidraw4` **live, no reboot** -
+deliberately the single most demanding case in this entire file: every
+previous live-switch attempt with the old short report broke input
+until reboot, no exceptions. Both nodes accepted the write this time
+(previously `hidraw4` always rejected the short version with `EPIPE`/
+"Broken pipe" - accepting the correctly-sized one too is itself a good
+sign the device is actually parsing it now, not just tolerating a
+truncated report). Controller kept working, confirmed by the user
+immediately after, no reboot needed.
+
+On the strength of that, restored the automatic call
+(`gamepad-powerd`'s `main()` calls `send_switch_to_desktop_mode()`
+again at every startup, unconditional - see `msi_claw.rs`'s own
+top-level doc comment, updated in place rather than re-litigated here).
+Deliberately did **not** re-add the cold-boot uptime gate from two
+entries back: that gate was compensating for the report-size bug
+specifically, and keeping it now would just be unexplained complexity
+with no live evidence it is still needed. If a third live incident
+happens after this, it means the report size was not the whole
+explanation after all, and un-restoring this automatic call is the
+first thing to do, not tune the gate again.
+
+Not yet tested: a real `snap refresh` after rebuilding with this fix
+(the scenario that produced the *first* live incident two entries back,
+racing the compositor's own startup) and a resend while an actual game
+has the controller open (only "just the launcher" and "nothing, cold
+boot" have been tried). Both are more demanding than tonight's single
+manual test in different ways worth checking before trusting this
+completely.
+
+### Reverted within the hour: a third live incident, plain reboot this time
+
+The untested cases flagged just above didn't even get the chance to be
+the ones that failed. A **plain reboot** - no `snap refresh`, no live
+resend, nothing else in flight - came up with the controller dead
+again. Recovered by running `sudo gamepad-shell.msi-mode-reset` by
+hand, which worked immediately (log confirms the by-now-familiar
+pattern: `hidraw4` rejects with `EPIPE`, `hidraw3` accepts).
+
+This is a third distinct failure mode across three different
+automation strategies now: unconditional-every-startup broke on a
+`snap refresh` race, cold-boot-gated broke on a clean cold boot, and
+now unconditional-again (with the report-size fix) broke on a plain
+reboot with nothing else happening at all. The report-size fix is not
+retracted - it demonstrably helped the specific live, already-in-use
+case tested a section above, a real result, not nothing - but it is
+now clearly not sufficient on its own to make *automatic* resending
+safe. Something else about *this specific moment* (early in a fresh
+boot, apparently) is still capable of going wrong in a way tonight's
+one successful manual test never exercised.
+
+Reverted the automatic call in `main.rs` back out. `msi_claw.rs`'s own
+top-level doc comment now carries the full three-incident history in
+one place rather than spread across entries, specifically so a future
+session sees the whole track record before trying a fourth automation
+strategy. Current state, and the one to leave alone until there is a
+real theory for *why* boot-time resends keep finding new ways to fail:
+manual-only, via the shell's chord or `gamepad-shell.msi-mode-reset`.
+
+Genuinely open question for next time, not guessed at here: what is
+different about "freshly booted, gamepad-powerd's very first
+`send_switch_to_desktop_mode()` call this boot" that a manual call
+later in the same boot (working reliably every time it's been tried
+tonight) does not share? Kernel module load ordering? The controller's
+own firmware not being fully initialized yet at the point
+`gamepad-powerd` happens to start? Worth instrumenting with a real
+timestamp/uptime log line before the next automation attempt, not
+just re-trying the same unconditional call a fourth time.
+
+## Continuous MSI Claw Desktop-Mode drift detection (planned, then implemented)
+
+Asked directly whether to bundle HHD itself into this snap and let it
+own the fix, given HHD supports this device and switches its mode live.
+Researched HHD's actual architecture (its `pyproject.toml`, `__main__.py`,
+`src/hhd/device/claw/base.py`, its `adjustor` TDP/RGB plugin, and its
+own uinput virtual-controller layer) before answering rather than
+guessing. **Decision: don't bundle it** - same conclusion this file
+already recorded once before, re-confirmed with more evidence this time:
+the target device has zero Python anywhere in its runtime image today
+(confirmed repeatedly, live, elsewhere in this project's own gadget/
+model repos - not just a build-environment note), HHD wants its own
+`/etc/hhd` config, its own HTTP server, and its own virtual uinput
+controller, and none of `gamepad-shell` (evdev/joystick/raw-input) or
+`gamepad-powerd` (hidraw-msi-claw) currently plugs `uinput` at all -
+adding all of that would create a second process racing
+`gamepad-powerd` for ownership of the same hardware, the exact
+conflict this file already flagged as the real reason not to bundle,
+not a packaging detail. What HHD actually has worth taking is not its
+code but its *architecture idea*: `controller_loop()` never does a
+one-shot resend at process startup at all - it runs continuously in a
+background thread for the life of the session, checking for a drift
+signal on every iteration and correcting immediately if seen. Ported
+that idea to Rust instead, targeting the opposite steady state HHD does
+(this project wants Desktop Mode; HHD avoids it entirely, remapping in
+its own uinput layer instead - reworking this project's whole input
+architecture to match is a separate, bigger, still-deferred question).
+
+**Detection signal, and why it's trustworthy enough to build on**:
+`shell/src/gamepad.rs`'s `update_direction()` is the one function every
+dpad press/release already funnels through, for every `PadKind`. This
+file's own live captures already proved that while the MSI Claw is
+correctly in Desktop Mode, this exact path produces *zero* events for a
+dpad press - the dpad instead reports as keyboard arrow scancodes on a
+completely different HID interface `gamepad.rs` never opens. So a real
+`PadButton::Up/Down/Left/Right` reaching this function for a
+`PadKind::MsiClaw` device is already anomalous by this project's own
+confirmed evidence - no new evdev read, no new device open, just
+tagging an already-running, already-audited code path. **Still
+unconfirmed**: what this same node reports once genuinely drifted into
+Gamepad/XInput mode (inferred from the HID descriptor's `ABS_HAT0X`
+capability and standard XInput convention, never directly captured) -
+if a real recurrence is ever caught with the fix disabled and this
+signal does *not* fire, that is what needs revisiting, not the rate
+limits below.
+
+**Where detection vs. correction live**: detection in `gamepad-shell`
+(already has evdev access, already runs this exact path continuously,
+no plug changes needed); correction in `gamepad-powerd` (already root,
+already holds `hidraw-msi-claw`), reached via a **new method on the
+already-declared** `com.ubuntu.Gamepad.Power1` D-Bus interface
+(`FixControllerModeLive` - adding a method needs no new snap interface,
+since `dbus` covers the whole bus name, not individual methods). This
+satisfies "no new snap interfaces at all" while keeping the same
+privilege-separation rationale `msi_claw.rs` already documents.
+
+**Why this doesn't repeat incidents 1-3 above**: not tied to process/
+daemon startup in any way - can't race a `snap refresh` restart
+(incident 1), doesn't care whether the boot was cold (incident 2, which
+still failed anyway), and doesn't touch `gamepad-powerd`'s startup path
+at all (the actual cause of incident 3 was never identified, so this
+deliberately doesn't guess at it again). It reproduces exactly the one
+scenario this file's own testing *did* confirm safe: a live resend,
+mid-session, no reboot, controller already in active use.
+
+**Caught during design, before it shipped**: the first draft (from a
+planning sub-agent) proposed resetting the drift streak counter on
+every dpad *release* as well as incrementing it on press. Checked
+against the real `update_direction()`: it fires on both press *and*
+release, so a press-then-release cycle (completely normal dpad use)
+would have gone streak 0->1->0 every single time, making the threshold
+practically unreachable. Fixed before implementing: only increment on
+press; a separate time-window check (`MSI_DRIFT_SIGNAL_WINDOW`, 30s)
+restarts a stale streak instead, and a firing resets it to 0 for a
+later independent episode. Extracted the actual streak math into a
+pure, free function (`msi_claw_drift_streak_update()`) rather than a
+`DeviceState` method, specifically so it could be unit-tested at all -
+this file's own convention (confirmed by inspecting the existing FF-
+noise throttle, `record_batch()`) is that `DeviceState` methods don't
+get direct unit tests, since building one needs a real opened
+`evdev::Device`; only free "pure logic" functions do.
+
+**Safety rails, layered deliberately** (modeled explicitly on a
+proposal already considered and rejected earlier tonight - auto-fix-
+then-auto-reboot on every single cold boot, forever, with no way to
+tell an actually-fixed device from one that keeps drifting):
+- `gamepad-powerd`'s `FixControllerModeLive` never reboots (unlike the
+  chord's `FixControllerMode`) and is rate-limited to once per 5 minutes
+  server-side (`MIN_AUTO_FIX_INTERVAL`).
+- `gamepad-shell`'s own caller applies an independent 5-minute cooldown
+  (`MSI_DRIFT_FIX_MIN_INTERVAL`) plus a hard cap of 2 automatic attempts
+  per process lifetime (`MSI_DRIFT_FIX_MAX_ATTEMPTS_PER_SESSION`) -
+  after that, it stops trying and logs that the chord or
+  `gamepad-shell.msi-mode-reset` are needed instead. A fresh process
+  (next refresh or reboot) gets a fresh counter.
+- A staged opt-in, `GAMEPAD_MSI_DRIFT_AUTOFIX` (snapcraft.yaml ships it
+  `"0"`), gates whether a detection actually requests a fix or only logs
+  it - the observe-before-automate step every one of the three earlier
+  incidents skipped. Ships disabled; flip to `"1"` only after a clean
+  burn-in period (cold boot, `snap refresh`, and an extended in-game
+  session, all with zero false-positive log lines) - not yet done as of
+  this entry, since this landed as source only tonight.
+
+Implemented: `shell/src/gamepad.rs` (the detector + tests),
+`shell/src/main.rs` (`handle_msi_claw_drift_detected()`, the two rate-
+limit fields/constants), `shell/src/tdp_manager.rs`
+(`fix_controller_mode_live()`), `powerd/src/api.rs`
+(`fix_controller_mode_live()`, the daemon-side rate limit),
+`powerd/src/msi_claw.rs` (doc comment only - no logic change),
+`snap/snapcraft.yaml` (the `GAMEPAD_MSI_DRIFT_AUTOFIX` environment
+variable). All compiled, all existing + new unit tests pass. Not yet
+built into a snap or run on real hardware - see this entry's own
+Phase 1/2/3 rollout plan (observe-only burn-in, then one controlled
+live test with the chord/`msi-mode-reset` fallbacks intact, then trust
+for unattended use) before flipping the env var on a real device.
+
+## Renamed: `gamepad-powerd` -> `gamepadd`
+
+Housekeeping, not a debugging entry, but recorded here since every entry
+above refers to the daemon this section renames by its old name and a
+future reader should know that's deliberate, not stale. Asked directly
+whether `gamepad-powerd` still only does power-related work, now that
+`msi_claw.rs`'s controller-mode fixup lives in it too (it landed there
+purely because it needs root for `/dev/hidraw*`, the same reason RAPL/
+MSR access needs root - nothing to do with power). It doesn't, so
+renamed it to `gamepadd` - a generic system-helper daemon name, not
+scoped to any one of the three things it now does (TDP, GPU clock
+scaling, MSI Claw HID fixes).
+
+Full rename, including the D-Bus name (`com.ubuntu.Gamepad.Power`/
+`Power1` -> `com.ubuntu.Gamepad.Daemon`/`Daemon1`) and the `dbus-power`/
+`dbus-power-client` snap interfaces (-> `dbus-gamepadd`/
+`dbus-gamepadd-client`) - that string is also a real runtime AppArmor
+policy filename (`/etc/dbus-1/system.d/com.ubuntu.Gamepad.Daemon.conf`
+now) written by both `pc-gamepad-gadget`'s `install-device` hook and
+`gamepad-model`'s `build.sh`, so both needed matching edits, not just
+this repo. `PowerApi`/`TdpManagerClient` (the internal struct names on
+each side of the API) were deliberately left alone - still accurate
+descriptions of what they mostly do, and renaming them added diff
+without changing anything externally visible.
+
+Every prior entry in this file that says "gamepad-powerd" is talking
+about what is now `gamepadd` - not rewritten, since this file's own
+convention throughout has been append-only, never edit history.
+
+## 2026-09-05: target mode changed from Desktop Mode to XInput Mode
+
+A fresh image (both the rename above and the continuous-drift-detector
+PR built in) came up with the d-pad completely dead in the shell from
+the very first moment on Home - not just after visiting Settings, and
+also dead *inside* Settings (no d-pad nav, B didn't back out) - ruling
+out every theory from prior entries that assumed a Home-overlay-specific
+focus race.
+
+**Root cause, found by disciplined per-interface capture:** the MSI
+Claw's built-in controller was, as always, in its firmware "Desktop
+Mode". Capturing `/dev/input/event5` ("...Keyboard"), `event6`
+("...Mouse"), and the real joystick interface (`js0`) simultaneously
+while the user pressed d-pad/A/B showed real `KEY_UP/DOWN/LEFT/RIGHT`
+and `BTN_LEFT/RIGHT` events on the first two - the hardware and kernel
+were both working correctly - while the joystick interface
+`shell/src/gamepad.rs` actually reads produced **zero bytes**, across
+three separate well-synchronized capture windows. So the shell's own
+input-reading code was never the problem; the events it needed were
+simply never being generated on the node it reads, because Desktop Mode
+routes real button/d-pad data through the keyboard/mouse interfaces
+instead. (Aside, also confirmed this session: pressing A while in this
+state moves/clicks wherever the on-screen pointer happens to be sitting
+- literally `BTN_LEFT` at the mouse interface's last cursor position,
+not anything gamepad-shaped. The user testing in a game and seeing
+input "work" was that same keyboard+mouse emulation being consumed by a
+game that simply supports keyboard/mouse controls, not evidence the
+joystick interface was alive.)
+
+Before accepting that as final, re-verified the compositor's own
+Mir-focus fix from the 09-03 entry above (`advise_new_window()` calling
+`select_active_window()` for shell layer-shell surfaces) was actually
+present and running in the binary under test - it was (built after both
+commits that touch it, confirmed via `git log`). Added temporary DIAG
+logging on both sides of the Wayland boundary (this call site, and
+`on_overlay_key()`) to check directly: the compositor-side log fired
+exactly as expected on every fresh Home overlay, while GTK's own
+`EventControllerKey` never saw a single key event. So even a from-
+source-confirmed fix for the *Home-overlay-focus* problem does not
+actually solve the *Desktop-Mode-dependency* problem - `select_active_window()`
+does not reliably grant real Wayland keyboard focus to a layer-shell
+surface, a genuine Mir/miral-level gap this project does not control
+(see `compositor/window_manager.cpp`'s own updated comment on this
+call site). That DIAG logging has since been removed from both files -
+this project no longer depends on this path for real MSI Claw input.
+
+**The actual fix**: retarget the controller at **XInput Mode** instead
+of Desktop Mode entirely, so real button/d-pad data flows through the
+one joystick evdev interface `shell/src/gamepad.rs` already fully
+supports (`update_direction()`/`button_for_key()`, both already unit-
+tested), sidestepping the Wayland-keyboard-focus dependency altogether.
+Cross-checked against HHD - Handheld Daemon
+(github.com/hhd-dev/hhd, `src/hhd/device/claw/base.py`):
+`CLAW_SET_XINPUT` (target byte `0x01`, HHD's own default) vs.
+`CLAW_SET_DINPUT` (`0x02`) vs. `CLAW_SET_DESKTOP` (`0x04`, this
+project's mistaken target the whole time). Critically, HHD's own evdev
+reader applies its Claw-specific `DINPUT_BUTTON_MAP`/`DINPUT_AXIS_MAP`
+remapping *only* when reading DInput mode - XInput mode needs no
+special per-device mapping at all, the same generic `BTN_SOUTH`/
+`ABS_HAT0X/Y` shape a real Xbox controller or DS4 already reports
+natively via `xpad`/`hid-sony`. That makes XInput the one target that
+generalizes across the MSI Claw, Legion Go S, and plain Xbox/DS4
+controllers alike (not independently verified against real Legion Go S
+hardware this session - stated in good faith based on it shipping a
+native XInput-compatible gamepad mode by default, worth confirming
+directly next time one is available), where Desktop Mode was always a
+Claw-only detour.
+
+Confirmed live the same night: sent `CLAW_SET_XINPUT` by hand to the
+matching hidraw node (one accepted it, the sibling interface gave the
+same `EPIPE`/"Broken pipe" this project has seen every time only one of
+the two hidraw nodes actually parses a given command), then rebooted -
+exactly like every Desktop-Mode switch attempted all project long, the
+live resend alone stopped the *old* mode's keyboard/mouse routing
+immediately but did not itself bring the joystick interface up; a
+reboot was still needed. After reboot, real d-pad/button navigation
+worked immediately in the shell, confirmed by the user, with no other
+code change in place at the time.
+
+**Follow-up work landed the same session**: `gamepadd/src/msi_claw.rs`
+renamed and retargeted throughout (`send_switch_to_desktop_mode()` ->
+`send_switch_to_xinput_mode()`, `SWITCH_TO_DESKTOP_MODE_PREFIX` ->
+`SWITCH_TO_XINPUT_MODE_PREFIX` with the `0x01` target byte, tests
+renamed to match) - every caller (`api.rs`'s `FixControllerMode`/
+`fix_controller_mode_live()`, `msi-mode-reset`) updated accordingly.
+`shell/src/gamepad.rs`'s continuous drift detector
+(`record_msi_claw_drift_signal()`, from the entry two above this one)
+is now **disabled** - its signal (a d-pad press reaching
+`update_direction()`) was anomalous evidence of drift *away from*
+Desktop Mode, which is now backwards: under XInput Mode that same press
+is the *expected* behavior on every single press, so left firing it
+would spam false detections during completely normal play. Turned into
+a documented no-op rather than deleted - the streak-debounce machinery
+(`msi_claw_drift_streak_update()` and its unit tests, the
+`MSI_DRIFT_*` constants, the `DeviceState` fields) is still valid and
+kept (`#[allow(dead_code)]`) for whichever XInput-Mode-appropriate
+signal eventually replaces the old one - most likely the *reverse*:
+watching for d-pad presses turning up on the Desktop-Mode-only
+keyboard/mouse HID interfaces instead, which nothing in this project
+currently opens.
+
+**Not yet done, worth flagging for whoever picks this up next**: this
+project's controller-mode automation history (three separate failed
+attempts to resend a mode-switch command automatically at daemon
+startup, see `msi_claw.rs`'s own top-level doc comment) was all written
+against Desktop Mode and never revisited for XInput Mode. If this unit
+defaults back to Desktop Mode on some future cold boot the way prior
+entries in this file describe, there is currently no automatic recovery
+- only the chord and `gamepad-shell.msi-mode-reset`, both manual. Worth
+watching for over the next several real boots before investing in a
+fourth automation attempt.
+
+## 2026-09-05 (later): re-evaluated HHD for other functionality worth porting
+
+Asked directly whether HHD - Handheld Daemon has other functionality
+worth building into `gamepadd`, beyond the controller-mode command this
+project already ported the idea of. Went through its plugin/device
+source (`src/hhd/plugins/`, `src/hhd/device/`, and the separate
+`adjustor` package - github.com/hhd-dev/adjustor - that actually owns
+TDP/battery/fan, not the confusingly-named `hhd/plugins/power` which
+turned out to be dual-boot/swap-subvolume management instead) to get past
+guessing from memory.
+
+**Ported this session** (same "port the idea to Rust, don't bundle"
+approach as the controller-mode fix - see the plan-mode entry above):
+
+- **Battery charge limit** (`gamepadd/src/battery.rs`) - the standard
+  kernel `charge_control_end_threshold` power_supply attribute, ported
+  from `adjustor/drivers/battery`. A single sysfs write, no vendor HID
+  quirks.
+- **`platform_profile`** (`gamepadd/src/platform_profile.rs`) - the
+  standard `/sys/firmware/acpi/platform_profile` ABI, ported from the
+  idea in `adjustor/core/platform.py`. Deliberately not a fixed Rust enum
+  the way `gpu.rs`'s `GpuProfile` is - the kernel's own vocabulary for
+  this file was never standardized across devices, so `PlatformProfile`
+  exposes whatever `platform_profile_choices` reports and validates
+  against that at write time instead.
+
+**Neither is confirmed on real hardware** - checked live on this
+project's own MSI Claw test unit: `/sys/class/power_supply/BAT1/` has no
+`charge_control_end_threshold`, and `/sys/firmware/acpi/platform_profile`
+does not exist at all on this unit's kernel. Both modules' own doc
+comments say so plainly, and both follow `gpu.rs`'s existing
+`detect() -> Option<Self>` graceful-degradation shape (same
+`*_available` D-Bus properties pattern as `gpu_available`) rather than
+assuming presence. Both are genuinely more likely to matter on other
+target hardware than on this one - `platform_profile` especially is a
+mainline ABI several other handheld vendors' drivers (asus-wmi,
+ideapad-laptop) already implement, directly relevant if this project
+ever runs on a Legion Go S or ROG Ally. Wired into `snap/snapcraft.yaml`
+via two new `system-files` plugs
+(`battery-charge-control`/`platform-profile-control`), same escape-hatch
+pattern as `rapl-control`/`backlight-control` - also carrying the same
+"not yet confirmed on a real boot" caveat those two already do.
+
+**Considered and deliberately not pursued this session** - each is a
+real, legitimate HHD feature, but represents a bigger scope decision
+than "make the built-in controller report correctly for our own UI",
+which is what `gamepadd`/`gamepad.rs` have been narrowly about all
+session:
+
+- **Back-paddle (M1/M2) remapping and RGB effects** - present on both
+  the Claw and Legion Go. Doing this properly means `gamepadd` becoming
+  a software remapping layer sitting between hardware and every game,
+  not just a controller-mode-and-power daemon. Worth a deliberate yes/no
+  from the project owner, not a default add riding on this session's
+  momentum.
+- **Gyro-to-mouse** - a real, popular feature, but an in-game aiming
+  feature, not something `gamepad-shell`'s own launcher UI needs. Same
+  scope question as paddle remapping.
+- **Legion Go's own mode-switch quirk** - its `readme.md` documents the
+  same class of problem just fixed for the Claw (XINPUT/DINPUT/DUAL/FPS
+  modes), and the original (non-S) Legion Go additionally has a
+  detach/reattach controller state machine on top of that. Unlike the
+  Claw fix, there is no first-hand evidence yet that a Legion Go S
+  actually needs this - worth confirming on real hardware before
+  assuming it does, not assumed from HHD's source alone.
+
+**Out of scope, not close calls**: HHD's dual-boot-Windows helper
+(`efibootmgr` boot-entry switching), btrfs swap-subvolume/hibernation
+management (`hhd/plugins/power`, despite the name, not TDP), and
+Decky-plugin-disabling are all Steam-Deck/dual-boot-specific and do not
+apply to a purpose-built Ubuntu Core appliance. HHD's own web UI/
+gamescope overlay is likewise moot - `gamepad-shell` already has its own
+Settings UI and QAM.

@@ -112,17 +112,21 @@ slots:
     interface: dbus
     bus: system
     name: com.ubuntu.Gamepad.BtInput
-  # gamepad-powerd's private com.ubuntu.Gamepad.Power1 API (powerd/src/
+  # gamepadd's private com.ubuntu.Gamepad.Daemon1 API (gamepadd/src/
   # api.rs) - Settings > Performance and the Quick Access Menu talk to
-  # this for TDP control, the same "daemon owns the privileged hardware
-  # access, the shell is just a D-Bus client" split dbus-btinput above
-  # already established for Bluetooth. Same reasoning on why the client
-  # side (dbus-power-client, under plugs: below) needs its own explicit
+  # this for TDP control, the shell's own L1+L2+R1+R2 chord and its live
+  # drift detector talk to it for the MSI Claw controller-mode fixup,
+  # same "daemon owns the privileged hardware access, the shell is just
+  # a D-Bus client" split dbus-btinput above already established for
+  # Bluetooth. Named to match gamepadd's own rename from gamepad-powerd
+  # (see that crate's main.rs doc comment) - it hosts more than power
+  # control now. Same reasoning on why the client side
+  # (dbus-gamepadd-client, under plugs: below) needs its own explicit
   # connection too.
-  dbus-power:
+  dbus-gamepadd:
     interface: dbus
     bus: system
-    name: com.ubuntu.Gamepad.Power
+    name: com.ubuntu.Gamepad.Daemon
 
 # Xwayland hardcodes /usr/share/X11/xkb as its XKB data directory (found
 # by strace - "-xkbdir" exists as a real Xwayland flag, but Mir's own
@@ -215,10 +219,40 @@ plugs:
       - /sys/class/backlight
     write:
       - /sys/class/backlight
-  # gamepad-powerd's TDP control (powerd/src/rapl.rs) - same
+  # gamepadd's battery charge-limit control (gamepadd/src/battery.rs) -
+  # same system-files escape hatch as backlight-control just above, and
+  # the same "battery node name (BAT0, BAT1, ...) is hardware-specific
+  # and not known at packaging time" reasoning for granting the parent
+  # directory rather than an exact path. NOT confirmed on a real boot:
+  # this project's own MSI Claw test unit does not expose
+  # charge_control_end_threshold at all (see battery.rs's own module
+  # doc comment) - test actually changing the limit on hardware that
+  # does expose it before trusting this comment.
+  battery-charge-control:
+    interface: system-files
+    read:
+      - /sys/class/power_supply
+    write:
+      - /sys/class/power_supply
+  # gamepadd's platform_profile control
+  # (gamepadd/src/platform_profile.rs) - same system-files escape hatch,
+  # but unlike battery-charge-control the exact paths are fixed and
+  # known (a single, non-hardware-specific kernel ABI location), so this
+  # grants those two files directly rather than their parent directory.
+  # Same "NOT confirmed on a real boot" caveat: this project's own MSI
+  # Claw test unit has no /sys/firmware/acpi/platform_profile at all
+  # (see that module's own doc comment).
+  platform-profile-control:
+    interface: system-files
+    read:
+      - /sys/firmware/acpi/platform_profile
+      - /sys/firmware/acpi/platform_profile_choices
+    write:
+      - /sys/firmware/acpi/platform_profile
+  # gamepadd's TDP control (gamepadd/src/rapl.rs) - same
   # system-files escape hatch and same "not yet confirmed on a real
   # boot" caveat as backlight-control just above. Granted to the
-  # gamepad-powerd app below, not gamepad-shell itself - see that app's
+  # gamepadd app below, not gamepad-shell itself - see that app's
   # own plugs: list.
   rapl-control:
     interface: system-files
@@ -226,22 +260,22 @@ plugs:
       - /sys/class/powercap
     write:
       - /sys/class/powercap
-  # gamepad-powerd's AMD TDP backend (powerd/src/ryzenadj.rs) - ryzenadj
+  # gamepadd's AMD TDP backend (gamepadd/src/ryzenadj.rs) - ryzenadj
   # itself needs to open /dev/cpu/*/msr to talk to the SMU. Same
   # system-files escape hatch as the two plugs above; unlike them, this
   # is also the single riskiest grant in this entire file - see
   # ryzenadj.rs's own doc comment for why raw MSR access has no
   # kernel/firmware backstop the way RAPL's powercap interface does.
-  # Also granted to gamepad-powerd, not gamepad-shell.
+  # Also granted to gamepadd, not gamepad-shell.
   msr-control:
     interface: system-files
     read:
       - /dev/cpu
     write:
       - /dev/cpu
-  # powerd/src/msi_claw.rs's ensure_desktop_mode() writes the MSI Claw's
+  # gamepadd/src/msi_claw.rs's send_switch_to_xinput_mode() writes the MSI Claw's
   # vendor "switch controller mode" HID command to /dev/hidraw*. Granted
-  # to the powerd app below, not gamepad-shell - see that module's own
+  # to the gamepadd app below, not gamepad-shell - see that module's own
   # doc comment for why (root vs. hidraw's default 0600 permissions).
   # Neither raw-usb (only /dev/bus/usb/**) nor raw-input (only
   # /dev/input/*, this project's own custom interface - see ../snapd)
@@ -273,12 +307,12 @@ plugs:
     interface: dbus
     bus: system
     name: com.ubuntu.Gamepad.BtInput
-  # Client side of the dbus-power slot above - same reasoning as
+  # Client side of the dbus-gamepadd slot above - same reasoning as
   # dbus-btinput-client just above.
-  dbus-power-client:
+  dbus-gamepadd-client:
     interface: dbus
     bus: system
-    name: com.ubuntu.Gamepad.Power
+    name: com.ubuntu.Gamepad.Daemon
 
 apps:
   gamepad-shell:
@@ -440,6 +474,20 @@ apps:
       # own documented non-recompile fix for exactly this
       # (github.com/wmww/gtk4-layer-shell/blob/main/linking.md).
       LD_PRELOAD: $SNAP/usr/lib/x86_64-linux-gnu/libgtk4-layer-shell.so.0
+      # Staged rollout switch for gamepad.rs's continuous MSI Claw
+      # Desktop-Mode drift detector (record_msi_claw_drift_signal()) -
+      # see DPAD_DEBUG_NOTES.md's continuous-drift-detection entry.
+      # Has no effect right now: shell/src/gamepad.rs's
+      # record_msi_claw_drift_signal() (the only thing that would ever
+      # read this) was disabled 2026-09-05 - its signal was tuned for
+      # detecting drift away from Desktop Mode, which this project no
+      # longer targets (see gamepadd/src/msi_claw.rs's own doc comment
+      # for why XInput Mode replaced it). Left at "0" and left wired
+      # through main.rs/tdp_manager.rs/api.rs unchanged so a future
+      # XInput-Mode-appropriate signal can reuse the same staged-rollout
+      # plumbing (observe-only default, flip to "1" only after a clean
+      # burn-in) rather than rebuilding it from scratch.
+      GAMEPAD_MSI_DRIFT_AUTOFIX: "0"
     plugs:
       - audio-playback
       - audio-record
@@ -499,11 +547,11 @@ apps:
       # Bluetooth (settings_bluetooth_ui.rs) now talks to btinputd through
       # this instead of org.bluez directly.
       - dbus-btinput-client
-      # Client side of gamepad-powerd's private TDP API (see the
-      # dbus-power-client plug's own comment above) - Settings >
+      # Client side of gamepadd's private TDP API (see the
+      # dbus-gamepadd-client plug's own comment above) - Settings >
       # Performance (tdp_manager.rs) and the Quick Access Menu talk to
-      # gamepad-powerd through this.
-      - dbus-power-client
+      # gamepadd through this.
+      - dbus-gamepadd-client
     slots:
       - wayland
       - x11
@@ -589,32 +637,57 @@ apps:
   # same as btinputd) - see the system-usernames comment further up this
   # file for why every system-scope daemon app here starts as root
   # regardless.
-  powerd:
-    command: usr/libexec/gamepad-powerd
+  gamepadd:
+    command: usr/libexec/gamepadd
     daemon: simple
     restart-condition: on-failure
     plugs:
       - rapl-control
       - msr-control
+      - battery-charge-control
+      - platform-profile-control
       # See the hidraw-msi-claw plug's own comment above - granted here,
       # not to the gamepad-shell app, because /dev/hidraw* nodes are
       # root:root 0600 with no uaccess-style udev rule the way joystick
       # evdev nodes have, and this app (unlike gamepad-shell, daemon-
       # scope: user) already runs as real root.
       - hidraw-msi-claw
-      # msi_claw.rs's running_on_msi_claw() reads
-      # /sys/devices/virtual/dmi/id/{sys_vendor,product_name} before it
-      # ever touches hidraw - confirmed live this app's own AppArmor
-      # profile denied both reads (a per-app plugs: list only picks up
-      # the interfaces it names here, even though gamepad-shell:
-      # hardware-observe was already connected snap-wide for the main
-      # app), so running_on_msi_claw() always returned false and
-      # ensure_desktop_mode() returned silently - no log line at all,
-      # since that early return logs nothing - leaving the controller
-      # stuck in whatever mode it booted in with no visible error.
-      - hardware-observe
+      # FixControllerMode (api.rs) calls org.freedesktop.login1.Manager's
+      # Reboot method directly, same as shell/src/power.rs's reboot() -
+      # see that interface's own snapd AppArmor policy for why the same
+      # plug also covers PowerOff/Suspend/Halt on the identical D-Bus
+      # path, not just Reboot. hardware-observe (previously granted here
+      # for msi_claw.rs's now-removed DMI vendor/model check - see that
+      # module's own doc comment for why the check was dropped entirely,
+      # not just the interface) is gone: nothing in this app reads
+      # /sys/devices/virtual/dmi/id/* any more, so keeping it would only
+      # be an unused grant.
+      - shutdown
     slots:
-      - dbus-power
+      - dbus-gamepadd
+
+  # `sudo snap run gamepad-shell.msi-mode-reset` - a plain SSH/CLI
+  # equivalent of gamepadd's FixControllerMode D-Bus method, for when the
+  # controller is dead enough that the shell's own chord
+  # (shell/src/main.rs's track_controller_fix_chord()) can't be reached
+  # either - see gamepadd/src/bin/msi-mode-reset.rs's own doc comment and
+  # DPAD_DEBUG_NOTES.md's chord-trigger entry for why that gap turned
+  # out to matter live: a real incident where the controller stopped
+  # sending any HID input at all, on every interface, so nothing short
+  # of an already-open SSH session could reach it.
+  #
+  # No daemon: (a plain one-shot command, not a service) and no
+  # dbus-gamepadd slot (it calls msi_claw.rs's hidraw-write logic directly,
+  # in-process - no D-Bus round trip to the running gamepadd
+  # needed, and deliberately does not reboot on its own either, unlike
+  # FixControllerMode - see that file's doc comment for why). Runs as
+  # whichever uid invokes `snap run` (root, via sudo) - snapd does not
+  # force a plain command: app to any particular user the way daemon:
+  # apps can be.
+  msi-mode-reset:
+    command: usr/libexec/msi-mode-reset
+    plugs:
+      - hidraw-msi-claw
 
 parts:
   # Builds gamepad-compositor (C++/MirAL) and installs every data/ file
@@ -803,13 +876,20 @@ parts:
       - libpulse0
     override-build: |
       cargo build --release --manifest-path btinputd/Cargo.toml
-      cargo build --release --manifest-path powerd/Cargo.toml
+      cargo build --release --manifest-path gamepadd/Cargo.toml
       cargo build --release --manifest-path shell/Cargo.toml --bin gamepad-shell
       cargo build --release --manifest-path tools/Cargo.toml --bin gp-shot --bin gamepad-record
       install -D -m0755 btinputd/target/release/gamepad-btinputd \
           "$CRAFT_PART_INSTALL/usr/libexec/gamepad-btinputd"
-      install -D -m0755 powerd/target/release/gamepad-powerd \
-          "$CRAFT_PART_INSTALL/usr/libexec/gamepad-powerd"
+      install -D -m0755 gamepadd/target/release/gamepadd \
+          "$CRAFT_PART_INSTALL/usr/libexec/gamepadd"
+      # msi-mode-reset app (see that app entry's own comment) - a second
+      # bin target in the same gamepadd/ package (src/bin/msi-mode-reset.rs),
+      # already built by the `cargo build --release --manifest-path
+      # gamepadd/Cargo.toml` line above (cargo builds every bin target in a
+      # package by default, not just the one matching the package name).
+      install -D -m0755 gamepadd/target/release/msi-mode-reset \
+          "$CRAFT_PART_INSTALL/usr/libexec/msi-mode-reset"
       install -D -m0755 target/release/gamepad-shell \
           "$CRAFT_PART_INSTALL/usr/bin/gamepad-shell"
       install -D -m0755 target/release/gp-shot \
@@ -817,7 +897,7 @@ parts:
       install -D -m0755 target/release/gamepad-record \
           "$CRAFT_PART_INSTALL/usr/bin/gamepad-record"
 
-  # gamepad-powerd's AMD TDP backend (powerd/src/ryzenadj.rs) shells out
+  # gamepadd's AMD TDP backend (gamepadd/src/ryzenadj.rs) shells out
   # to this tool - not packaged by Ubuntu (checked: no ryzenadj or
   # libryzenadj in the archives this snap's base draws from), so it is
   # built from its own upstream source here instead.

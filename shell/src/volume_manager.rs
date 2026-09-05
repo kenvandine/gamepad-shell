@@ -43,25 +43,30 @@ fn pulse_server() -> Option<String> {
     Some(format!("unix:{runtime_dir}/snap.pipewire/pulse/native"))
 }
 
-fn pactl(args: &[&str]) -> Option<String> {
-    let mut command = Command::new("pactl");
+/// Shared by every Pulse-compat CLI tool this module shells out to
+/// (`pactl` below, `paplay` in `play_test_tone()`) - both link the same
+/// libraries and need the same `--server`/`LD_LIBRARY_PATH` environment
+/// under this snap's confinement, see the two call sites' own comments
+/// for why each piece is needed.
+fn pulse_command(bin: &str) -> Command {
+    let mut command = Command::new(bin);
     if let Some(server) = pulse_server() {
         command.arg("--server").arg(server);
     }
     if let Some(snap) = std::env::var_os("SNAP") {
-        // pactl links against libpulsecommon-<ver>.so, which libpulse0
-        // ships under a non-standard .../pulseaudio/ subdirectory the
-        // dynamic loader does not search by default - confirmed on a
-        // real boot ("error while loading shared libraries:
-        // libpulsecommon-17.0.so: cannot open shared object file"),
-        // same class of "compiled-in path assumption" problem as every
-        // other env var override in this snap's packaging. Appended,
-        // not replaced - snapd already sets LD_LIBRARY_PATH for this
-        // process (to $SNAP/usr/lib/x86_64-linux-gnu among others,
-        // which is where libpulse.so.0 itself, pactl's other real
-        // dependency, actually lives), and overwriting it wholesale
-        // reintroduces exactly that failure instead of fixing it -
-        // confirmed on a real boot.
+        // Links against libpulsecommon-<ver>.so, which libpulse0 ships
+        // under a non-standard .../pulseaudio/ subdirectory the dynamic
+        // loader does not search by default - confirmed on a real boot
+        // ("error while loading shared libraries: libpulsecommon-17.0.so:
+        // cannot open shared object file"), same class of "compiled-in
+        // path assumption" problem as every other env var override in
+        // this snap's packaging. Appended, not replaced - snapd already
+        // sets LD_LIBRARY_PATH for this process (to
+        // $SNAP/usr/lib/x86_64-linux-gnu among others, which is where
+        // libpulse.so.0 itself, this tool's other real dependency,
+        // actually lives), and overwriting it wholesale reintroduces
+        // exactly that failure instead of fixing it - confirmed on a
+        // real boot.
         let mut lib_path = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
         if !lib_path.is_empty() {
             lib_path.push(":");
@@ -69,8 +74,25 @@ fn pactl(args: &[&str]) -> Option<String> {
         lib_path.push(std::path::Path::new(&snap).join("usr/lib/x86_64-linux-gnu/pulseaudio"));
         command.env("LD_LIBRARY_PATH", lib_path);
     }
-    let output = command.args(args).output().ok()?;
+    command
+}
+
+fn pactl(args: &[&str]) -> Option<String> {
+    let output = pulse_command("pactl").args(args).output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Plays `path` (a short local audio file, e.g. Settings > Audio's
+/// bundled test tone) on `sink` via `paplay --device=<sink>`. Spawned,
+/// not `.output()`'d like `pactl()` above - this can run for a real,
+/// human-noticeable duration (the test tone is ~0.6s), and blocking the
+/// GTK main thread for that long would freeze the whole shell UI.
+/// Fire-and-forget: the caller has no need to know when playback
+/// finishes, only whether it started at all (`paplay` exiting
+/// immediately with a nonzero status, e.g. an invalid sink name, is the
+/// only failure this can realistically detect without waiting on it).
+pub fn play_test_tone(sink: &str, path: &std::path::Path) -> bool {
+    pulse_command("paplay").arg(format!("--device={sink}")).arg(path).spawn().is_ok()
 }
 
 pub fn current() -> Option<VolumeState> {
