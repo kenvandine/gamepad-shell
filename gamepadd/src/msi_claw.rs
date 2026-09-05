@@ -15,7 +15,7 @@
 //! **Not called automatically anywhere in this crate**, after three
 //! separate live incidents across as many different automation
 //! strategies - read this before adding a fourth. In order:
-//! 1. Unconditional at every `gamepad-powerd` startup - broke input
+//! 1. Unconditional at every `gamepadd` startup - broke input
 //!    when a `snap refresh` restarted this daemon while the compositor
 //!    already had the controller's evdev nodes grabbed.
 //! 2. Only on what looked like a genuine cold boot (a `/proc/uptime`
@@ -41,7 +41,7 @@
 //! for the full history of all three incidents.
 //!
 //! **Still not called automatically at process startup** - that specific
-//! shape (resend once when `gamepad-powerd` starts) is what failed all
+//! shape (resend once when `gamepadd` starts) is what failed all
 //! three times above and stays retired. A fourth, structurally different
 //! caller was added later, though: `api.rs`'s `fix_controller_mode_live()`,
 //! triggered by `gamepad-shell`'s own continuous evdev-based drift
@@ -70,7 +70,7 @@
 //! `/dev/input/event*` nodes (`ID_INPUT_JOYSTICK` -> `uaccess`, see
 //! `70-uaccess.rules`) - gamepad-shell's own app runs as that session
 //! user (`daemon-scope: user`), not root, so it would hit `EACCES`
-//! regardless of snap interface/AppArmor grants. `gamepad-powerd`
+//! regardless of snap interface/AppArmor grants. `gamepadd`
 //! already runs as real root for RAPL/MSR access (see this crate's own
 //! top-level doc comment), so it has no such dependency.
 

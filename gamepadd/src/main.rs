@@ -1,17 +1,23 @@
-// Gamepad Shell - TDP/power-limit control daemon
+// Gamepad Shell - system helper daemon (TDP/power-limit control,
+// GPU clock scaling, MSI Claw controller-mode fixup)
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! gamepad-powerd - hosts the privileged `com.ubuntu.Gamepad.Power1`
-//! D-Bus API for TDP control, so the sysfs/MSR-level hardware access
-//! this needs stays out of gamepad-shell's own process (which also
-//! renders whatever a running game draws) - same privilege-separation
-//! reasoning `gamepad-btinputd` already established for Bluetooth. See
-//! `backend.rs` for the Intel RAPL / AMD ryzenadj split this hides
-//! behind one vendor-agnostic API, and that module's own doc comment
-//! (plus `ryzenadj.rs`'s) for which half of this has actually been
-//! confirmed on real hardware and which has not.
+//! `gamepadd` - hosts the privileged `com.ubuntu.Gamepad.Daemon1` D-Bus
+//! API, so the sysfs/MSR/hidraw-level hardware access this needs stays
+//! out of gamepad-shell's own process (which also renders whatever a
+//! running game draws) - same privilege-separation reasoning
+//! `gamepad-btinputd` already established for Bluetooth. Named
+//! `gamepadd` rather than the earlier `gamepad-powerd` because TDP/GPU
+//! is no longer its only job - `msi_claw.rs`'s controller-mode fixup
+//! lives here purely because it also needs root (hidraw nodes are
+//! root:root 0600, same reason RAPL/MSR access needs root), not because
+//! it has anything to do with power. See `backend.rs` for the Intel
+//! RAPL / AMD ryzenadj split the TDP half hides behind one vendor-
+//! agnostic API, and that module's own doc comment (plus `ryzenadj.rs`'s)
+//! for which half of that has actually been confirmed on real hardware
+//! and which has not.
 
 mod api;
 mod backend;
@@ -19,7 +25,7 @@ mod gpu;
 mod rapl;
 mod ryzenadj;
 
-// msi_claw is a lib.rs module now (gamepad_powerd::msi_claw), not a
+// msi_claw is a lib.rs module now (gamepadd::msi_claw), not a
 // private mod here - see lib.rs's own doc comment for why: src/bin/
 // msi-mode-reset.rs needs to reuse it too, and a plain `mod` in this
 // binary's own crate root is invisible to a separate binary crate.
@@ -41,7 +47,7 @@ fn init_logging() {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
-    tracing::info!("gamepad-powerd starting");
+    tracing::info!("gamepadd starting");
 
     // No automatic MSI Claw mode-fixup call here - see msi_claw.rs's own
     // top-level doc comment for the full back-and-forth. Briefly

@@ -1,9 +1,13 @@
-// Gamepad Shell - power daemon: D-Bus API
+// Gamepad Shell - gamepadd: D-Bus API
 //
-// The private `com.ubuntu.Gamepad.Power1` API the shell's Settings >
-// Performance page and Quick Access Menu talk to for TDP control - see
-// backend.rs for the Intel RAPL / AMD ryzenadj split this hides behind
-// a single vendor-agnostic surface.
+// The private `com.ubuntu.Gamepad.Daemon1` API the shell's Settings >
+// Performance page and Quick Access Menu talk to for TDP control (and,
+// since the controller-mode fixup landed, the L1+L2+R1+R2 chord and the
+// live drift detector talk to for that) - see backend.rs for the Intel
+// RAPL / AMD ryzenadj split the TDP half hides behind a single vendor-
+// agnostic surface. Named `Daemon1`, not `Power1` (its name until this
+// crate was `gamepad-powerd`) - see main.rs's own doc comment for why:
+// this API covers more than power now.
 //
 // Unlike btinputd's BtInput1 API, there is no external state to watch:
 // nothing else on this system changes the TDP limit out from under this
@@ -23,8 +27,8 @@ use zbus::interface;
 use crate::backend::{Backend, Vendor};
 use crate::gpu::{GpuProfile, XeGpu};
 
-const BUS_NAME: &str = "com.ubuntu.Gamepad.Power";
-const OBJECT_PATH: &str = "/com/ubuntu/Gamepad/Power";
+const BUS_NAME: &str = "com.ubuntu.Gamepad.Daemon";
+const OBJECT_PATH: &str = "/com/ubuntu/Gamepad/Daemon";
 
 /// Same retry reasoning as btinputd's own register(): this daemon can
 /// start before gamepad-connect-setup.sh (see gamepad-model/build.sh)
@@ -75,7 +79,7 @@ pub struct PowerApi {
     conn: zbus::Connection,
 }
 
-#[interface(name = "com.ubuntu.Gamepad.Power1")]
+#[interface(name = "com.ubuntu.Gamepad.Daemon1")]
 impl PowerApi {
     #[zbus(property)]
     fn vendor(&self) -> String {
@@ -180,7 +184,7 @@ impl PowerApi {
     /// next to leaving them stuck.
     async fn fix_controller_mode(&self) -> zbus::fdo::Result<()> {
         tracing::info!("FixControllerMode requested (chord-triggered)");
-        gamepad_powerd::msi_claw::send_switch_to_desktop_mode();
+        gamepadd::msi_claw::send_switch_to_desktop_mode();
 
         self.conn
             .call_method(Some("org.freedesktop.login1"), "/org/freedesktop/login1", Some("org.freedesktop.login1.Manager"), "Reboot", &(true,))
@@ -236,14 +240,14 @@ impl PowerApi {
         }
 
         tracing::info!("FixControllerModeLive requested (drift-detector-triggered)");
-        Ok(gamepad_powerd::msi_claw::send_switch_to_desktop_mode())
+        Ok(gamepadd::msi_claw::send_switch_to_desktop_mode())
     }
 }
 
 async fn register(conn: &zbus::Connection, api: PowerApi) -> zbus::Result<()> {
     conn.object_server().at(OBJECT_PATH, api).await?;
     conn.request_name(BUS_NAME).await?;
-    tracing::info!(bus_name = BUS_NAME, path = OBJECT_PATH, "registered Power1 API");
+    tracing::info!(bus_name = BUS_NAME, path = OBJECT_PATH, "registered Daemon1 API");
     Ok(())
 }
 
@@ -275,7 +279,7 @@ pub async fn run(conn: zbus::Connection) {
         match register(&conn, api).await {
             Ok(()) => break,
             Err(error) => {
-                tracing::warn!(%error, "failed to register Power1 API, retrying");
+                tracing::warn!(%error, "failed to register Daemon1 API, retrying");
                 tokio::time::sleep(REGISTER_RETRY_INTERVAL).await;
             }
         }
