@@ -383,6 +383,16 @@ pub fn build_bluetooth_settings_page() -> (gtk::Widget, BluetoothOskHandle) {
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroller.set_child(Some(&content));
     scroller.set_vexpand(true);
+    // Without this, GtkScrolledWindow reports its own minimum height as
+    // its child's minimum height (a scrollbar only ever covers the gap
+    // between available space and *natural* size, never below the
+    // child's minimum) - so on a short screen the device list could
+    // refuse to shrink at all, leaving nothing left to give the embedded
+    // OSK appended after it and pushing it off the bottom of the screen.
+    // Pinning it to 0 gives this scroller real slack to shrink into, so
+    // the OSK always gets the room it needs (see settings_network_ui.rs's
+    // identical fix, and its longer comment, for the bug this addresses).
+    scroller.set_min_content_height(0);
     root.append(&scroller);
 
     let (osk_root, osk_first_key, osk_shift_button, osk_key_buttons) = build_osk_grid();
