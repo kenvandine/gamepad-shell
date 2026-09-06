@@ -88,11 +88,12 @@ shell's menus.
 | **⧉ (View, left of left stick)** | Select | Step the switcher from the Home screen |
 | **Xbox button** (center) | Guide | Tap: toggle Home. Hold: Task Switcher. See [Chapter 3](03-navigating-the-shell.md#the-guide-button) for the Guide + A / Guide + Y combos |
 
-![a full photo of the Xbox controller with A/B/X/Y, LB/RB, LT/RT, View, Menu, and the Xbox button all labeled.](screenshots/32-xbox-controller-labeled.png)
+![Xbox Wireless Controller with the left stick, Xbox Guide button, View, Menu, face buttons, D-pad, and right stick all labeled.](screenshots/32-xbox-controller-labeled.svg)
 
-> 🖼️ **Screenshot needed:** `screenshots/32-xbox-controller-labeled.png` —
-> a full photo of the Xbox controller with A/B/X/Y, LB/RB, LT/RT, View,
-> Menu, and the Xbox button all labeled.
+<sub>Labeled from a photo by Luzankia
+([Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Xbox_One_Controller,_Phantom_Black.jpg)),
+licensed CC BY-SA 4.0. This annotated version is released under the same
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) license.</sub>
 
 ## Button map — DS4 (PlayStation 4 controller)
 
@@ -118,10 +119,10 @@ guide:
 The touchpad and light bar are DS4-specific extras that Ubuntu Gamepad
 doesn't currently use — everything you need is on the buttons above.
 
-![a full photo of the DS4 with Cross/Circle/Square/Triangle, L1/R1, L2/R2, Share, Options, and the PS button all labeled.](screenshots/33-ds4-controller-labeled.png)
+![DS4 controller diagram with the D-pad, touch pad, face buttons, left stick, right stick, and PS button all labeled.](screenshots/33-ds4-controller-labeled.svg)
 
-> 🖼️ **Screenshot needed:** `screenshots/33-ds4-controller-labeled.png` —
-> a full photo of the DS4 with Cross/Circle/Square/Triangle, L1/R1,
-> L2/R2, Share, Options, and the PS button all labeled.
+<sub>Labeled from "Dualshock 4 plain Layout" by Tokyoship
+([Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Dualshock_4_Layout.svg)),
+licensed [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).</sub>
 
 Next: **[Troubleshooting →](07-troubleshooting.md)**

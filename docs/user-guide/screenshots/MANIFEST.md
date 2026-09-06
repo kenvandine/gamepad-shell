@@ -42,8 +42,31 @@ regular photos are fine for the hardware/button close-ups.
 | 29 | `29-ds4-pairing-mode.png` | Ch. 6 | DS4 with Share + PS buttons labeled, light bar flashing |
 | 30 | `30-controller-paired-toast.png` | Ch. 6 | On-screen notification confirming a controller connected |
 | 31 | `31-bluetooth-settings-lists.png` | Ch. 6 | Bluetooth settings page with entries in both Saved/Paired and Discovered lists |
-| 32 | `32-xbox-controller-labeled.png` | Ch. 6 | Full photo of Xbox controller, all buttons labeled |
-| 33 | `33-ds4-controller-labeled.png` | Ch. 6 | Full photo of DS4, all buttons labeled |
+| 32 | `32-xbox-controller-labeled.svg` | Ch. 6 | ✅ **Done** — see [Credits](#credits) |
+| 33 | `33-ds4-controller-labeled.svg` | Ch. 6 | ✅ **Done** — see [Credits](#credits) |
+
+## Credits
+
+Two images (32, 33) are already filled in, built from openly-licensed
+Wikimedia Commons source material rather than photographed on our own
+hardware — the other 31 are still placeholders for you to shoot on-device
+or on your own controllers.
+
+- **`32-xbox-controller-labeled.svg`** — button callouts added over
+  "Xbox One Controller, Phantom Black" by Luzankia
+  ([source](https://commons.wikimedia.org/wiki/File:Xbox_One_Controller,_Phantom_Black.jpg)),
+  licensed CC BY-SA 4.0. Because the source is share-alike, this derived
+  file is released under the same
+  [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) license
+  — if you replace it with your own photo, this requirement no longer
+  applies.
+- **`33-ds4-controller-labeled.svg`** — button callouts added over
+  "Dualshock 4 plain Layout" by Tokyoship
+  ([source](https://commons.wikimedia.org/wiki/File:Dualshock_4_Layout.svg)),
+  licensed [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+
+If either is ever replaced with an original photo, drop the corresponding
+attribution note from the guide page too.
 
 ## Tips for consistent-looking shots
 
