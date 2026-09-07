@@ -565,7 +565,7 @@ window.osk-window {
 }
 
 .osk {
-  padding: 20px 24px 8px 24px;
+  padding: 12px 16px 6px 16px;
   /* Settings pages (settings_network_ui.rs/settings_bluetooth_ui.rs/
    * settings_time_ui.rs) add this as a GtkOverlay child anchored to the
    * bottom, floating over whatever content is scrolled underneath it
@@ -581,10 +581,10 @@ window.osk-window {
 }
 
 button.osk-key {
-  min-width: 52px;
-  min-height: 52px;
-  padding: 8px;
-  border-radius: 14px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 4px;
+  border-radius: 10px;
   border: 2px solid alpha(#FFFFFF, 0.10);
   background-image: none;
   background-color: alpha(#FFFFFF, 0.08);
@@ -606,7 +606,7 @@ button.osk-key.active {
 }
 
 button.osk-key-wide {
-  min-width: 160px;
+  min-width: 120px;
 }
 
 /* ------------------------------------------------------- quick access menu */

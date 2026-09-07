@@ -108,7 +108,7 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 
 pub fn build_osk_row(keys: &[KeySpec]) -> (gtk::Widget, Vec<(gtk::Button, KeyKind, char)>) {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 5);
     row.set_halign(gtk::Align::Center);
 
     let mut buttons = Vec::with_capacity(keys.len());
@@ -127,7 +127,7 @@ pub fn build_osk_row(keys: &[KeySpec]) -> (gtk::Widget, Vec<(gtk::Button, KeyKin
 }
 
 pub fn build_osk_grid() -> (gtk::Widget, gtk::Widget, gtk::Button, Vec<(gtk::Button, KeyKind, char)>) {
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
     root.add_css_class("osk");
 
     let mut all_buttons = Vec::new();
