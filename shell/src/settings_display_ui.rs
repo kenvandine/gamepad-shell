@@ -1,12 +1,19 @@
 // Gamepad Shell - Settings: Display page (GTK widget)
 //
-// Lists the named display layouts the compositor's own display-config
-// file offers (see gp_shell::settings_display for the
-// label/description/persisted-choice logic) and applies a choice via a
-// "display-select" control-socket message plus a reboot - see the
-// display-layout-decision memory for why a reboot, not just a restart,
-// is required for a layout change to actually take effect on real
-// hardware.
+// Two independent pickers, built on gp_shell::settings_display:
+//
+// - Display Scale: a fixed 100/150/175/200% picker that rewrites the
+//   active layout's `scale:` value directly in the live per-user config
+//   file (apply_scale()) and applies immediately, no restart. It never
+//   goes through the compositor - see apply_scale()'s doc comment for why
+//   a scale change deliberately avoids "display-select"/select_layout().
+//
+// - Resolution & Layout: lists the named display layouts the compositor's
+//   own display-config file offers and applies a choice via a
+//   "display-select" control-socket message plus a reboot - see the
+//   display-layout-decision memory for why a reboot, not just a restart,
+//   is required for a layout change to actually take effect on real
+//   hardware.
 //
 // Unlike every other settings page, this one's data does not come from a
 // D-Bus client of its own - it comes from the compositor, over the same
@@ -31,7 +38,7 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 
 use gp_shell::ipc::IpcHandle;
-use gp_shell::settings_display::{layout_description, layout_label, persist_choice};
+use gp_shell::settings_display::{current_scale, layout_description, layout_label, persist_choice, SCALE_PRESETS};
 
 pub struct DisplayPageState {
     ipc: IpcHandle,
@@ -40,10 +47,13 @@ pub struct DisplayPageState {
     hint_label: gtk::Widget,
     option_list: gtk::FlowBox,
     apply_button: gtk::Button,
+    scale_list: gtk::FlowBox,
 
     option_rows: RefCell<Vec<(String, gtk::Widget)>>,
     current_layout: RefCell<Option<String>>,
     selected_layout: RefCell<Option<String>>,
+    scale_rows: RefCell<Vec<(String, gtk::Widget)>>,
+    current_scale: RefCell<Option<String>>,
 }
 
 /// The selected choice if one is pending, otherwise whatever the
@@ -78,6 +88,41 @@ fn on_option_clicked(state: &Rc<DisplayPageState>, name: &str) {
     *state.selected_layout.borrow_mut() = Some(name.to_string());
     update_selection_marker(state);
     update_apply_button(state);
+}
+
+/// The selected scale tile - always exactly what the live config file
+/// reports, since a scale change applies immediately (see
+/// on_scale_clicked()) rather than going through a pending/current split
+/// like the layout picker above.
+fn update_scale_marker(state: &Rc<DisplayPageState>) {
+    let current = state.current_scale.borrow().clone();
+    for (value, row) in state.scale_rows.borrow().iter() {
+        if Some(value.as_str()) == current.as_deref() {
+            row.add_css_class("current");
+        } else {
+            row.remove_css_class("current");
+        }
+    }
+}
+
+/// Rewrites the active layout's scale directly in the live per-user
+/// config file and applies it immediately - no control-socket message,
+/// no restart. See gp_shell::settings_display::apply_scale()'s doc
+/// comment for why this bypasses "display-select" entirely: only the
+/// layout literally named "default" is known to work on real hardware,
+/// so this always edits whichever layout is already active in place
+/// rather than switching to a differently-named one.
+fn on_scale_clicked(state: &Rc<DisplayPageState>, value: &str) {
+    let layout = state.current_layout.borrow().clone().unwrap_or_else(|| "default".to_string());
+    match gp_shell::settings_display::apply_scale(&layout, value) {
+        Ok(()) => {
+            *state.current_scale.borrow_mut() = Some(value.to_string());
+            update_scale_marker(state);
+        }
+        Err(error) => {
+            tracing::warn!(%error, layout, value, "could not apply display scale");
+        }
+    }
 }
 
 /// Reboots via logind, falling back to a `systemctl reboot` subprocess
@@ -126,6 +171,32 @@ fn build_option_row(state: &Rc<DisplayPageState>, name: &str) -> gtk::Widget {
     button.into()
 }
 
+/// Same tile shape as build_option_row() above, minus the description
+/// line - SCALE_PRESETS is a plain percentage label, it needs no separate
+/// subtitle.
+fn build_scale_row(state: &Rc<DisplayPageState>, value: &str, label: &str) -> gtk::Widget {
+    let button = gtk::Button::new();
+    let tile = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+
+    let title = gtk::Label::new(Some(label));
+    title.set_halign(gtk::Align::Start);
+    title.set_hexpand(true);
+    title.add_css_class("settings-option-title");
+    header.append(&title);
+    header.append(&gtk::Image::from_icon_name("object-select-symbolic"));
+    tile.append(&header);
+
+    button.set_child(Some(&tile));
+    button.add_css_class("settings-choice-tile");
+
+    let click_state = state.clone();
+    let click_value = value.to_string();
+    button.connect_clicked(move |_| on_scale_clicked(&click_state, &click_value));
+
+    button.into()
+}
+
 fn rebuild_options(state: &Rc<DisplayPageState>, names: &[String]) {
     while let Some(child) = state.option_list.first_child() {
         state.option_list.remove(&child);
@@ -169,8 +240,13 @@ pub fn handle_ipc_command(state: &Rc<DisplayPageState>, command: &str) {
         rebuild_options(state, &names);
     } else if let Some(rest) = command.strip_prefix("display-current ") {
         *state.current_layout.borrow_mut() = Some(rest.to_string());
+        // The compositor only tracks a layout name, never scale - read
+        // the live config file ourselves now that we know which layout's
+        // block to look at.
+        *state.current_scale.borrow_mut() = current_scale(rest);
         update_selection_marker(state);
         update_apply_button(state);
+        update_scale_marker(state);
     }
 }
 
@@ -184,10 +260,38 @@ pub fn build_display_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<DisplayPa
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 14);
 
-    // There is no live per-output resolution/scale API this shell can
-    // reach (see the display-layout-decision memory) - a layout picked
-    // here only takes effect after a reboot. Said up front rather than
-    // left for someone to discover by picking "Compact" and wondering why
+    let scale_title = gtk::Label::new(Some("Display Scale"));
+    scale_title.add_css_class("settings-section-title");
+    scale_title.set_halign(gtk::Align::Start);
+    content.append(&scale_title);
+
+    let scale_hint = gtk::Label::new(Some("Applies immediately."));
+    scale_hint.add_css_class("settings-option-description");
+    scale_hint.set_halign(gtk::Align::Start);
+    content.append(&scale_hint);
+
+    let scale_list = gtk::FlowBox::new();
+    scale_list.set_selection_mode(gtk::SelectionMode::None);
+    scale_list.set_homogeneous(true);
+    scale_list.set_row_spacing(14);
+    scale_list.set_column_spacing(14);
+    scale_list.set_halign(gtk::Align::Center);
+    // No set_min_children_per_line() - see settings_ui.rs's
+    // build_category_tiles() for why pinning it forces an overflow past
+    // the window edge at higher scale instead of wrapping to a second row.
+    scale_list.set_max_children_per_line(SCALE_PRESETS.len() as u32);
+    scale_list.add_css_class("settings-choice-grid");
+    content.append(&scale_list);
+
+    let layout_title = gtk::Label::new(Some("Resolution & Layout"));
+    layout_title.add_css_class("settings-section-title");
+    layout_title.set_halign(gtk::Align::Start);
+    content.append(&layout_title);
+
+    // There is no live per-output resolution API this shell can reach
+    // (see the display-layout-decision memory) - a layout picked here
+    // only takes effect after a reboot. Said up front rather than left
+    // for someone to discover by picking "Compact" and wondering why
     // nothing changed - the Apply Settings button below does that reboot
     // for you, so there is no need to separately go find Settings > Power.
     let hint_label = gtk::Label::new(Some("Changes apply after a restart. \u{201c}Apply Settings\u{201d} below reboots for you."));
@@ -224,10 +328,26 @@ pub fn build_display_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<DisplayPa
         hint_label: hint_label.into(),
         option_list,
         apply_button,
+        scale_list,
         option_rows: RefCell::new(Vec::new()),
         current_layout: RefCell::new(None),
         selected_layout: RefCell::new(None),
+        scale_rows: RefCell::new(Vec::new()),
+        current_scale: RefCell::new(None),
     });
+
+    // Fixed, compile-time list - unlike the layout picker above, this
+    // never needs rebuilding from an IPC response.
+    let mut scale_rows = Vec::new();
+    for (value, label) in SCALE_PRESETS {
+        let row = build_scale_row(&state, value, label);
+        state.scale_list.append(&row);
+        if let Some(wrapper) = row.parent() {
+            wrapper.set_focusable(false);
+        }
+        scale_rows.push((value.to_string(), row));
+    }
+    *state.scale_rows.borrow_mut() = scale_rows;
 
     state.apply_button.connect_clicked(|_| on_apply_clicked());
 

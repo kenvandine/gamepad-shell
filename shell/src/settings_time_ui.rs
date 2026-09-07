@@ -27,6 +27,10 @@ struct TimePageState {
     timedate: TimedateManagerClient,
 
     status_label: gtk::Label,
+    /// The page's scrollable content - not its outer root. Needed by
+    /// osk::set_overlay_visible() to reserve room for the OSK popover;
+    /// see that function's doc comment.
+    content: gtk::Widget,
 
     current_label: gtk::Label,
     ntp_button: gtk::Button,
@@ -92,17 +96,19 @@ impl TimeOskHandle {
         set_osk_shift(&self.0, !self.0.osk_shift_active.get());
     }
 
+    /// Visible before reset()'s grab_focus(), not after - see
+    /// settings_network_ui.rs's identical `show_for_editable()` for why.
     pub fn show_for_editable(&self, entry: gtk::Editable) {
         set_osk_entry(&self.0, Some(entry));
+        osk::set_overlay_visible(&self.0.osk_widget, &self.0.content, true);
         self.reset();
-        self.0.osk_widget.set_visible(true);
     }
 }
 
 // --------------------------------------------------------------- osk
 
 fn hide_osk(state: &Rc<TimePageState>) {
-    state.osk_widget.set_visible(false);
+    osk::set_overlay_visible(&state.osk_widget, &state.content, false);
     set_osk_entry(state, None);
 }
 
@@ -118,9 +124,12 @@ fn attach_osk_on_tap(state: &Rc<TimePageState>, entry: &gtk::Entry) {
     let entry_for_closure = entry.clone();
     gesture.connect_pressed(move |_, _, _, _| {
         set_osk_entry(&state, Some(entry_for_closure.clone().upcast()));
+        // Visible before grab_focus() - see settings_network_ui.rs's
+        // identical fix for why the other order silently drops the focus
+        // grab.
+        osk::set_overlay_visible(&state.osk_widget, &state.content, true);
         set_osk_shift(&state, false);
         state.osk_first_key.grab_focus();
-        state.osk_widget.set_visible(true);
     });
     entry.add_controller(gesture);
 }
@@ -380,6 +389,10 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
 
     content.append(&tz_section);
 
+    let (osk_root, osk_first_key, osk_shift_button, osk_key_buttons) = build_osk_grid();
+    osk_root.set_visible(false);
+    let osk_char_buttons = osk::char_buttons(&osk_key_buttons);
+
     let scroller = gtk::ScrolledWindow::new();
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroller.set_child(Some(&content));
@@ -388,19 +401,15 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
     // its child's minimum height (a scrollbar only ever covers the gap
     // between available space and *natural* size, never below the
     // child's minimum) - so on a short screen the timezone list could
-    // refuse to shrink at all, leaving nothing left to give the embedded
-    // OSK appended after it and pushing it off the bottom of the screen.
-    // Pinning it to 0 gives this scroller real slack to shrink into, so
-    // the OSK always gets the room it needs (see settings_network_ui.rs's
-    // identical fix, and its longer comment, for the bug this addresses).
+    // refuse to shrink at all, leaving no slack for
+    // osk::set_overlay_visible() to work with either.
     scroller.set_min_content_height(0);
     root.append(&scroller);
 
-    let (osk_root, osk_first_key, osk_shift_button, osk_key_buttons) = build_osk_grid();
-    osk_root.set_visible(false);
-    root.append(&osk_root);
-    let osk_char_buttons = osk::char_buttons(&osk_key_buttons);
-
+    // `osk_root` is deliberately left unparented here - see
+    // settings_network_ui.rs's identical `build_network_settings_page()`
+    // for why settings_ui.rs's `build_settings_page()` adopts it into an
+    // overlay of the whole settings page instead.
     let interface_settings = gio::SettingsSchemaSource::default()
         .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
         .map(|_| gio::Settings::new("org.gnome.desktop.interface"));
@@ -412,6 +421,7 @@ pub fn build_time_settings_page() -> (gtk::Widget, TimeOskHandle) {
     let state = Rc::new(TimePageState {
         timedate,
         status_label,
+        content: content.into(),
         current_label,
         ntp_button,
         clock_format_button,

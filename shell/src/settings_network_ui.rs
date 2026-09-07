@@ -31,6 +31,10 @@ struct NetworkPageState {
     nm: RefCell<NetworkManagerClient>,
 
     status_label: gtk::Label,
+    /// The page's scrollable content (Wi-Fi + Ethernet sections) - not
+    /// its outer root. Needed by osk::set_overlay_visible() to reserve
+    /// room for the OSK popover; see that function's doc comment.
+    content: gtk::Widget,
 
     wifi_stack: gtk::Stack,
     wifi_filter_entry: gtk::Entry,
@@ -108,11 +112,16 @@ impl NetworkOskHandle {
         set_osk_shift(&self.0, !self.0.osk_shift_active.get());
     }
 
-    /// Targets this OSK at `entry`, resets it, and shows it.
+    /// Targets this OSK at `entry`, shows it, and resets it - visible
+    /// before reset()'s grab_focus(), not after: see
+    /// attach_osk_on_tap()'s identical reordering fix for why doing it
+    /// the other way silently drops the focus grab (GTK will not focus
+    /// an unmapped widget), which now also means GtkScrolledWindow never
+    /// gets a focus change to scroll into view.
     pub fn show_for_editable(&self, entry: gtk::Editable) {
         set_osk_entry(&self.0, Some(entry));
+        osk::set_overlay_visible(&self.0.osk_widget, &self.0.content, true);
         self.reset();
-        self.0.osk_widget.set_visible(true);
     }
 }
 
@@ -124,7 +133,7 @@ impl NetworkOskHandle {
 /// else reliably re-homes a gamepad's focus once that happens, which
 /// otherwise strands the next PadButton::A press on a dead widget.
 fn hide_osk(state: &Rc<NetworkPageState>) {
-    state.osk_widget.set_visible(false);
+    osk::set_overlay_visible(&state.osk_widget, &state.content, false);
     if let Some(entry) = state.osk_local_entry.borrow().as_ref() {
         entry.grab_focus();
     }
@@ -162,9 +171,14 @@ fn attach_osk_on_tap(state: &Rc<NetworkPageState>, entry: &gtk::Entry) {
     let entry_for_closure = entry.clone();
     gesture.connect_pressed(move |_, _, _, _| {
         set_osk_entry(&state, Some(entry_for_closure.clone().upcast()));
+        // Visible before grab_focus(): GTK refuses to focus a widget
+        // that is not yet mapped, so focusing first (the order this used
+        // to be in) silently no-ops - which would otherwise strand the
+        // OSK's own first key unfocused even though the popover itself
+        // is now showing.
+        osk::set_overlay_visible(&state.osk_widget, &state.content, true);
         set_osk_shift(&state, false);
         state.osk_first_key.grab_focus();
-        state.osk_widget.set_visible(true);
     });
     entry.add_controller(gesture);
 }
@@ -688,6 +702,10 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
     let ethernet = build_ethernet_section(&state_slot);
     content.append(&ethernet.section);
 
+    let (osk_root, osk_first_key, osk_shift_button, osk_key_buttons) = build_osk_grid();
+    osk_root.set_visible(false);
+    let osk_char_buttons = osk::char_buttons(&osk_key_buttons);
+
     let scroller = gtk::ScrolledWindow::new();
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroller.set_child(Some(&content));
@@ -696,23 +714,25 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
     // its child's minimum height (a scrollbar only ever covers the gap
     // between available space and *natural* size, never below the
     // child's minimum) - so on a short screen the Wi-Fi/Ethernet content
-    // below could refuse to shrink at all, leaving nothing left to give
-    // the embedded OSK appended after it and pushing it off the bottom
-    // of the screen. Pinning it to 0 gives this scroller real slack to
-    // shrink into, so the OSK always gets the room it needs.
+    // could refuse to shrink at all, leaving no slack for
+    // osk::set_overlay_visible() to work with either.
     scroller.set_min_content_height(0);
     root.append(&scroller);
 
-    let (osk_root, osk_first_key, osk_shift_button, osk_key_buttons) = build_osk_grid();
-    osk_root.set_visible(false);
-    root.append(&osk_root);
-    let osk_char_buttons = osk::char_buttons(&osk_key_buttons);
-
+    // `osk_root` is deliberately left unparented here - settings_ui.rs's
+    // `build_settings_page()` collects it (via `NetworkOskHandle::widget()`)
+    // and adds it as an overlay child of the *whole* settings page, not
+    // just this page's own content, so it has more than this page's own
+    // (tab-row-shortened) height to float above. See that function's
+    // comment for why a per-page overlay was not enough room at higher
+    // compositor scale, and osk::set_overlay_visible()'s doc comment for
+    // how the focused entry still avoids ending up hidden underneath it.
     let (nm, changed_rx) = NetworkManagerClient::new();
 
     let state = Rc::new(NetworkPageState {
         nm: RefCell::new(nm),
         status_label,
+        content: content.into(),
         wifi_stack: wifi.stack.downcast::<gtk::Stack>().expect("wifi_stack is a Stack"),
         wifi_filter_entry: wifi.filter_entry,
         wifi_list: wifi.list,

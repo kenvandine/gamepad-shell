@@ -162,20 +162,19 @@ fn test_audio_output(state: &Rc<AudioPageState>) {
 }
 
 pub fn build_audio_settings_page() -> gtk::Widget {
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 14);
-    root.add_css_class("audio-page");
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 14);
 
-    root.append(&build_section_title("Output Device"));
+    content.append(&build_section_title("Output Device"));
 
     let device_list = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    root.append(&device_list);
+    content.append(&device_list);
 
-    root.append(&build_section_title("Test Audio Output"));
+    content.append(&build_section_title("Test Audio Output"));
 
     let test_description = gtk::Label::new(Some("Plays a short tone on the current output device."));
     test_description.add_css_class("settings-option-description");
     test_description.set_halign(gtk::Align::Start);
-    root.append(&test_description);
+    content.append(&test_description);
 
     let test_row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
     let test_button = gtk::Button::with_label("Play Test Tone");
@@ -186,7 +185,20 @@ pub fn build_audio_settings_page() -> gtk::Widget {
     test_status_label.set_halign(gtk::Align::Start);
     test_row.append(&test_button);
     test_row.append(&test_status_label);
-    root.append(&test_row);
+    content.append(&test_row);
+
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    root.add_css_class("audio-page");
+
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroller.set_child(Some(&content));
+    scroller.set_vexpand(true);
+    // See settings_perf_ui.rs's identical fix for why this needs pinning
+    // to 0 - without it this page can refuse to shrink below its content's
+    // natural height at higher compositor display scales.
+    scroller.set_min_content_height(0);
+    root.append(&scroller);
 
     let state = Rc::new(AudioPageState { device_list, test_status_label, refresh_source: RefCell::new(None) });
 

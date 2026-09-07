@@ -303,7 +303,17 @@ button.volume-step-button:focus:hover {
 
 .app-grid {
   background: none;
-  padding: 18px 44px 26px 44px;
+  /* Top padding is not just breathing room: the selected card's focus
+   * shadow below (0 20px 46px) bleeds up to ~26px above its own border
+   * box, plus another 10px from the margin (14px->4px) it gains on
+   * focus - about 36px total above the first row's unfocused position.
+   * A GtkScrolledWindow clips at the outer edge of what it scrolls, so
+   * without this the top row's shadow gets cut off whenever it is
+   * selected (only the top row: painting order means every other row's
+   * upward bleed lands on top of the row above it, not clipped). Grown
+   * from 18px to comfortably clear that, rather than tuned per scale -
+   * these numbers are already scale-independent logical pixels. */
+  padding: 40px 44px 26px 44px;
 }
 
 /* The card fills its cell; the margin is what shrinks it when unfocused, so
@@ -556,6 +566,18 @@ window.osk-window {
 
 .osk {
   padding: 20px 24px 8px 24px;
+  /* Settings pages (settings_network_ui.rs/settings_bluetooth_ui.rs/
+   * settings_time_ui.rs) add this as a GtkOverlay child anchored to the
+   * bottom, floating over whatever content is scrolled underneath it
+   * rather than sitting in that content's own document flow - it needs
+   * its own opaque, elevated look for that to read correctly. Redundant
+   * with window.osk-window's identical background/border below for
+   * main.rs's own full-screen OSK (that window is already fully opaque
+   * on its own), but harmless there. */
+  background-color: alpha(#1B0D16, 0.96);
+  border-top: 2px solid alpha(#FFFFFF, 0.10);
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 -12px 32px alpha(#000000, 0.45);
 }
 
 button.osk-key {

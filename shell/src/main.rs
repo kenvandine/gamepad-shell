@@ -3620,7 +3620,7 @@ fn build_overlay_window(
     }
     window.add_css_class("shell-overlay");
 
-    let (_, display_height) = output_size(&window);
+    let (display_width, display_height) = output_size(&window);
     let metrics = compute_tile_metrics(display_height);
 
     // Built once here, above the Stack, rather than inside build_home_page()
@@ -3669,7 +3669,43 @@ fn build_overlay_window(
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.append(&top_bar.widget);
     root.append(&stack_overlay);
-    window.set_child(Some(&root));
+
+    // Anchoring all four edges only sets the window's *position* -
+    // nothing about it stops GTK from allocating `root` taller than the
+    // real output if some page's content naturally wants more room than
+    // that, and gtk4-layer-shell has no direct "set surface size" API of
+    // its own to fall back on (checked: only anchor/margin/exclusive-zone/
+    // layer/keyboard-mode setters exist). Confirmed live: at 150%+
+    // compositor scale, the Settings page's on-screen keyboard popover
+    // pushed the window's own top-level allocation to 1114px tall against
+    // a real (GDK-monitor-reported, scale-correct) 720px-tall output,
+    // with the extra simply rendered past the bottom edge of the
+    // physical screen - invisible, not clipped by GTK at all. Plain
+    // GtkWindow sizing properties (set_default_size/set_resizable(false))
+    // do not fix this either - tried and confirmed live to have zero
+    // effect, presumably because a layer-shell surface's content-driven
+    // measurement overrides them regardless.
+    //
+    // The fix that actually constrains it: a ScrolledWindow whose
+    // `propagate-natural-height`/`-width` are left at their GTK default
+    // (false - see settings_ui.rs's OSK popover fix for the flip side of
+    // this exact mechanism, where propagating was the thing needed
+    // instead). Left unpropagated, this scroller's own natural size
+    // request ignores `root` entirely and would fall back to some
+    // near-zero built-in default - clamped back up to exactly
+    // `display_width`x`display_height` by giving it that as an explicit
+    // *minimum* via set_size_request(), which GTK never reports a
+    // natural size smaller than. The window then sizes itself to this
+    // scroller's (correctly capped) natural size instead of root's
+    // (uncapped) one, and the scroller in turn allocates `root` no more
+    // than that - forcing every page nested inside it to actually
+    // shrink/scroll internally to fit, the same as any child widget
+    // given less room than it asked for.
+    let window_clamp = gtk::ScrolledWindow::new();
+    window_clamp.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    window_clamp.set_child(Some(&root));
+    window_clamp.set_size_request(display_width, display_height);
+    window.set_child(Some(&window_clamp));
 
     app.add_window(&window);
 

@@ -751,6 +751,56 @@ The underlying "only `default` works" bug is still open. `compact` and
 session) despite this - a bigger call than fixing what this session
 broke, left for deliberate follow-up rather than unilaterally removed.
 
+### 4.14 A real device's 150% default silently never applied at all
+
+On an MSI Claw, Settings > Display's scale showed "150%" but the panel
+was visibly rendering at 100% - and the live per-user
+`gamepad-compositor.display` on that device turned out to have layouts
+named `default`/`side_by_side` keyed on `eDP-1`, not the packaged
+`default`/`compact`/`performance` keyed on `Virtual-1`. Root cause: the
+packaged file is emulator-only (see its own header) - it exists purely to
+work around QEMU's virtio-gpu preferred-mode bug (SS4.6) and is keyed on a
+QEMU-specific connector name. Every real device reports a different
+connector name, so there is no single file this project could ship for
+real hardware; miral has to auto-generate one from whatever it actually
+detects, and its own default is scale 1.
+
+Two separate problems followed from this, fixed differently:
+
+- The Settings page's scale picker (part of the same session's work) was
+  changed from switching between differently-named layouts - which
+  `select_layout()` doesn't apply live anyway (SS4.10), and which SS4.13
+  already found disables the real panel outright unless the name is
+  literally "default" - to rewriting the `scale:` value inside whichever
+  layout is already active, in place, directly in the live config file.
+  This reuses the exact mechanism SS4.6's own file-header comment
+  documents ("Mir watches this file while running, so editing it applies
+  live"), confirmed by hand on the Claw before writing any code: editing
+  `scale:` directly and saving changed the rendered size immediately, no
+  restart. `shell/src/settings_display.rs`'s `rewrite_layout_scale()` (and
+  `apply_scale()`/`current_scale()` built on it) implement this from the
+  shell process directly - no control-socket round trip needed, since it
+  never touches `select_layout()` or the layout name at all.
+
+- A fresh device's *first* boot still has no config file yet, so there is
+  nothing for the picker to have edited. `compositor/main.cpp` now
+  records whether a per-user config existed before
+  `miral::DisplayConfiguration` is constructed and, if not, waits (up to
+  2s, polling every 100ms) for miral to finish auto-generating one, then
+  runs the same rewrite logic (a separate, independently-tested C++ twin,
+  since nothing links this project's C++ and Rust together) against
+  whichever layout name `current_layout` resolves to (always "default" on
+  a fresh device barring an OEM `MIR_SERVER_DISPLAY_LAYOUT` override).
+  This is the riskier half of the fix: unlike the picker, there is no way
+  to test this from a dev machine (miral is not installed here, see
+  SS4.10/SS4.13's identical limitation), and it depends on an undocumented
+  assumption - that miral has finished writing its auto-generated file by
+  the time `runner.add_start_callback` fires with a set Wayland display.
+  Best-effort by design: on any failure (file still missing/empty/
+  unparseable after 20 tries) it logs and leaves miral's own scale-1
+  default in place rather than risk repeating SS4.13's stuck-session
+  incident. **Not yet verified on real hardware** - see SS5 Remaining.
+
 ---
 
 ## 5. Status
@@ -830,6 +880,16 @@ broke, left for deliberate follow-up rather than unilaterally removed.
 
 ### Remaining
 
+- [ ] Verify SS4.14's Settings > Display scale picker on real hardware: pick
+      each of 100%/150%/175%/200%, confirm it renders immediately with no
+      restart, and that the choice survives a reboot (it should, since it
+      edits the persistent per-user config file directly)
+- [ ] Verify SS4.14's first-boot scale seed on a genuinely fresh per-user
+      config (delete `$HOME/.config/gamepad-compositor.display` -
+      `$SNAP_USER_COMMON`'s copy on the snap - and reboot) on real
+      hardware: confirm it lands on 1.5, not miral's own scale-1 default,
+      and that the retry loop's timing assumption actually holds instead
+      of silently giving up every time
 - [ ] Rebuild a real ISO with `gamepad-iso-build` end to end (autoinstall,
       `render`/`video`/`input` group membership, the new
       `gamepad-remove-unwanted-snaps.service`) and confirm a truly

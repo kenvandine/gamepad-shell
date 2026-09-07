@@ -153,6 +153,35 @@ pub fn char_buttons(all: &[(gtk::Button, KeyKind, char)]) -> Vec<(gtk::Button, c
     all.iter().filter(|(_, kind, _)| *kind == KeyKind::Char).map(|(button, _, ch)| (button.clone(), *ch)).collect()
 }
 
+/// Shows or hides a settings page's embedded OSK, presented as a
+/// popover floating over the page rather than a widget in its own
+/// document flow - each page wraps its own root in a `gtk::Overlay` and
+/// adds `osk_root` via `add_overlay()`, anchored to the bottom (see
+/// e.g. settings_network_ui.rs's `build_network_settings_page()`), so it
+/// always renders in full instead of being clipped by - or needing to be
+/// scrolled to within - a `GtkScrolledWindow` the way an in-flow OSK was
+/// before this existed.
+///
+/// A floating overlay has no effect on its own on the page's layout, so
+/// it can cover whatever field is being typed into. This reserves
+/// `osk_root`'s own measured height as bottom margin on `content` (the
+/// page's *scrollable* content, not its outer root) while shown, giving
+/// `GtkScrolledWindow`'s own "scroll the focused widget into view"
+/// behaviour - already relied on for the AP/device/timezone lists in
+/// these same pages - genuine extra room to scroll the focused entry
+/// clear of the popover. That mechanism has no idea an overlay sibling
+/// is visually covering part of its viewport, so without this reserved
+/// margin it can stop scrolling right at the popover's covered edge.
+pub fn set_overlay_visible(osk_root: &gtk::Widget, content: &gtk::Widget, visible: bool) {
+    if visible {
+        let (_, natural, _, _) = osk_root.measure(gtk::Orientation::Vertical, -1);
+        content.set_margin_bottom(natural);
+    } else {
+        content.set_margin_bottom(0);
+    }
+    osk_root.set_visible(visible);
+}
+
 /// Redraws every `Char` key's label for the given shift state - lower
 /// case unshifted, upper case while shift is armed, then back down once a
 /// letter is typed (shift is single-shot, like a mobile keyboard - see

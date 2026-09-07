@@ -376,7 +376,14 @@ fn build_category_tiles(category_buttons: &mut Vec<gtk::Button>) -> gtk::Widget 
     let tile_row = gtk::FlowBox::new();
     tile_row.set_selection_mode(gtk::SelectionMode::None);
     tile_row.set_homogeneous(true);
-    tile_row.set_min_children_per_line(CATEGORIES.len() as u32);
+    // No set_min_children_per_line(): pinning the minimum to
+    // CATEGORIES.len() (as this used to) forces every category onto one
+    // row even when it does not fit - harmless at 100%/150% scale, but at
+    // 175%/200% (see settings_display.rs's scale picker) the available
+    // logical width shrinks and the row overflows past the window edge
+    // instead of wrapping. max_children_per_line still caps it at one row
+    // when everything fits, since that can never be *more* than the
+    // actual category count.
     tile_row.set_max_children_per_line(CATEGORIES.len() as u32);
     tile_row.set_row_spacing(16);
     tile_row.set_column_spacing(16);
@@ -470,6 +477,57 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         PageOsk::None, // performance
     ];
 
+    // Each OSK-owning page (Network/Bluetooth/Time) builds its own grid
+    // but does not parent it anywhere in its own returned widget - it is
+    // added here instead, as an overlay over the *whole* settings page
+    // (tile row and all), not just that page's own content_clamp'd area.
+    // An earlier version overlaid each page's content individually, which
+    // is exactly where this bug came from: content_clamp's Stack page is
+    // shorter than the tile row + content_clamp box as a whole (the tile
+    // row eats real height above it), so anchoring the OSK to the bottom
+    // of only that smaller area still wasn't enough room at higher
+    // compositor scale (see settings_display.rs's scale picker) - the
+    // grid's natural height exceeded it, and the excess overflowed past
+    // the Stack's own top edge, which clips its children (needed for its
+    // crossfade transition), cutting off the OSK's own top row. Anchoring
+    // to the bottom of the full page instead gives it the most headroom
+    // this window can offer.
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(&root));
+    for osk in &page_osks {
+        if let Some(widget) = osk.widget() {
+            // Wrapped in its own ScrolledWindow rather than added to the
+            // overlay directly, so it can shrink and scroll internally
+            // instead of demanding all-or-nothing from the overlay.
+            //
+            // set_propagate_natural_height(true) is the fix that actually
+            // matters here, confirmed live with temporary allocation
+            // logging after two wrong guesses: GtkScrolledWindow's own
+            // *natural* height request defaults to ignoring its child
+            // entirely (GTK's own docs: "propagate-natural-height ...
+            // default FALSE"), falling back to some small built-in size -
+            // 14px, measured live, regardless of the ~430px the OSK grid
+            // actually wants. That default is harmless for every other
+            // scroller in this codebase, which is always vexpand'd inside
+            // a Box and so gets "whatever space is left" independent of
+            // its own natural-size request - but this one is positioned
+            // by its *natural* size (valign: End, not vexpand'd, since it
+            // should hug its content rather than fill the overlay), so an
+            // unpropagated natural height of ~14px is exactly what
+            // GtkOverlay gave it. min_content_height(0) (already correct)
+            // still lets it shrink below that natural size and scroll
+            // internally on a genuinely short screen.
+            let osk_scroller = gtk::ScrolledWindow::new();
+            osk_scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+            osk_scroller.set_child(Some(&widget));
+            osk_scroller.set_propagate_natural_height(true);
+            osk_scroller.set_min_content_height(0);
+            osk_scroller.set_valign(gtk::Align::End);
+            osk_scroller.set_halign(gtk::Align::Fill);
+            overlay.add_overlay(&osk_scroller);
+        }
+    }
+
     for (index, button) in category_buttons.iter().enumerate() {
         let content = content.clone();
         button.connect_clicked(move |_| content.set_visible_child_name(CATEGORIES[index].name));
@@ -497,7 +555,7 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         .expect("settings hints always include A");
 
     Rc::new(SettingsPageState {
-        root: root.into(),
+        root: overlay.into(),
         content,
         category_buttons,
         page_osks,

@@ -28,11 +28,15 @@
 #include <mir/renderers/gl/renderer.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -67,6 +71,99 @@ auto is_our_shell(miral::Application const& app, std::string const& shell_binary
         return false;
 
     return !shell_binary.empty() && executable_of(pid) == shell_binary;
+}
+
+/// Where miral's own DisplayConfiguration reads/writes the per-user
+/// override - not exposed by its API (only list_layouts()/select_layout()/
+/// layout_option()), so this mirrors data/gamepad-session.in's identical
+/// resolution by hand. Returns nullopt only if neither XDG_CONFIG_HOME
+/// nor HOME is set, which would mean the session script itself already
+/// failed earlier.
+auto resolve_display_config_path() -> std::optional<std::filesystem::path>
+{
+    if (auto const xdg_config_home = getenv("XDG_CONFIG_HOME"))
+        return std::filesystem::path(xdg_config_home) / "gamepad-compositor.display";
+    if (auto const home = getenv("HOME"))
+        return std::filesystem::path(home) / ".config" / "gamepad-compositor.display";
+    return std::nullopt;
+}
+
+/// Rewrites every "scale: <n>" line inside `layout`'s YAML block (its
+/// 2-space-indented layout key; interior lines indented >= 4 spaces) to
+/// `scale`, preserving each line's own indentation and anything after the
+/// numeric value. Returns nullopt if `layout` isn't present in `content`
+/// at all. A same-shaped, independently-tested twin of this lives in
+/// shell/src/settings_display.rs's rewrite_layout_scale(), used by the
+/// Settings > Display scale picker - duplicated rather than shared since
+/// nothing else in this project links C++ and Rust code together.
+auto rewrite_layout_scale(std::string const& content, std::string const& layout, std::string const& scale)
+    -> std::optional<std::string>
+{
+    std::vector<std::string> lines;
+    {
+        std::istringstream in(content);
+        std::string line;
+        while (std::getline(in, line))
+            lines.push_back(line);
+    }
+
+    std::string const key = "  " + layout + ":";
+    size_t start = lines.size();
+    for (size_t i = 0; i < lines.size(); ++i)
+    {
+        if (lines[i] == key)
+        {
+            start = i;
+            break;
+        }
+    }
+    if (start == lines.size())
+        return std::nullopt;
+
+    size_t end = lines.size();
+    for (size_t i = start + 1; i < lines.size(); ++i)
+    {
+        auto const indent = lines[i].find_first_not_of(' ');
+        if (indent == std::string::npos)
+            continue; // blank line, still inside the block
+        if (indent < 4)
+        {
+            end = i;
+            break;
+        }
+    }
+
+    for (size_t i = start + 1; i < end; ++i)
+    {
+        auto& line = lines[i];
+        auto const indent_len = line.find_first_not_of(' ');
+        if (indent_len == std::string::npos)
+            continue;
+        std::string const indent = line.substr(0, indent_len);
+        std::string const rest = line.substr(indent_len);
+        if (rest.rfind("scale:", 0) != 0)
+            continue;
+
+        auto const after_key = rest.substr(6);
+        size_t value_start = after_key.find_first_not_of(' ');
+        if (value_start == std::string::npos)
+            value_start = after_key.size();
+        size_t value_end = value_start;
+        while (value_end < after_key.size() &&
+               (std::isdigit(static_cast<unsigned char>(after_key[value_end])) || after_key[value_end] == '.'))
+            ++value_end;
+        std::string const trailing = after_key.substr(value_end);
+
+        line = indent + "scale: " + scale + trailing;
+    }
+
+    std::string result;
+    for (auto const& line : lines)
+    {
+        result += line;
+        result += '\n';
+    }
+    return result;
 }
 
 /// Formats a frame-timing snapshot as the single space-separated
@@ -117,6 +214,16 @@ int main(int argc, char const* argv[])
 
     miral::ExternalClientLauncher external_client;
     gp::ShellIpc ipc{runner};
+
+    // Captured before construction, below: whether a per-user
+    // gamepad-compositor.display already existed on disk. If not, miral
+    // is about to auto-generate one from whatever it actually detects -
+    // see the first-boot scale seed in the start callback below for why
+    // this matters and [[display-layout-decision]] for why that seed
+    // patches this auto-generated file in place rather than shipping one.
+    auto const display_config_path = resolve_display_config_path();
+    bool const had_display_config = display_config_path && std::filesystem::exists(*display_config_path);
+
     miral::DisplayConfiguration display_config{runner};
 
     // Always capturing, regardless of whether anything is asking for the
@@ -279,6 +386,57 @@ int main(int argc, char const* argv[])
 
         if (!ipc.start(display.value()))
             std::cerr << "handheld: control socket unavailable, global shortcuts disabled\n";
+
+        // First boot only (no per-user gamepad-compositor.display existed
+        // when this process started, see had_display_config above): miral
+        // just auto-generated one from whatever hardware it actually
+        // detected - every device model reports a different connector
+        // name (Virtual-1 in the emulator, eDP-1 on the MSI Claw, ...), so
+        // there is no hardware-independent file this project could ship
+        // instead. Patch its scale up to a legible default here, in
+        // place, by editing the layout already active (never by adding a
+        // differently-named one - see [[display-layout-decision]] and
+        // data/gamepad-compositor.display's own header for why only the
+        // literal name "default" is known to enable the panel on real
+        // hardware). Best-effort: exactly when miral finishes writing
+        // that file relative to this callback firing is not documented
+        // (no Mir source available locally, see PLAN.md SS4.10/SS4.13),
+        // so this retries briefly on a missing/empty/not-yet-matching
+        // file and silently gives up rather than risk hanging session
+        // start over a first-boot cosmetic default.
+        if (!had_display_config && display_config_path)
+        {
+            bool patched = false;
+            for (int attempt = 0; attempt < 20 && !patched; ++attempt)
+            {
+                if (attempt > 0)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+                std::error_code exists_error;
+                if (!std::filesystem::exists(*display_config_path, exists_error) || exists_error)
+                    continue;
+
+                std::ifstream in(*display_config_path);
+                std::stringstream buffer;
+                buffer << in.rdbuf();
+                in.close();
+                if (buffer.str().empty())
+                    continue;
+
+                auto const rewritten = rewrite_layout_scale(buffer.str(), current_layout, "1.5");
+                if (!rewritten)
+                    continue;
+
+                std::ofstream out(*display_config_path, std::ios::trunc);
+                out << *rewritten;
+                out.close();
+                patched = true;
+                std::cerr << "handheld: seeded " << current_layout << " scale to 1.5 in "
+                           << *display_config_path << " (first boot)\n";
+            }
+            if (!patched)
+                std::cerr << "handheld: could not seed a first-boot display scale, leaving miral's own default\n";
+        }
 
         // Inherited by the shell and by every app it launches, which is what
         // makes toolkits pick Wayland, Yaru and Ubuntu Sans without extra config.

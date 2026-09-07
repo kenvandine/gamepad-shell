@@ -418,37 +418,36 @@ pub fn draw_histogram(ctx: &gtk::cairo::Context, width: i32, height: i32, histog
 }
 
 pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfPageState>) {
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 14);
-    root.add_css_class("performance-page");
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 14);
 
     let capture_button = gtk::Button::with_label("Capture: On");
     capture_button.add_css_class("settings-option-row");
     capture_button.add_css_class("current");
-    root.append(&capture_button);
+    content.append(&capture_button);
 
     let summary_label = gtk::Label::new(Some("Waiting for the compositor\u{2026}"));
     summary_label.add_css_class("settings-status-label");
     summary_label.set_halign(gtk::Align::Start);
-    root.append(&summary_label);
+    content.append(&summary_label);
 
     let axis_label = gtk::Label::new(Some(
         "Frame-time distribution over the last ~60 seconds, 1ms buckets (rightmost bar: 49ms or slower)",
     ));
     axis_label.add_css_class("settings-option-description");
     axis_label.set_halign(gtk::Align::Start);
-    root.append(&axis_label);
+    content.append(&axis_label);
 
     let histogram_area = gtk::DrawingArea::new();
     histogram_area.set_content_width(600);
     histogram_area.set_content_height(220);
     histogram_area.set_hexpand(true);
     histogram_area.add_css_class("performance-histogram");
-    root.append(&histogram_area);
+    content.append(&histogram_area);
 
     let corner_title = gtk::Label::new(Some("HUD Position"));
     corner_title.add_css_class("settings-section-title");
     corner_title.set_halign(gtk::Align::Start);
-    root.append(&corner_title);
+    content.append(&corner_title);
 
     let corner_row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
     let mut corner_buttons = Vec::new();
@@ -477,7 +476,7 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
         corner_row.append(&button);
         corner_buttons.push(button);
     }
-    root.append(&corner_row);
+    content.append(&corner_row);
 
     // Mini "screen" preview - a fixed-size rectangle standing in for the
     // display, with a small chip showing exactly where the HUD will sit.
@@ -500,7 +499,7 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     preview_overlay.add_overlay(&preview_marker);
     let preview_marker: gtk::Widget = preview_marker.into();
 
-    root.append(&preview_overlay);
+    content.append(&preview_overlay);
 
     // UI_UX_POLISH_PLAN.md §3.2 "Performance & Power Tuning": TDP
     // wattage control. gamepadd reports itself unavailable rather
@@ -512,12 +511,12 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     let tdp_title = gtk::Label::new(Some("TDP Limit"));
     tdp_title.add_css_class("settings-section-title");
     tdp_title.set_halign(gtk::Align::Start);
-    root.append(&tdp_title);
+    content.append(&tdp_title);
 
     let tdp_status_label = gtk::Label::new(Some(""));
     tdp_status_label.add_css_class("settings-option-description");
     tdp_status_label.set_halign(gtk::Align::Start);
-    root.append(&tdp_status_label);
+    content.append(&tdp_status_label);
 
     let tdp_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     let tdp_down_button = build_step_button("value-decrease-symbolic", "TDP Down");
@@ -529,19 +528,19 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     tdp_row.append(&tdp_down_button);
     tdp_row.append(&tdp_level_label);
     tdp_row.append(&tdp_up_button);
-    root.append(&tdp_row);
+    content.append(&tdp_row);
 
     // Battery charge limit - same "gamepadd reports itself unavailable,
     // status label explains why" idiom as TDP just above.
     let battery_title = gtk::Label::new(Some("Battery Charge Limit"));
     battery_title.add_css_class("settings-section-title");
     battery_title.set_halign(gtk::Align::Start);
-    root.append(&battery_title);
+    content.append(&battery_title);
 
     let battery_status_label = gtk::Label::new(Some(""));
     battery_status_label.add_css_class("settings-option-description");
     battery_status_label.set_halign(gtk::Align::Start);
-    root.append(&battery_status_label);
+    content.append(&battery_status_label);
 
     let battery_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     let battery_down_button = build_step_button("value-decrease-symbolic", "Charge Limit Down");
@@ -553,7 +552,23 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     battery_row.append(&battery_down_button);
     battery_row.append(&battery_level_label);
     battery_row.append(&battery_up_button);
-    root.append(&battery_row);
+    content.append(&battery_row);
+
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    root.add_css_class("performance-page");
+
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroller.set_child(Some(&content));
+    scroller.set_vexpand(true);
+    // Without a fixed-height histogram/preview/TDP/battery stack, a higher
+    // compositor display scale (see settings_display.rs) shrinks the
+    // logical space this page has to fit in - see settings_time_ui.rs's
+    // identical fix for why set_min_content_height(0) is what lets this
+    // scroller actually give ground instead of refusing to shrink below
+    // its child's natural size.
+    scroller.set_min_content_height(0);
+    root.append(&scroller);
 
     let settings = gio::SettingsSchemaSource::default()
         .and_then(|source| source.lookup("com.ubuntu.Gamepad", true))
