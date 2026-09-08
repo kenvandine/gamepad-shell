@@ -60,16 +60,23 @@ window.shell-overlay {
   background-color: transparent;
 }
 
-.home-page,
-.switcher-page {
+/* .home-page sits on the shell-overlay window, which is itself stacked
+ * above the wallpaper window's own .wallpaper-scrim - so this gradient
+ * stacks on top of that one, and the two compound multiplicatively.
+ * button.app-card carries its own opaque-ish background for the tile
+ * labels, and .hint-bar's labels are the only unprotected text, so this
+ * only needs to earn its keep at the very bottom - everywhere else it
+ * should mostly get out of the wallpaper's way. */
+.home-page {
   background-image: linear-gradient(to bottom,
-                                    alpha(#150610, 0.72) 0%,
-                                    alpha(#150610, 0.40) 40%,
-                                    alpha(#150610, 0.86) 100%);
+                                    alpha(@ubuntu_aubergine, 0.18) 0%,
+                                    alpha(@ubuntu_aubergine, 0.05) 40%,
+                                    alpha(@ubuntu_aubergine, 0.42) 100%);
   color: @shell_fg;
 }
 
 .switcher-page {
+  color: @shell_fg;
   background-image: linear-gradient(to bottom,
                                     alpha(#0B0308, 0.90) 0%,
                                     alpha(#0B0308, 0.82) 100%);

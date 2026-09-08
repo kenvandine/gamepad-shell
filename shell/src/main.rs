@@ -48,7 +48,16 @@ use gp_shell::vpointer::VpointerClient;
 use gp_shell::CHANNEL_POLL;
 
 const SWITCH_ICON_SIZE: i32 = 72;
-const FALLBACK_WALLPAPER: &str = "/usr/share/backgrounds/ubuntu-wallpaper-d.png";
+// ubuntu-wallpapers' "dark" variant (ubuntu-wallpaper-d.png, what
+// org.gnome.desktop.background picture-uri-dark normally points at) is a
+// genuinely grayscale duotone source meant to be recolored by GNOME
+// Shell's own accent-color shader - nothing in gamepad-shell replicates
+// that, so loading it directly just renders flat gray/near-black no
+// matter how the wallpaper-scrim/.home-page overlays are tuned (confirmed
+// by sampling the file: 0 alpha, max channel saturation of 1 across 20k
+// random pixels). warty-final-ubuntu.png is the paired "light" variant
+// and is the actual fully-rendered aubergine/magenta art.
+const FALLBACK_WALLPAPER: &str = "/usr/share/backgrounds/warty-final-ubuntu.png";
 /// How long Guide must be held before it summons the switcher instead of
 /// just toggling Home - see handle_gamepad_event()'s Guide handling.
 const GUIDE_HOLD: Duration = Duration::from_millis(380);

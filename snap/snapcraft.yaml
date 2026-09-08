@@ -333,7 +333,7 @@ apps:
       # See the wallpaper part below and shell/src/main.rs's
       # resolve_wallpaper_path() - FALLBACK_WALLPAPER's compiled-in
       # /usr/share/backgrounds path is the host's, not this snap's.
-      GAMEPAD_FALLBACK_WALLPAPER: $SNAP/usr/share/backgrounds/ubuntu-wallpaper-d.png
+      GAMEPAD_FALLBACK_WALLPAPER: $SNAP/usr/share/backgrounds/warty-final-ubuntu.png
       # com.ubuntu.Gamepad's schema is staged at $SNAP/usr/share/glib-2.0,
       # not a path GIO's GSettingsSchemaSource scans by default. Override
       # (not just prepend to) snapd's own default XDG_DATA_DIRS rather
@@ -1004,10 +1004,15 @@ parts:
   # but Ubuntu Core's base doesn't carry it, and strict confinement
   # wouldn't let this snap read the host's copy even if it did - so it
   # has to be staged inside the snap itself. Only the one file
-  # resolve_wallpaper_path()'s fallback checks is needed.
+  # resolve_wallpaper_path()'s fallback checks is needed - see
+  # FALLBACK_WALLPAPER's doc comment in shell/src/main.rs for why that's
+  # warty-final-ubuntu.png (the colored "light" variant) and not
+  # ubuntu-wallpaper-d.png (a genuinely grayscale "dark" variant meant
+  # for GNOME Shell's own accent-color recoloring, which this snap has no
+  # equivalent of).
   wallpaper:
     plugin: nil
     stage-packages:
       - ubuntu-wallpapers
     prime:
-      - usr/share/backgrounds/ubuntu-wallpaper-d.png
+      - usr/share/backgrounds/warty-final-ubuntu.png
