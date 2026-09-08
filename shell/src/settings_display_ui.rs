@@ -276,9 +276,11 @@ pub fn build_display_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<DisplayPa
     scale_list.set_row_spacing(14);
     scale_list.set_column_spacing(14);
     scale_list.set_halign(gtk::Align::Center);
-    // No set_min_children_per_line() - see settings_ui.rs's
-    // build_category_tiles() for why pinning it forces an overflow past
-    // the window edge at higher scale instead of wrapping to a second row.
+    // No set_min_children_per_line() - pinning it would force an overflow
+    // past the window edge at higher scale instead of wrapping to a
+    // second row (the same reasoning that used to apply to the settings
+    // page's own top tile row, before settings_ui.rs moved that to a
+    // scrollable side rail).
     scale_list.set_max_children_per_line(SCALE_PRESETS.len() as u32);
     scale_list.add_css_class("settings-choice-grid");
     content.append(&scale_list);

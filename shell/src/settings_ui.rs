@@ -1,16 +1,18 @@
 // Gamepad Shell - integrated Settings page (GTK widget)
 //
-// A row of category tiles - the same launcher-style app-card look as the
-// home page's app grid - above a content pane, laid out and navigated the
-// same way as the rest of the shell: focus is plain GTK focus, moved with
-// `child_focus()`. The root box is vertical (tile row, then content), so
-// up/down moves between the two the same way it already moves within
-// each of them - GtkBox's default focus() delegates left/right into
-// whichever child is currently focused and only steps to the next child
-// on up/down, so no manual transition logic is needed the way
-// main.rs's navigate() needs it for the home page's differently-shaped
-// top bar + grid. Category tiles are picked up by main.rs's existing
-// focus-highlight mechanism (the "settings-tile" CSS class).
+// A vertical rail of category tiles down the left side - wide screens
+// have plenty of horizontal room, so a side rail costs nothing there,
+// and unlike a top bar it never has to fight the content for width as
+// display scale changes (see settings_display.rs's scale picker): it
+// just scrolls up/down internally when it runs out of vertical room
+// instead. The rail sits beside a content pane in a horizontal row,
+// which itself sits above the hint bar in the vertical root box, and
+// navigation is plain GTK focus moved with `child_focus()` - the axis
+// swap from the old top-bar layout means Left/Right now step between
+// the rail and content while Up/Down move within whichever one is
+// focused, the mirror image of before. Category tiles are picked up by
+// main.rs's existing focus-highlight mechanism (the "settings-tile" CSS
+// class).
 //
 // Wires together the settings pages built by the sibling settings_*_ui
 // modules (see CATEGORIES below for the current list) and routes gamepad
@@ -138,6 +140,13 @@ pub struct SettingsPageState {
     category_buttons: Vec<gtk::Button>,
     /// Same order as `CATEGORIES`.
     page_osks: Vec<PageOsk>,
+    /// Same order as `CATEGORIES` - `Some` only for pages with no
+    /// focusable widgets of their own (the About page: see its module
+    /// doc comment) naming that page's own `ScrolledWindow`. Doubles as
+    /// the explicit Right-entry fallback target (see `PadButton::Right`)
+    /// and, via its `vadjustment()`, the Up/Down manual-scroll fallback
+    /// in `scroll_or_focus()`.
+    page_scroll_targets: Vec<Option<gtk::ScrolledWindow>>,
     display: Rc<DisplayPageState>,
     perf: Rc<PerfPageState>,
     /// This page's own hint bar glyphs, folded into main.rs's
@@ -189,6 +198,28 @@ fn step_category(state: &Rc<SettingsPageState>, delta: i32) {
     let next = (current + delta).rem_euclid(count) as usize;
     select_category(state, next);
     state.category_buttons[next].grab_focus();
+}
+
+/// Up/Down within the content pane: normally just moves focus, but a
+/// page with no focusable widgets at all (the About page) has nothing
+/// for that to land on, so `child_focus()` is a silent no-op there -
+/// detected here by comparing focus before and after, and worked around
+/// by scrolling that page's own `ScrolledWindow` by hand instead (see
+/// `page_scroll_targets`' doc comment).
+fn scroll_or_focus(state: &Rc<SettingsPageState>, root_window: &gtk::Window, before: Option<&gtk::Widget>, direction: gtk::DirectionType) {
+    state.root.child_focus(direction);
+    let after = gtk::prelude::GtkWindowExt::focus(root_window);
+    if !same_widget(before, after.as_ref()) {
+        return;
+    }
+    let Some(target) = &state.page_scroll_targets[current_category_index(state)] else {
+        return;
+    };
+    let adjustment = target.vadjustment();
+    let step = adjustment.step_increment().max(48.0);
+    let delta = if direction == gtk::DirectionType::Up { -step } else { step };
+    let upper = (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
+    adjustment.set_value((adjustment.value() + delta).clamp(adjustment.lower(), upper));
 }
 
 fn current_category_index(state: &Rc<SettingsPageState>) -> usize {
@@ -287,29 +318,17 @@ fn handle_button_inner(state: &Rc<SettingsPageState>, root_window: &gtk::Window,
     let focus = gtk::prelude::GtkWindowExt::focus(root_window);
 
     match button {
-        PadButton::Up => {
-            state.root.child_focus(gtk::DirectionType::Up);
-            // Two distinct bugs live here, both confirmed with a real
-            // gamepad-injected nested session:
-            //
-            // 1. From the content pane's first focusable row, the call
-            //    above is a no-op - GtkFlowBox's own child_focus()
-            //    appears to report success for a direction it can't
-            //    actually move in (a single-row tile row has no row
-            //    above to go to), rather than returning false and
-            //    letting state.root (the outer vertical box) hand focus
-            //    to the previous child itself.
-            // 2. Even when it's NOT a no-op (Up from some other row
-            //    inside content correctly exits content), state.root
-            //    hands focus to state.tile_row with no memory of which
-            //    tile was actually selected - GtkBox's generic "entering
-            //    this container backward for the first time" default
-            //    lands on the flowbox's tab-order edge (the last tile),
-            //    not the current category.
-            //
-            // Both are fixed the same way: whenever Up leaves us
-            // anywhere in the tile row other than the current category's
-            // own tile, correct it by hand.
+        PadButton::Up => scroll_or_focus(state, root_window, focus.as_ref(), gtk::DirectionType::Up),
+        PadButton::Down => scroll_or_focus(state, root_window, focus.as_ref(), gtk::DirectionType::Down),
+        PadButton::Left => {
+            state.root.child_focus(gtk::DirectionType::Left);
+            // Carried over from the old top-bar layout's analogous
+            // Up-direction fixups (same axis, transposed): defends
+            // against the same two failure shapes if the rail's plain
+            // vertical Box turns out to share GtkFlowBox's child_focus()
+            // quirks under real gamepad input - unconfirmed against
+            // hardware for this layout, so left in rather than assumed
+            // fixed by the FlowBox-&gt;Box swap alone.
             let after = gtk::prelude::GtkWindowExt::focus(root_window);
             let current = &state.category_buttons[current_category_index(state)];
             let on_wrong_tile = state
@@ -321,25 +340,36 @@ fn handle_button_inner(state: &Rc<SettingsPageState>, root_window: &gtk::Window,
                 current.grab_focus();
             }
         }
-        PadButton::Down => {
-            state.root.child_focus(gtk::DirectionType::Down);
-            // GtkFlowBox's own child_focus() quirk (see PadButton::Up):
-            // Down from a category tile never reached the content pane
-            // on its own, stranding the gamepad with no way to reach the
-            // page below the tile row at all. TabForward (rather than
-            // another child_focus(Down)) is the idiom for "focus the
-            // first focusable descendant of a container that currently
-            // has none focused."
+        PadButton::Right => {
+            state.root.child_focus(gtk::DirectionType::Right);
+            // Mirror of the old Down-direction TabForward fallback (see
+            // PadButton::Left): Right from a rail tile should land in
+            // the content pane even if child_focus(Right) alone doesn't
+            // get there.
             let on_a_tile = state.category_buttons.iter().any(|button| same_widget(focus.as_ref(), Some(button.upcast_ref())));
             if on_a_tile && same_widget(focus.as_ref(), gtk::prelude::GtkWindowExt::focus(root_window).as_ref()) {
                 state.content.child_focus(gtk::DirectionType::TabForward);
             }
-        }
-        PadButton::Left => {
-            state.root.child_focus(gtk::DirectionType::Left);
-        }
-        PadButton::Right => {
-            state.root.child_focus(gtk::DirectionType::Right);
+            // Belt and suspenders for a page with no *real* focusable
+            // widget of its own (the About page: see page_scroll_targets'
+            // doc comment) - whether a plain GtkScrolledWindow with no
+            // focusable child nominates itself as the TabForward landing
+            // spot just because it's marked focusable is exactly the
+            // kind of GTK internal behavior this codebase has repeatedly
+            // found not to hold up under real gamepad input (see e.g.
+            // PadButton::Left's own comment above), so this does not
+            // trust that chain at all: if focus is still stuck on the
+            // rail tile after both attempts, grab that page's registered
+            // target directly - grab_focus() sets focus on a specific
+            // widget outright rather than searching for one, so it
+            // cannot be foiled by container focus-chain quirks the way
+            // child_focus()/TabForward can.
+            let still_stuck = on_a_tile && same_widget(focus.as_ref(), gtk::prelude::GtkWindowExt::focus(root_window).as_ref());
+            if still_stuck {
+                if let Some(target) = &state.page_scroll_targets[current_category_index(state)] {
+                    target.grab_focus();
+                }
+            }
         }
         PadButton::L1 => step_category(state, -1),
         PadButton::R1 => step_category(state, 1),
@@ -369,55 +399,45 @@ fn handle_button_inner(state: &Rc<SettingsPageState>, root_window: &gtk::Window,
     SettingsAction::Handled
 }
 
-/// A single row of category tiles - same app-card visual language as the
-/// home page's launcher grid (see main.rs's build_app_card()), just with
-/// an icon-over-label tile instead of an icon-over-name-and-badges one.
-fn build_category_tiles(category_buttons: &mut Vec<gtk::Button>) -> gtk::Widget {
-    let tile_row = gtk::FlowBox::new();
-    tile_row.set_selection_mode(gtk::SelectionMode::None);
-    tile_row.set_homogeneous(true);
-    // No set_min_children_per_line(): pinning the minimum to
-    // CATEGORIES.len() (as this used to) forces every category onto one
-    // row even when it does not fit - harmless at 100%/150% scale, but at
-    // 175%/200% (see settings_display.rs's scale picker) the available
-    // logical width shrinks and the row overflows past the window edge
-    // instead of wrapping. max_children_per_line still caps it at one row
-    // when everything fits, since that can never be *more* than the
-    // actual category count.
-    tile_row.set_max_children_per_line(CATEGORIES.len() as u32);
-    tile_row.set_row_spacing(16);
-    tile_row.set_column_spacing(16);
-    tile_row.set_halign(gtk::Align::Center);
-    tile_row.add_css_class("settings-tile-row");
+/// A vertical rail of category tiles - icon-and-label side by side rather
+/// than the old top-bar's icon-over-label, since a rail item reads
+/// left-to-right. A plain vertical `gtk::Box` rather than a `FlowBox`:
+/// there is nothing to wrap here (a rail always has exactly one column),
+/// so the FlowBox-specific child_focus() workarounds the old top-bar
+/// needed do not apply - the whole tile list is wrapped in a
+/// `ScrolledWindow` instead, so it scrolls internally whenever it runs
+/// out of vertical room (e.g. at higher display scale, or simply more
+/// categories than fit) rather than needing to wrap or overflow.
+fn build_category_rail(category_buttons: &mut Vec<gtk::Button>) -> gtk::Widget {
+    let nav_list = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    nav_list.add_css_class("settings-nav-list");
 
     for category in CATEGORIES {
         let button = gtk::Button::new();
-        let tile = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        let tile = gtk::Box::new(gtk::Orientation::Horizontal, 14);
         let icon = gtk::Image::from_icon_name(category.icon);
         let label = gtk::Label::new(Some(category.label));
 
-        icon.set_pixel_size(28);
-        icon.set_halign(gtk::Align::Center);
-        label.set_halign(gtk::Align::Center);
+        icon.set_pixel_size(22);
+        label.set_halign(gtk::Align::Start);
+        label.set_hexpand(true);
         tile.append(&icon);
         tile.append(&label);
 
         button.set_child(Some(&tile));
+        button.set_hexpand(true);
         button.add_css_class("settings-tile");
 
-        tile_row.append(&button);
-        // FlowBox wraps each child in its own focusable FlowBoxChild -
-        // the button itself is the intended focus target (it is what
-        // wire_focus_highlight() and handle_button()'s PadButton::A
-        // activation look for), so undo that the same way
-        // main.rs's build_app_grid() does for its cards.
-        if let Some(wrapper) = button.parent() {
-            wrapper.set_focusable(false);
-        }
+        nav_list.append(&button);
         category_buttons.push(button);
     }
 
-    tile_row.into()
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroller.set_child(Some(&nav_list));
+    scroller.set_vexpand(true);
+    scroller.add_css_class("settings-nav-rail");
+    scroller.into()
 }
 
 pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
@@ -425,8 +445,7 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     root.add_css_class("settings-page");
 
     let mut category_buttons = Vec::new();
-    let tile_row = build_category_tiles(&mut category_buttons);
-    root.append(&tile_row);
+    let nav_rail = build_category_rail(&mut category_buttons);
 
     let content = gtk::Stack::new();
     content.add_css_class("settings-content");
@@ -437,16 +456,26 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     // UI_UX_POLISH_PLAN.md §2 "Settings Layout Density": Display/
     // Bluetooth/Time were stretching their rows across the full window
     // width, leaving most of the vertical space looking sparse. Clamping
-    // width and centering reads as a deliberate card group at any
-    // viewport size instead, without touching each page's own layout.
+    // width and centering reads as a deliberate card group regardless of
+    // viewport size or display scale, without touching each page's own
+    // layout - the clamp only ever shrinks below 880px, on a narrower
+    // window or a rail that's currently eating extra width, never grows
+    // past it.
     let content_clamp = adw::Clamp::new();
     content_clamp.set_maximum_size(880);
     content_clamp.set_hexpand(true);
     content_clamp.set_vexpand(true);
     content_clamp.set_child(Some(&content));
-    root.append(&content_clamp);
 
-    let about_page = settings_about_ui::build_about_settings_page();
+    let main_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    main_row.add_css_class("settings-main-row");
+    main_row.set_hexpand(true);
+    main_row.set_vexpand(true);
+    main_row.append(&nav_rail);
+    main_row.append(&content_clamp);
+    root.append(&main_row);
+
+    let (about_page, about_scroller) = settings_about_ui::build_about_settings_page();
     content.add_named(&about_page, Some("about"));
 
     let (network_page, network_osk) = settings_network_ui::build_network_settings_page();
@@ -477,21 +506,31 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         PageOsk::None, // performance
     ];
 
+    let page_scroll_targets = vec![
+        Some(about_scroller), // about
+        None,                 // network
+        None,                 // bluetooth
+        None,                 // display
+        None,                 // audio
+        None,                 // time
+        None,                 // performance
+    ];
+
     // Each OSK-owning page (Network/Bluetooth/Time) builds its own grid
     // but does not parent it anywhere in its own returned widget - it is
     // added here instead, as an overlay over the *whole* settings page
-    // (tile row and all), not just that page's own content_clamp'd area.
+    // (nav rail and all), not just that page's own content_clamp'd area.
     // An earlier version overlaid each page's content individually, which
-    // is exactly where this bug came from: content_clamp's Stack page is
-    // shorter than the tile row + content_clamp box as a whole (the tile
-    // row eats real height above it), so anchoring the OSK to the bottom
-    // of only that smaller area still wasn't enough room at higher
-    // compositor scale (see settings_display.rs's scale picker) - the
-    // grid's natural height exceeded it, and the excess overflowed past
-    // the Stack's own top edge, which clips its children (needed for its
-    // crossfade transition), cutting off the OSK's own top row. Anchoring
-    // to the bottom of the full page instead gives it the most headroom
-    // this window can offer.
+    // is exactly where this bug came from: content_clamp's Stack page can
+    // be shorter than the full root box (the hint bar below it eats real
+    // height), so anchoring the OSK to the bottom of only that smaller
+    // area still wasn't enough room at higher compositor scale (see
+    // settings_display.rs's scale picker) - the grid's natural height
+    // exceeded it, and the excess overflowed past the Stack's own top
+    // edge, which clips its children (needed for its crossfade
+    // transition), cutting off the OSK's own top row. Anchoring to the
+    // bottom of the full page instead gives it the most headroom this
+    // window can offer.
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&root));
     for osk in &page_osks {
@@ -524,6 +563,25 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
             osk_scroller.set_min_content_height(0);
             osk_scroller.set_valign(gtk::Align::End);
             osk_scroller.set_halign(gtk::Align::Fill);
+            // Confirmed live (temporary focus-tracing added for the
+            // About-page scroll investigation): `set_overlay_visible()`
+            // only hides `widget` (the OSK's own grid) - this wrapper
+            // stays visible/mapped the whole time regardless of which
+            // category is showing or whether that page's OSK is even
+            // open, and GtkScrolledWindow defaults to focusable. Every
+            // one of these sits as a permanent overlay sibling of the
+            // whole settings page (see the loop's own doc comment on why
+            // that's needed for layout), so without this,
+            // `state.root.child_focus()` could wander sideways from
+            // whatever page is actually showing into one of these empty,
+            // logically-invisible wrappers instead of moving within (or
+            // failing to move within) that page's own content - exactly
+            // what happened to the About page's Up/Down scroll fallback.
+            // Not needed for the OSK's own functionality: OSK-internal
+            // navigation always calls `child_focus()` on `widget` (the
+            // grid) directly, in the `osk.is_visible()` branch above,
+            // never on this wrapper.
+            osk_scroller.set_focusable(false);
             overlay.add_overlay(&osk_scroller);
         }
     }
@@ -559,6 +617,7 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         content,
         category_buttons,
         page_osks,
+        page_scroll_targets,
         display: display_state,
         perf: perf_state,
         hint_glyphs: hint_bar.glyphs,

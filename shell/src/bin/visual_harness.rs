@@ -61,7 +61,7 @@ fn main() {
     let mut ipc_wait: Option<ipc::IpcHandle> = None;
 
     let content: gtk::Widget = match page.as_str() {
-        "about" => settings_about_ui::build_about_settings_page(),
+        "about" => settings_about_ui::build_about_settings_page().0,
         "network" => settings_network_ui::build_network_settings_page().0,
         "display" => {
             let (ipc, events) = ipc::spawn();

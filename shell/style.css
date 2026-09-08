@@ -699,30 +699,41 @@ button.qam-tab-button:focus:hover {
   color: @shell_fg;
 }
 
-.settings-tile-row {
+.settings-main-row {
   background: none;
-  padding: 28px 44px 6px 44px;
 }
 
-/* Same card language as button.app-card (see the app-grid section above,
- * including why padding must stay in `transition:` alongside margin -
- * same footprint-preserving trade-off, 6+6+18+18=48 vertical either way,
- * and this row is a homogeneous FlowBox too), scaled down for a row of
- * six rather than a handful of launch icons - margin shrinks on focus
- * loss the same way, so gaining focus reads as the tile growing. */
+/* The vertical nav rail replacing the old top tile row - fixed width so
+ * the content pane next to it gets a stable, predictable share of the
+ * window regardless of display scale, and scrollable on its own (see
+ * settings_ui.rs's build_category_rail()) rather than wrapping or
+ * overflowing when every category tile doesn't fit vertically. */
+.settings-nav-rail {
+  min-width: 220px;
+  background: none;
+  padding: 24px 14px;
+  border-right: 1px solid alpha(#FFFFFF, 0.08);
+}
+
+.settings-nav-list {
+  background: none;
+}
+
+/* Same card language as button.app-card (see the app-grid section
+ * above), but sized to a full-width rail row rather than a launcher
+ * tile: no margin/padding growth on focus (that trick existed to grow a
+ * tile in place within a homogeneous row without reflowing its
+ * neighbours - here every row is already full width, so the same size
+ * change would only jitter the rail's scroll position), just a color/
+ * border/shadow highlight instead. */
 button.settings-tile {
-  min-width: 118px;
-  margin: 6px;
-  padding: 18px 12px;
-  border-radius: 18px;
-  border: 2px solid alpha(#FFFFFF, 0.10);
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 2px solid transparent;
   background-image: none;
-  background-color: alpha(#1B0D16, 0.58);
-  box-shadow: 0 2px 10px alpha(#000000, 0.35);
+  background-color: transparent;
   color: @shell_fg_dim;
-  transition: margin 140ms ease-out,
-              padding 140ms ease-out,
-              background-color 140ms ease-out,
+  transition: background-color 140ms ease-out,
               border-color 140ms ease-out,
               box-shadow 140ms ease-out,
               color 140ms ease-out;
@@ -733,25 +744,22 @@ button.settings-tile image {
 }
 
 button.settings-tile label {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
 }
 
 button.settings-tile:hover {
-  background-color: alpha(#2A1522, 0.72);
-  border-color: alpha(#FFFFFF, 0.22);
+  background-color: alpha(#2A1522, 0.55);
   color: @shell_fg;
 }
 
 button.settings-tile.selected,
 button.settings-tile:focus,
 button.settings-tile:focus:hover {
-  margin: 0px;
-  padding: 24px 18px;
   background-color: alpha(#3A1A28, 0.88);
   border-color: @ubuntu_orange;
   box-shadow: 0 0 0 3px alpha(@ubuntu_orange, 0.35),
-              0 14px 34px alpha(#000000, 0.5);
+              0 8px 20px alpha(#000000, 0.4);
   color: @shell_fg;
   outline: none;
 }
@@ -764,7 +772,7 @@ button.settings-tile:focus label {
 }
 
 .settings-content {
-  padding: 12px 60px 40px 60px;
+  padding: 12px 48px 40px 48px;
 }
 
 .settings-status-label {
@@ -776,6 +784,16 @@ button.settings-tile:focus label {
 
 .about-page {
   padding: 4px 0 0 0;
+}
+
+/* This page has no focusable tiles of its own (they're all read-only
+ * live/info readouts) - settings_ui.rs makes the scroller itself the
+ * focus target instead, purely so d-pad Up/Down has something to attach
+ * to for scrolling. It is never activated like a real control, so it
+ * gets no visible focus ring of its own - the rail tile already shows
+ * which page is open. */
+.about-scroller:focus {
+  outline: none;
 }
 
 .about-live-tile,

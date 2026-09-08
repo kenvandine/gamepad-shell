@@ -8,10 +8,12 @@
 // static device/OS tiles plus two live Wi-Fi/Ethernet tiles backed by
 // gp_shell::network_manager (its own NetworkManagerClient, running for
 // the page's whole lifetime rather than map/unmap-gated - see
-// refresh_network()'s call site for why). No gamepad-specific wiring
-// beyond what the shared settings router (settings_ui.rs) provides for
-// free via plain widget focus - none of this page's widgets are
-// focusable, matching the old read-only row list it replaces.
+// refresh_network()'s call site for why). None of this page's widgets
+// are focusable, matching the old read-only row list it replaces - which
+// means settings_ui.rs's usual "move focus with the d-pad" routing has
+// nothing to land on here, so it falls back to driving this page's own
+// `ScrolledWindow` vadjustment (returned alongside the widget) by hand
+// on Up/Down instead.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -270,7 +272,11 @@ fn refresh(state: &Rc<AboutPageState>) {
     refresh_network(state);
 }
 
-pub fn build_about_settings_page() -> gtk::Widget {
+/// Returns the page widget alongside its own `ScrolledWindow` - see the
+/// module doc comment for why settings_ui.rs needs direct access to it
+/// (both as an explicit focus target and, via its `vadjustment()`, to
+/// drive Up/Down scrolling by hand).
+pub fn build_about_settings_page() -> (gtk::Widget, gtk::ScrolledWindow) {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 24);
     page.add_css_class("about-page");
 
@@ -386,5 +392,30 @@ pub fn build_about_settings_page() -> gtk::Widget {
         });
     }
 
-    page.into()
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroller.set_child(Some(&page));
+    scroller.set_vexpand(true);
+    // This page's tiles are all non-focusable (see the module doc
+    // comment), so without this the scroller itself is the *only*
+    // candidate content.child_focus(TabForward) could ever land on when
+    // the rail hands focus over - and it's not a focus stop by default.
+    // Skipped otherwise, Right from the rail would silently fail to move
+    // focus into this page at all, leaving settings_ui.rs's Up/Down
+    // scroll fallback unreachable (it only fires once focus is actually
+    // inside `content`).
+    scroller.set_focusable(true);
+    scroller.add_css_class("about-scroller");
+    // See settings_perf_ui.rs's identical fix for why this needs pinning
+    // to 0 - without it this page can refuse to shrink below its content's
+    // natural height at higher compositor display scales, which is
+    // exactly the case this page's own live tiles run into: three
+    // sparkline charts plus a five-tile info grid is naturally taller
+    // than some scaled viewports.
+    scroller.set_min_content_height(0);
+    root.append(&scroller);
+
+    (root.into(), scroller)
 }
