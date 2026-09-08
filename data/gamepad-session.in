@@ -341,6 +341,44 @@ if [ -f "$display_config" ] && [ ! -s "$display_config" ]; then
     rm -f "$display_config"
 fi
 
+# Backstop: pc-gamepad-gadget's gamepad-pulse-bridge.path/.service is
+# what's actually supposed to create Steam's (and every other snap's)
+# pulse socket symlink - see that repo's install-device hook (and
+# gamepad-model's build.sh for the preseeded-image equivalent) for the
+# real mechanism and the real bug it had: PathChanged=/run/user/1000
+# fired often enough during a busy session start to trip systemd's
+# default start-rate-limit, permanently killing the .path unit for the
+# rest of the boot with no self-heal, silently leaving Steam (and
+# anything else launched in that same opening burst) with no
+# PulseAudio/PipeWire socket - confirmed live via journalctl showing
+# gamepad-pulse-bridge.path: Result: unit-start-limit-hit. Fixed at the
+# source with StartLimitIntervalSec=0 on both units, but keep this
+# duplicate, narrower fix here too as a second line of defense: it costs
+# nothing at idle and covers Steam specifically even if the bridge is
+# ever broken again for some other reason.
+#
+# Steam's pulse/ directory doesn't exist until snapd sets up its own
+# per-user mount namespace, which only happens right as Steam itself
+# first launches - possibly long after this script has already exec'd
+# into the compositor - so this can't just run once up front. Poll for
+# it in the background instead, same shape as the renderD* wait above,
+# but unbounded and left running for the life of the session, since
+# Steam can be (re)launched at any time and a snap refresh could recreate
+# a broken pulse/ directory again later.
+if [ -n "${SNAP:-}" ]; then
+    (
+        uid="$(id -u)"
+        pipewire_native="/run/user/${uid}/snap.pipewire/pulse/native"
+        steam_pulse_dir="/run/user/${uid}/snap.steam/pulse"
+        while :; do
+            if [ -S "${pipewire_native}" ] && [ -d "${steam_pulse_dir}" ] && [ ! -e "${steam_pulse_dir}/native" ]; then
+                ln -sfn "${pipewire_native}" "${steam_pulse_dir}/native" 2>/dev/null || true
+            fi
+            sleep 2
+        done
+    ) &
+fi
+
 # GDM normally provides a session bus, but a bare `startx`-style launch or a
 # minimal image may not; the shell needs one for GSettings and app launching.
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
