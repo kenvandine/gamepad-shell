@@ -2605,9 +2605,79 @@ fn wire_focus_highlight(state: &Rc<ShellState>) {
         ];
         if classes.iter().any(|class| focus.has_css_class(class)) {
             focus.add_css_class("selected");
-            *state.selected.borrow_mut() = Some(focus);
+            *state.selected.borrow_mut() = Some(focus.clone());
+            scroll_focused_into_view(&focus);
         }
     });
+}
+
+/// Newly-focused button.app-card/.settings-tile/etc grow via a 140ms CSS
+/// transition (margin/padding easing - see button.app-card's own doc
+/// comment in style.css) once "selected" lands above. GTK's own
+/// focus-in autoscroll (the "focusing is what scrolls it into view"
+/// behavior select_switcher_index() relies on) only ever sees the
+/// pre-grow allocation at the moment focus changes, so a card in the
+/// last visible row can finish growing with its bottom edge clipped by
+/// the ScrolledWindow's viewport - worse at larger UI scale factors,
+/// where the grow delta is bigger. Re-checks and re-clamps once
+/// immediately (covers the common case with no visible jump) and once
+/// more after the transition settles.
+fn scroll_focused_into_view(focus: &gtk::Widget) {
+    let mut ancestor = focus.parent();
+    let scrolled = loop {
+        match ancestor {
+            Some(widget) => {
+                if let Ok(scrolled) = widget.clone().downcast::<gtk::ScrolledWindow>() {
+                    break Some(scrolled);
+                }
+                ancestor = widget.parent();
+            }
+            None => break None,
+        }
+    };
+    let Some(scrolled) = scrolled else {
+        return;
+    };
+
+    for delay_ms in [0, 160] {
+        let focus = focus.clone();
+        let scrolled = scrolled.clone();
+        glib::timeout_add_local_once(Duration::from_millis(delay_ms), move || {
+            clamp_widget_into_view(&focus, &scrolled);
+        });
+    }
+}
+
+fn clamp_widget_into_view(focus: &gtk::Widget, scrolled: &gtk::ScrolledWindow) {
+    // Guards against a queued 160ms correction firing after focus has
+    // already moved on (e.g. rapid d-pad repeats) and yanking the
+    // viewport back to a card that's no longer selected. Widget::
+    // has_focus() won't do here - it also requires the toplevel's own
+    // "is-active" state, which this layer-shell overlay surface (not a
+    // normal xdg-toplevel) may never actually get set on by the
+    // compositor. is_focus() is the GTK3-style check that only looks at
+    // whether this is the root's focus widget, regardless of activeness.
+    if !focus.is_focus() {
+        return;
+    }
+    let Some(bounds) = focus.compute_bounds(scrolled) else {
+        return;
+    };
+    let viewport_height = f64::from(scrolled.height());
+    let overflow_bottom = f64::from(bounds.y() + bounds.height()) - viewport_height;
+    let overflow_top = -f64::from(bounds.y());
+
+    let delta = if overflow_bottom > 0.0 {
+        overflow_bottom
+    } else if overflow_top > 0.0 {
+        -overflow_top
+    } else {
+        return;
+    };
+
+    let adjustment = scrolled.vadjustment();
+    let max_value = (adjustment.upper() - adjustment.page_size()).max(adjustment.lower());
+    adjustment.set_value((adjustment.value() + delta).clamp(adjustment.lower(), max_value));
 }
 
 /// Looks for a toplevel whose resolved app-id identity matches `id`,
