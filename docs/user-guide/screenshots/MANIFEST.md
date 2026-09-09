@@ -58,14 +58,14 @@ regular photos are fine for the hardware/button close-ups.
 - For hardware photos (22, 23, 25, 26, 28, 29, 32, 33), even, diffuse
   lighting with no glare on the buttons will make callout labels much
   easier to read once annotated.
-- The shell screenshots can be captured on-device with `gp-shot` (see the
+- The shell screenshots can be captured on-device with `gamepad-shell.screenshot` (see the
   main [README.md](../../README.md#screenshots--screen-recording)):
   ```bash
-  ssh player@handheld 'gp-shot shot.png'
+  ssh player@handheld 'gamepad-shell.screenshot shot.png'
   scp player@handheld:shot.png .
   ```
 - Shots 34-40 (Ch. 0, the USB installer) happen before Ubuntu Gamepad is
-  even on the device, so `gp-shot` isn't available yet. They're currently
+  even on the device, so `gamepad-shell.screenshot` isn't available yet. They're currently
   filled with reconstructed images (36-40 are real `whiptail` dialogs
   rendered offscreen with `install.sh`'s own `NEWT_COLORS`, pixel-accurate
   down to the box-drawing chars; 34-35 are hand-drawn mockups). Swap in a

@@ -9,17 +9,11 @@ With Wi-Fi connected, you're ready to sign into Steam and start playing.
 
 ![the Home screen app grid with the Steam tile highlighted.](screenshots/09-home-steam-tile.png)
 
-> 🖼️ **Screenshot needed:** `screenshots/09-home-steam-tile.png` — the Home
-> screen app grid with the Steam tile highlighted.
-
 Steam opens directly into its controller-friendly **Big Picture** mode —
 you'll never see Steam's regular desktop/mouse-driven interface on this
 device.
 
 ![the Steam splash/loading screen the first time it starts.](screenshots/10-steam-launching.png)
-
-> 🖼️ **Screenshot needed:** `screenshots/10-steam-launching.png` — the
-> Steam splash/loading screen the first time it starts.
 
 ## Signing in
 
@@ -27,9 +21,6 @@ device.
    your Steam account name and password.
 
 ![the Steam Big Picture sign-in screen with the username field focused.](screenshots/11-steam-signin-screen.png)
-
-> 🖼️ **Screenshot needed:** `screenshots/11-steam-signin-screen.png` — the
-> Steam Big Picture sign-in screen with the username field focused.
 
 2. Press **A** on the username field to bring up an on-screen keyboard and
    type your Steam account name, then repeat for your password.
@@ -42,9 +33,6 @@ device.
      **B** to close it).
 
 ![the on-screen keyboard open over a Steam text field, typing in progress.](screenshots/12-steam-onscreen-keyboard.png)
-
-> 🖼️ **Screenshot needed:** `screenshots/12-steam-onscreen-keyboard.png` —
-> the on-screen keyboard open over a Steam text field, typing in progress.
 
 3. Highlight **Sign In** and press **A**.
 
@@ -67,9 +55,6 @@ list — all navigable with the same D-pad/stick + **A**/**B** controls
 you've used so far.
 
 ![the Steam Big Picture home/library screen after a successful sign-in.](screenshots/14-steam-bigpicture-library.png)
-
-> 🖼️ **Screenshot needed:** `screenshots/14-steam-bigpicture-library.png` —
-> the Steam Big Picture home/library screen after a successful sign-in.
 
 **To leave Steam and return to the Home screen at any time:** tap the
 **Guide button** (the branded button in the middle of the controller —

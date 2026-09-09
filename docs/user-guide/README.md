@@ -34,6 +34,19 @@ Every page in this guide is meant to work equally well printed out, read on
 a phone, or read on a second monitor while you set the device up next to
 you.
 
+## Building a PDF
+
+`render-docs` renders any number of these chapters into a single PDF:
+
+```sh
+./render-docs --out user-guide.pdf 00-installing-from-usb.md 01-first-boot-and-wifi.md
+```
+
+Run with no file arguments to render every numbered chapter (00-07) in
+order into `user-guide.pdf`. It needs Chrome/Chromium on `$PATH` (used
+headless for the Markdown→PDF step) and sets up its own Python venv
+on first run. See `./render-docs --help` for options.
+
 ---
 
 ### Note for whoever is finishing this guide

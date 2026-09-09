@@ -34,3 +34,4 @@ stage/
 # maintaining a per-crate exception list that regenerating vendor/ would
 # keep breaking.
 !vendor/**
+.venv/

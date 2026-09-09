@@ -15,11 +15,6 @@ it's already running.
 
 ![the full Home screen with a handful of app tiles and the top status bar visible, annotated (if possible) with labels pointing at the clock, battery, Wi-Fi icon, and gear icon.](screenshots/15-home-overview.png)
 
-> 🖼️ **Screenshot needed:** `screenshots/15-home-overview.png` — the full
-> Home screen with a handful of app tiles and the top status bar visible,
-> annotated (if possible) with labels pointing at the clock, battery, Wi-Fi
-> icon, and gear icon.
-
 | Button | Action |
 | --- | --- |
 | **D-pad / Left Stick** | Move the highlight around the grid |
@@ -31,10 +26,6 @@ it's already running.
 | **LB / RB** | Jump between rows quickly |
 
 ![the Home screen after pressing **Y** to reveal the full list of installed apps (not just the curated library).](screenshots/16-home-all-apps.png)
-
-> 🖼️ **Screenshot needed:** `screenshots/16-home-all-apps.png` — the Home
-> screen after pressing **Y** to reveal the full list of installed apps
-> (not just the curated library).
 
 ## The Guide button
 
@@ -61,9 +52,6 @@ recent first.
 
 ![the task switcher overlay with two or three recent apps shown.](screenshots/17-task-switcher.png)
 
-> 🖼️ **Screenshot needed:** `screenshots/17-task-switcher.png` — the task
-> switcher overlay with two or three recent apps shown.
-
 - **LB / RB** step left/right through the list.
 - Release **Guide** to jump straight to whichever app is highlighted.
 - **B** cancels and returns you to whatever you were doing.
@@ -74,9 +62,6 @@ recent first.
 visible behind it — for the things worth adjusting without quitting:
 
 ![the Quick Access Menu open over a running game, showing its tabs.](screenshots/18-quick-access-menu.png)
-
-> 🖼️ **Screenshot needed:** `screenshots/18-quick-access-menu.png` — the
-> Quick Access Menu open over a running game, showing its tabs.
 
 It has three tabs:
 
@@ -132,11 +117,6 @@ as tiles rather than a menu list:
 
 ![the Settings > Bluetooth page, showing "Saved & Paired Devices" and "Discovered Devices" sections (used again in (Chapter 6)(06-bluetooth-controllers.md)).](screenshots/20-settings-bluetooth.png)
 
-> 🖼️ **Screenshot needed:** `screenshots/20-settings-bluetooth.png` — the
-> Settings > Bluetooth page, showing "Saved & Paired Devices" and
-> "Discovered Devices" sections (used again in
-> [Chapter 6](06-bluetooth-controllers.md)).
-
 ## Hardware buttons
 
 A couple of buttons live on the device itself rather than as part of the
@@ -148,9 +128,6 @@ controller layout:
   indicator.
 
 ![the power menu with Restart, Suspend, and Power Off options.](screenshots/21-power-menu.png)
-
-> 🖼️ **Screenshot needed:** `screenshots/21-power-menu.png` — the power
-> menu with Restart, Suspend, and Power Off options.
 
 Next, pick the chapter for your controller:
 

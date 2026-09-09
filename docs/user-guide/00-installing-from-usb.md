@@ -12,24 +12,14 @@ a USB installer stick before it has ever run Ubuntu Gamepad.
 > Once the install finishes and the device reboots into Ubuntu Gamepad,
 > you can put the keyboard away.
 
-> **About the screenshots in this chapter:** these are text-mode screens
-> that run before Ubuntu Gamepad's own screenshot tool (`gp-shot`) is
-> available, so they're reconstructed rather than captured from a device.
-> The four installer dialogs (36-40) are pixel-accurate — actual
-> `whiptail` output rendered offscreen with the same colors `install.sh`
-> uses. The boot menu and GRUB menu (34-35) are illustrative mockups;
-> your firmware's boot menu in particular will look different by vendor,
-> though the GRUB entry itself will read "Install Ubuntu Gamepad" as
-> shown.
-
 ## Before you begin
 
 You'll need:
 
 - A USB drive (8 GB or larger) with the installer ISO written to it. The
   ISO is built with `gamepad-installer/build-iso.sh` and is a standard
-  bootable image — write it to the drive with a tool like
-  [balenaEtcher](https://etcher.balena.io/) or `dd`.
+  bootable image — write it to the drive with a tool like Ubuntu's `usb-creator-gtk` or
+  [balenaEtcher](https://etcher.balena.io/).
 - A USB keyboard plugged into the device.
 - The device connected to power for the duration of the install.
 
