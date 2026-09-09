@@ -10,6 +10,9 @@ controller in your hands.
 
 ## What's in this guide
 
+0. **[Installing from USB](00-installing-from-usb.md)** — flash a new
+   device from a USB installer stick before its first boot. Skip this if
+   your device already came with Ubuntu Gamepad installed.
 1. **[First Boot & Connecting to Wi-Fi](01-first-boot-and-wifi.md)** —
    power on your device for the first time and get it online.
 2. **[Signing into Steam](02-signing-into-steam.md)** — log into your Steam

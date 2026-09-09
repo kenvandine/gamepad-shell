@@ -44,6 +44,13 @@ regular photos are fine for the hardware/button close-ups.
 | 31 | `31-bluetooth-settings-lists.png` | Ch. 6 | Bluetooth settings page with entries in both Saved/Paired and Discovered lists |
 | 32 | `32-xbox-controller-labeled.png` | Ch. 6 | Full photo of Xbox controller, all buttons labeled |
 | 33 | `33-ds4-controller-labeled.png` | Ch. 6 | Full photo of DS4, all buttons labeled |
+| 34 | `34-boot-menu-usb-drive.png` | Ch. 0 | Firmware's one-time boot menu with the USB installer drive listed — **filled with a generic mockup**, replace with a real photo if you want your device's actual firmware UI |
+| 35 | `35-grub-install-entry.png` | Ch. 0 | GRUB menu with "Install Ubuntu Gamepad" highlighted as the default entry — **filled with a mockup** matching the real entry text |
+| 36 | `36-installer-welcome.png` | Ch. 0 | Installer welcome dialog warning that the internal disk will be erased — **filled**, rendered from the real `install.sh` whiptail dialog |
+| 37 | `37-installer-disk-confirm.png` | Ch. 0 | Disk confirmation dialog (device/size/model), "No" highlighted by default — **filled**, rendered from the real dialog (sample device path/size/model) |
+| 38 | `38-installer-progress.png` | Ch. 0 | "Installing" progress gauge while the image is written — **filled**, rendered from the real dialog |
+| 39 | `39-installer-complete.png` | Ch. 0 | "Installation Complete" dialog reporting bytes written — **filled**, rendered from the real dialog |
+| 40 | `40-installer-reboot-menu.png` | Ch. 0 | Final reboot/power-off menu — **filled**, rendered from the real dialog |
 
 ## Tips for consistent-looking shots
 
@@ -57,3 +64,10 @@ regular photos are fine for the hardware/button close-ups.
   ssh player@handheld 'gp-shot shot.png'
   scp player@handheld:shot.png .
   ```
+- Shots 34-40 (Ch. 0, the USB installer) happen before Ubuntu Gamepad is
+  even on the device, so `gp-shot` isn't available yet. They're currently
+  filled with reconstructed images (36-40 are real `whiptail` dialogs
+  rendered offscreen with `install.sh`'s own `NEWT_COLORS`, pixel-accurate
+  down to the box-drawing chars; 34-35 are hand-drawn mockups). Swap in a
+  camera photo (or capture-card grab) of the real screen any time — same
+  filenames, drop-in replacement.
