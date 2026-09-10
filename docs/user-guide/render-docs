@@ -1,0 +1,116 @@
+#!/bin/bash
+set -euo pipefail
+
+usage() {
+    cat >&2 <<EOF
+Usage: $0 [--out FILE.pdf] [--title TITLE] [MARKDOWN...]
+
+Renders one or more user-guide Markdown chapters into a single PDF.
+
+  --out FILE.pdf   Output path (default: user-guide.pdf, in the current
+                    directory).
+  --title TITLE    Title-page heading (default: "Ubuntu Gamepad — User
+                    Guide").
+  MARKDOWN...      Chapter files, in the order they should appear. If
+                    omitted, all NN-*.md chapters in this script's
+                    directory are rendered in numeric order (README.md is
+                    never included automatically).
+
+Example:
+  ./render-docs --out user-guide.pdf \\
+      00-installing-from-usb.md 01-first-boot-and-wifi.md
+
+Requires a Chrome/Chromium build for the actual Markdown->PDF step
+(google-chrome, google-chrome-stable, chromium, or chromium-browser -
+whichever is found first on \$PATH); a local Python venv is created
+alongside this script on first run for Markdown->HTML conversion.
+EOF
+    exit 1
+}
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OUT="user-guide.pdf"
+TITLE="Ubuntu Gamepad — User Guide"
+FILES=()
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --out)   OUT="$2"; shift 2 ;;
+        --title) TITLE="$2"; shift 2 ;;
+        -h|--help) usage ;;
+        --) shift; FILES+=("$@"); break ;;
+        -*) echo "Error: unknown option: $1" >&2; usage ;;
+        *) FILES+=("$1"); shift ;;
+    esac
+done
+
+if [ "${#FILES[@]}" -eq 0 ]; then
+    shopt -s nullglob
+    FILES=("$SCRIPT_DIR"/[0-9][0-9]-*.md)
+    shopt -u nullglob
+    if [ "${#FILES[@]}" -eq 0 ]; then
+        echo "Error: no Markdown files given and none found in $SCRIPT_DIR" >&2
+        exit 1
+    fi
+fi
+
+for f in "${FILES[@]}"; do
+    if [ ! -f "$f" ]; then
+        echo "Error: no such file: $f" >&2
+        exit 1
+    fi
+done
+
+CHROME=""
+for c in google-chrome google-chrome-stable chromium chromium-browser; do
+    if command -v "$c" >/dev/null 2>&1; then
+        CHROME="$c"
+        break
+    fi
+done
+if [ -z "$CHROME" ]; then
+    echo "Error: no Chrome/Chromium binary found on \$PATH (tried google-chrome, google-chrome-stable, chromium, chromium-browser)." >&2
+    exit 1
+fi
+
+REQUIREMENTS="$SCRIPT_DIR/requirements.txt"
+VENV_DIR="$SCRIPT_DIR/.venv"
+VENV_STAMP="$VENV_DIR/.installed-from-requirements"
+if [ ! -f "$VENV_STAMP" ] || [ "$REQUIREMENTS" -nt "$VENV_STAMP" ]; then
+    echo "Setting up Python venv at $VENV_DIR..."
+    python3 -m venv "$VENV_DIR"
+    "$VENV_DIR/bin/pip" install --quiet --upgrade pip
+    "$VENV_DIR/bin/pip" install --quiet -r "$REQUIREMENTS"
+    touch "$VENV_STAMP"
+fi
+
+# Resolve --out against the caller's cwd before we cd anywhere, and while
+# it may not exist yet (readlink -m tolerates that).
+OUT_ABS="$(readlink -m "$OUT")"
+
+# A snap-packaged Chrome/Chromium can only write inside $HOME (its output
+# path is silently swallowed otherwise - it still prints "N bytes written
+# to file ..." even though nothing landed on disk), so render into a
+# scratch dir under $HOME and copy the result to wherever --out actually
+# points, ourselves, with plain cp (not subject to that confinement).
+WORK="$(mktemp -d --tmpdir="$HOME" render-docs.XXXXXX)"
+trap 'rm -rf "$WORK"' EXIT
+
+HTML_OUT="$WORK/guide.html"
+PDF_OUT="$WORK/guide.pdf"
+
+"$VENV_DIR/bin/python3" "$SCRIPT_DIR/render_docs.py" \
+    --title "$TITLE" --html-out "$HTML_OUT" "${FILES[@]}"
+
+"$CHROME" --headless=new --disable-gpu \
+    --print-to-pdf="$PDF_OUT" --no-pdf-header-footer \
+    "file://$HTML_OUT" >/dev/null 2>&1
+
+if [ ! -s "$PDF_OUT" ]; then
+    echo "Error: $CHROME did not produce a PDF." >&2
+    exit 1
+fi
+
+mkdir -p "$(dirname "$OUT_ABS")"
+cp "$PDF_OUT" "$OUT_ABS"
+echo "Wrote $OUT_ABS"

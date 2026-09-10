@@ -49,9 +49,9 @@ on first run. See `./render-docs --help` for options.
 
 ---
 
-### Note for whoever is finishing this guide
+### Notes
 
-Every screenshot in this guide is a placeholder. Look for a line like this:
+Some screenshots in this guide are placeholders. Look for a line like this:
 
 > 🖼️ **Screenshot needed:** *description of exactly what to capture*
 
