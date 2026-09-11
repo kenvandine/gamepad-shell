@@ -61,10 +61,10 @@ install_data(
   install_dir: '/usr/lib/systemd/system',
 )
 
-# Same reasoning as gamepad-btinputd.service just above - see powerd/
+# Same reasoning as gamepad-btinputd.service just above - see gamepadd/
 # and debian/rules for where the binary itself actually gets built.
 install_data(
-  'gamepad-powerd.service',
+  'gamepadd.service',
   install_dir: '/usr/lib/systemd/system',
 )
 

@@ -10,8 +10,9 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 # with a Cargo.lock.
 export CARGO_NET_OFFLINE = true
 
-# The Rust binaries (btinputd, shell, gamepad-record) are built
-# release-profile with `strip = true` (Cargo.toml) - they carry no debug
+# The Rust binaries (btinputd, gamepadd, msi-mode-reset, shell,
+# gamepad-record) are built release-profile with `strip = true`
+# (Cargo.toml) - they carry no debug
 # sections for dh_dwz/dh_strip to split off in the first place (hence its
 # ".debug_info section not present" warnings), so an automatic -dbgsym
 # package here would just be empty packaging overhead, not useful debug
@@ -27,7 +28,11 @@ override_dh_auto_configure:
 override_dh_auto_build:
 	dh_auto_build --buildsystem=meson
 	cargo build --release --manifest-path btinputd/Cargo.toml
-	cargo build --release --manifest-path powerd/Cargo.toml
+	# Builds both bin targets in this package: gamepadd itself and
+	# msi-mode-reset (gamepadd/src/bin/msi-mode-reset.rs) - cargo builds
+	# every bin target in a package by default, not just the one
+	# matching the package name.
+	cargo build --release --manifest-path gamepadd/Cargo.toml
 	cargo build --release --manifest-path shell/Cargo.toml --bin gamepad-shell
 	cargo build --release --manifest-path tools/Cargo.toml --bin gamepad-record
 
@@ -35,8 +40,10 @@ override_dh_auto_install:
 	dh_auto_install --buildsystem=meson
 	install -D -m0755 btinputd/target/release/gamepad-btinputd \
 		debian/tmp/usr/libexec/gamepad-btinputd
-	install -D -m0755 powerd/target/release/gamepad-powerd \
-		debian/tmp/usr/libexec/gamepad-powerd
+	install -D -m0755 gamepadd/target/release/gamepadd \
+		debian/tmp/usr/libexec/gamepadd
+	install -D -m0755 gamepadd/target/release/msi-mode-reset \
+		debian/tmp/usr/libexec/msi-mode-reset
 	install -D -m0755 target/release/gamepad-shell \
 		debian/tmp/usr/bin/gamepad-shell
 	install -D -m0755 target/release/gamepad-record \

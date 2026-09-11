@@ -1,0 +1,26 @@
+[Unit]
+Description=Gamepad Shell privileged hardware helper daemon
+After=dbus.service
+Wants=dbus.service
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/gamepadd
+Restart=always
+RestartSec=2
+# Needs real root, unlike gamepad-btinputd's dedicated unprivileged user:
+# this writes to powercap sysfs (RAPL, constraint_0_power_limit_uw is
+# root:root 0644 with no group-writable variant on any distro checked so
+# far), /dev/cpu/*/msr via ryzenadj on AMD hardware, and /dev/hidraw*
+# (root:root 0600) for the MSI Claw controller-mode fixup - none of
+# these are reachable through a capability grant or udev ACL the way,
+# say, backlight's write access is. See gamepadd/src/rapl.rs,
+# gamepadd/src/ryzenadj.rs and gamepadd/src/msi_claw.rs for what each
+# backend actually touches.
+User=root
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
