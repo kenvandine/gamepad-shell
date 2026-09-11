@@ -1,3 +1,22 @@
+gamepad-shell (0.2.0) resolute; urgency=medium
+
+  * Catch packaging up with the feature/fix commits that landed since
+    0.1.0 without a matching packaging update:
+    - Renamed the gamepad-powerd package/daemon to gamepadd: it grew
+      GPU clock scaling, battery charge-limit and platform-profile
+      control, and the MSI Claw controller-mode fixup, so "power"
+      no longer describes everything it does. Breaks/Replaces the old
+      gamepad-powerd for a clean upgrade.
+    - Package the new msi-mode-reset command-line escape hatch
+      alongside gamepadd (usr/libexec/msi-mode-reset).
+    - Settings > Audio (output-device selection/testing), airplane
+      mode and expanded Quick Access Menu, and other shell/compositor
+      fixes accumulated since the initial release.
+    - Fixed Homepage/Vcs-Git/Vcs-Browser/copyright Source URLs, stale
+      since the ubuntu-handheld -> gamepad rebrand.
+
+ -- Ken VanDine <ken.vandine@canonical.com>  Fri, 11 Sep 2026 12:00:00 -0400
+
 gamepad-shell (0.1.0) resolute; urgency=medium
 
   * Initial release.

@@ -1,0 +1,3 @@
+usr/libexec/gamepadd
+usr/libexec/msi-mode-reset
+usr/lib/systemd/system/gamepadd.service

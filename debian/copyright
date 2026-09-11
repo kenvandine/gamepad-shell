@@ -1,7 +1,7 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: gamepad-shell
 Upstream-Contact: Ken VanDine <ken.vandine@canonical.com>
-Source: https://github.com/kenvandine/ubuntu-handheld-shell
+Source: https://github.com/kenvandine/gamepad-shell
 
 Files: *
 Copyright: 2026 Canonical Ltd.
