@@ -436,7 +436,7 @@ fn main() -> glib::ExitCode {
 
     app.connect_activate(|app| {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
-        load_style();
+        gp_shell::style::load_style();
 
         let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
             .inspect_err(|error| tracing::debug!(%error, "cannot reach the system bus"))
@@ -2920,39 +2920,6 @@ fn open_url(uri: &str) -> Result<(), glib::Error> {
         gio::Cancellable::NONE,
     )?;
     Ok(())
-}
-
-/// Compile-time default; see app_catalog.rs's identical constant. Where
-/// data/meson.build installs style.css. Same packaging-relocation problem
-/// as GAMEPAD_SHELL_BINARY/GAMEPAD_FALLBACK_WALLPAPER above: wrong inside
-/// a snap's mount namespace (confirmed on a real boot - the CARGO_MANIFEST_DIR
-/// fallback below isn't just unused there, it's actively wrong too, since
-/// it bakes in the *build machine's* temp directory).
-const PKGDATADIR: &str = "/usr/share/gamepad-shell";
-
-/// Installed path first, falling back to the source tree so `cargo run`/
-/// run-nested.sh keep working without an install step.
-fn style_css_path() -> std::path::PathBuf {
-    let pkgdatadir = match std::env::var_os("GAMEPAD_PKGDATADIR") {
-        Some(dir) => std::path::PathBuf::from(dir),
-        None => std::path::PathBuf::from(PKGDATADIR),
-    };
-    let installed = pkgdatadir.join("style.css");
-    if installed.exists() {
-        return installed;
-    }
-    std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/style.css"))
-}
-
-fn load_style() {
-    let provider = gtk::CssProvider::new();
-    provider.load_from_path(style_css_path());
-
-    gtk::style_context_add_provider_for_display(
-        &gtk::gdk::Display::default().expect("no default display"),
-        &provider,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-    );
 }
 
 // ---------------------------------------------------------------- wallpaper
