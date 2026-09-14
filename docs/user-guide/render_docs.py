@@ -71,6 +71,10 @@ hr { border: none; border-top: 1px solid #ccc; margin: 2em 0; }
   display: block; transform: translateY(5%);
 }
 .titlepage h1 { border: none; font-size: 30pt; margin: 0; }
+.titlepage .disclaimer {
+  border-left: 4px solid #e95420; background: #fdf1ec; color: #333;
+  padding: 0.5em 1em; margin: 0 0 2em; font-size: 10.5pt; max-width: 32em;
+}
 .toc { list-style: none; padding: 0; }
 .toc li { margin: 0.5em 0; font-size: 11.5pt; }
 .toc a { color: #1a1a1a; }
@@ -113,11 +117,13 @@ def rewrite_urls(fragment: str, source_dir: Path, anchor_by_basename: dict) -> s
 
     fragment = re.sub(
         r'(<img\b[^>]*\bsrc=")([^"]+)(")',
-        lambda m: fix(m, "src"), fragment,
+        lambda m: fix(m, "src"),
+        fragment,
     )
     fragment = re.sub(
         r'(<a\b[^>]*\bhref=")([^"]+)(")',
-        lambda m: fix(m, "href"), fragment,
+        lambda m: fix(m, "href"),
+        fragment,
     )
     return fragment
 
@@ -134,8 +140,7 @@ def build_html(md_paths, title: str) -> str:
 
         m = re.search(r"<h1[^>]*>(.*?)</h1>", body, re.S)
         chapter_title = (
-            html.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip()
-            if m else p.stem
+            html.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip() if m else p.stem
         )
         anchor = anchor_by_basename[p.name]
         toc_entries.append((anchor, chapter_title))
@@ -157,6 +162,9 @@ def build_html(md_paths, title: str) -> str:
 <section class="titlepage">
   {hero_img}
   <div class="title-line">{logo_img}<h1>{html.escape(title)}</h1></div>
+  <p class="disclaimer"><strong>Prototype documentation.</strong> Ubuntu
+  Gamepad is a work in progress prototype — screens, features, and instructions in
+  this guide may change.</p>
   <ul class="toc">{toc_html}</ul>
 </section>
 """
@@ -174,7 +182,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("md_files", nargs="+", help="Markdown chapter files, in order")
     ap.add_argument("--title", default="Ubuntu Gamepad — User Guide")
-    ap.add_argument("--html-out", required=True, help="Path to write the intermediate HTML")
+    ap.add_argument(
+        "--html-out", required=True, help="Path to write the intermediate HTML"
+    )
     args = ap.parse_args()
 
     paths = load_markdown_files(args.md_files)
