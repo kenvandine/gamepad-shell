@@ -232,6 +232,15 @@ export MIR_SERVER_IDLE_TIMEOUT
 MIR_SERVER_BYPASS="${MIR_SERVER_BYPASS:-1}"
 export MIR_SERVER_BYPASS
 
+# Mir's own compositor report is off by default, so without this the bypass
+# state above is invisible - no log line exists to confirm it. With "log",
+# src/server/report/logging/compositor_report.cpp emits a "Display ...
+# bypass ON/OFF" line on every state change plus a throttled (max 1/sec)
+# "N% bypassed" summary, both informational severity, component
+# "compositor" - visible via `journalctl -u gamepad-shell@<user>.service`.
+MIR_SERVER_COMPOSITOR_REPORT="${MIR_SERVER_COMPOSITOR_REPORT:-log}"
+export MIR_SERVER_COMPOSITOR_REPORT
+
 # A layout picked from the in-shell Settings > Display page, if any. This is
 # a plain default, not an override: an explicit MIR_SERVER_DISPLAY_LAYOUT
 # from session.conf below still wins, the same as it always has.
