@@ -221,14 +221,16 @@ export MIR_SERVER_CURSOR
 MIR_SERVER_IDLE_TIMEOUT="${MIR_SERVER_IDLE_TIMEOUT:-300}"
 export MIR_SERVER_IDLE_TIMEOUT
 
-# Let the gbm-kms/atomic-kms display platforms scan a fullscreen client's
-# buffer straight out to a KMS plane instead of compositing it, cutting a
-# full render pass off the latency of the common case on this device: one
-# game filling the screen. A no-op on any other platform (nested/X11 dev
-# builds), since only those two register this option. Trade-off accepted:
-# compositor/timing_renderer.cpp's frame-timing capture only sees frames
-# that go through the renderer, so perf-report/the Settings > Performance
-# HUD goes stale for exactly the fullscreen stretches bypass covers.
+# Let a fullscreen client's buffer scan straight out to a KMS plane instead
+# of compositing it, cutting a full render pass off the latency of the
+# common case on this device: one game filling the screen. Also needs
+# MIR_SERVER_PLATFORM_DISPLAY_LIBS below and a Mir build carrying the
+# linux-dmabuf SCANOUT-tranche fix - see that var's own comment. A no-op on
+# any platform that doesn't register this option (nested/X11 dev builds).
+# Trade-off accepted: compositor/timing_renderer.cpp's frame-timing capture
+# only sees frames that go through the renderer, so perf-report/the
+# Settings > Performance HUD goes stale for exactly the fullscreen
+# stretches bypass covers.
 MIR_SERVER_BYPASS="${MIR_SERVER_BYPASS:-1}"
 export MIR_SERVER_BYPASS
 
@@ -240,6 +242,24 @@ export MIR_SERVER_BYPASS
 # "compositor" - visible via `journalctl -u gamepad-shell@<user>.service`.
 MIR_SERVER_COMPOSITOR_REPORT="${MIR_SERVER_COMPOSITOR_REPORT:-log}"
 export MIR_SERVER_COMPOSITOR_REPORT
+
+# gbm-kms - the display platform Mir auto-selects on every device tested so
+# far (confirmed real hardware: AMD Strix Halo and Intel Meteor Lake) -
+# never actually bypasses: its Platform::maybe_create_provider() has no
+# case for DmaBufDisplayAllocator::Tag at all, so the dmabuf-import-for-
+# scanout path buffer_allocator.cpp asks for via
+# acquire_compatible_allocator<DmaBufDisplayAllocator>() always comes back
+# null, regardless of what the client's buffer looks like. atomic-kms's
+# equivalent function does implement it - confirmed live, with
+# MIR_SERVER_BYPASS above and a Mir build carrying the linux-dmabuf
+# SCANOUT-tranche patch (debian/patches/1008_linux-dmabuf-advertise-
+# scanout-tranche.patch in this project's own Mir package build - stock
+# Mir 2.25.2 never flags any tranche as scan-out-capable, so no client
+# ever allocates a bypass-eligible buffer in the first place), this is
+# what actually gets "bypass ON"/"100% bypassed" in the compositor report
+# for a real fullscreen game, on both GPU vendors tested.
+MIR_SERVER_PLATFORM_DISPLAY_LIBS="${MIR_SERVER_PLATFORM_DISPLAY_LIBS:-mir:atomic-kms}"
+export MIR_SERVER_PLATFORM_DISPLAY_LIBS
 
 # A layout picked from the in-shell Settings > Display page, if any. This is
 # a plain default, not an override: an explicit MIR_SERVER_DISPLAY_LAYOUT
