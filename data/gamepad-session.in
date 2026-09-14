@@ -221,6 +221,17 @@ export MIR_SERVER_CURSOR
 MIR_SERVER_IDLE_TIMEOUT="${MIR_SERVER_IDLE_TIMEOUT:-300}"
 export MIR_SERVER_IDLE_TIMEOUT
 
+# Let the gbm-kms/atomic-kms display platforms scan a fullscreen client's
+# buffer straight out to a KMS plane instead of compositing it, cutting a
+# full render pass off the latency of the common case on this device: one
+# game filling the screen. A no-op on any other platform (nested/X11 dev
+# builds), since only those two register this option. Trade-off accepted:
+# compositor/timing_renderer.cpp's frame-timing capture only sees frames
+# that go through the renderer, so perf-report/the Settings > Performance
+# HUD goes stale for exactly the fullscreen stretches bypass covers.
+MIR_SERVER_BYPASS="${MIR_SERVER_BYPASS:-1}"
+export MIR_SERVER_BYPASS
+
 # A layout picked from the in-shell Settings > Display page, if any. This is
 # a plain default, not an override: an explicit MIR_SERVER_DISPLAY_LAYOUT
 # from session.conf below still wins, the same as it always has.
