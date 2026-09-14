@@ -70,7 +70,13 @@ pub fn persist_choice(name: &str) -> std::io::Result<()> {
 /// every other client's buffers, alone.
 pub const SCALE_PRESETS: &[(&str, &str)] = &[("1", "100%"), ("1.5", "150%"), ("1.75", "175%"), ("2", "200%")];
 
-const DEFAULT_UI_SCALE: &str = "1";
+/// Matches the old compositor-scale default (data/gamepad-compositor.display's
+/// former header comment: Lenovo ships the Legion Go S at 200% Windows
+/// scaling out of the box and recommends 150%) - without this, a fresh
+/// install with no ui-scale file yet would render at 100% out of the box
+/// until someone visits Settings > Display, a real legibility regression
+/// from what the compositor-scale default used to give for free.
+const DEFAULT_UI_SCALE: &str = "1.5";
 
 fn ui_scale_path() -> std::path::PathBuf {
     glib::user_state_dir().join("gamepad-shell").join("ui-scale")
