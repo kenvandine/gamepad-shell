@@ -666,14 +666,14 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
 
     panel.append(&content);
 
-    let kind = PadKind::Xbox; // relabeled by main.rs's refresh_hint_glyphs() once a real controller is known
+    let kind = PadKind::fallback(); // relabeled by main.rs's refresh_hint_glyphs() once a real controller is known
     let hints = [
         (PadButton::L1, "Prev tab"),
         (PadButton::R1, "Next tab"),
         (PadButton::A, "Select"),
         (PadButton::B, "Close"),
     ];
-    let hint_bar = build_hint_bar(kind, &hints);
+    let hint_bar = build_hint_bar(&kind, &hints);
     // build_hint_bar()'s 28px inter-hint spacing is tuned for the
     // full-width Home/Switcher/Settings bar it was designed for - too
     // wide for four hints in this panel's 360px width (see PANEL_WIDTH),

@@ -1,0 +1,82 @@
+# Lenovo Legion Go S built-in gamepad. Two hardware revisions seen in the
+# wild report completely different vendor/product pairs for the same
+# physical device:
+#
+# - Lenovo's own USB vendor ID (0x17ef), products 0x6189/0x6182.
+# - A WCH (QinHeng Electronics) embedded MCU, vendor 0x1a86 product
+#   0xe310 ("xinput" mode) or 0xe311 ("dinput" mode) - confirmed live
+#   2026-09-17 on a "Legion Go S Z2 Go" (DMI product_name "83L3") unit;
+#   `/proc/bus/input/devices` showed `Vendor=1a86 Product=e310` for the
+#   joystick node, matching neither of the Lenovo-VID pairs above.
+#   Because this reports over USB (not an internal bus), the DMI fallback
+#   below needs `allow_usb_bus = true` or this revision falls through to
+#   the generic Xbox profile.
+#
+# The Legion-logo ("mode") and unlabeled share-style button next to it
+# never report *anything* on the joystick evdev interface, or any other
+# `/dev/input` node on this hardware, on either revision - confirmed via
+# an exhaustive per-bit capture across all 8 hidraw interfaces the device
+# exposes. They only exist on a separate vendor-specific raw-HID channel
+# (USB interface 6, usage page 0xffa0) - see `[aux_hid]` below. Ground
+# truth for that channel's byte layout came from cross-checking against
+# hhd-dev/hhd's `legion_go/slim` device module (github.com/hhd-dev/hhd),
+# confirmed live by running its actual decode logic (not just reading the
+# source) directly against this hardware.
+
+id = "legion-go-s"
+display_name = "Lenovo Legion Go S"
+layout_family = "xbox"
+guide_glyph = "Legion"
+
+[[match.usb]]
+vendor = 0x17ef
+product = 0x6189
+[[match.usb]]
+vendor = 0x17ef
+product = 0x6182
+[[match.usb]]
+vendor = 0x1a86
+product = 0xe310
+[[match.usb]]
+vendor = 0x1a86
+product = 0xe311
+
+[match.dmi]
+sys_vendor_contains = "lenovo"
+product_name_prefixes = ["83n6", "83e1", "83l3", "83q2", "83q3"]
+allow_usb_bus = true
+
+[quirks]
+clear_stuck_ff_effects = true
+
+# Same X/Y swap as the MSI Claw (see msi-claw.toml's own comment) -
+# confirmed live 2026-09-17 on the WCH-based revision: a physical Y
+# press reached the shell as X and vice versa, same generic Xbox360-
+# compatibility HID descriptor shape as the Claw. Applied to the whole
+# profile (both the WCH and Lenovo-VID revisions share this entry) since
+# it is very likely the same generic descriptor either way, but this
+# specific fix has only actually been confirmed live on the WCH one - if
+# a Lenovo-VID unit ever turns out not to need it, split this into two
+# profiles rather than guessing further.
+[button_remap]
+X = "Y"
+Y = "X"
+
+[aux_hid]
+vendor = 0x1a86
+product = [0xe310, 0xe311]
+usage_page = 0xffa0
+usage = 0x0001
+interface = 6
+report_size = 32
+
+# `bit_loc` uses hhd-dev/hhd's own MSB-first bit-offset convention
+# (byte = bit_loc / 8, bit-within-byte = 7 - (bit_loc % 8)) so values can
+# be copied straight out of an hhd `const.py`'s `BM(...)` calls without
+# conversion - see docs/adding-device-support.md.
+[[aux_hid.buttons]]
+name = "Guide"
+bit_loc = 7
+[[aux_hid.buttons]]
+name = "Share"
+bit_loc = 6

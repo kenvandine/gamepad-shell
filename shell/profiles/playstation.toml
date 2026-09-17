@@ -1,0 +1,15 @@
+# Sony DualShock/DualSense pads - USB and Bluetooth both report the same
+# vendor ID and the kernel's hid-playstation driver already normalises
+# either transport to the same generic gamepad evdev interface everything
+# else here reads, so no product IDs need enumerating: any product from
+# this vendor gets the PlayStation-style face-button glyphs (Cross,
+# Circle, Square, Triangle) instead of Xbox-style A/B/X/Y.
+
+id = "playstation"
+display_name = "Sony DualShock/DualSense"
+layout_family = "playstation"
+guide_glyph = "PS"
+
+[[match.usb]]
+vendor = 0x054c
+# no `product` - matches any product from this vendor

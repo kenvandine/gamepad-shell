@@ -20,45 +20,9 @@ use gio::prelude::*;
 use inotify::{EventMask, Inotify, WatchMask};
 use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
 
-use crate::handheld::{detect_handheld, HandheldKind};
+use crate::device_profile::{self, DeviceProfile, LayoutFamily};
 
 const DEVICE_DIR: &str = "/dev/input";
-
-/// USB/Bluetooth vendor ID Sony ships on every DualShock/DualSense pad,
-/// reported identically over both transports. Anything else (Microsoft,
-/// unrecognised third parties, ...) is treated as Xbox-style.
-const VENDOR_SONY: u16 = 0x054c;
-
-/// MSI Claw built-in gamepad (USB, same vendor/product over both the A1M
-/// and the 8 AI+ variants seen in the wild).
-const VENDOR_MSI: u16 = 0x0db0;
-const PRODUCT_MSI_CLAW_A: u16 = 0x1901;
-const PRODUCT_MSI_CLAW_B: u16 = 0x1902;
-
-/// Lenovo Legion Go S built-in gamepad.
-const VENDOR_LENOVO: u16 = 0x17ef;
-const PRODUCT_LEGION_GOS_A: u16 = 0x6189;
-const PRODUCT_LEGION_GOS_B: u16 = 0x6182;
-
-/// A different Legion Go S revision's built-in gamepad reports over USB
-/// through an embedded WCH (QinHeng Electronics) MCU instead - vendor/
-/// product confirmed live 2026-09-17 (`F_KIND=Xbox` in `DIAG raw key
-/// code` logs, traced back to `/proc/bus/input/devices` showing
-/// `Vendor=1a86 Product=e310` for the joystick node, none of which
-/// matches `VENDOR_LENOVO` above). Because this reports over USB,
-/// `try_open_device()`'s `is_external` check would otherwise also block
-/// the DMI-based `host_kind` fallback from ever correcting it - adding
-/// the exact vendor/product pair here instead resolves `PadKind`
-/// directly, without loosening that USB/Bluetooth "don't mislabel a
-/// plugged-in pad" guard for every other device.
-const VENDOR_WCH: u16 = 0x1a86;
-const PRODUCT_LEGION_GOS_WCH: u16 = 0xe310;
-
-/// ASUS ROG Ally / Ally X built-in gamepad.
-const VENDOR_ASUS: u16 = 0x0b05;
-const PRODUCT_ROG_ALLY: u16 = 0x1abe;
-const PRODUCT_ROG_ALLY_B: u16 = 0x1abf;
-const PRODUCT_ROG_ALLY_X: u16 = 0x1b4c;
 
 /// Directional auto-repeat, tuned to feel like a console UI rather than a
 /// text cursor: deliberate first step, brisk once you are holding it.
@@ -97,6 +61,11 @@ pub enum PadButton {
     Select,
     Guide,
     StickClick,
+    /// A dedicated "Share"/quick-access button some controllers have
+    /// alongside Guide (e.g. the Legion Go S's second raw-HID-only
+    /// button - see `crate::aux_hid`). Wired directly to the Quick
+    /// Access Menu in `main.rs`, bypassing the Guide+A chord.
+    Share,
 }
 
 impl PadButton {
@@ -118,21 +87,89 @@ impl PadButton {
             PadButton::Select => "select",
             PadButton::Guide => "guide",
             PadButton::StickClick => "stick-click",
+            PadButton::Share => "share",
         }
+    }
+
+    /// Case-insensitive parse of `as_str()`'s names (plus "stickclick" as
+    /// a no-hyphen alias) - used for device-profile TOML fields
+    /// (`button_remap`, `aux_hid.buttons`) so a profile author writes
+    /// plain button names, not Rust identifiers.
+    pub fn from_name(name: &str) -> Option<PadButton> {
+        Some(match name.to_ascii_lowercase().as_str() {
+            "up" => PadButton::Up,
+            "down" => PadButton::Down,
+            "left" => PadButton::Left,
+            "right" => PadButton::Right,
+            "a" => PadButton::A,
+            "b" => PadButton::B,
+            "x" => PadButton::X,
+            "y" => PadButton::Y,
+            "l1" => PadButton::L1,
+            "r1" => PadButton::R1,
+            "l2" => PadButton::L2,
+            "r2" => PadButton::R2,
+            "start" => PadButton::Start,
+            "select" => PadButton::Select,
+            "guide" => PadButton::Guide,
+            "stick-click" | "stickclick" => PadButton::StickClick,
+            "share" => PadButton::Share,
+            _ => return None,
+        })
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PadKind {
-    Xbox,
-    PlayStation,
-    /// MSI Claw built-in gamepad — Xbox button layout, Guide shown as "MSI".
-    MsiClaw,
-    /// Lenovo Legion Go S built-in gamepad — Xbox layout, Guide shown as "Legion".
-    LegionGoS,
-    /// ASUS ROG Ally / Ally X built-in gamepad — Xbox layout, Guide shown as "Armory".
-    RogAlly,
+/// A controller's resolved [`DeviceProfile`] - a cheap handle (`Arc`
+/// clone) threaded through button-correction, glyph lookup, and the
+/// small set of per-device quirks. Two `PadKind`s are equal exactly when
+/// they resolved to the same profile `id`.
+#[derive(Debug, Clone)]
+pub struct PadKind(Arc<DeviceProfile>);
+
+impl PadKind {
+    pub fn from_profile(profile: Arc<DeviceProfile>) -> Self {
+        PadKind(profile)
+    }
+
+    /// What a controller that matched no known profile gets - same
+    /// defaults the old `PadKind::Xbox` variant used to be.
+    pub fn fallback() -> Self {
+        PadKind(DeviceProfile::fallback_xbox())
+    }
+
+    pub fn id(&self) -> &str {
+        &self.0.id
+    }
+
+    pub fn layout_family(&self) -> LayoutFamily {
+        self.0.layout_family
+    }
+
+    pub fn guide_glyph(&self) -> Option<&str> {
+        self.0.guide_glyph.as_deref()
+    }
+
+    pub fn quirks(&self) -> &device_profile::Quirks {
+        &self.0.quirks
+    }
+
+    pub fn aux_hid(&self) -> Option<&device_profile::AuxHidSpec> {
+        self.0.aux_hid.as_ref()
+    }
+
+    /// Applies this device's `button_remap`, if any - replaces the old
+    /// free function `correct_for_kind()`.
+    pub fn correct(&self, button: PadButton) -> PadButton {
+        self.0.correct(button)
+    }
 }
+
+impl PartialEq for PadKind {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.id == other.0.id
+    }
+}
+impl Eq for PadKind {}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GamepadEvent {
@@ -180,7 +217,7 @@ impl GamepadHandle {
     }
 
     pub fn kind(&self) -> PadKind {
-        *self.kind.lock().expect("gamepad kind lock poisoned")
+        self.kind.lock().expect("gamepad kind lock poisoned").clone()
     }
 }
 
@@ -190,7 +227,7 @@ impl GamepadHandle {
 pub fn spawn() -> (GamepadHandle, Receiver<GamepadEvent>) {
     let (event_tx, event_rx) = channel();
     let (command_tx, command_rx) = channel();
-    let kind = Arc::new(Mutex::new(PadKind::Xbox));
+    let kind = Arc::new(Mutex::new(PadKind::fallback()));
 
     let thread_kind = kind.clone();
     std::thread::Builder::new()
@@ -268,59 +305,6 @@ pub fn button_for_key(code: KeyCode) -> Option<PadButton> {
     }
 }
 
-/// The MSI Claw's built-in controller identifies itself over USB as a
-/// generic "Xbox360 Controller for Windows" (vendor 0db0, product
-/// 1901/1902 - see PRODUCT_MSI_CLAW_A/B, the same pair
-/// `pad_kind_for_device()` already uses to resolve `PadKind::MsiClaw`)
-/// rather than through a dedicated driver, and that generic XInput-
-/// compatibility HID descriptor reports X and Y swapped relative to a
-/// genuine Xbox controller - confirmed live on a real Claw: a physical
-/// Y press generates BTN_WEST (which `button_for_key()` maps to X) and
-/// a physical X press generates BTN_NORTH (mapped to Y). Corrected here,
-/// after the raw evdev mapping, rather than by changing
-/// `button_for_key()`'s own BTN_WEST/BTN_NORTH assignment - that
-/// mapping is correct for every other tested controller (Xbox,
-/// DualSense, Steam Controller), and swapping it globally would just
-/// move this same bug onto them instead of fixing it here.
-pub fn correct_for_kind(kind: PadKind, button: PadButton) -> PadButton {
-    match (kind, button) {
-        (PadKind::MsiClaw, PadButton::X) => PadButton::Y,
-        (PadKind::MsiClaw, PadButton::Y) => PadButton::X,
-        // The Claw's real centre Guide/MSI-Center button reports as
-        // BTN_START on this joystick interface, not BTN_MODE - confirmed
-        // live (DIAG raw button event traced `PadButton::Start` for a
-        // press of that exact physical button, nothing else). Left
-        // uncorrected, it fell through as a genuine Start press instead:
-        // step_switcher() while the shell's own overlay was up, or
-        // show_osk() over a running app - the latter colliding directly
-        // with Steam's own use of the same physical button as its guide/
-        // Steam-button. Routing it to PadButton::Guide instead restores
-        // handle_guide_button()'s already-existing tap/hold semantics
-        // (Home toggle / switcher) *and* active_app_owns_guide_tap()'s
-        // existing "leave a Steam-owned guide tap alone" carve-out - both
-        // were simply never reached for this button before, not missing.
-        (PadKind::MsiClaw, PadButton::Start) => PadButton::Guide,
-        // Same collision as the MSI Claw case just above, on different
-        // hardware: this Legion Go S's "3 lines" menu button is the
-        // device's own Guide/quick-access button, but reports as raw
-        // BTN_START on this joystick interface rather than BTN_MODE -
-        // confirmed live 2026-09-17 (`DIAG raw key code` traced
-        // `BTN_START` for a press of that exact physical button, and no
-        // other evdev node on this hardware, including the wch.cn
-        // keyboard-style interface and the "Ideapad extra buttons" ACPI
-        // hotkey device, reports anything for it at all - there is no
-        // separate Guide button to fall back to). Left uncorrected it
-        // only ever reached `show_osk()` (main.rs:1034) and never
-        // `handle_guide_button()`, which is exactly the reported bug:
-        // OSK opens unconditionally, and nothing raises the switcher.
-        // OSK is still reachable without a dedicated hardware button via
-        // the Quick Access Menu's own "osk-toggle" tile (main.rs:861),
-        // same as on the MSI Claw.
-        (PadKind::LegionGoS, PadButton::Start) => PadButton::Guide,
-        _ => button,
-    }
-}
-
 /// Vertical wins ties: grids are taller than they are wide to navigate.
 pub fn hat_direction(x: i32, y: i32) -> Option<PadButton> {
     if y < 0 {
@@ -341,27 +325,6 @@ pub fn hat_direction(x: i32, y: i32) -> Option<PadButton> {
 /// some analogue or hat axis too, so this does not pick up, say, a remote.
 pub fn looks_like_gamepad(has_btn_south: bool, has_abs_x: bool, has_abs_hat0x: bool) -> bool {
     has_btn_south && (has_abs_x || has_abs_hat0x)
-}
-
-pub fn pad_kind_for_vendor(vendor: u16) -> PadKind {
-    pad_kind_for_device(vendor, 0)
-}
-
-/// Resolves the [`PadKind`] for a specific vendor+product pair.  Falls
-/// back to [`pad_kind_for_vendor`] (i.e. Sony → PlayStation, anything
-/// else → Xbox) when the pair is not one of the known built-in handheld
-/// controllers.
-pub fn pad_kind_for_device(vendor: u16, product: u16) -> PadKind {
-    match (vendor, product) {
-        (VENDOR_SONY, _) => PadKind::PlayStation,
-        (VENDOR_MSI, PRODUCT_MSI_CLAW_A) | (VENDOR_MSI, PRODUCT_MSI_CLAW_B) => PadKind::MsiClaw,
-        (VENDOR_LENOVO, PRODUCT_LEGION_GOS_A) | (VENDOR_LENOVO, PRODUCT_LEGION_GOS_B) => PadKind::LegionGoS,
-        (VENDOR_WCH, PRODUCT_LEGION_GOS_WCH) => PadKind::LegionGoS,
-        (VENDOR_ASUS, PRODUCT_ROG_ALLY)
-        | (VENDOR_ASUS, PRODUCT_ROG_ALLY_B)
-        | (VENDOR_ASUS, PRODUCT_ROG_ALLY_X) => PadKind::RogAlly,
-        _ => PadKind::Xbox,
-    }
 }
 
 // ------------------------------------------------------------ device state
@@ -426,9 +389,10 @@ struct DeviceState {
     #[allow(dead_code)]
     opened_at: Instant,
     /// Consecutive-ish (see `MSI_DRIFT_SIGNAL_WINDOW`) dpad presses
-    /// reaching `update_direction()` on a `PadKind::MsiClaw` device -
-    /// see `record_msi_claw_drift_signal()`'s own doc comment for what
-    /// this counts and why, and why it's currently unread.
+    /// reaching `update_direction()` on a device with the msi-claw
+    /// profile's `msi_drift_signal` quirk enabled - see
+    /// `record_msi_claw_drift_signal()`'s own doc comment for what this
+    /// counts and why, and why it's currently unread.
     #[allow(dead_code)]
     msi_drift_streak: u32,
     /// When `msi_drift_streak` was last incremented.
@@ -445,12 +409,12 @@ struct DeviceState {
 /// trips it by accident.
 const GARBAGE_STREAK_THRESHOLD: u32 = 5;
 
-/// How many dpad presses reaching `update_direction()` on a
-/// `PadKind::MsiClaw` device, within `MSI_DRIFT_SIGNAL_WINDOW` of each
-/// other, before `record_msi_claw_drift_signal()` sends
-/// `GamepadEvent::MsiClawDriftDetected` - see that function's own doc
-/// comment for the evidence behind why this path firing at all is
-/// already anomalous for this specific `PadKind`. Debounced (more than
+/// How many dpad presses reaching `update_direction()` on a device with
+/// the msi-claw profile's `msi_drift_signal` quirk enabled, within
+/// `MSI_DRIFT_SIGNAL_WINDOW` of each other, before
+/// `record_msi_claw_drift_signal()` sends `GamepadEvent::MsiClawDriftDetected` -
+/// see that function's own doc comment for the evidence behind why this
+/// path firing at all is already anomalous for this device. Debounced (more than
 /// one) for the same reason `GARBAGE_STREAK_THRESHOLD` is: react to a
 /// real, repeating pattern, not a single spurious edge.
 ///
@@ -504,17 +468,20 @@ impl DeviceState {
         }
 
         tracing::warn!(path = %self.path.display(), "gamepad device stuck delivering only FF/sync noise");
-        // Retry the same best-effort clear `try_open_device()` already did
-        // at open time - confirmed live (Legion Go S, 2026-09-17) that
-        // this condition recurs *during active play*, not just once per
-        // session. Clearing again here costs nothing on a device that was
-        // not actually stuck, and gives a real chance of un-sticking it.
-        clear_stuck_ff_effects(&self.device);
+        if self.kind.quirks().clear_stuck_ff_effects {
+            // Retry the same best-effort clear `try_open_device()` already
+            // did at open time - confirmed live (Legion Go S, 2026-09-17)
+            // that this condition recurs *during active play*, not just
+            // once per session. Clearing again here costs nothing on a
+            // device that was not actually stuck, and gives a real chance
+            // of un-sticking it.
+            clear_stuck_ff_effects(&self.device);
+        }
     }
 
-    /// Called from `update_direction()`'s press branch, only for
-    /// `PadKind::MsiClaw` devices, on every dpad press that reaches this
-    /// function at all.
+    /// Called from `update_direction()`'s press branch, only for a device
+    /// with the msi-claw profile's `msi_drift_signal` quirk enabled, on
+    /// every dpad press that reaches this function at all.
     ///
     /// **Disabled as of 2026-09-05 - this signal is now inverted, not
     /// just unverified.** It was built on the premise (confirmed at the
@@ -606,7 +573,12 @@ fn clear_stuck_ff_effects(device: &Device) {
     }
 }
 
-fn try_open_device(path: &Path, host_kind: HandheldKind) -> Option<DeviceState> {
+fn try_open_device(
+    path: &Path,
+    profiles: &[Arc<DeviceProfile>],
+    dmi_vendor: Option<&str>,
+    dmi_product: Option<&str>,
+) -> Option<DeviceState> {
     let device = Device::open(path).ok()?;
     clear_stuck_ff_effects(&device);
 
@@ -630,28 +602,24 @@ fn try_open_device(path: &Path, host_kind: HandheldKind) -> Option<DeviceState> 
     let abs_z = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_Z).map(|(_, info)| *info);
     let abs_rz = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_RZ).map(|(_, info)| *info);
 
-    let evdev_kind = pad_kind_for_device(device.input_id().vendor(), device.input_id().product());
-    let kind = if evdev_kind == PadKind::Xbox {
-        // evdev VID/PID didn't identify a specific built-in controller.
-        // Apply the DMI-detected host model as a fallback *only* for
-        // non-USB/Bluetooth devices (i.e. controllers wired over I2C, SPI,
-        // or another internal bus) so that an external Xbox pad plugged into
-        // a handheld is not incorrectly labelled as the built-in controller.
-        let bus = device.input_id().bus_type();
-        let is_external = bus == BusType::BUS_USB || bus == BusType::BUS_BLUETOOTH;
-        if is_external {
-            PadKind::Xbox
-        } else {
-            match host_kind {
-                HandheldKind::MsiClaw => PadKind::MsiClaw,
-                HandheldKind::LegionGoS => PadKind::LegionGoS,
-                HandheldKind::RogAlly => PadKind::RogAlly,
-                HandheldKind::Unknown => PadKind::Xbox,
-            }
-        }
-    } else {
-        evdev_kind
-    };
+    // Non-USB/Bluetooth-bus devices (wired over I2C, SPI, or another
+    // internal bus) are eligible for a profile's DMI fallback even when
+    // vendor/product matched nothing - see `DmiMatch`'s own doc comment
+    // for why a profile can still opt back in for a built-in pad that
+    // happens to report over USB anyway (`allow_usb_bus`).
+    let bus = device.input_id().bus_type();
+    let is_external = bus == BusType::BUS_USB || bus == BusType::BUS_BLUETOOTH;
+    let kind = PadKind::from_profile(
+        device_profile::resolve(
+            profiles,
+            device.input_id().vendor(),
+            device.input_id().product(),
+            is_external,
+            dmi_vendor,
+            dmi_product,
+        )
+        .unwrap_or_else(DeviceProfile::fallback_xbox),
+    );
 
     tracing::info!(name = device.name().unwrap_or("unknown"), path = %path.display(), "controller connected");
 
@@ -690,19 +658,8 @@ fn try_open_keyboard(path: &Path) -> Option<Device> {
         || keys.contains(KeyCode::KEY_VOLUMEDOWN)
         || keys.contains(KeyCode::KEY_MUTE)
         || keys.contains(KeyCode::KEY_POWER);
-    // TEMPORARY - Legion Go S button-mapping investigation (2026-09-17):
-    // opens *any* other key-capable device (not just ones with a
-    // volume/power key already), purely so `handle_keyboard_readable()`'s
-    // new raw-code log below can see whether the missing switcher button
-    // is reporting on a HID interface this shell does not otherwise
-    // read at all (e.g. the wch.cn "keyboard" node, or the "Ideapad
-    // extra buttons" ACPI hotkey node) - both exist alongside the real
-    // joystick node on this hardware. Revert to `if has_relevant_key`
-    // once the mapping is sorted; the extra devices opened here still
-    // only ever act on the same four recognized codes in
-    // `handle_keyboard_readable()`, so this is diagnostic-only.
-    if has_relevant_key || keys.iter().next().is_some() {
-        tracing::info!(name = device.name().unwrap_or("unknown"), path = %path.display(), has_relevant_key, "volume/power-key device opened");
+    if has_relevant_key {
+        tracing::info!(name = device.name().unwrap_or("unknown"), path = %path.display(), "volume/power-key device opened");
         Some(device)
     } else {
         None
@@ -720,11 +677,6 @@ fn handle_keyboard_readable(device: &mut Device, events: &Sender<GamepadEvent>) 
 
     for summary in summaries {
         if let EventSummary::Key(_, code, value) = summary {
-            // TEMPORARY - Legion Go S button-mapping investigation
-            // (2026-09-17) - see `try_open_keyboard()`'s own doc comment.
-            if value == 1 {
-                tracing::info!(name = device.name().unwrap_or("unknown"), ?code, "DIAG kbd raw key code");
-            }
             // Only react to key-down (value 1); ignore repeat (2) and up (0).
             if value != 1 {
                 continue;
@@ -754,6 +706,11 @@ struct Runtime {
     /// Non-gamepad keyboard devices that carry hardware volume/mute keys
     /// (e.g. the dedicated key row on MSI Claw, Legion Go S, ROG Ally).
     keyboards: HashMap<PathBuf, Device>,
+    /// Raw-HID auxiliary button channels (see `crate::aux_hid`), keyed by
+    /// the *joystick* device's path they were opened alongside - so
+    /// `remove()` can drop the matching entry using the same key
+    /// `scan()`/`Device::open()` already track.
+    aux_hid: HashMap<PathBuf, crate::aux_hid::AuxHidState>,
     /// Paths that returned `None` from both `try_open_device` and
     /// `try_open_keyboard` on a previous scan - skipped on future scans
     /// to avoid redundant `Device::open` calls for every non-gamepad,
@@ -762,24 +719,39 @@ struct Runtime {
     /// or CREATE events so that a device replugged at the same path is
     /// retried without invalidating the whole cache.
     skipped: HashSet<PathBuf>,
-    /// The handheld model detected at startup via DMI, used as a fallback
-    /// kind for controllers whose evdev VID/PID does not match a known
-    /// built-in gamepad entry (e.g. a new variant that exposes a generic
-    /// Xbox VID/PID).
-    host_kind: HandheldKind,
+    /// Every loaded device profile - see `device_profile::load_profiles()`.
+    profiles: Vec<Arc<DeviceProfile>>,
+    /// The host machine's own DMI strings, read once at startup - a
+    /// fallback for controllers whose evdev VID/PID does not match any
+    /// profile's `[[match.usb]]` entries (e.g. a new hardware variant
+    /// exposing a generic Xbox VID/PID) - see `DmiMatch`.
+    dmi_vendor: Option<String>,
+    dmi_product: Option<String>,
 }
 
 impl Runtime {
-    fn new(shared_kind: Arc<Mutex<PadKind>>, host_kind: HandheldKind) -> Self {
-        Self { devices: HashMap::new(), order: Vec::new(), primary: None, grabbed: false, shared_kind, keyboards: HashMap::new(), skipped: HashSet::new(), host_kind }
+    fn new(shared_kind: Arc<Mutex<PadKind>>, profiles: Vec<Arc<DeviceProfile>>, dmi_vendor: Option<String>, dmi_product: Option<String>) -> Self {
+        Self {
+            devices: HashMap::new(),
+            order: Vec::new(),
+            primary: None,
+            grabbed: false,
+            shared_kind,
+            keyboards: HashMap::new(),
+            aux_hid: HashMap::new(),
+            skipped: HashSet::new(),
+            profiles,
+            dmi_vendor,
+            dmi_product,
+        }
     }
 
     fn current_kind(&self) -> PadKind {
         self.primary
             .as_ref()
             .and_then(|p| self.devices.get(p))
-            .map(|d| d.kind)
-            .unwrap_or(PadKind::Xbox)
+            .map(|d| d.kind.clone())
+            .unwrap_or_else(PadKind::fallback)
     }
 
     /// Newest-connected wins immediately; whichever device is actually
@@ -822,12 +794,23 @@ impl Runtime {
                 continue;
             }
 
-            if let Some(mut state) = try_open_device(&path, self.host_kind) {
+            if let Some(mut state) = try_open_device(&path, &self.profiles, self.dmi_vendor.as_deref(), self.dmi_product.as_deref()) {
                 if self.grabbed {
                     let _ = state.device.grab();
                 }
+                // Some devices have buttons their evdev joystick
+                // interface never reports at all - see `aux_hid`'s own
+                // doc comment. Opened alongside the joystick device
+                // (same physical controller, same connect/disconnect
+                // lifetime) rather than needing a separate hotplug watch.
+                let aux_spec = state.kind.aux_hid().cloned();
                 self.order.push(path.clone());
                 self.devices.insert(path.clone(), state);
+                if let Some(spec) = aux_spec {
+                    if let Some(aux) = crate::aux_hid::try_open(&spec) {
+                        self.aux_hid.insert(path.clone(), aux);
+                    }
+                }
                 self.set_primary(Some(path), events);
                 any_new = true;
                 continue;
@@ -852,6 +835,7 @@ impl Runtime {
 
     fn remove(&mut self, path: &Path, events: &Sender<GamepadEvent>) {
         self.keyboards.remove(path);
+        self.aux_hid.remove(path);
         // Remove from skipped too: if the device reconnects at the same
         // path we want to re-check it rather than permanently ignoring it.
         self.skipped.remove(path);
@@ -930,7 +914,7 @@ fn update_direction(path: &Path, state: &mut DeviceState, events: &Sender<Gamepa
         let _ = events.send(GamepadEvent::Button { button, pressed: true });
         state.start_repeat(button);
 
-        if state.kind == PadKind::MsiClaw {
+        if state.kind.quirks().msi_drift_signal {
             state.record_msi_claw_drift_signal(events);
         }
     }
@@ -971,14 +955,7 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
                 if value == 2 {
                     continue;
                 }
-                // TEMPORARY - Legion Go S button-mapping investigation
-                // (2026-09-17): logs every raw key code this device
-                // reports, mapped or not, so an unrecognized physical
-                // button (mapped to `None` below and otherwise silently
-                // dropped) or a collision with another button's code can
-                // be identified live. Remove once the mapping is sorted.
-                tracing::info!(?code, value, kind = ?state.kind, resolved = ?button_for_key(code), "DIAG raw key code");
-                let Some(button) = button_for_key(code).map(|button| correct_for_kind(state.kind, button)) else { continue };
+                let Some(button) = button_for_key(code).map(|button| state.kind.correct(button)) else { continue };
 
                 match button {
                     PadButton::Up | PadButton::Down => {
@@ -1029,18 +1006,6 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
                         let _ = events.send(GamepadEvent::Button { button: PadButton::R2, pressed: now_pressed });
                     }
                 }
-            }
-            // TEMPORARY - Legion Go S button-mapping investigation
-            // (2026-09-17): any absolute-axis code not one of the six
-            // matched above falls through to here - unlike the `Key`
-            // case above, an unrecognized axis previously produced no
-            // log at all, so a physical control reporting through an
-            // axis code this shell does not already know about (e.g. a
-            // trigger/paddle using `ABS_BRAKE`/`ABS_GAS`/`ABS_RX` instead
-            // of `ABS_Z`/`ABS_RZ`) was indistinguishable from producing
-            // no event whatsoever. Remove once the mapping is sorted.
-            EventSummary::AbsoluteAxis(_, code, value) => {
-                tracing::info!(?code, value, kind = ?state.kind, "DIAG raw abs code");
             }
             _ => {}
         }
@@ -1124,8 +1089,10 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
     // thread exits (i.e. hold it for the shell lifetime).
     let _power_key_inhibitor = acquire_power_key_inhibitor();
 
-    let host_kind = detect_handheld();
-    let mut runtime = Runtime::new(shared_kind, host_kind);
+    let profiles = device_profile::load_profiles();
+    let dmi_vendor = device_profile::read_dmi("sys_vendor");
+    let dmi_product = device_profile::read_dmi("product_name");
+    let mut runtime = Runtime::new(shared_kind, profiles, dmi_vendor, dmi_product);
     runtime.scan(&events);
 
     if runtime.devices.is_empty() {
@@ -1154,7 +1121,7 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
             }
         }
 
-        let mut fds: Vec<PollFd> = Vec::with_capacity(runtime.devices.len() + runtime.keyboards.len() + 1);
+        let mut fds: Vec<PollFd> = Vec::with_capacity(runtime.devices.len() + runtime.keyboards.len() + runtime.aux_hid.len() + 1);
         let inotify_fd: Option<BorrowedFd> = inotify.as_ref().map(|i| i.as_fd());
         if let Some(fd) = inotify_fd {
             fds.push(PollFd::new(fd, PollFlags::POLLIN));
@@ -1176,6 +1143,14 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
                 fds.push(PollFd::new(dev.as_fd(), PollFlags::POLLIN));
             }
         }
+        // Raw-HID auxiliary button channels (see `aux_hid`) last, keyed
+        // by the joystick device path they were opened alongside.
+        let aux_hid_paths: Vec<PathBuf> = runtime.aux_hid.keys().cloned().collect();
+        for path in &aux_hid_paths {
+            if let Some(aux) = runtime.aux_hid.get(path) {
+                fds.push(PollFd::new(aux.as_fd(), PollFlags::POLLIN));
+            }
+        }
 
         let timeout = PollTimeout::try_from(POINTER_TICK.as_millis() as u16).unwrap_or(PollTimeout::MAX);
         if poll(&mut fds, timeout).is_err() {
@@ -1192,6 +1167,9 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
         let kbd_offset = offset + device_paths.len();
         let keyboard_ready: Vec<bool> =
             (0..keyboard_paths.len()).map(|i| fds[kbd_offset + i].any().unwrap_or(false)).collect();
+        let aux_hid_offset = kbd_offset + keyboard_paths.len();
+        let aux_hid_ready: Vec<bool> =
+            (0..aux_hid_paths.len()).map(|i| fds[aux_hid_offset + i].any().unwrap_or(false)).collect();
         drop(fds);
 
         if inotify_ready {
@@ -1240,6 +1218,20 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
         }
         for path in disconnected_keyboards {
             runtime.remove(&path, &events);
+        }
+
+        let mut disconnected_aux_hid: Vec<PathBuf> = Vec::new();
+        for (path, ready) in aux_hid_paths.iter().zip(aux_hid_ready) {
+            if ready {
+                if let Some(aux) = runtime.aux_hid.get_mut(path) {
+                    if aux.poll(&events) {
+                        disconnected_aux_hid.push(path.clone());
+                    }
+                }
+            }
+        }
+        for path in disconnected_aux_hid {
+            runtime.aux_hid.remove(&path);
         }
 
         for (path, ready) in device_paths.iter().zip(device_ready) {
@@ -1407,32 +1399,6 @@ mod tests {
     }
 
     #[test]
-    fn correct_for_kind_swaps_x_and_y_on_msi_claw_only() {
-        assert_eq!(correct_for_kind(PadKind::MsiClaw, PadButton::X), PadButton::Y);
-        assert_eq!(correct_for_kind(PadKind::MsiClaw, PadButton::Y), PadButton::X);
-        // Every other button (and every other PadKind) passes through
-        // unchanged - this is a Claw-only quirk, not a general remap.
-        assert_eq!(correct_for_kind(PadKind::MsiClaw, PadButton::A), PadButton::A);
-        assert_eq!(correct_for_kind(PadKind::Xbox, PadButton::X), PadButton::X);
-        assert_eq!(correct_for_kind(PadKind::Xbox, PadButton::Y), PadButton::Y);
-        assert_eq!(correct_for_kind(PadKind::PlayStation, PadButton::X), PadButton::X);
-        assert_eq!(correct_for_kind(PadKind::RogAlly, PadButton::Y), PadButton::Y);
-    }
-
-    #[test]
-    fn correct_for_kind_maps_start_to_guide_on_msi_claw_only() {
-        assert_eq!(correct_for_kind(PadKind::MsiClaw, PadButton::Start), PadButton::Guide);
-        assert_eq!(correct_for_kind(PadKind::Xbox, PadButton::Start), PadButton::Start);
-        assert_eq!(correct_for_kind(PadKind::PlayStation, PadButton::Start), PadButton::Start);
-        assert_eq!(correct_for_kind(PadKind::RogAlly, PadButton::Start), PadButton::Start);
-    }
-
-    #[test]
-    fn correct_for_kind_maps_start_to_guide_on_legion_go_s_too() {
-        assert_eq!(correct_for_kind(PadKind::LegionGoS, PadButton::Start), PadButton::Guide);
-    }
-
-    #[test]
     fn button_for_key_unknown_code_is_none() {
         assert_eq!(button_for_key(KeyCode::BTN_TOOL_PEN), None);
     }
@@ -1474,41 +1440,13 @@ mod tests {
         assert!(looks_like_gamepad(true, false, true));
     }
 
-    #[test]
-    fn pad_kind_detects_sony_vendor() {
-        assert_eq!(pad_kind_for_vendor(VENDOR_SONY), PadKind::PlayStation);
-        assert_eq!(pad_kind_for_vendor(0x045e /* Microsoft */), PadKind::Xbox);
-    }
+    // Vendor/product/DMI -> device resolution and button-remap tests now
+    // live in device_profile.rs, alongside the TOML profiles they cover.
 
     #[test]
-    fn pad_kind_detects_msi_claw_by_product() {
-        assert_eq!(pad_kind_for_device(VENDOR_MSI, PRODUCT_MSI_CLAW_A), PadKind::MsiClaw);
-        assert_eq!(pad_kind_for_device(VENDOR_MSI, PRODUCT_MSI_CLAW_B), PadKind::MsiClaw);
-        // Unknown MSI product: falls back to Xbox
-        assert_eq!(pad_kind_for_device(VENDOR_MSI, 0x9999), PadKind::Xbox);
-    }
-
-    #[test]
-    fn pad_kind_detects_legion_go_s_by_product() {
-        assert_eq!(pad_kind_for_device(VENDOR_LENOVO, PRODUCT_LEGION_GOS_A), PadKind::LegionGoS);
-        assert_eq!(pad_kind_for_device(VENDOR_LENOVO, PRODUCT_LEGION_GOS_B), PadKind::LegionGoS);
-        // Unknown Lenovo product: falls back to Xbox
-        assert_eq!(pad_kind_for_device(VENDOR_LENOVO, 0x9999), PadKind::Xbox);
-    }
-
-    #[test]
-    fn pad_kind_detects_legion_go_s_wch_variant() {
-        assert_eq!(pad_kind_for_device(VENDOR_WCH, PRODUCT_LEGION_GOS_WCH), PadKind::LegionGoS);
-        // Unrelated WCH-chip device: falls back to Xbox, not LegionGoS.
-        assert_eq!(pad_kind_for_device(VENDOR_WCH, 0x9999), PadKind::Xbox);
-    }
-
-    #[test]
-    fn pad_kind_detects_rog_ally_by_product() {
-        assert_eq!(pad_kind_for_device(VENDOR_ASUS, PRODUCT_ROG_ALLY), PadKind::RogAlly);
-        assert_eq!(pad_kind_for_device(VENDOR_ASUS, PRODUCT_ROG_ALLY_B), PadKind::RogAlly);
-        assert_eq!(pad_kind_for_device(VENDOR_ASUS, PRODUCT_ROG_ALLY_X), PadKind::RogAlly);
-        // Unknown ASUS product: falls back to Xbox
-        assert_eq!(pad_kind_for_device(VENDOR_ASUS, 0x9999), PadKind::Xbox);
+    fn pad_kind_fallback_is_generic_xbox() {
+        let fallback = PadKind::fallback();
+        assert_eq!(fallback.layout_family(), LayoutFamily::Xbox);
+        assert_eq!(fallback.correct(PadButton::Start), PadButton::Start);
     }
 }

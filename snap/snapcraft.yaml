@@ -30,6 +30,21 @@ confinement: strict
 platforms:
   amd64:
 
+# Local, signed flat apt repo carrying a Mir 2.25.2-5+bypass1 rebuild with
+# debian/patches/1008_linux-dmabuf-advertise-scanout-tranche.patch (see
+# mir-bypass-repo/ - built from the same Ubuntu 26.04 mir 2.25.2-5 source
+# package, version bumped so apt prefers it over the stock archive
+# packages the compositor part's stage-packages below would otherwise
+# pull). Signed with an ephemeral, sign-only local key (snap/keys/
+# 9467CCB8.asc) generated just for this repo - snapcraft's apt source
+# schema requires a key-id unconditionally, no unsigned/local escape
+# hatch, unlike a PPA entry. Temporary: this whole block goes away once
+# the SCANOUT-tranche fix lands in the actual Ubuntu archive.
+package-repositories:
+  - type: apt
+    url: file:///root/project/mir-bypass-repo
+    key-id: 2F91B9DC4A28537B3E5BAA71CFE9CC559467CCB8
+
 # snapd hardcodes `User=root` in the systemd unit it generates for every
 # *system*-scope daemon app - there is no snapcraft.yaml key that changes
 # that, so a system-scope app instead starts as root and immediately
@@ -287,6 +302,24 @@ plugs:
   # this one plug there.
   hidraw-msi-claw:
     interface: hidraw
+  # `aux_hid.rs`'s raw-HID auxiliary button reader (Legion Go S Guide/
+  # Share buttons - see `shell/profiles/legion-go-s.toml`'s `[aux_hid]`
+  # section) - granted directly to the gamepad-shell app itself, unlike
+  # hidraw-msi-claw above, because this is a *read*, done by the same
+  # process that already reads this controller's primary joystick evdev
+  # node, not a one-off vendor write better left to the already-root
+  # gamepadd daemon. Same gadget-snap caveat as hidraw-msi-claw applies:
+  # the slot side (this specific controller's vendor/product-scoped
+  # hidraw path) is not something this snap can declare on its own - see
+  # the matching `hidraw-legion-go-s-xinput`/`-dinput` slots in
+  # pc-gamepad-gadget's own snapcraft.yaml/gadget-amd64.yaml (a separate
+  # repository). If those slots and this plug are ever out of sync
+  # (e.g. this snap rebuilt against an older gadget), connecting this
+  # plug has nothing to connect to and `aux_hid::try_open()` simply
+  # never finds a matching node (logged, not fatal - the controller
+  # still works via its normal joystick interface either way).
+  hidraw-legion-go-s:
+    interface: hidraw
   # A plug and a slot cannot share a bare interface name within one snap
   # (`snapcraft pack` refuses to validate it: "cannot have plug and slot
   # with the same name: wayland" - confirmed live) - the `screenshot`/
@@ -488,6 +521,7 @@ apps:
       # plumbing (observe-only default, flip to "1" only after a clean
       # burn-in) rather than rebuilding it from scratch.
       GAMEPAD_MSI_DRIFT_AUTOFIX: "0"
+      MIR_SERVER_CURSOR: "null"
     plugs:
       - audio-playback
       - audio-record
@@ -552,6 +586,8 @@ apps:
       # Performance (tdp_manager.rs) and the Quick Access Menu talk to
       # gamepadd through this.
       - dbus-gamepadd-client
+      # See the hidraw-legion-go-s plug's own comment above.
+      - hidraw-legion-go-s
     slots:
       - wayland
       - x11

@@ -24,11 +24,12 @@ use std::time::Duration;
 extern crate self as gp_shell;
 
 pub mod app_catalog;
+pub mod aux_hid;
 pub mod backlight_manager;
 pub mod bluetooth_manager;
+pub mod device_profile;
 pub mod gamepad;
 pub mod geoip_manager;
-pub mod handheld;
 pub mod ipc;
 pub mod native_gamepad;
 pub mod network_info;

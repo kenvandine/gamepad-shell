@@ -1,0 +1,19 @@
+# ASUS ROG Ally / Ally X built-in gamepad - Xbox button layout and
+# joystick evdev semantics throughout; the only device-specific thing is
+# the Guide button's on-screen label, matching the "Armory Crate" glyph
+# physically printed on the button.
+
+id = "rog-ally"
+display_name = "ASUS ROG Ally"
+layout_family = "xbox"
+guide_glyph = "Armory"
+
+[[match.usb]]
+vendor = 0x0b05
+product = 0x1abe
+[[match.usb]]
+vendor = 0x0b05
+product = 0x1abf
+[[match.usb]]
+vendor = 0x0b05
+product = 0x1b4c

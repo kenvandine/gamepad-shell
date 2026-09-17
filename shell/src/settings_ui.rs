@@ -597,14 +597,14 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     // `kind` defaults to Xbox glyphs the same way build_home_page() and
     // build_switcher_page() do - main.rs's refresh_hint_glyphs() relabels
     // it for the real controller once one is known.
-    let kind = PadKind::Xbox;
+    let kind = PadKind::fallback();
     let hints = [
         (PadButton::L1, "Prev tab"),
         (PadButton::R1, "Next tab"),
         (PadButton::A, "Select"),
         (PadButton::B, "Back"),
     ];
-    let hint_bar = build_hint_bar(kind, &hints);
+    let hint_bar = build_hint_bar(&kind, &hints);
     root.append(&hint_bar.widget);
     let a_hint_label = hint_bar
         .text_labels

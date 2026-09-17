@@ -35,6 +35,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
 
 use gp_shell::app_catalog::{App, AppCatalog};
+use gp_shell::device_profile::LayoutFamily;
 use gp_shell::gamepad::{self, GamepadEvent, GamepadHandle, PadButton, PadKind};
 use gp_shell::ipc::{self, IpcHandle};
 use gp_shell::native_gamepad;
@@ -1125,6 +1126,15 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
         return;
     }
 
+    // A dedicated Share button (only the Legion Go S has one so far, read
+    // via its raw-HID auxiliary channel - see `crate::aux_hid` and
+    // `shell/profiles/legion-go-s.toml`) opens the QAM directly, the same
+    // destination as the Guide+A chord above, without needing that chord.
+    if button == PadButton::Share && pressed {
+        toggle_qam(state);
+        return;
+    }
+
     if matches!(
         button,
         PadButton::Up | PadButton::Down | PadButton::Left | PadButton::Right | PadButton::A
@@ -1279,11 +1289,12 @@ fn track_controller_fix_chord(state: &Rc<ShellState>, button: PadButton, pressed
         && state.controller_fix_l2_down.get()
         && state.controller_fix_r2_down.get();
 
-    // Only on the MSI Claw (see PadKind::MsiClaw) - this whole mechanism
-    // exists for one specific hardware quirk, and there is no reason to
-    // let four shoulder/trigger buttons held for 20s do anything at all
-    // on a controller this fix does not apply to.
-    let is_msi_claw = state.gamepad.kind() == PadKind::MsiClaw;
+    // Only on devices whose profile opts into this chord (the MSI Claw -
+    // see `shell/profiles/msi-claw.toml`'s `controller_fix_chord` quirk)
+    // - this whole mechanism exists for one specific hardware quirk, and
+    // there is no reason to let four shoulder/trigger buttons held for
+    // 20s do anything at all on a controller this fix does not apply to.
+    let is_msi_claw = state.gamepad.kind().quirks().controller_fix_chord;
 
     if all_held && is_msi_claw && !state.apps_running.get() {
         if state.controller_fix_hold_source.borrow().is_none() {
@@ -1300,7 +1311,7 @@ fn track_controller_fix_chord(state: &Rc<ShellState>, button: PadButton, pressed
                     && held_state.controller_fix_r1_down.get()
                     && held_state.controller_fix_l2_down.get()
                     && held_state.controller_fix_r2_down.get();
-                if still_held && held_state.gamepad.kind() == PadKind::MsiClaw && !held_state.apps_running.get() {
+                if still_held && held_state.gamepad.kind().quirks().controller_fix_chord && !held_state.apps_running.get() {
                     trigger_controller_fix(&held_state);
                 }
             });
@@ -2371,10 +2382,10 @@ fn refresh_hint_glyphs(state: &Rc<ShellState>) {
     let kind = state.gamepad.kind();
 
     for (label, button) in state.hint_glyphs.borrow().iter() {
-        label.set_text(button_glyph(kind, *button));
+        label.set_text(&button_glyph(&kind, *button));
     }
 
-    let shoulder_glyph = if kind == PadKind::PlayStation {
+    let shoulder_glyph = if kind.layout_family() == LayoutFamily::Playstation {
         "L1/R1"
     } else {
         "LB/RB"
@@ -3093,29 +3104,27 @@ fn maybe_enable_ntp() {
 
 // ------------------------------------------------------------------ hints
 
-fn button_glyph(kind: PadKind, button: PadButton) -> &'static str {
-    if kind == PadKind::PlayStation {
+fn button_glyph(kind: &PadKind, button: PadButton) -> String {
+    if kind.layout_family() == LayoutFamily::Playstation {
         match button {
-            PadButton::A => return "\u{2715}",
-            PadButton::B => return "\u{25cb}",
-            PadButton::X => return "\u{25a1}",
-            PadButton::Y => return "\u{25b3}",
-            PadButton::L1 => return "L1",
-            PadButton::R1 => return "R1",
-            PadButton::Guide => return "PS",
+            PadButton::A => return "\u{2715}".to_string(),
+            PadButton::B => return "\u{25cb}".to_string(),
+            PadButton::X => return "\u{25a1}".to_string(),
+            PadButton::Y => return "\u{25b3}".to_string(),
+            PadButton::L1 => return "L1".to_string(),
+            PadButton::R1 => return "R1".to_string(),
+            PadButton::Guide => return "PS".to_string(),
             _ => {}
         }
     }
 
-    // MSI Claw, Legion Go S, and ROG Ally all use Xbox face-button labels
-    // (A/B/X/Y, LB/RB) but each has a distinct Guide-button label that
-    // matches the physical marking on the device.
+    // Every profile's Guide-button label matches the physical marking on
+    // its device (e.g. "MSI", "Legion", "Armory") - see
+    // `DeviceProfile::guide_glyph`. Absent for a plain Xbox-compatible
+    // pad, which just says "Guide" below.
     if let PadButton::Guide = button {
-        match kind {
-            PadKind::MsiClaw => return "MSI",
-            PadKind::LegionGoS => return "Legion",
-            PadKind::RogAlly => return "Armory",
-            _ => {}
+        if let Some(glyph) = kind.guide_glyph() {
+            return glyph.to_string();
         }
     }
 
@@ -3129,6 +3138,7 @@ fn button_glyph(kind: PadKind, button: PadButton) -> &'static str {
         PadButton::Guide => "Guide",
         _ => "?",
     }
+    .to_string()
 }
 
 /// `text` is the hint's *text* label, whose content changes later for
@@ -3138,12 +3148,12 @@ fn button_glyph(kind: PadKind, button: PadButton) -> &'static str {
 /// Rust equivalent of `capture_label`'s NULL) and just ignores whichever
 /// one it does not need.
 fn build_hint(
-    kind: PadKind,
+    kind: &PadKind,
     button: PadButton,
     text: &str,
 ) -> (gtk::Widget, gtk::Label, gtk::Label) {
     let hint_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let key = gtk::Label::new(Some(button_glyph(kind, button)));
+    let key = gtk::Label::new(Some(&button_glyph(kind, button)));
     let label = gtk::Label::new(Some(text));
 
     key.add_css_class("hint-glyph");
@@ -3164,7 +3174,7 @@ struct HintBar {
     text_labels: Vec<(PadButton, gtk::Label)>,
 }
 
-fn build_hint_bar(kind: PadKind, specs: &[(PadButton, &str)]) -> HintBar {
+fn build_hint_bar(kind: &PadKind, specs: &[(PadButton, &str)]) -> HintBar {
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 28);
     bar.add_css_class("hint-bar");
     bar.set_halign(gtk::Align::Center);
@@ -3601,14 +3611,14 @@ fn build_home_page(catalog: &AppCatalog, metrics: TileMetrics) -> HomePage {
 
     page.append(&content);
 
-    let kind = PadKind::Xbox; // relabeled once the real kind is known - see refresh_hint_glyphs()
+    let kind = PadKind::fallback(); // relabeled once the real kind is known - see refresh_hint_glyphs()
     let hints = [
         (PadButton::A, "Play"),
         (PadButton::Y, "All apps"),
         (PadButton::X, "Close"),
         (PadButton::Guide, "Switch"),
     ];
-    let hint_bar = build_hint_bar(kind, &hints);
+    let hint_bar = build_hint_bar(&kind, &hints);
     page.append(&hint_bar.widget);
     let y_hint_label = hint_bar
         .text_labels
@@ -3823,9 +3833,9 @@ fn build_overlay_window(
 
 /// The switcher's one hint that names both shoulder buttons together,
 /// since "Move" applies to either direction - matches build_shoulder_hint().
-fn build_shoulder_hint(kind: PadKind, text: &str) -> (gtk::Widget, gtk::Label) {
+fn build_shoulder_hint(kind: &PadKind, text: &str) -> (gtk::Widget, gtk::Label) {
     let hint_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let glyph = if kind == PadKind::PlayStation {
+    let glyph = if kind.layout_family() == LayoutFamily::Playstation {
         "L1/R1"
     } else {
         "LB/RB"
@@ -3879,14 +3889,14 @@ fn build_switcher_page() -> SwitcherPage {
     page.append(&switcher_scroller);
     page.append(&switcher_empty);
 
-    let kind = PadKind::Xbox; // relabeled once the real kind is known - see refresh_hint_glyphs()
+    let kind = PadKind::fallback(); // relabeled once the real kind is known - see refresh_hint_glyphs()
     let hints = [
         (PadButton::A, "Switch to"),
         (PadButton::B, "Cancel"),
         (PadButton::X, "Quit app"),
     ];
-    let hint_bar = build_hint_bar(kind, &hints);
-    let (shoulder_widget, shoulder_hint_label) = build_shoulder_hint(kind, "Move");
+    let hint_bar = build_hint_bar(&kind, &hints);
+    let (shoulder_widget, shoulder_hint_label) = build_shoulder_hint(&kind, "Move");
     hint_bar
         .widget
         .downcast_ref::<gtk::Box>()
@@ -4041,14 +4051,14 @@ fn build_osk_window(app: &adw::Application) -> OskWindow {
     let box_ = gtk::Box::new(gtk::Orientation::Vertical, 0);
     box_.append(&root);
 
-    let kind = PadKind::Xbox; // relabeled once the real kind is known - see refresh_hint_glyphs()
+    let kind = PadKind::fallback(); // relabeled once the real kind is known - see refresh_hint_glyphs()
     let hints = [
         (PadButton::A, "Type"),
         (PadButton::B, "Close"),
         (PadButton::X, "Backspace"),
         (PadButton::Y, "Shift"),
     ];
-    let hint_bar = build_hint_bar(kind, &hints);
+    let hint_bar = build_hint_bar(&kind, &hints);
     box_.append(&hint_bar.widget);
 
     window.set_child(Some(&box_));

@@ -1,0 +1,40 @@
+# MSI Claw built-in gamepad (USB, same vendor/product over both the A1M
+# and the 8 AI+ variants seen in the wild).
+#
+# The Claw's real centre Guide/MSI-Center button reports as BTN_START on
+# its joystick interface, not BTN_MODE - confirmed live (DIAG raw button
+# event traced `Start` for a press of that exact physical button, nothing
+# else). Left uncorrected, it falls through as a genuine Start press
+# instead: step_switcher() while the shell's own overlay is up, or
+# show_osk() over a running app - the latter colliding directly with
+# Steam's own use of the same physical button as its guide/Steam-button.
+# Routing it to Guide instead restores handle_guide_button()'s tap/hold
+# semantics (Home toggle / switcher).
+#
+# The X/Y swap: this controller's generic Xbox360-compatibility HID
+# descriptor reports X and Y swapped relative to a genuine Xbox
+# controller - confirmed live on real hardware: a physical Y press
+# generates BTN_WEST (which the shell's own evdev mapping treats as X)
+# and a physical X press generates BTN_NORTH (treated as Y).
+
+id = "msi-claw"
+display_name = "MSI Claw"
+layout_family = "xbox"
+guide_glyph = "MSI"
+
+[[match.usb]]
+vendor = 0x0db0
+product = 0x1901
+[[match.usb]]
+vendor = 0x0db0
+product = 0x1902
+
+[quirks]
+clear_stuck_ff_effects = true
+controller_fix_chord = true
+msi_drift_signal = true
+
+[button_remap]
+X = "Y"
+Y = "X"
+Start = "Guide"

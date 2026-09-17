@@ -4,6 +4,12 @@ This chapter covers the built-in controller on the MSI Claw. Everything in
 [Chapter 3](03-navigating-the-shell.md) applies here — this page just maps
 those buttons onto your device's actual layout.
 
+*(For developers: this device's quirks - the X/Y swap and the Guide
+button's raw-code remap - are defined in
+[`shell/profiles/msi-claw.toml`](../../shell/profiles/msi-claw.toml); see
+[`docs/adding-device-support.md`](../adding-device-support.md) if you're
+adding support for another controller.)*
+
 ![a full front-facing photo or product shot of the MSI Claw, annotated with labels/callout lines pointing to: left stick, right stick, D-pad, A/B/X/Y face buttons, LB/RB, LT/RT, the ≡ (Start/Menu) and ⧉ (Select/View) buttons, the center Guide button, and the volume rocker/power button.](screenshots/22-msi-claw-front-labeled.png)
 
 > 🖼️ **Screenshot needed:** `screenshots/22-msi-claw-front-labeled.png` — a
