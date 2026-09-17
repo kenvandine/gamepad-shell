@@ -49,6 +49,7 @@ The system uses a clean two-process architecture separating compositor window ma
 * **Ubuntu Yaru Styling**: Authentic Ubuntu 26.04 "Resolute Raccoon" look-and-feel with Yaru dark theme integration, status bar (UPower, NetworkManager, clock), and custom animated tile focus feedback.
 * **Session & GDM Integration**: Includes a Wayland session entry (`gamepad.desktop`) and GDM autologin configuration helpers for handheld appliances.
 * **Performance Visibility**: The compositor continuously records its own frame cadence at near-zero cost, toggleable and viewable as a live histogram from Settings > Performance, or as an in-game corner HUD raised with Guide + Y - see [Performance Visibility](#performance-visibility) below.
+* **Controller Test**: A live diagnostic view (`shell/src/controller_test_ui.rs`), opened with a Guide + Select hold chord and fully short-circuiting the shell's own navigation while active, so every button/D-pad direction/stick/trigger can be exercised and watched (tiles, Cairo stick-position indicators, trigger fill-bars, a raw event log, and a per-session coverage checklist) without also triggering Home/QAM/switcher underneath it.
 * **Testing & Emulator Suite**: Nested runner (`tools/run-nested.sh`) for rapid desktop iteration, a four-tier test suite (`tests/`, `meson test -C build`), plus QEMU emulator tools tailored for a 1920x1200 Legion-Go-S-class panel (with a `performance` display layout that drops to 1280x800, selected via `MIR_SERVER_DISPLAY_LAYOUT`) and raw input passthrough.
 
 ---
@@ -60,6 +61,7 @@ The system uses a clean two-process architecture separating compositor window ma
 | **Guide (tap)** | `Super` / `F12` | Toggle Launcher / Home |
 | **Guide (hold ≥ 380ms)** | `Alt` + `Tab` / `F9` (step) + `F10` (commit) | Open Task Switcher (release to activate selected app) |
 | **Guide + Y** (held together) | — | Raise / dismiss the [performance HUD](#performance-visibility) |
+| **Guide + Select** (held together) | — | Open / close **Controller Test** (button/stick/trigger diagnostics) |
 | **A** | `Enter` / `Return` | Launch application or switch to running window |
 | **B** | `Escape` / `Backspace` | Dismiss overlay / Back to active app |
 | **X** | `Delete` | Close / Quit highlighted application |

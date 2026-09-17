@@ -28,7 +28,8 @@ controller in your hands.
    pairing an Xbox Wireless Controller or a PS4 DualShock 4 over
    Bluetooth, and how their buttons map to the shell.
 7. **[Troubleshooting](07-troubleshooting.md)** — quick fixes for the most
-   common first-day hiccups.
+   common first-day hiccups, plus **Controller Test** for verifying every
+   button, stick, and trigger works as expected.
 
 Every page in this guide is meant to work equally well printed out, read on
 a phone, or read on a second monitor while you set the device up next to

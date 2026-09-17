@@ -40,6 +40,7 @@ everywhere:
 | **Hold** (about a third of a second) | Open the **Task Switcher** |
 | **Guide + A** | Open the **Quick Access Menu** |
 | **Guide + Y** | Show/hide the **Performance HUD** |
+| **Guide + Select** (held) | Open **Controller Test** — see [Troubleshooting](07-troubleshooting.md#testing-your-buttons-sticks-and-triggers) |
 
 While Steam or a game is running, a plain **tap** of the Guide button is
 left for Steam's own quick-access menu instead — use a **hold** to reach

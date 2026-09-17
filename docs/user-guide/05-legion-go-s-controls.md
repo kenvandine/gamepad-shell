@@ -41,6 +41,14 @@ total in that top row:
 | **⧉ (bottom-left, overlapping-squares icon)** | Select | Step the switcher from the Home screen |
 | **Legion-logo button (top-left)** | Guide | Tap: toggle Home. Hold: Task Switcher. See [Chapter 3](03-navigating-the-shell.md#the-guide-button) for the Guide + A / Guide + Y combos |
 | **Unlabeled button (top-right, above ≡)** | Share | Opens the Quick Access Menu directly - same destination as Guide + A |
+| **Y1 (rear paddle, left grip)** | Y1 | Not yet assigned an action - visible in [Controller Test](07-troubleshooting.md#testing-your-buttons-sticks-and-triggers) |
+| **Y2 (rear paddle, right grip)** | Y2 | Not yet assigned an action - visible in [Controller Test](07-troubleshooting.md#testing-your-buttons-sticks-and-triggers) |
+
+> ⚠️ **Known issue:** on this device, a quick **Guide + A** press reliably
+> **reboots it**. This is a hardware quirk in the controller's own
+> firmware, not something Ubuntu Gamepad causes or can fix in software -
+> see [Troubleshooting](07-troubleshooting.md#guide--a-reboots-my-legion-go-s).
+> Use **Share** instead to open the Quick Access Menu without this risk.
 
 ![a close-up of the Legion Go S's top button row - the Legion-logo Guide button on the left, the unlabeled Share button on the right - so a new user can find both at a glance.](screenshots/26-legion-gos-guide-button.png)
 

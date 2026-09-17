@@ -51,6 +51,7 @@ regular photos are fine for the hardware/button close-ups.
 | 38 | `38-installer-progress.png` | Ch. 0 | "Installing" progress gauge while the image is written — **filled**, rendered from the real dialog |
 | 39 | `39-installer-complete.png` | Ch. 0 | "Installation Complete" dialog reporting bytes written — **filled**, rendered from the real dialog |
 | 40 | `40-installer-reboot-menu.png` | Ch. 0 | Final reboot/power-off menu — **filled**, rendered from the real dialog |
+| 41 | `41-controller-test.png` | Ch. 7 | Controller Test view open, showing tiles, stick indicators, coverage checklist, and raw event log — **filled** |
 
 ## Tips for consistent-looking shots
 

@@ -55,6 +55,32 @@ restart) followed by powering back on can help.
 Open **Settings > Display** and choose one of the pre-configured
 resolution/refresh rate options for your device rather than a custom one.
 
+## Testing your buttons, sticks, and triggers
+
+Hold **Guide + Select** together to open **Controller Test** — a live
+diagnostic view that shows exactly what the shell sees for every button,
+D-pad direction, stick, and trigger, so you can confirm your controller
+is working correctly (or spot exactly which control isn't).
+
+![the Controller Test view open, showing per-button tiles, both sticks' live position, trigger fill-bars, a coverage checklist on the right, and a scrolling raw event log below it.](screenshots/41-controller-test.png)
+
+While it's open, the shell's usual navigation is completely paused —
+nothing you press here opens Home, the Quick Access Menu, or anything
+else, so you can test freely without it doing something unexpected in
+the background. Every control you press lights up on screen and gets
+checked off the **coverage checklist** on the right; hold **Select**
+alone for about a second to reset the checklist and start over. Hold
+**Guide + Select** again to close it and return to normal use.
+
+## Guide + A reboots my Legion Go S
+
+This is a known hardware quirk on some Legion Go S units, not a software
+bug: a quick **Guide + A** press reliably restarts the whole device. Use
+the dedicated **Share** button instead to open the Quick Access Menu —
+it goes to the same place without this risk. See
+[Chapter 5](05-legion-go-s-controls.md#button-map) for where Share sits
+on your device.
+
 ## Nothing here fixed it
 
 Press and hold the **Power button** to bring up **Restart**, and try a

@@ -22,6 +22,24 @@
 # hhd-dev/hhd's `legion_go/slim` device module (github.com/hhd-dev/hhd),
 # confirmed live by running its actual decode logic (not just reading the
 # source) directly against this hardware.
+#
+# KNOWN HARDWARE QUIRK, not fixable from here: on this same WCH-based
+# revision, a quick Guide+A press reliably reboots the whole device -
+# confirmed live 2026-09-17. Ruled out as a software cause: no
+# `gamepad-shell`/`gamepadd` code path connects Guide+A to a reboot, the
+# journal shows nothing at all even tailed live in real time (not just
+# "doesn't persist across the reboot" - genuinely nothing appears before
+# the connection dies), and a live capture across *every* evdev node on
+# the device (including the two with a kernel `sysrq` handler attached,
+# with `/proc/sys/kernel/sysrq` confirmed to have its reboot bit set)
+# caught zero bytes on any of them for that same button press. That
+# rules out systemd-logind reacting to a hidden keyboard scancode and a
+# SysRq magic-key sequence, the two most likely software-adjacent
+# explanations - this is almost certainly the embedded controller
+# resetting the board directly, bypassing the OS and its input
+# subsystem entirely. Nothing in this profile (or in gamepad-shell at
+# all) can prevent it; documented here so nobody re-investigates this
+# from scratch. See `docs/user-guide/07-troubleshooting.md`.
 
 id = "legion-go-s"
 display_name = "Lenovo Legion Go S"
