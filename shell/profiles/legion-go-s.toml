@@ -27,6 +27,12 @@ id = "legion-go-s"
 display_name = "Lenovo Legion Go S"
 layout_family = "xbox"
 guide_glyph = "Legion"
+# The physical buttons are labeled "Y1"/"Y2" on this device, even though
+# they're PadButton::M1/M2 internally (that's the canonical name shared
+# with the MSI Claw's identically-purposed, differently-labeled
+# buttons) - see PadKind::m1_glyph()/m2_glyph()'s own doc comment.
+m1_glyph = "Y1"
+m2_glyph = "Y2"
 
 [[match.usb]]
 vendor = 0x17ef
@@ -80,3 +86,18 @@ bit_loc = 7
 [[aux_hid.buttons]]
 name = "Share"
 bit_loc = 6
+
+# Rear paddles ("Y1"/"Y2") - same channel as Guide/Share above, not
+# separately confirmed live yet (unlike those two, which were verified
+# bit-by-bit against real hardware) - taken from hhd-dev/hhd's
+# `legion_go/slim/const.py` (`extra_l1`/`extra_r1`), which already
+# matched this hardware exactly for `mode`/`share` above, byte-for-byte.
+# Confirm live before fully trusting: hold each paddle in the Controller
+# Test view (Guide+Select) and check the raw event log shows "M1
+# pressed"/"M2 pressed".
+[[aux_hid.buttons]]
+name = "m1"
+bit_loc = 23
+[[aux_hid.buttons]]
+name = "m2"
+bit_loc = 22

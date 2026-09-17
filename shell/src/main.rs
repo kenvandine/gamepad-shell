@@ -14,6 +14,7 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod controller_test_ui;
 mod hud;
 mod network_info_ui;
 mod qam_ui;
@@ -132,6 +133,9 @@ enum View {
     Settings,
     /// The Quick Access Menu overlay - see qam_ui.rs's module doc comment.
     Qam,
+    /// Live button/stick/trigger diagnostic view - see
+    /// controller_test_ui.rs's module doc comment.
+    ControllerTest,
 }
 
 /// An in-flight launch the "Starting..." banner and its watchdog are
@@ -179,6 +183,7 @@ struct ShellState {
     settings_button: gtk::Button,
     settings: Rc<settings_ui::SettingsPageState>,
     qam: Rc<qam_ui::QamPageState>,
+    controller_test: Rc<controller_test_ui::ControllerTestPageState>,
     volume_button: gtk::Button,
     volume_popover: gtk::Popover,
     power_button: gtk::Button,
@@ -563,6 +568,12 @@ fn activate_main_ui(app: &adw::Application) {
     let qam = qam_ui::build_qam_page(hud.clone());
     overlay.stack.add_named(&qam_ui::widget(&qam), Some("qam"));
 
+    // Same "built after, added into the already-built overlay's Stack
+    // directly" shape as `qam` just above - see controller_test_ui.rs's
+    // own module doc comment.
+    let controller_test = controller_test_ui::build_page();
+    overlay.stack.add_named(&controller_test_ui::widget(&controller_test), Some("controller-test"));
+
     // Must come after the windows exist: binding either protocol needs
     // a display, and the toplevel manager immediately reports any
     // toplevels already open.
@@ -596,6 +607,7 @@ fn activate_main_ui(app: &adw::Application) {
         settings_button: overlay.settings_button,
         settings: overlay.settings,
         qam,
+        controller_test,
         volume_button: overlay.volume_button,
         volume_popover: overlay.volume_popover,
         power_button: overlay.power_button,
@@ -962,6 +974,17 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
             tracing::info!(?button, pressed, overlay_visible = state.overlay_visible.get(), "DIAG raw button event");
             (button, pressed)
         }
+        // Raw analog data only Controller Test has any use for - see
+        // controller_test_ui.rs's own module doc comment. Nothing below
+        // this match (navigation, Guide dispatch, ...) reacts to stick/
+        // trigger position at all, so this is a hard return either way,
+        // not just while that view is showing.
+        GamepadEvent::StickAxis { .. } | GamepadEvent::TriggerAxis { .. } => {
+            if state.view.get() == View::ControllerTest {
+                controller_test_ui::handle_event(&state.controller_test, event);
+            }
+            return;
+        }
         GamepadEvent::StickMotion { dx, dy } => {
             on_stick_motion(state, dx, dy);
             return;
@@ -1023,6 +1046,41 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     }
 
     track_controller_fix_chord(state, button, pressed);
+
+    // Tracked here unconditionally, not just inside handle_guide_button()
+    // below, so the Guide+Select chord immediately below can still
+    // detect Guide being held even while Controller Test's own short-
+    // circuit further down skips handle_guide_button() entirely.
+    if button == PadButton::Guide {
+        state.guide_down.set(pressed);
+    }
+
+    // Guide+Select: toggle the Controller Test view on/off - see
+    // controller_test_ui.rs's own module doc comment for why this is a
+    // chord rather than menu navigation. Checked unconditionally
+    // (works to enter *and* exit), before the short-circuit below -
+    // same chord-detection shape as the existing Guide+Y/Guide+A ones
+    // further down (cancels Guide's own pending hold-timer so releasing
+    // Guide afterward does not also toggle Home).
+    if button == PadButton::Select && pressed && state.guide_down.get() {
+        state.guide_chord_consumed.set(true);
+        if let Some(source) = state.guide_hold_source.borrow_mut().take() {
+            source.remove();
+        }
+        toggle_controller_test(state);
+        return;
+    }
+
+    // Full short-circuit while Controller Test is showing - every
+    // button here is otherwise real input the rest of this function
+    // would act on (Guide opens Home, Guide+A opens the QAM, Y toggles
+    // "all apps", ...), which would make this view actively unusable
+    // for its own purpose (watching raw button feedback) if left to
+    // also drive navigation underneath it.
+    if state.view.get() == View::ControllerTest {
+        controller_test_ui::handle_event(&state.controller_test, GamepadEvent::Button { button, pressed });
+        return;
+    }
 
     if button == PadButton::Guide {
         handle_guide_button(state, pressed);
@@ -1142,7 +1200,7 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
         forward_pad_as_keyboard_key(state, button, pressed);
     }
 
-    if button == PadButton::StickClick {
+    if button == PadButton::StickClickLeft {
         forward_stick_click(state, pressed);
         return;
     }
@@ -1888,6 +1946,18 @@ fn handle_osk_button(state: &Rc<ShellState>, button: PadButton) {
     }
 }
 
+/// Guide+Select toggle target - see controller_test_ui.rs's own module
+/// doc comment. Exiting falls back to `hide_overlay()`'s own "nothing
+/// running, show Home instead of blanking" guard, same as any other
+/// overlay dismissal.
+fn toggle_controller_test(state: &Rc<ShellState>) {
+    if state.view.get() == View::ControllerTest {
+        hide_overlay(state);
+    } else {
+        show_overlay(state, View::ControllerTest);
+    }
+}
+
 fn show_overlay(state: &Rc<ShellState>, view: View) {
     let was_visible = state.overlay_visible.get();
 
@@ -1915,6 +1985,11 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
             state.stack.set_visible_child_name("qam");
             state.source_label.set_text("Quick Access");
             qam_ui::on_show(&state.qam);
+        }
+        View::ControllerTest => {
+            state.stack.set_visible_child_name("controller-test");
+            state.source_label.set_text("Controller Test");
+            controller_test_ui::on_show(&state.controller_test, &state.gamepad);
         }
     }
 

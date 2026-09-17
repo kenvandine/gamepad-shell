@@ -60,12 +60,33 @@ pub enum PadButton {
     Start,
     Select,
     Guide,
-    StickClick,
+    /// Left stick click (`BTN_THUMBL`) - the shell's own navigation reads
+    /// this one (see `forward_stick_click()` in `main.rs`).
+    StickClickLeft,
+    /// Right stick click (`BTN_THUMBR`) - nothing in the shell's own
+    /// navigation uses this today (added alongside Controller Test's
+    /// right-stick support so it is at least visible/testable, not
+    /// silently dropped the way it was before `button_for_key()` mapped
+    /// it at all).
+    StickClickRight,
     /// A dedicated "Share"/quick-access button some controllers have
     /// alongside Guide (e.g. the Legion Go S's second raw-HID-only
     /// button - see `crate::aux_hid`). Wired directly to the Quick
     /// Access Menu in `main.rs`, bypassing the Guide+A chord.
     Share,
+    /// Rear paddle button (the MSI Claw's "M1", the Legion Go S's "Y1" -
+    /// same physical role, different label per device). Canonical name
+    /// is the MSI Claw's own, since `button_remap`/`aux_hid.buttons`
+    /// already let any device alias its own raw source to it - see
+    /// `docs/adding-device-support.md`. Not yet wired to any raw evdev
+    /// code or `aux_hid` bit on either device - needs live capture first
+    /// (same reasoning as `crate::aux_hid`'s own doc comment: don't guess
+    /// a bit_loc/keycode from a product page, confirm it against the
+    /// real hardware).
+    M1,
+    /// Rear paddle button (the MSI Claw's "M2", the Legion Go S's "Y2") -
+    /// see `M1`.
+    M2,
 }
 
 impl PadButton {
@@ -86,8 +107,11 @@ impl PadButton {
             PadButton::Start => "start",
             PadButton::Select => "select",
             PadButton::Guide => "guide",
-            PadButton::StickClick => "stick-click",
+            PadButton::StickClickLeft => "stick-click-left",
+            PadButton::StickClickRight => "stick-click-right",
             PadButton::Share => "share",
+            PadButton::M1 => "m1",
+            PadButton::M2 => "m2",
         }
     }
 
@@ -112,8 +136,11 @@ impl PadButton {
             "start" => PadButton::Start,
             "select" => PadButton::Select,
             "guide" => PadButton::Guide,
-            "stick-click" | "stickclick" => PadButton::StickClick,
+            "stick-click-left" | "stickclickleft" | "stick-click" | "stickclick" => PadButton::StickClickLeft,
+            "stick-click-right" | "stickclickright" => PadButton::StickClickRight,
             "share" => PadButton::Share,
+            "m1" | "y1" => PadButton::M1,
+            "m2" | "y2" => PadButton::M2,
             _ => return None,
         })
     }
@@ -149,6 +176,18 @@ impl PadKind {
         self.0.guide_glyph.as_deref()
     }
 
+    /// On-screen label for `PadButton::M1`/`M2` on this device, if the
+    /// profile overrides it (e.g. the Legion Go S's "Y1"/"Y2") - falls
+    /// back to the canonical name (`"M1"`/`"M2"`) otherwise, same
+    /// "internal identity vs. display label" split as `guide_glyph()`.
+    pub fn m1_glyph(&self) -> &str {
+        self.0.m1_glyph.as_deref().unwrap_or("M1")
+    }
+
+    pub fn m2_glyph(&self) -> &str {
+        self.0.m2_glyph.as_deref().unwrap_or("M2")
+    }
+
     pub fn quirks(&self) -> &device_profile::Quirks {
         &self.0.quirks
     }
@@ -176,6 +215,19 @@ pub enum GamepadEvent {
     Button { button: PadButton, pressed: bool },
     /// Pointer displacement this tick, in pixels - see `POINTER_TICK`.
     StickMotion { dx: f64, dy: f64 },
+    /// Raw analog stick position, `axis_analog()`'s own -1.0..1.0 output -
+    /// distinct from `StickMotion`, which is a pointer-pump-scaled cursor
+    /// delta summed across every connected device, not a single stick's
+    /// real position. Sent alongside the existing `stick_ax`/`stick_ay`
+    /// state update in `handle_device_readable()`, not just used for the
+    /// pointer pump - main.rs's own navigation has no use for this today,
+    /// but the Controller Test view does (see `controller_test_ui.rs`).
+    StickAxis { left: bool, x: f64, y: f64 },
+    /// Raw analog trigger pull, `trigger_pressed()`'s own input fraction
+    /// (0.0..1.0), plus the digital state that function already computes -
+    /// same "sent alongside the existing state update" shape as
+    /// `StickAxis` above, and the same reason: Controller Test only.
+    TriggerAxis { left: bool, raw: f64, pressed: bool },
     DevicesChanged,
     KindChanged,
     /// Hardware volume-up key pressed (e.g. the physical rocker on an MSI
@@ -260,21 +312,31 @@ pub fn axis_analog(info: &AbsInfo, value: i32) -> f64 {
     ((normalised - POINTER_DEADZONE.copysign(normalised)) / (1.0 - POINTER_DEADZONE)).clamp(-1.0, 1.0)
 }
 
-/// Thresholds an analog trigger's raw `ABS_Z`/`ABS_RZ` value into a
-/// digital press/release, with hysteresis so a value sitting near the
-/// threshold does not chatter between `GamepadEvent::Button` sends -
-/// `was_pressed` is the caller's own last-reported state (`DeviceState`'s
-/// `l2_pressed`/`r2_pressed`), fed back in so the two thresholds (60% to
-/// press, 40% to release) straddle each other rather than one shared
-/// value. Unlike `axis_analog()`, triggers rest at `info.minimum()` (0 on
-/// every xpad-driven controller seen so far) rather than centred - a
-/// plain `[0, 1]` fraction of the full range, no deadzone.
-pub fn trigger_pressed(info: &AbsInfo, value: i32, was_pressed: bool) -> bool {
+/// An analog trigger's raw `ABS_Z`/`ABS_RZ` value as a plain `[0, 1]`
+/// fraction of its full range - unlike `axis_analog()`, triggers rest at
+/// `info.minimum()` (0 on every xpad-driven controller seen so far)
+/// rather than centred, and this applies no deadzone at all (that's
+/// `trigger_pressed()`'s job, for the digital press/release it derives
+/// from this same fraction). `0.0` on a degenerate (zero-width) range.
+pub fn trigger_fraction(info: &AbsInfo, value: i32) -> f64 {
     let range = (info.maximum() - info.minimum()) as f64;
     if range <= 0.0 {
+        return 0.0;
+    }
+    (value - info.minimum()) as f64 / range
+}
+
+/// Thresholds `trigger_fraction()`'s output into a digital press/
+/// release, with hysteresis so a value sitting near the threshold does
+/// not chatter between `GamepadEvent::Button` sends - `was_pressed` is
+/// the caller's own last-reported state (`DeviceState`'s `l2_pressed`/
+/// `r2_pressed`), fed back in so the two thresholds (60% to press, 40%
+/// to release) straddle each other rather than one shared value.
+pub fn trigger_pressed(info: &AbsInfo, value: i32, was_pressed: bool) -> bool {
+    if info.maximum() - info.minimum() <= 0 {
         return was_pressed;
     }
-    let fraction = (value - info.minimum()) as f64 / range;
+    let fraction = trigger_fraction(info, value);
     if was_pressed {
         fraction > 0.4
     } else {
@@ -295,7 +357,8 @@ pub fn button_for_key(code: KeyCode) -> Option<PadButton> {
         KeyCode::BTN_START => Some(PadButton::Start),
         KeyCode::BTN_SELECT => Some(PadButton::Select),
         KeyCode::BTN_MODE => Some(PadButton::Guide),
-        KeyCode::BTN_THUMBL => Some(PadButton::StickClick),
+        KeyCode::BTN_THUMBL => Some(PadButton::StickClickLeft),
+        KeyCode::BTN_THUMBR => Some(PadButton::StickClickRight),
         // Some pads report the d-pad as buttons rather than a hat.
         KeyCode::BTN_DPAD_UP => Some(PadButton::Up),
         KeyCode::BTN_DPAD_DOWN => Some(PadButton::Down),
@@ -334,6 +397,14 @@ struct DeviceState {
     device: Device,
     abs_x: Option<AbsInfo>,
     abs_y: Option<AbsInfo>,
+    /// Right stick axes - `None` on a device that does not report them.
+    /// Unlike `abs_x`/`abs_y`, nothing in this shell's own navigation
+    /// reads the right stick at all - these exist purely so
+    /// `GamepadEvent::StickAxis` (Controller Test, see
+    /// `controller_test_ui.rs`) has a real value to show, not because
+    /// `pointer_pump()` or anything else needs them.
+    abs_rx: Option<AbsInfo>,
+    abs_ry: Option<AbsInfo>,
     /// Left/right analog trigger axes - `None` on a device that does not
     /// report them (only used for the controller-fix chord, see
     /// `trigger_pressed()`; absent on anything not shaped like an
@@ -346,6 +417,9 @@ struct DeviceState {
     hat_y: i32,
     stick_ax: f64,
     stick_ay: f64,
+    /// Right stick position - see `abs_rx`/`abs_ry`'s own doc comment.
+    stick_bx: f64,
+    stick_by: f64,
     /// Last-reported digital state of each trigger - see
     /// `trigger_pressed()`'s `was_pressed` parameter.
     l2_pressed: bool,
@@ -599,6 +673,8 @@ fn try_open_device(
     let all_abs: Vec<(AbsoluteAxisCode, AbsInfo)> = device.get_absinfo().map(Iterator::collect).unwrap_or_default();
     let abs_x = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_X).map(|(_, info)| *info);
     let abs_y = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_Y).map(|(_, info)| *info);
+    let abs_rx = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_RX).map(|(_, info)| *info);
+    let abs_ry = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_RY).map(|(_, info)| *info);
     let abs_z = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_Z).map(|(_, info)| *info);
     let abs_rz = all_abs.iter().find(|(code, _)| *code == AbsoluteAxisCode::ABS_RZ).map(|(_, info)| *info);
 
@@ -628,6 +704,8 @@ fn try_open_device(
         device,
         abs_x,
         abs_y,
+        abs_rx,
+        abs_ry,
         abs_z,
         abs_rz,
         kind,
@@ -635,6 +713,8 @@ fn try_open_device(
         hat_y: 0,
         stick_ax: 0.0,
         stick_ay: 0.0,
+        stick_bx: 0.0,
+        stick_by: 0.0,
         l2_pressed: false,
         r2_pressed: false,
         repeating: None,
@@ -974,11 +1054,25 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
             EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_X, value) => {
                 if let Some(info) = state.abs_x {
                     state.stick_ax = axis_analog(&info, value);
+                    let _ = events.send(GamepadEvent::StickAxis { left: true, x: state.stick_ax, y: state.stick_ay });
                 }
             }
             EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_Y, value) => {
                 if let Some(info) = state.abs_y {
                     state.stick_ay = axis_analog(&info, value);
+                    let _ = events.send(GamepadEvent::StickAxis { left: true, x: state.stick_ax, y: state.stick_ay });
+                }
+            }
+            EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_RX, value) => {
+                if let Some(info) = state.abs_rx {
+                    state.stick_bx = axis_analog(&info, value);
+                    let _ = events.send(GamepadEvent::StickAxis { left: false, x: state.stick_bx, y: state.stick_by });
+                }
+            }
+            EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_RY, value) => {
+                if let Some(info) = state.abs_ry {
+                    state.stick_by = axis_analog(&info, value);
+                    let _ = events.send(GamepadEvent::StickAxis { left: false, x: state.stick_bx, y: state.stick_by });
                 }
             }
             EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_HAT0X, value) => {
@@ -992,6 +1086,7 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
             EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_Z, value) => {
                 if let Some(info) = state.abs_z {
                     let now_pressed = trigger_pressed(&info, value, state.l2_pressed);
+                    let _ = events.send(GamepadEvent::TriggerAxis { left: true, raw: trigger_fraction(&info, value), pressed: now_pressed });
                     if now_pressed != state.l2_pressed {
                         state.l2_pressed = now_pressed;
                         let _ = events.send(GamepadEvent::Button { button: PadButton::L2, pressed: now_pressed });
@@ -1001,6 +1096,7 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
             EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_RZ, value) => {
                 if let Some(info) = state.abs_rz {
                     let now_pressed = trigger_pressed(&info, value, state.r2_pressed);
+                    let _ = events.send(GamepadEvent::TriggerAxis { left: false, raw: trigger_fraction(&info, value), pressed: now_pressed });
                     if now_pressed != state.r2_pressed {
                         state.r2_pressed = now_pressed;
                         let _ = events.send(GamepadEvent::Button { button: PadButton::R2, pressed: now_pressed });
@@ -1391,7 +1487,8 @@ mod tests {
         assert_eq!(button_for_key(KeyCode::BTN_START), Some(PadButton::Start));
         assert_eq!(button_for_key(KeyCode::BTN_SELECT), Some(PadButton::Select));
         assert_eq!(button_for_key(KeyCode::BTN_MODE), Some(PadButton::Guide));
-        assert_eq!(button_for_key(KeyCode::BTN_THUMBL), Some(PadButton::StickClick));
+        assert_eq!(button_for_key(KeyCode::BTN_THUMBL), Some(PadButton::StickClickLeft));
+        assert_eq!(button_for_key(KeyCode::BTN_THUMBR), Some(PadButton::StickClickRight));
         assert_eq!(button_for_key(KeyCode::BTN_DPAD_UP), Some(PadButton::Up));
         assert_eq!(button_for_key(KeyCode::BTN_DPAD_DOWN), Some(PadButton::Down));
         assert_eq!(button_for_key(KeyCode::BTN_DPAD_LEFT), Some(PadButton::Left));

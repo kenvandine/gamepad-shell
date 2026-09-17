@@ -110,6 +110,14 @@ struct RawDeviceProfile {
     layout_family: LayoutFamily,
     #[serde(default)]
     guide_glyph: Option<String>,
+    /// On-screen label overrides for `PadButton::M1`/`M2` - same idea as
+    /// `guide_glyph`, since those two are internally canonical names
+    /// (see `PadButton::M1`'s own doc comment) but some devices label
+    /// the physical buttons differently (the Legion Go S's "Y1"/"Y2").
+    #[serde(default)]
+    m1_glyph: Option<String>,
+    #[serde(default)]
+    m2_glyph: Option<String>,
     #[serde(default, rename = "match")]
     r#match: RawMatch,
     #[serde(default)]
@@ -146,6 +154,8 @@ pub struct DeviceProfile {
     pub display_name: String,
     pub layout_family: LayoutFamily,
     pub guide_glyph: Option<String>,
+    pub m1_glyph: Option<String>,
+    pub m2_glyph: Option<String>,
     pub usb_matches: Vec<UsbMatch>,
     pub dmi_match: Option<DmiMatch>,
     pub quirks: Quirks,
@@ -163,6 +173,8 @@ impl DeviceProfile {
             display_name: "Generic Xbox-compatible controller".to_string(),
             layout_family: LayoutFamily::Xbox,
             guide_glyph: None,
+            m1_glyph: None,
+            m2_glyph: None,
             usb_matches: Vec::new(),
             dmi_match: None,
             quirks: Quirks::default(),
@@ -212,6 +224,8 @@ fn finalize(raw: RawDeviceProfile) -> Result<DeviceProfile, String> {
         display_name: raw.display_name,
         layout_family: raw.layout_family,
         guide_glyph: raw.guide_glyph,
+        m1_glyph: raw.m1_glyph,
+        m2_glyph: raw.m2_glyph,
         usb_matches: raw.r#match.usb,
         dmi_match: raw.r#match.dmi,
         quirks: raw.quirks,

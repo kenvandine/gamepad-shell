@@ -95,7 +95,11 @@ bit_loc = 7                      # see the note on bit_loc below
 Button names (for `button_remap` and `aux_hid.buttons`) are the same
 lowercase-with-hyphens names as `PadButton::as_str()`: `up`, `down`,
 `left`, `right`, `a`, `b`, `x`, `y`, `l1`, `r1`, `l2`, `r2`, `start`,
-`select`, `guide`, `stick-click`, `share`. Case doesn't matter in TOML.
+`select`, `guide`, `stick-click`, `share`, `m1`, `m2`. Case doesn't
+matter in TOML. `m1`/`m2` are the canonical names for the rear paddle
+buttons some handhelds have (the MSI Claw's own labels) - a device that
+labels them differently (e.g. the Legion Go S's "Y1"/"Y2") can write
+`y1`/`y2` instead, accepted as aliases for the same two buttons.
 
 ## 4. Confirm a button remap live before writing it down
 
