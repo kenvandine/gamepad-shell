@@ -40,6 +40,20 @@ const VENDOR_LENOVO: u16 = 0x17ef;
 const PRODUCT_LEGION_GOS_A: u16 = 0x6189;
 const PRODUCT_LEGION_GOS_B: u16 = 0x6182;
 
+/// A different Legion Go S revision's built-in gamepad reports over USB
+/// through an embedded WCH (QinHeng Electronics) MCU instead - vendor/
+/// product confirmed live 2026-09-17 (`F_KIND=Xbox` in `DIAG raw key
+/// code` logs, traced back to `/proc/bus/input/devices` showing
+/// `Vendor=1a86 Product=e310` for the joystick node, none of which
+/// matches `VENDOR_LENOVO` above). Because this reports over USB,
+/// `try_open_device()`'s `is_external` check would otherwise also block
+/// the DMI-based `host_kind` fallback from ever correcting it - adding
+/// the exact vendor/product pair here instead resolves `PadKind`
+/// directly, without loosening that USB/Bluetooth "don't mislabel a
+/// plugged-in pad" guard for every other device.
+const VENDOR_WCH: u16 = 0x1a86;
+const PRODUCT_LEGION_GOS_WCH: u16 = 0xe310;
+
 /// ASUS ROG Ally / Ally X built-in gamepad.
 const VENDOR_ASUS: u16 = 0x0b05;
 const PRODUCT_ROG_ALLY: u16 = 0x1abe;
@@ -286,6 +300,23 @@ pub fn correct_for_kind(kind: PadKind, button: PadButton) -> PadButton {
         // existing "leave a Steam-owned guide tap alone" carve-out - both
         // were simply never reached for this button before, not missing.
         (PadKind::MsiClaw, PadButton::Start) => PadButton::Guide,
+        // Same collision as the MSI Claw case just above, on different
+        // hardware: this Legion Go S's "3 lines" menu button is the
+        // device's own Guide/quick-access button, but reports as raw
+        // BTN_START on this joystick interface rather than BTN_MODE -
+        // confirmed live 2026-09-17 (`DIAG raw key code` traced
+        // `BTN_START` for a press of that exact physical button, and no
+        // other evdev node on this hardware, including the wch.cn
+        // keyboard-style interface and the "Ideapad extra buttons" ACPI
+        // hotkey device, reports anything for it at all - there is no
+        // separate Guide button to fall back to). Left uncorrected it
+        // only ever reached `show_osk()` (main.rs:1034) and never
+        // `handle_guide_button()`, which is exactly the reported bug:
+        // OSK opens unconditionally, and nothing raises the switcher.
+        // OSK is still reachable without a dedicated hardware button via
+        // the Quick Access Menu's own "osk-toggle" tile (main.rs:861),
+        // same as on the MSI Claw.
+        (PadKind::LegionGoS, PadButton::Start) => PadButton::Guide,
         _ => button,
     }
 }
@@ -325,6 +356,7 @@ pub fn pad_kind_for_device(vendor: u16, product: u16) -> PadKind {
         (VENDOR_SONY, _) => PadKind::PlayStation,
         (VENDOR_MSI, PRODUCT_MSI_CLAW_A) | (VENDOR_MSI, PRODUCT_MSI_CLAW_B) => PadKind::MsiClaw,
         (VENDOR_LENOVO, PRODUCT_LEGION_GOS_A) | (VENDOR_LENOVO, PRODUCT_LEGION_GOS_B) => PadKind::LegionGoS,
+        (VENDOR_WCH, PRODUCT_LEGION_GOS_WCH) => PadKind::LegionGoS,
         (VENDOR_ASUS, PRODUCT_ROG_ALLY)
         | (VENDOR_ASUS, PRODUCT_ROG_ALLY_B)
         | (VENDOR_ASUS, PRODUCT_ROG_ALLY_X) => PadKind::RogAlly,
@@ -362,32 +394,30 @@ struct DeviceState {
 
     /// Consecutive `fetch_events()` batches that contained nothing but
     /// `ForceFeedback`/`Synchronization` noise - no `Key`/`AbsoluteAxis`
-    /// progress at all. See `quiet_until`'s own doc comment for why this
-    /// exists.
+    /// progress at all. Used only to fire the warning and FF-effect-clear
+    /// retry in `record_batch()` exactly once per streak, not to stop
+    /// reading the device.
+    ///
+    /// **Used to also gate an up-to-2s poll-set exclusion for this
+    /// device (see git history) - removed 2026-09-17.** That exclusion
+    /// was built around the MSI Claw case, where the controller's kernel
+    /// driver gets stuck endlessly re-delivering one stale FF/SYN_REPORT
+    /// pair forever with no real event ever following again - there,
+    /// skipping reads cost nothing. Confirmed live on a Legion Go S that
+    /// this same noise condition instead recurs constantly *during*
+    /// active play, interleaved with real presses - excluding the fd
+    /// while "quiet" was silently delaying (up to the 2s cap) or
+    /// dropping real d-pad presses on the one path that still depends on
+    /// this shell's own reads once its overlay is hidden:
+    /// `forward_pad_as_keyboard_key()`. Every other button reaches a
+    /// running game through the kernel's native joystick interface
+    /// directly (a separate `open()` of the same device), so it was
+    /// never affected - only d-pad-as-arrow-keys was silently starved
+    /// this way, which is exactly the reported symptom. The main loop's
+    /// `poll()` timeout already bounds this to one extra read+discard per
+    /// `POINTER_TICK`, so there is no meaningful CPU cost to just always
+    /// keep reading instead.
     garbage_streak: u32,
-    /// How many throttle cooldowns in a row this device has needed,
-    /// back to back with no real event seen in between - what
-    /// `record_batch()` doubles `quiet_until`'s duration against, so a
-    /// device that never clears up stops being re-checked every tick.
-    quiet_cycles: u32,
-    /// Set once `garbage_streak` crosses `GARBAGE_STREAK_THRESHOLD`:
-    /// this device's fd is left out of the poll set entirely until this
-    /// deadline, rather than re-checked on every tick. Confirmed live on
-    /// a real MSI Claw: this controller's kernel driver can get stuck
-    /// endlessly re-delivering one stale FF/SYN_REPORT pair forever (no
-    /// disconnect, no error) - `poll()` reports the fd readable on every
-    /// single tick, and a tight per-tick loop busy-spins reading the
-    /// same garbage instead of ever blocking, which was silently
-    /// starving real Key/AbsoluteAxis processing on this exact device
-    /// (the d-pad went dead this way while the same reading loop still
-    /// serviced everything else fine). `clear_stuck_ff_effects()` clears
-    /// the *known* trigger at open time, but the same state has been
-    /// observed recurring later in a session (this shell is not the
-    /// only opener of this device - a game's own native gamepad support
-    /// opens it too, and can retrigger whatever kernel-side condition
-    /// causes this) - this is the backstop for whenever that happens
-    /// again, not a replacement for the startup clear.
-    quiet_until: Option<Instant>,
 
     /// When `try_open_device()` opened this device - see
     /// `MSI_DRIFT_WARMUP_AFTER_OPEN`. Unread while
@@ -406,21 +436,14 @@ struct DeviceState {
     msi_drift_last_signal: Option<Instant>,
 }
 
-/// How many consecutive garbage-only batches from one device before it
-/// gets throttled - low enough to react quickly once the real stuck-loop
-/// pattern starts (which repeats on literally every tick, so this fires
-/// within a handful of milliseconds), high enough that a device
-/// legitimately quiet for a few ticks (nobody touching it) never trips
-/// it by accident.
+/// How many consecutive garbage-only batches from one device before the
+/// stuck-FF/SYN-noise warning and effect-clear retry fire (once per
+/// streak, not repeated) - low enough to react quickly once the real
+/// stuck-loop pattern starts (which repeats on literally every tick, so
+/// this fires within a handful of milliseconds), high enough that a
+/// device legitimately quiet for a few ticks (nobody touching it) never
+/// trips it by accident.
 const GARBAGE_STREAK_THRESHOLD: u32 = 5;
-/// Initial throttle cooldown once `GARBAGE_STREAK_THRESHOLD` is crossed;
-/// doubles (see `handle_device_readable()`) each time the device is
-/// still garbage-only immediately after a cooldown expires, capped at
-/// `MAX_QUIET`, so a device that clears up starts responding again
-/// within a tick or two, while one that never clears up (the case
-/// actually observed) stops wasting CPU re-discovering that every 16ms.
-const INITIAL_QUIET: Duration = Duration::from_millis(200);
-const MAX_QUIET: Duration = Duration::from_secs(2);
 
 /// How many dpad presses reaching `update_direction()` on a
 /// `PadKind::MsiClaw` device, within `MSI_DRIFT_SIGNAL_WINDOW` of each
@@ -465,31 +488,28 @@ impl DeviceState {
     }
 
     /// Called once per `fetch_events()` batch with whether it contained
-    /// any real `Key`/`AbsoluteAxis` progress - see `quiet_until`'s own
-    /// doc comment for what this is defending against.
+    /// any real `Key`/`AbsoluteAxis` progress - see `garbage_streak`'s own
+    /// doc comment for what this is defending against. Never stops this
+    /// device from being polled/read - see that same doc comment for why
+    /// a past version of this function did, and why that was wrong.
     fn record_batch(&mut self, had_real_event: bool) {
         if had_real_event {
             self.garbage_streak = 0;
-            self.quiet_cycles = 0;
-            self.quiet_until = None;
             return;
         }
 
         self.garbage_streak += 1;
-        if self.garbage_streak < GARBAGE_STREAK_THRESHOLD {
+        if self.garbage_streak != GARBAGE_STREAK_THRESHOLD {
             return;
         }
 
-        if self.garbage_streak == GARBAGE_STREAK_THRESHOLD {
-            tracing::warn!(path = %self.path.display(), "gamepad device stuck delivering only FF/sync noise; throttling reads");
-        }
-        let quiet_for = (INITIAL_QUIET * (1 << self.quiet_cycles.min(4))).min(MAX_QUIET);
-        self.quiet_cycles += 1;
-        self.quiet_until = Some(Instant::now() + quiet_for);
-    }
-
-    fn is_quiet(&self) -> bool {
-        self.quiet_until.is_some_and(|until| Instant::now() < until)
+        tracing::warn!(path = %self.path.display(), "gamepad device stuck delivering only FF/sync noise");
+        // Retry the same best-effort clear `try_open_device()` already did
+        // at open time - confirmed live (Legion Go S, 2026-09-17) that
+        // this condition recurs *during active play*, not just once per
+        // session. Clearing again here costs nothing on a device that was
+        // not actually stuck, and gives a real chance of un-sticking it.
+        clear_stuck_ff_effects(&self.device);
     }
 
     /// Called from `update_direction()`'s press branch, only for
@@ -652,8 +672,6 @@ fn try_open_device(path: &Path, host_kind: HandheldKind) -> Option<DeviceState> 
         repeating: None,
         repeat_deadline: None,
         garbage_streak: 0,
-        quiet_cycles: 0,
-        quiet_until: None,
         opened_at: Instant::now(),
         msi_drift_streak: 0,
         msi_drift_last_signal: None,
@@ -672,8 +690,19 @@ fn try_open_keyboard(path: &Path) -> Option<Device> {
         || keys.contains(KeyCode::KEY_VOLUMEDOWN)
         || keys.contains(KeyCode::KEY_MUTE)
         || keys.contains(KeyCode::KEY_POWER);
-    if has_relevant_key {
-        tracing::info!(name = device.name().unwrap_or("unknown"), path = %path.display(), "volume/power-key device opened");
+    // TEMPORARY - Legion Go S button-mapping investigation (2026-09-17):
+    // opens *any* other key-capable device (not just ones with a
+    // volume/power key already), purely so `handle_keyboard_readable()`'s
+    // new raw-code log below can see whether the missing switcher button
+    // is reporting on a HID interface this shell does not otherwise
+    // read at all (e.g. the wch.cn "keyboard" node, or the "Ideapad
+    // extra buttons" ACPI hotkey node) - both exist alongside the real
+    // joystick node on this hardware. Revert to `if has_relevant_key`
+    // once the mapping is sorted; the extra devices opened here still
+    // only ever act on the same four recognized codes in
+    // `handle_keyboard_readable()`, so this is diagnostic-only.
+    if has_relevant_key || keys.iter().next().is_some() {
+        tracing::info!(name = device.name().unwrap_or("unknown"), path = %path.display(), has_relevant_key, "volume/power-key device opened");
         Some(device)
     } else {
         None
@@ -691,6 +720,11 @@ fn handle_keyboard_readable(device: &mut Device, events: &Sender<GamepadEvent>) 
 
     for summary in summaries {
         if let EventSummary::Key(_, code, value) = summary {
+            // TEMPORARY - Legion Go S button-mapping investigation
+            // (2026-09-17) - see `try_open_keyboard()`'s own doc comment.
+            if value == 1 {
+                tracing::info!(name = device.name().unwrap_or("unknown"), ?code, "DIAG kbd raw key code");
+            }
             // Only react to key-down (value 1); ignore repeat (2) and up (0).
             if value != 1 {
                 continue;
@@ -937,6 +971,13 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
                 if value == 2 {
                     continue;
                 }
+                // TEMPORARY - Legion Go S button-mapping investigation
+                // (2026-09-17): logs every raw key code this device
+                // reports, mapped or not, so an unrecognized physical
+                // button (mapped to `None` below and otherwise silently
+                // dropped) or a collision with another button's code can
+                // be identified live. Remove once the mapping is sorted.
+                tracing::info!(?code, value, kind = ?state.kind, resolved = ?button_for_key(code), "DIAG raw key code");
                 let Some(button) = button_for_key(code).map(|button| correct_for_kind(state.kind, button)) else { continue };
 
                 match button {
@@ -988,6 +1029,18 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
                         let _ = events.send(GamepadEvent::Button { button: PadButton::R2, pressed: now_pressed });
                     }
                 }
+            }
+            // TEMPORARY - Legion Go S button-mapping investigation
+            // (2026-09-17): any absolute-axis code not one of the six
+            // matched above falls through to here - unlike the `Key`
+            // case above, an unrecognized axis previously produced no
+            // log at all, so a physical control reporting through an
+            // axis code this shell does not already know about (e.g. a
+            // trigger/paddle using `ABS_BRAKE`/`ABS_GAS`/`ABS_RX` instead
+            // of `ABS_Z`/`ABS_RZ`) was indistinguishable from producing
+            // no event whatsoever. Remove once the mapping is sorted.
+            EventSummary::AbsoluteAxis(_, code, value) => {
+                tracing::info!(?code, value, kind = ?state.kind, "DIAG raw abs code");
             }
             _ => {}
         }
@@ -1106,12 +1159,11 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
         if let Some(fd) = inotify_fd {
             fds.push(PollFd::new(fd, PollFlags::POLLIN));
         }
-        // Excludes any device currently throttled by `DeviceState::is_quiet()`
-        // (see that field's own doc comment) - filtered out of
-        // `device_paths` itself, not just skipped when building `fds`, so
-        // the two stay index-aligned for the `device_ready` lookup below.
-        let device_paths: Vec<PathBuf> =
-            runtime.order.iter().filter(|path| runtime.devices.get(*path).is_some_and(|state| !state.is_quiet())).cloned().collect();
+        // Every tracked device is always polled - see `garbage_streak`'s
+        // own doc comment on `DeviceState` for why an earlier version of
+        // this excluded noisy devices here, and why that broke real
+        // d-pad delivery on the Legion Go S.
+        let device_paths: Vec<PathBuf> = runtime.order.clone();
         for path in &device_paths {
             if let Some(state) = runtime.devices.get(path) {
                 fds.push(PollFd::new(state.device.as_fd(), PollFlags::POLLIN));
@@ -1376,6 +1428,11 @@ mod tests {
     }
 
     #[test]
+    fn correct_for_kind_maps_start_to_guide_on_legion_go_s_too() {
+        assert_eq!(correct_for_kind(PadKind::LegionGoS, PadButton::Start), PadButton::Guide);
+    }
+
+    #[test]
     fn button_for_key_unknown_code_is_none() {
         assert_eq!(button_for_key(KeyCode::BTN_TOOL_PEN), None);
     }
@@ -1437,6 +1494,13 @@ mod tests {
         assert_eq!(pad_kind_for_device(VENDOR_LENOVO, PRODUCT_LEGION_GOS_B), PadKind::LegionGoS);
         // Unknown Lenovo product: falls back to Xbox
         assert_eq!(pad_kind_for_device(VENDOR_LENOVO, 0x9999), PadKind::Xbox);
+    }
+
+    #[test]
+    fn pad_kind_detects_legion_go_s_wch_variant() {
+        assert_eq!(pad_kind_for_device(VENDOR_WCH, PRODUCT_LEGION_GOS_WCH), PadKind::LegionGoS);
+        // Unrelated WCH-chip device: falls back to Xbox, not LegionGoS.
+        assert_eq!(pad_kind_for_device(VENDOR_WCH, 0x9999), PadKind::Xbox);
     }
 
     #[test]
