@@ -18,13 +18,22 @@ use std::sync::{Mutex, OnceLock};
 pub struct XdgPaths {
     pub user_apps_list: PathBuf,
     pub system_apps_list: PathBuf,
+    /// Base for anything that must resolve like the real, unredirected
+    /// `$HOME/.local/share` under the snap (Steam's shortcuts/icons) -
+    /// see `AppCatalog::store_shortcuts_dir()`/`resolve_store_icon()`.
+    pub data_home: PathBuf,
+    /// `$XDG_STATE_HOME/gamepad-shell/usage.ini` - this snap's own
+    /// writable state (favorites, launch counts), deliberately a
+    /// different base than `data_home` above. See `load_usage()`'s doc
+    /// comment in app_catalog.rs for why the two must not share one.
     pub usage_ini: PathBuf,
 }
 
-/// Sets XDG_CONFIG_HOME/XDG_CONFIG_DIRS/XDG_DATA_HOME/XDG_DATA_DIRS,
-/// exactly once per process, and returns the paths every test module
-/// should use. Directories are fixed; test cases vary file *contents*
-/// within them (see each module's tests), never the env vars themselves.
+/// Sets XDG_CONFIG_HOME/XDG_CONFIG_DIRS/XDG_DATA_HOME/XDG_DATA_DIRS/
+/// XDG_STATE_HOME, exactly once per process, and returns the paths every
+/// test module should use. Directories are fixed; test cases vary file
+/// *contents* within them (see each module's tests), never the env vars
+/// themselves.
 pub fn xdg_paths() -> &'static XdgPaths {
     static INIT: OnceLock<XdgPaths> = OnceLock::new();
     INIT.get_or_init(|| {
@@ -32,6 +41,7 @@ pub fn xdg_paths() -> &'static XdgPaths {
         let config_home = root.join("config-home");
         let config_dirs = root.join("config-dirs");
         let data_home = root.join("data-home");
+        let state_home = root.join("state-home");
         let fixtures = std::fs::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures"))
             .expect("tests/fixtures dir must exist");
 
@@ -39,11 +49,13 @@ pub fn xdg_paths() -> &'static XdgPaths {
         std::env::set_var("XDG_CONFIG_DIRS", &config_dirs);
         std::env::set_var("XDG_DATA_HOME", &data_home);
         std::env::set_var("XDG_DATA_DIRS", fixtures.join("desktop-data"));
+        std::env::set_var("XDG_STATE_HOME", &state_home);
 
         XdgPaths {
             user_apps_list: config_home.join("gamepad-shell/apps.list"),
             system_apps_list: config_dirs.join("gamepad-shell/apps.list"),
-            usage_ini: data_home.join("gamepad-shell/usage.ini"),
+            usage_ini: state_home.join("gamepad-shell/usage.ini"),
+            data_home,
         }
     })
 }

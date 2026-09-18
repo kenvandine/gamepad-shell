@@ -146,8 +146,28 @@ fn find_curated_list() -> Option<PathBuf> {
     None
 }
 
+/// Deliberately `user_state_dir()`, not `user_data_dir()` - this file is
+/// our own writable state (favorites, launch counts), not data shared
+/// with anything outside this snap, and needs the same redirect
+/// settings_display.rs's `persist_choice()` already relies on
+/// (`XDG_STATE_HOME` -> `$SNAP_USER_COMMON/.local/state`, snapcraft.yaml's
+/// `gamepad-shell:environment`). `user_data_dir()` (`XDG_DATA_HOME`) is
+/// deliberately left unredirected there instead, since
+/// `store_shortcuts_dir()`/`resolve_store_icon()` need it to keep
+/// resolving to the real, bare $HOME/.local/share Steam actually writes
+/// its per-game shortcuts and icons into (confirmed on a real boot -
+/// remapping it here to $SNAP_USER_COMMON along with this file would have
+/// broken both of those instead, silently: no AppArmor denial, just an
+/// empty directory to scan). Using that same unredirected dir for this
+/// file's own writes was the actual bug: saving a favorite there hit the
+/// real, hidden $HOME/.local/share/gamepad-shell/, which nothing grants
+/// this snap write access to (the `steam-shortcuts` personal-files plug
+/// only grants *read* on two specific existing subdirs, not write to a
+/// new one) - the write silently failed (logged via `tracing::warn!` in
+/// `save_usage()`, never surfaced to the user), so every pinned launcher
+/// lived in memory only and was gone on the next restart/reboot.
 fn load_usage() -> (glib::KeyFile, PathBuf, HashSet<String>) {
-    let usage_path = glib::user_data_dir().join("gamepad-shell/usage.ini");
+    let usage_path = glib::user_state_dir().join("gamepad-shell/usage.ini");
     let keyfile = glib::KeyFile::new();
     let _ = keyfile.load_from_file(&usage_path, glib::KeyFileFlags::NONE);
 
@@ -328,7 +348,8 @@ impl AppCatalog {
     }
 
     /// Records a launch so `SortOrder::Recent` has something to work with,
-    /// and persists it to `$XDG_DATA_HOME`.
+    /// and persists it to `$XDG_STATE_HOME` (see `load_usage()`'s doc
+    /// comment).
     pub fn note_launch(&mut self, id: &str) {
         let now_secs = glib::real_time() / 1_000_000;
 
@@ -595,13 +616,12 @@ mod tests {
     }
 
     /// Mirrors `AppCatalog::store_shortcuts_dir()`'s own derivation
-    /// (`$XDG_DATA_HOME/applications`) using `paths.usage_ini`'s parent
-    /// (`$XDG_DATA_HOME/gamepad-shell/usage.ini`) rather than calling
-    /// `glib::user_data_dir()` a second time, so a test asserting on this
-    /// path can't silently drift from the real function if XDG_DATA_HOME
-    /// ever changes.
+    /// (`$XDG_DATA_HOME/applications`) using `paths.data_home` rather than
+    /// calling `glib::user_data_dir()` a second time, so a test asserting
+    /// on this path can't silently drift from the real function if
+    /// XDG_DATA_HOME ever changes.
     fn store_shortcuts_dir_for_test(paths: &XdgPaths) -> PathBuf {
-        paths.usage_ini.parent().unwrap().parent().unwrap().join("applications")
+        paths.data_home.join("applications")
     }
 
     fn ids(catalog: &AppCatalog) -> Vec<String> {
@@ -737,7 +757,7 @@ mod tests {
     fn resolve_store_icon_finds_largest_available_size_first() {
         let _guard = test_lock().lock().unwrap();
         let paths = init_xdg();
-        let icons_base = paths.usage_ini.parent().unwrap().parent().unwrap().join("icons/hicolor");
+        let icons_base = paths.data_home.join("icons/hicolor");
         let _ = std::fs::remove_dir_all(&icons_base);
 
         // Only the smaller size exists at first - resolve_store_icon()
