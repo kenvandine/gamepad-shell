@@ -14,6 +14,7 @@
 
 #include <xkbcommon/xkbcommon-keysyms.h>
 
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 
@@ -30,6 +31,26 @@ auto constexpr modifier_mask =
     mir_input_event_modifier_meta |
     mir_input_event_modifier_sym |
     mir_input_event_modifier_function;
+
+/// Width of the screen-edge band a touch must start within to be considered
+/// for an edge-swipe gesture, and the distance it must then travel before
+/// being treated as a deliberate swipe rather than a stray tap - both as a
+/// fraction of the relevant output dimension so they scale with panel
+/// resolution. Tuned once already against real hardware (Legion Go S/MSI
+/// Claw): the first pass (4%/8%, with a stricter 2:1 straightness ratio
+/// below) needed too long and too straight a drag to reliably catch a real
+/// thumb swiping off the bezel - widened the catch band and shortened the
+/// commit distance here in response. GAMEPAD_DEBUG_TOUCH=1 logs each stage
+/// live (see debug_touch below) if these need another pass.
+auto constexpr edge_band_fraction = 0.06f;
+auto constexpr swipe_commit_fraction = 0.05f;
+
+/// How far off-axis a swipe may drift and still count, expressed as the
+/// ratio the in-axis delta must exceed the off-axis one by. 1.0 is a 45°
+/// cone either side of straight; the original 2.0 (a stricter ~27° cone)
+/// is what real thumb swipes off a screen edge - which pivot rather than
+/// travel in a straight line - were missing most of the time.
+auto constexpr swipe_straightness_ratio = 1.0f;
 }
 
 gp::WindowManager::WindowManager(WindowManagerTools const& tools, ShellIpc& ipc) :
@@ -314,12 +335,187 @@ void gp::WindowManager::close_active_application()
     }
 }
 
+/// See this method's own doc comment in window_manager.h for why it exists
+/// apart from the base class's handle_touch_event().
+///
+/// Recognizes at most one gesture at a time: a fresh touch landing inside
+/// the left/right/bottom edge band starts tracking it (and is swallowed
+/// immediately - see the comment on that branch below for why), further
+/// movement of that same touch past swipe_commit_fraction fires the
+/// matching IPC command once, and lifting it ends tracking. Any other touch
+/// - before, during, or after - is left alone.
+bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
+{
+    // GAMEPAD_DEBUG_TOUCH=1 traces gesture tracking start/commit/end live -
+    // same "invisible when it goes wrong" reasoning as GAMEPAD_DEBUG_KEYS
+    // above, since an edge swipe that doesn't register looks identical to
+    // a stray touch that was never meant to be one.
+    static bool const debug_touch = getenv("GAMEPAD_DEBUG_TOUCH") != nullptr;
+
+    // Only while a game, not the shell's own overlay, has focus. Logged
+    // only for a fresh down (not every move/up) so this doesn't spam once
+    // per touch sample while the shell's own UI is being used normally.
+    auto const active_window = tools.active_window();
+    if (!active_window || !is_application_window(tools.info_for(active_window)))
+    {
+        if (debug_touch && mir_touch_event_point_count(event) > 0 &&
+            mir_touch_event_action(event, 0) == mir_touch_action_down)
+            std::cerr << "handheld: touch down ignored, active window is not a game"
+                         " (shell overlay likely still focused)\n";
+        return false;
+    }
+
+    auto const output = tools.active_output();
+    auto const width = static_cast<float>(output.size.width.as_int());
+    auto const height = static_cast<float>(output.size.height.as_int());
+    auto const point_count = mir_touch_event_point_count(event);
+
+    if (edge_gesture.active)
+    {
+        for (unsigned int i = 0; i < point_count; ++i)
+        {
+            if (mir_touch_event_id(event, i) != edge_gesture.id)
+                continue;
+
+            if (mir_touch_event_action(event, i) == mir_touch_action_up)
+            {
+                if (debug_touch)
+                    std::cerr << "handheld: edge gesture ended (touch up), fired="
+                              << edge_gesture.fired << '\n';
+                edge_gesture = {};
+                return true;
+            }
+
+            if (!edge_gesture.fired)
+            {
+                auto const x = mir_touch_event_axis_value(event, i, mir_touch_axis_x);
+                auto const y = mir_touch_event_axis_value(event, i, mir_touch_axis_y);
+                auto const dx = x - edge_gesture.start_x;
+                auto const dy = y - edge_gesture.start_y;
+
+                // "-show", not "-toggle": a swipe gives no feedback for
+                // which state it's about to land on the way a deliberate
+                // keypress does, so repeated swipes in the same direction
+                // need to reliably land on "showing" rather than
+                // alternate open/closed the way a second toggle would -
+                // see show_qam()'s doc comment in shell/src/main.rs.
+                // switcher-next already has this property for free (it
+                // steps forward rather than closing), so it's unchanged.
+                char const* command = nullptr;
+
+                switch (edge_gesture.edge)
+                {
+                case EdgeGesture::Edge::left:
+                    if (dx > width * swipe_commit_fraction && dx > swipe_straightness_ratio * std::abs(dy))
+                        command = "switcher-next";
+                    break;
+                case EdgeGesture::Edge::right:
+                    if (-dx > width * swipe_commit_fraction && -dx > swipe_straightness_ratio * std::abs(dy))
+                        command = "qam-show";
+                    break;
+                case EdgeGesture::Edge::bottom:
+                    if (-dy > height * swipe_commit_fraction && -dy > swipe_straightness_ratio * std::abs(dx))
+                        command = "home-show";
+                    break;
+                case EdgeGesture::Edge::none:
+                    break;
+                }
+
+                if (command)
+                {
+                    edge_gesture.fired = true;
+                    if (debug_touch)
+                        std::cerr << "handheld: edge gesture fired, sending " << command
+                                  << " (dx=" << dx << " dy=" << dy << ")\n";
+                    ipc.send(command);
+                }
+            }
+
+            return true;
+        }
+
+        // The tracked touch isn't part of this frame at all - treat that
+        // the same as it lifting, rather than leaving tracking stuck on.
+        if (debug_touch)
+            std::cerr << "handheld: edge gesture lost its tracked touch, resetting\n";
+        edge_gesture = {};
+        return false;
+    }
+
+    // Not currently tracking anything: a fresh down inside an edge band
+    // starts tracking it. Swallowed immediately, before any swipe is
+    // confirmed - once a touch reaches the game there is no way to retract
+    // it if a gesture is recognized a few events later, which would leave
+    // the game's own touch handling with a stuck contact. A tap that lands
+    // in the band but never develops into a swipe is simply absorbed with
+    // no effect, the same trade real platforms' own reserved edge zones
+    // make.
+    //
+    // Only ever a candidate when it is the *only* touch on the panel: the
+    // hand performing the swipe is also gripping the device, so a thumb or
+    // palm resting near a bezel can put down a stray contact in an edge
+    // band moments before, or during, the real swipe. Without this check
+    // that stray touch - not the swipe - claims the one tracking slot
+    // above and silently eats every real attempt until it lifts.
+    if (point_count != 1)
+    {
+        if (debug_touch && point_count > 1)
+            std::cerr << "handheld: " << point_count
+                      << " touches on screen, ignoring any edge-band down until only one remains\n";
+        return false;
+    }
+
+    for (unsigned int i = 0; i < point_count; ++i)
+    {
+        if (mir_touch_event_action(event, i) != mir_touch_action_down)
+            continue;
+
+        auto const x = mir_touch_event_axis_value(event, i, mir_touch_axis_x);
+        auto const y = mir_touch_event_axis_value(event, i, mir_touch_axis_y);
+
+        auto edge = EdgeGesture::Edge::none;
+        if (x < width * edge_band_fraction)
+            edge = EdgeGesture::Edge::left;
+        else if (x > width * (1 - edge_band_fraction))
+            edge = EdgeGesture::Edge::right;
+        else if (y > height * (1 - edge_band_fraction))
+            edge = EdgeGesture::Edge::bottom;
+
+        if (edge == EdgeGesture::Edge::none)
+        {
+            if (debug_touch)
+                std::cerr << "handheld: touch down at (" << x << ',' << y << ") on a "
+                          << width << 'x' << height << " output - outside every edge band, ignored\n";
+            continue;
+        }
+
+        if (debug_touch)
+            std::cerr << "handheld: edge gesture tracking started, edge="
+                      << static_cast<int>(edge) << " at (" << x << ',' << y << ")\n";
+
+        edge_gesture = EdgeGesture{
+            .active = true,
+            .id = mir_touch_event_id(event, i),
+            .edge = edge,
+            .start_x = x,
+            .start_y = y,
+            .fired = false};
+        return true;
+    }
+
+    return false;
+}
+
 bool gp::WindowManager::handle_global_event(MirEvent const* raw_event)
 {
     if (mir_event_get_type(raw_event) != mir_event_type_input)
         return false;
 
     auto const* input_event = mir_event_get_input_event(raw_event);
+
+    if (mir_input_event_get_type(input_event) == mir_input_event_type_touch)
+        return handle_edge_gesture_touch(mir_input_event_get_touch_event(input_event));
+
     if (mir_input_event_get_type(input_event) != mir_input_event_type_key)
         return false;
 

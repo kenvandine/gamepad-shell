@@ -44,7 +44,10 @@ everywhere:
 
 While Steam or a game is running, a plain **tap** of the Guide button is
 left for Steam's own quick-access menu instead — use a **hold** to reach
-the Ubuntu Gamepad switcher no matter what's currently running.
+the Ubuntu Gamepad switcher no matter what's currently running. If your
+device has a touchscreen, edge swipes reach the same three destinations
+without touching the Guide button at all — see
+[Touchscreen edge swipes](#touchscreen-edge-swipes) below.
 
 ## The Task Switcher
 
@@ -73,6 +76,24 @@ It has three tabs:
 - **System** — at-a-glance device status.
 
 Press **B**, or **Guide + A** again, to close it and return to your game.
+
+## Touchscreen edge swipes
+
+If your device has a touchscreen, you can reach Home, the Task Switcher, and
+the Quick Access Menu with a swipe instead of the Guide button, any time a
+game or app is running full-screen:
+
+| Gesture | Action |
+| --- | --- |
+| Swipe in from the **left edge** | Open the Task Switcher |
+| Swipe in from the **right edge** | Open the Quick Access Menu |
+| Swipe up from the **bottom edge** | Toggle Home |
+
+These work exactly like their Guide-button equivalents above — they're just
+a second way to reach the same three destinations, handy since a game
+running full-screen can occasionally end up fighting the controller for the
+Guide button. They only respond while a game or app owns the screen; inside
+the launcher or Settings, use the controller or D-pad as usual.
 
 ## The Performance HUD
 

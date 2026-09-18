@@ -40,7 +40,7 @@ The system uses a clean two-process architecture separating compositor window ma
 
 * **Gamepad-First Navigation**: Direct `/dev/input/event*` evdev access with Linux kernel input normalization (`BTN_SOUTH`, etc.), hotplug monitoring, analogue stick deadzones, and exclusive input grabbing (`EVIOCGRAB`) when the shell overlay is active.
 * **Curated App Launcher**: Supports a prioritized `apps.list` configuration (XDG user config → `/etc/xdg` OEM config → default system catalog). Live-reloaded via a `GFileMonitor` on the curated list (`shell/src/app_catalog.rs`).
-* **Task Switcher**: Controller-friendly task switching powered by `zwlr_foreign_toplevel_manager_v1` with Most Recently Used (MRU) order.
+* **Task Switcher**: Controller-friendly task switching powered by `zwlr_foreign_toplevel_manager_v1` with Most Recently Used (MRU) order. On touchscreen devices it can also be raised with a left-edge swipe, alongside the QAM (right edge) and Home (bottom edge) - see [Controls & Keybindings](#controls--keybindings).
 * **Integrated Settings**: A full-screen page, opened from the gear icon in the top bar, built directly into the shell instead of launching an external app, navigated through a scrollable category rail down the left side - About (device/OS/hardware info, plus live CPU/GPU/RAM usage sparklines), Network (Wi-Fi and Ethernet, via NetworkManager/libnm), Bluetooth (pairing and managing devices, primarily game controllers, via BlueZ), Display (a curated set of resolution/refresh/scale layouts), Time (timezone, network time, manual override), and Performance (see below). The shell no longer launches `gnome-control-center`; the emulator/ISO images deliberately still ship it *installed* (just unused) rather than removing it, because removing it cascades to removing GDM itself - see PLAN.md §4.8.
 * **Device Profiles (Controller HAL)**: Per-controller quirks - vendor/product recognition, a DMI fallback for built-in handheld pads, button remaps, the on-screen Guide-button label, and (for hardware whose evdev interface simply never reports some of its buttons at all) a raw-HID auxiliary channel - are data, not code: one TOML file per device under `shell/profiles/` (`shell/src/device_profile.rs`), bundled at compile time plus optionally overridden at runtime from `/etc/gamepad-shell/device-profiles/` or `$XDG_CONFIG_HOME/gamepad-shell/device-profiles/` (same precedence as the curated app list below). Adding a new controller is almost always just adding one TOML file - see [`docs/adding-device-support.md`](docs/adding-device-support.md).
 * **Bluetooth Controller Pairing**: Xbox One, PS5 (DualSense) and Steam Controller are all supported out of the box - the kernel's `xpad`/`hid-playstation`/`hid-steam` drivers already normalise them to the same generic gamepad interface `shell/src/gamepad.rs` reads regardless of whether they're connected over USB or Bluetooth. Pairing is hands-off: put a controller into pairing mode and it gets discovered and paired automatically, no menu required. All of this - adapter power, the pairing agent, host-initiated reconnect, and the auto-pair scan itself (auto-accepted, no PIN entry UI, all three pair via Just Works, whenever no controller is currently connected, retried periodically for as long as that stays true) - lives entirely in a standalone daemon, `gamepad-btinputd` (`btinputd/`, see `btinputd/src/api.rs`'s `autopair_loop()`), so it keeps working even when the shell isn't running. The shell's Settings > Bluetooth page (`shell/src/bluetooth_manager.rs`) is a thin client of btinputd's own private D-Bus API (`com.ubuntu.Gamepad.BtInput1`) rather than talking to BlueZ directly - btinputd is BlueZ's sole client, so the two processes can never race each other's pairing/discovery calls. Settings > Bluetooth is still there for picking a specific device by name, forgetting one, or watching the scan happen.
@@ -72,8 +72,22 @@ The system uses a clean two-process architecture separating compositor window ma
 | **≡ (Start) / ⧉ (Select)** (in the launcher) | — | Step the task switcher |
 | **D-pad / Left Stick** | Arrow Keys | Navigate app grid / launcher selection / keyboard |
 | — | `Ctrl` + `Alt` + `Backspace` | Request session end / exit |
+| **Swipe in from the left edge** (touchscreen, over a running game) | — | Open Task Switcher |
+| **Swipe in from the right edge** (touchscreen, over a running game) | — | Toggle the Quick Access Menu |
+| **Swipe up from the bottom edge** (touchscreen, over a running game) | — | Toggle Launcher / Home |
 
 While the on-screen keyboard is open: **A** types the highlighted key, **B** closes it, **X** is a Backspace shortcut, **Y** toggles Shift.
+
+The three edge-swipe gestures above (`compositor/window_manager.cpp`'s
+`handle_edge_gesture_touch()`) are an alternative path to the same
+Home/Switcher/QAM actions the Guide button already reaches, not a
+replacement for it - they exist because the Guide button's hold timing has
+to race Steam's own guide-button menu for ownership of the same physical
+press (see `GUIDE_HOLD_STEAM_OWNED` in `shell/src/main.rs`), while a
+screen-edge swipe is a physically distinct input channel no game or launcher
+has a reason to bind. They only activate while a game (not the shell's own
+overlay) has focus, and only for touches starting within a thin band at the
+relevant screen edge.
 
 ---
 

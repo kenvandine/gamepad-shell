@@ -864,6 +864,7 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
         "switcher-prev" => step_switcher(state, -1),
         "switcher-commit" => activate_switcher_selection(state),
         "qam-toggle" => toggle_qam(state),
+        "qam-show" => show_qam(state),
         "apps-present" => set_apps_running(state, true),
         "apps-empty" => set_apps_running(state, false),
         "quit-request" => {
@@ -2121,6 +2122,20 @@ fn toggle_qam(state: &Rc<ShellState>) {
     if state.overlay_visible.get() && state.view.get() == View::Qam {
         hide_overlay_unconditional(state);
     } else if state.apps_running.get() && !state.overlay_visible.get() {
+        show_overlay(state, View::Qam);
+    }
+}
+
+/// The touch-gesture twin of toggle_qam() above, the same way "home-show"
+/// is home-toggle()'s: repeated right-edge swipes (see
+/// compositor/window_manager.cpp's handle_edge_gesture_touch()) should
+/// reliably land on "QAM showing", not alternate open/closed the way a
+/// second toggle would - unlike a deliberate Guide+A press, a swipe gives
+/// no feedback for "which state am I about to land on", so a miss reads as
+/// the gesture having failed rather than as it having closed what a
+/// moment ago it opened.
+fn show_qam(state: &Rc<ShellState>) {
+    if state.apps_running.get() && !state.overlay_visible.get() {
         show_overlay(state, View::Qam);
     }
 }

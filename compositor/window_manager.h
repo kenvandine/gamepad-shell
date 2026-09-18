@@ -12,9 +12,11 @@
 
 #include <mir/geometry/forward.h>
 
+#include <cstdint>
 #include <set>
 
 typedef struct MirEvent MirEvent;
+typedef struct MirTouchEvent MirTouchEvent;
 
 namespace gp
 {
@@ -82,6 +84,41 @@ private:
 
     /// True while the user is holding Alt during an Alt-Tab gesture.
     bool alt_tab_in_progress = false;
+
+    /// Tracks an in-progress screen-edge swipe gesture, if any - see
+    /// handle_edge_gesture_touch(). At most one is tracked at a time (the
+    /// first touch to land inside an edge band while none is active); other
+    /// simultaneous touches are left alone.
+    struct EdgeGesture
+    {
+        enum class Edge { none, left, right, bottom };
+
+        bool active = false;
+        std::int32_t id = 0;
+        Edge edge = Edge::none;
+        float start_x = 0;
+        float start_y = 0;
+        /// Set once this gesture has already sent its IPC command, so a
+        /// swipe that keeps moving after crossing the threshold doesn't
+        /// send it again before the finger lifts.
+        bool fired = false;
+    };
+    EdgeGesture edge_gesture;
+
+    /// Screen-edge swipe gestures (switcher/QAM/Home) - the touch twin of
+    /// handle_global_event()'s keyboard shortcuts, called from it for
+    /// mir_input_event_type_touch events. Named apart from the base class's
+    /// own virtual handle_touch_event() (ordinary touch-to-focus dispatch,
+    /// which only ever sees touches no client consumed - on a handheld a
+    /// fullscreen app always has focus, so exactly like handle_global_event
+    /// vs handle_keyboard_event above, it would never see anything here).
+    ///
+    /// Gated to only recognize gestures while a game, not the shell's own
+    /// overlay, has focus - the shell's GTK4 surfaces (e.g. Settings' own
+    /// left-edge category rail) need ordinary touch handling instead.
+    ///
+    /// \return true when the event was consumed and must not reach clients.
+    bool handle_edge_gesture_touch(MirTouchEvent const* event);
 
     static bool is_shell_surface(miral::WindowSpecification const& spec);
     static bool is_application_window(miral::WindowInfo const& info);
