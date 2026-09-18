@@ -47,6 +47,7 @@ pub mod settings_perf_ui;
 pub mod settings_time_ui;
 pub mod status;
 pub mod status_client;
+pub mod style;
 pub mod system_info;
 pub mod tdp_manager;
 pub mod timedate_manager;

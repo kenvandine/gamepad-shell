@@ -19,10 +19,20 @@
 #
 # Mir watches this file while running, so editing it applies live.
 #
-# At 1920x1200 on an 8" panel (~283 ppi), scale 1 renders UI text and icons
-# far smaller than they appear on real hardware: Lenovo ships the Legion Go S
-# at 200% Windows scaling out of the box and recommends 150% as the more
-# usable setting. 1.5 here matches that real-device sizing.
+# scale is always 1 (native) here, on every layout - not a legibility
+# choice. compositor/main.cpp's MIR_SERVER_BYPASS optimization needs a
+# fullscreen client's buffer to be an exact, unscaled match for the
+# display's own pixel rectangle (Mir's DisplaySink::overlay(), checked
+# directly); scaling the output scales every client's buffer, games
+# included, and makes them all bypass-ineligible. At 1920x1200 on an 8"
+# panel (~283 ppi) that leaves UI text and icons far smaller than they
+# appear on real hardware (Lenovo ships the Legion Go S at 200% Windows
+# scaling out of the box, and recommends 150%), so legibility is now the
+# shell's own job: shell/src/style.rs scales style.css's own `px` values
+# by whatever the in-shell Settings > Display "Scale" picker last set
+# (shell/src/settings_display.rs's SCALE_PRESETS/persist_ui_scale()),
+# entirely client-side - every other client, this output's own scale,
+# and this file are untouched by it.
 #
 # These layouts are also what the in-shell Settings > Display page offers -
 # it only ever switches between named layouts already defined here (via a
@@ -48,20 +58,6 @@
 
 layouts:
   default:
-    cards:
-    - card-id: 0
-      Virtual-1:
-        state: enabled
-        mode: 1920x1200@59.9
-        position: [0, 0]
-        orientation: normal
-        scale: 1.5
-        group: 0
-
-  # Native resolution at 100% scale: sharper text, smaller UI. The default
-  # layout above is the easier-to-read choice most people want; this is for
-  # anyone who'd rather have the screen space.
-  compact:
     cards:
     - card-id: 0
       Virtual-1:

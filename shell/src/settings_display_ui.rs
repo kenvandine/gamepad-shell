@@ -2,11 +2,13 @@
 //
 // Two independent pickers, built on gp_shell::settings_display:
 //
-// - Display Scale: a fixed 100/150/175/200% picker that rewrites the
-//   active layout's `scale:` value directly in the live per-user config
-//   file (apply_scale()) and applies immediately, no restart. It never
-//   goes through the compositor - see apply_scale()'s doc comment for why
-//   a scale change deliberately avoids "display-select"/select_layout().
+// - Display Scale: a fixed 100/150/175/200% picker that persists the
+//   shell's own client-side CSS scale (persist_ui_scale()) and applies
+//   it immediately, no restart. It never touches the compositor's own
+//   output scale or goes through "display-select"/select_layout() - see
+//   settings_display::SCALE_PRESETS' doc comment for why: the compositor
+//   scale is pinned to native/1 so fullscreen games stay eligible for
+//   Mir's compositor bypass optimization.
 //
 // - Resolution & Layout: lists the named display layouts the compositor's
 //   own display-config file offers and applies a choice via a
@@ -38,7 +40,8 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 
 use gp_shell::ipc::IpcHandle;
-use gp_shell::settings_display::{current_scale, layout_description, layout_label, persist_choice, SCALE_PRESETS};
+use gp_shell::settings_display::{current_ui_scale, layout_description, layout_label, persist_choice, persist_ui_scale, SCALE_PRESETS};
+use gp_shell::style::reload_style;
 
 pub struct DisplayPageState {
     ipc: IpcHandle,
@@ -105,22 +108,19 @@ fn update_scale_marker(state: &Rc<DisplayPageState>) {
     }
 }
 
-/// Rewrites the active layout's scale directly in the live per-user
-/// config file and applies it immediately - no control-socket message,
-/// no restart. See gp_shell::settings_display::apply_scale()'s doc
-/// comment for why this bypasses "display-select" entirely: only the
-/// layout literally named "default" is known to work on real hardware,
-/// so this always edits whichever layout is already active in place
-/// rather than switching to a differently-named one.
+/// Persists the shell's own CSS scale and re-applies style.css
+/// immediately - no control-socket message, no restart, and no effect on
+/// the compositor's own output scale (which stays pinned to native/1 for
+/// MIR_SERVER_BYPASS - see settings_display::SCALE_PRESETS' doc comment).
 fn on_scale_clicked(state: &Rc<DisplayPageState>, value: &str) {
-    let layout = state.current_layout.borrow().clone().unwrap_or_else(|| "default".to_string());
-    match gp_shell::settings_display::apply_scale(&layout, value) {
+    match persist_ui_scale(value) {
         Ok(()) => {
+            reload_style();
             *state.current_scale.borrow_mut() = Some(value.to_string());
             update_scale_marker(state);
         }
         Err(error) => {
-            tracing::warn!(%error, layout, value, "could not apply display scale");
+            tracing::warn!(%error, value, "could not persist display scale");
         }
     }
 }
@@ -240,13 +240,8 @@ pub fn handle_ipc_command(state: &Rc<DisplayPageState>, command: &str) {
         rebuild_options(state, &names);
     } else if let Some(rest) = command.strip_prefix("display-current ") {
         *state.current_layout.borrow_mut() = Some(rest.to_string());
-        // The compositor only tracks a layout name, never scale - read
-        // the live config file ourselves now that we know which layout's
-        // block to look at.
-        *state.current_scale.borrow_mut() = current_scale(rest);
         update_selection_marker(state);
         update_apply_button(state);
-        update_scale_marker(state);
     }
 }
 
@@ -335,7 +330,10 @@ pub fn build_display_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<DisplayPa
         current_layout: RefCell::new(None),
         selected_layout: RefCell::new(None),
         scale_rows: RefCell::new(Vec::new()),
-        current_scale: RefCell::new(None),
+        // Unlike the layout picker's current_layout (only known once the
+        // compositor reports it over IPC), the shell's own CSS scale is
+        // never in doubt - it is just whatever is on disk.
+        current_scale: RefCell::new(Some(current_ui_scale())),
     });
 
     // Fixed, compile-time list - unlike the layout picker above, this
@@ -350,6 +348,7 @@ pub fn build_display_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<DisplayPa
         scale_rows.push((value.to_string(), row));
     }
     *state.scale_rows.borrow_mut() = scale_rows;
+    update_scale_marker(&state);
 
     state.apply_button.connect_clicked(|_| on_apply_clicked());
 
