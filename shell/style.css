@@ -408,6 +408,62 @@ button.app-card:focus .app-name {
   padding: 2px 12px;
 }
 
+/* --------------------------------------------------------------- store */
+
+/* The alphabetical-browse-with-search-box entry described by this
+ * feature's design - sits above the reused .app-grid/.grid-scroller
+ * pair, so the Store's own layout is otherwise identical to Home's. */
+.store-search-row {
+  padding: 24px 44px 0 44px;
+}
+
+.store-detail {
+  padding: 24px 44px 40px 44px;
+}
+
+.store-detail-title {
+  font-size: 28px;
+  font-weight: 700;
+  color: #FFFFFF;
+}
+
+.store-detail-publisher {
+  font-size: 14px;
+  color: @shell_fg_dim;
+}
+
+.store-detail-summary {
+  font-size: 16px;
+  color: @shell_fg;
+}
+
+.store-detail-description {
+  font-size: 15px;
+  color: @shell_fg;
+}
+
+.store-screenshot {
+  border-radius: 14px;
+  background-color: alpha(#000000, 0.35);
+}
+
+/* Reuses the same card language as button.app-card for its border/
+ * background rather than introducing a fourth "panel" look - this is
+ * just a plain progress meter, not a focusable/selectable tile. */
+progressbar.store-progress trough {
+  border-radius: 999px;
+  background-color: alpha(#1B0D16, 0.58);
+  border: 2px solid alpha(#FFFFFF, 0.10);
+  min-height: 14px;
+}
+
+progressbar.store-progress progress {
+  border-radius: 999px;
+  background-color: @ubuntu_orange;
+  min-height: 14px;
+}
+
+
 /* -------------------------------------------------------- launch banner */
 
 .launch-banner {
