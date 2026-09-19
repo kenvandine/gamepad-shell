@@ -63,11 +63,14 @@ const FALLBACK_WALLPAPER: &str = "/usr/share/backgrounds/warty-final-ubuntu.png"
 /// How long Guide must be held before it summons the switcher instead of
 /// just toggling Home - see handle_gamepad_event()'s Guide handling.
 const GUIDE_HOLD: Duration = Duration::from_millis(380);
-/// The threshold used instead of `GUIDE_HOLD` when Steam (or a
-/// Steam-launched game) owns the tap - see `handle_guide_button()`'s doc
+/// The threshold used instead of `GUIDE_HOLD` while a game/app is running
+/// (or Steam otherwise owns the tap) - see `handle_guide_button()`'s doc
 /// comment for why a much longer, more deliberate hold is needed here
-/// specifically.
-const GUIDE_HOLD_STEAM_OWNED: Duration = Duration::from_millis(1500);
+/// specifically. Only ever reached on an external pad (a generic Xbox
+/// controller or a DualShock/DualSense) in the first place - a known
+/// handheld's own built-in pad suppresses this button path entirely, see
+/// `Quirks::disable_button_switcher_qam`.
+const GUIDE_HOLD_IN_GAME: Duration = Duration::from_millis(1500);
 /// How long L1+L2+R1+R2 must be held together, with only our own launcher
 /// on screen, before `trigger_controller_fix()` fires - see
 /// `track_controller_fix_chord()` and DPAD_DEBUG_NOTES.md's chord-trigger
@@ -1175,8 +1178,14 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     // chord-detection shape as Guide+Y just above (checked ahead of A's
     // own overlay-only meaning below, and cancels Guide's pending
     // hold-timer so the switcher does not also open once Guide is
-    // eventually released).
-    if button == PadButton::A && pressed && state.guide_down.get() {
+    // eventually released). Suppressed on a known handheld's own built-in
+    // pad - see `Quirks::disable_button_switcher_qam` - so A simply falls
+    // through to its own normal meaning below instead.
+    if button == PadButton::A
+        && pressed
+        && state.guide_down.get()
+        && !state.gamepad.kind().quirks().disable_button_switcher_qam
+    {
         state.guide_chord_consumed.set(true);
         if let Some(source) = state.guide_hold_source.borrow_mut().take() {
             source.remove();
@@ -1188,8 +1197,13 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     // A dedicated Share button (only the Legion Go S has one so far, read
     // via its raw-HID auxiliary channel - see `crate::aux_hid` and
     // `shell/profiles/legion-go-s.toml`) opens the QAM directly, the same
-    // destination as the Guide+A chord above, without needing that chord.
-    if button == PadButton::Share && pressed {
+    // destination as the Guide+A chord above, without needing that chord -
+    // also suppressed by the same quirk, since the Legion Go S is exactly
+    // the kind of handheld whose touchscreen swipe now covers this.
+    if button == PadButton::Share
+        && pressed
+        && !state.gamepad.kind().quirks().disable_button_switcher_qam
+    {
         toggle_qam(state);
         return;
     }
@@ -1248,18 +1262,28 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
 /// (landing on index 1 - "the app you were just in"), and releasing
 /// after a hold commits whatever is currently selected there.
 ///
-/// While Steam (or a Steam-launched game) owns the tap, that hold
-/// threshold is widened to `GUIDE_HOLD_STEAM_OWNED` instead. Steam reads
-/// the same raw press independently of us (see `sync_gamepad_grab()`)
-/// and opens its own guide-button menu on an ordinary press - which,
-/// confirmed live, routinely runs past `GUIDE_HOLD`'s plain 380ms by the
-/// time the button is actually released. Left at 380ms here too, that
-/// meant every press meant for Steam's own menu *also* crossed our hold
-/// threshold and popped our switcher open right on top of it - the tap
-/// carve-out below only ever protected the release-triggered Home
-/// toggle, never this hold timer. A clearly longer, deliberate hold
-/// still reaches the switcher regardless (e.g. to escape a hung game),
-/// it just no longer fires from a normal Steam-menu press.
+/// On a known handheld's own built-in pad this hold-to-switcher path is
+/// suppressed entirely (see `Quirks::disable_button_switcher_qam`) - its
+/// touchscreen edge-swipe gestures already reach the switcher, and this
+/// is exactly the button Steam's own guide-menu (and plenty of games'
+/// own pause menus) want to see land on *them* instead. A tap still
+/// toggles Home as normal below, since no hold timer ever arms to
+/// consume it.
+///
+/// On an external pad (no touchscreen of its own to fall back on) the
+/// button path stays, but while a game/app is running - or Steam (or a
+/// Steam-launched game) otherwise owns the tap - that hold threshold is
+/// widened to `GUIDE_HOLD_IN_GAME` instead. Steam reads the same raw
+/// press independently of us (see `sync_gamepad_grab()`) and opens its
+/// own guide-button menu on an ordinary press - which, confirmed live,
+/// routinely runs past `GUIDE_HOLD`'s plain 380ms by the time the button
+/// is actually released. Left at 380ms here too, that meant every press
+/// meant for Steam's own menu *also* crossed our hold threshold and
+/// popped our switcher open right on top of it - the tap carve-out below
+/// only ever protected the release-triggered Home toggle, never this
+/// hold timer. A clearly longer, deliberate hold still reaches the
+/// switcher regardless (e.g. to escape a hung game), it just no longer
+/// fires from a normal Steam-menu press.
 fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
     state.guide_down.set(pressed);
 
@@ -1270,8 +1294,14 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
             source.remove();
         }
 
-        let hold = if !state.overlay_visible.get() && active_app_owns_guide_tap(state) {
-            GUIDE_HOLD_STEAM_OWNED
+        if state.gamepad.kind().quirks().disable_button_switcher_qam {
+            return;
+        }
+
+        let hold = if !state.overlay_visible.get()
+            && (state.apps_running.get() || active_app_owns_guide_tap(state))
+        {
+            GUIDE_HOLD_IN_GAME
         } else {
             GUIDE_HOLD
         };
@@ -1311,7 +1341,7 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
     // overlay/OSK is up - see sync_gamepad_grab()) can open its own menu
     // without our Home toggle racing it. A deliberately long hold above
     // still reaches the switcher regardless, via guide_handled above -
-    // just past GUIDE_HOLD_STEAM_OWNED rather than GUIDE_HOLD here, so an
+    // just past GUIDE_HOLD_IN_GAME rather than GUIDE_HOLD here, so an
     // ordinary press-for-Steam's-own-menu no longer also triggers it.
 }
 
