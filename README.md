@@ -63,7 +63,7 @@ The system uses a clean two-process architecture separating compositor window ma
 | **Guide (hold ≥ 380ms)** | `Alt` + `Tab` / `F9` (step) + `F10` (commit) | Open Task Switcher (release to activate selected app) |
 | **Guide + Y** (held together) | — | Raise / dismiss the [performance HUD](#performance-visibility) |
 | **Guide + Select** (held together) | — | Open / close **Controller Test** (button/stick/trigger diagnostics) |
-| **Guide + X** (held together) | — | Open / close the **Ubuntu Store** (browse/search/install curated games) |
+| **Guide + X** (held together) | — | Open / close the **Ubuntu Store** (browse/search/install curated games). On the MSI Claw and Legion Go S — where Guide's own tap/hold are handled by touchscreen edge-swipes instead (see quirks below) — a plain **Guide tap** opens the Store directly instead of Guide + X |
 | **A** | `Enter` / `Return` | Launch application or switch to running window |
 | **B** | `Escape` / `Backspace` | Dismiss overlay / Back to active app |
 | **X** | `Delete` | Close / Quit highlighted application |

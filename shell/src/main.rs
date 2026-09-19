@@ -1108,11 +1108,21 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     }
 
     // Guide+X: toggle the Store view on/off - see app_store_ui.rs's own
-    // module doc comment. Same chord shape as Guide+Select just above
-    // (checked unconditionally so it works to enter and exit, ahead of
-    // Controller Test's own short-circuit, and cancels Guide's pending
-    // hold-timer so releasing Guide afterward does not also toggle Home).
-    if button == PadButton::X && pressed && state.guide_down.get() {
+    // module doc comment. Same chord shape as Guide+A (checked
+    // unconditionally so it works to enter and exit, ahead of Controller
+    // Test's own short-circuit, and cancels Guide's pending hold-timer so
+    // releasing Guide afterward does not also toggle Home) and, like
+    // Guide+A, suppressed on a known handheld's own built-in pad (see
+    // `Quirks::disable_button_overlay_shortcuts`) - handle_guide_button()
+    // gives a plain Guide tap this same destination on those devices
+    // instead, rather than risk a *second*, never-tested two-button
+    // combo through the same physical button that legion-go-s.toml's own
+    // doc comment already confirmed a hard reboot from for Guide+A.
+    if button == PadButton::X
+        && pressed
+        && state.guide_down.get()
+        && !state.gamepad.kind().quirks().disable_button_overlay_shortcuts
+    {
         state.guide_chord_consumed.set(true);
         if let Some(source) = state.guide_hold_source.borrow_mut().take() {
             source.remove();
@@ -1332,7 +1342,19 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
 /// its touchscreen edge-swipe gestures already reach Home/Switcher/QAM,
 /// and this is exactly the button Steam's own guide-menu (and plenty of
 /// games' own pause menus) want to see land on *them* instead, tap or
-/// hold. `guide_down` above still updates normally either way, so the
+/// hold. That leaves a plain tap of the button genuinely unused on these
+/// devices - repurposed below as a direct single-button toggle for the
+/// Ubuntu Store (see app_store_ui.rs's own module doc comment), which is
+/// literally "the Legion button" this feature's design goal calls out by
+/// name on the Legion Go S. Deliberately a plain tap, not a Guide+X
+/// chord the way non-quirk pads get it (see the Guide+X check in
+/// `handle_gamepad_event()`): legion-go-s.toml's own doc comment
+/// documents a confirmed hard reboot from a Guide+A press on that
+/// hardware's embedded controller, entirely below the OS - nothing rules
+/// out another two-button combo through the same physical button
+/// tripping the same firmware path, so no *new* Guide-chord is
+/// introduced on quirk devices, only this single-button repurposing.
+/// `guide_down` above still updates normally either way, so the
 /// unrelated Guide+Y (perf HUD) and Guide+Select (Controller Test) chords
 /// - checked directly against it in `handle_gamepad_event()`, never
 /// routed through this function - keep working regardless.
@@ -1356,9 +1378,23 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
 
     // See this function's own doc comment: on a known handheld's built-in
     // pad, Guide's tap-to-Home and hold-to-switcher meanings are both
-    // suppressed - return before either the press-side hold timer or the
-    // release-side tap-toggles-Home logic below ever run.
+    // suppressed - a plain tap (release without ever crossing into a
+    // chord below) instead toggles the Store directly, the one
+    // meaningful thing left for this button to do on this hardware.
+    // `guide_chord_consumed` still guards this exactly like the
+    // Home-toggle case further down: a Guide+Y (HUD) or Guide+Select
+    // (Controller Test) chord - the only two still reachable on this
+    // hardware, since Guide+X is deliberately not (see that check's own
+    // doc comment) - that already fired while this was held must not
+    // *also* toggle the Store when Guide is finally released.
     if state.gamepad.kind().quirks().disable_button_overlay_shortcuts {
+        if !pressed {
+            if state.guide_chord_consumed.get() {
+                state.guide_chord_consumed.set(false);
+            } else {
+                toggle_store(state);
+            }
+        }
         return;
     }
 

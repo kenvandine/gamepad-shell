@@ -39,7 +39,7 @@ total in that top row:
 | **LT / RT** | L2 / R2 | Analog triggers — used in-game |
 | **≡ (bottom-right, "3 lines" icon)** | Start | Summon the on-screen keyboard while playing |
 | **⧉ (bottom-left, overlapping-squares icon)** | Select | Step the switcher from the Home screen |
-| **Legion-logo button (top-left)** | Guide | Tap: toggle Home. Hold: Task Switcher. See [Chapter 3](03-navigating-the-shell.md#the-guide-button) for the Guide + A / Guide + Y combos |
+| **Legion-logo button (top-left)** | Guide | Opens the **Ubuntu Store** directly (tap) — see [Installing Games](08-installing-games.md). Home, the Task Switcher, and the Quick Access Menu are reached with touchscreen edge-swipes on this device instead — see [Touchscreen edge swipes](03-navigating-the-shell.md#touchscreen-edge-swipes) |
 | **Unlabeled button (top-right, above ≡)** | Share | Opens the Quick Access Menu directly - same destination as Guide + A |
 | **Y1 (rear paddle, left grip)** | Y1 | Not yet assigned an action - visible in [Controller Test](07-troubleshooting.md#testing-your-buttons-sticks-and-triggers) |
 | **Y2 (rear paddle, right grip)** | Y2 | Not yet assigned an action - visible in [Controller Test](07-troubleshooting.md#testing-your-buttons-sticks-and-triggers) |
