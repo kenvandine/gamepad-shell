@@ -254,12 +254,12 @@ pub fn explain_snapd_error(raw: &str) -> String {
     }
 }
 
-/// Installs `game`, then best-effort connects the interfaces its catalog
-/// entry lists (`wayland` to this snap's own `wayland` slot, `joystick`
-/// to the core-provided slot) once the install change is ready - see
-/// `connect_game_interfaces()`. Runs entirely on a background thread;
-/// the returned channel is how the UI shows the progress bar this
-/// feature's design calls for.
+/// Installs `game`, then best-effort connects `wayland`, `x11` and
+/// `joystick` (always, regardless of what the catalog entry lists) plus
+/// anything else the catalog entry lists, once the install change is
+/// ready - see `connect_game_interfaces()`. Runs entirely on a
+/// background thread; the returned channel is how the UI shows the
+/// progress bar this feature's design calls for.
 pub fn start_install(game: CatalogGame) -> Receiver<InstallEvent> {
     let (tx, rx) = sync_channel(8);
     std::thread::spawn(move || run_install(&game, &tx));
@@ -303,18 +303,32 @@ fn run_install(game: &CatalogGame, tx: &SyncSender<InstallEvent>) {
     let _ = tx.send(InstallEvent::Done);
 }
 
-/// `snap connect <game>:wayland gamepad-shell:wayland` and
+/// `snap connect <game>:wayland gamepad-shell:wayland`,
+/// `snap connect <game>:x11 gamepad-shell:x11` (Xwayland, spawned by the
+/// gamepad-compositor - see snapcraft.yaml's `x11` slot) and
 /// `snap connect <game>:joystick` (core's own slot - unspecified target
 /// resolves to it, same as a bare `snap connect foo:joystick` on the
 /// command line) - see this feature's design goal on always wiring these
-/// two after install. Best-effort: a game snap that does not declare a
+/// after install. `wayland`, `joystick` and `x11` are always attempted
+/// regardless of what the remote catalog.json entry lists, since a game
+/// missing `x11` there (as supertux's entry originally did) would
+/// otherwise fail SDL's UDEV init at launch - see this repo's own
+/// debugging history. Best-effort: a game snap that does not declare a
 /// given plug (unlikely for `wayland`, plausible for a game with no
 /// physical-controller support) fails that one connection harmlessly -
 /// see snapd_client::connect_interface()'s own doc comment.
 fn connect_game_interfaces(game: &CatalogGame) {
+    let mut interfaces: Vec<String> = vec!["wayland".to_string(), "joystick".to_string(), "x11".to_string()];
     for iface in &game.interfaces_to_connect {
+        if !interfaces.contains(iface) {
+            interfaces.push(iface.clone());
+        }
+    }
+
+    for iface in &interfaces {
         let result = match iface.as_str() {
             "wayland" => snapd_client::connect_interface(&game.name, "wayland", SHELL_SNAP_NAME, "wayland"),
+            "x11" => snapd_client::connect_interface(&game.name, "x11", SHELL_SNAP_NAME, "x11"),
             "joystick" => snapd_client::connect_interface(&game.name, "joystick", "core", "joystick"),
             other => snapd_client::connect_interface(&game.name, other, "core", other),
         };
