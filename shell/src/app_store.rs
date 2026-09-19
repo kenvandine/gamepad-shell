@@ -212,20 +212,38 @@ pub enum InstallEvent {
     Error(String),
 }
 
-/// Rewrites a raw snapd error into something a controller-only user (or
-/// whoever's on the other end of a support request) can actually act on.
-/// snapd answers install/remove requests with a bare `"access denied"`
-/// message (no further detail) whenever the connecting process's snap
-/// does not have `snapd-control` connected - see snapd_client.rs's own
-/// module doc comment on the interface-as-authorization trust model this
-/// feature relies on instead of polkit. That is by far the most likely
-/// real-world cause of this exact message (the interface is deliberately
-/// never auto-connected - see snap/snapcraft.yaml's own comment on the
-/// `snapd-control` plug), so surface the fix directly rather than
-/// leaving someone to go dig through source to learn what "access
-/// denied" even refers to here.
+/// Rewrites a raw error from gamepadd's Store API into something a
+/// controller-only user (or whoever's on the other end of a support
+/// request) can actually act on.
+///
+/// Two real cases show up here in practice, confirmed against an actual
+/// device (see this feature's design notes / commit history for the raw
+/// `nc`/`curl` transcripts this diagnosis is based on, not just reading
+/// snapd's source):
+///
+/// - `"could not reach gamepadd"` (this module's own `SnapdError::Connect`
+///   text) - gamepadd isn't running or the shell's `dbus-gamepadd-client`
+///   plug isn't connected. Since install/remove now happen inside
+///   gamepadd (a real-root system daemon - see `gamepadd/src/snapd_client.rs`'s
+///   own module doc comment for why: snapd's `authenticatedAccess` check
+///   on `POST /v2/snaps/{name}` requires peer UID 0, a macaroon user, or
+///   polkit, and `snapd-control` alone does *not* satisfy it for a
+///   non-root process, confirmed live), this is the new most-likely
+///   failure mode from the shell's point of view.
+/// - a literal `"access denied"` from snapd itself - now only reachable
+///   if gamepadd's own AppArmor confinement is missing the
+///   `snapd-control` rule, i.e. that plug (declared snap-wide, but
+///   consumed by the `gamepadd` app since the architecture fix) has not
+///   been connected. Still worth calling out by name since the fix is
+///   the same one-line `snap connect` command as before.
 pub fn explain_snapd_error(raw: &str) -> String {
-    if raw.to_ascii_lowercase().contains("access denied") {
+    if raw.contains("could not reach gamepadd") {
+        format!(
+            "{raw} — the gamepadd service isn't responding. Check that it's \
+             running (`systemctl status snap.gamepad-shell.gamepadd`) and try \
+             again."
+        )
+    } else if raw.to_ascii_lowercase().contains("access denied") {
         format!(
             "{raw} — the snapd-control interface is not connected yet. \
              Run `snap connect gamepad-shell:snapd-control` once during \
@@ -492,5 +510,12 @@ mod tests {
     #[test]
     fn explain_snapd_error_leaves_other_messages_untouched() {
         assert_eq!(explain_snapd_error("snap not found"), "snap not found");
+    }
+
+    #[test]
+    fn explain_snapd_error_adds_gamepadd_hint_when_daemon_unreachable() {
+        let explained = explain_snapd_error("could not reach gamepadd: timed out");
+        assert!(explained.contains("could not reach gamepadd"));
+        assert!(explained.contains("systemctl status snap.gamepad-shell.gamepadd"));
     }
 }

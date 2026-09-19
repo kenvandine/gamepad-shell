@@ -73,13 +73,21 @@ supported baseline for your device.
 
 - Check that you have an internet connection — the Store needs one both
   to browse the catalog and to actually download a game.
-- If every Install button reads "Store unavailable", `snapd` isn't
-  reachable on your device — this is unusual on a normal setup and
-  usually clears up after a restart.
+- If every Install button reads "Store unavailable", the on-device
+  helper service (`gamepadd`) isn't reachable — this is unusual on a
+  normal setup and usually clears up after a restart.
+- If Install fails immediately with **"could not reach gamepadd"**, the
+  helper service that actually talks to `snapd` on your behalf isn't
+  running. Check it from a terminal on the device (or over `ssh`):
+
+  ```
+  systemctl status snap.gamepad-shell.gamepadd
+  ```
+
+  Restarting it (or the device) usually clears this up.
 - If Install fails immediately with **"access denied"**, the one-time
-  device setup step that lets Ubuntu Gamepad talk to `snapd` directly
-  hasn't been done yet. From a terminal on the device (or over `ssh`),
-  run:
+  device setup step that lets `gamepadd` talk to `snapd` hasn't been
+  done yet. From a terminal on the device (or over `ssh`), run:
 
   ```
   snap connect gamepad-shell:snapd-control
@@ -89,3 +97,4 @@ supported baseline for your device.
   install and remove games without ever needing a password prompt (there
   is nowhere on a gamepad-only screen to type one). Try Install again
   afterward.
+

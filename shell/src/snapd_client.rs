@@ -1,68 +1,76 @@
-// Gamepad Shell - snapd REST API client (Ubuntu Store)
+// Gamepad Shell - Ubuntu Store client (gamepadd's private snapd API)
 //
-// Talks to `/run/snapd.socket` directly over HTTP/1.1-on-AF_UNIX rather
-// than shelling out to the `snap` CLI: the CLI's install/remove path goes
-// through snapd's D-Bus-polkit-gated actions when run as a non-root user,
-// which would pop a sudo/polkit password prompt - exactly what this
-// snap's `snapd-control` plug exists to avoid. snapd's own daemon.go
-// authorizer treats a request arriving over the socket from a process
-// whose snap has `snapd-control` connected as already-authorized root
-// access, no polkit round trip, so a plain REST call here installs and
-// removes snaps under whatever user is running gamepad-shell - see this
-// module's own doc comment on `SnapdClient` for the trust model that
-// implies.
+// A thin client of gamepadd's `com.ubuntu.Gamepad.Daemon1` API (system
+// bus) - same reasoning as tdp_manager.rs/bluetooth_manager.rs being
+// thin clients of the same daemon/btinputd: the actual `/run/snapd.socket`
+// HTTP calls live in `gamepadd/src/snapd_client.rs` now, not here.
 //
-// No HTTP client crate is vendored for this: soup3 (already a dependency,
-// see geoip_manager.rs's doc comment) only speaks to real network hosts,
-// not `AF_UNIX` sockets, and pulling in reqwest/hyper for a handful of
-// JSON endpoints on a loopback socket is a lot of dependency tree for
-// very little - so this is a small hand-rolled HTTP/1.1 client, the same
-// "write the small protocol by hand" choice this codebase already makes
-// for ipc.rs's newline protocol and status_client.rs.
+// This used to talk to `/run/snapd.socket` directly, from this app's own
+// unprivileged, `daemon-scope: user` process, trusting that the
+// `snapd-control` interface alone was enough to get install/remove
+// requests authorized with no polkit/sudo prompt. Confirmed live against
+// a real device that this does not work: a plain `player`-uid request
+// gets a flat `401 {"message":"access denied","kind":"login-required"}`
+// back from snapd's own request authorizer
+// (`daemon/access.go`'s `authenticatedAccess`, which is what
+// `POST /v2/snaps/{name}` install/remove actually uses) - `snapd-control`
+// only grants the AppArmor rule to open the socket file at all, it does
+// not make snapd treat a non-root confined process as pre-authorized.
+// The identical request run as root gets past that check entirely, so
+// the real calls now happen in gamepadd (already real root, for RAPL/
+// MSR/hidraw access - see that crate's own `data/gamepadd.service`) and
+// this module just asks it to do them over D-Bus, the same trust
+// boundary the shell already crosses for TDP control and Bluetooth. See
+// `gamepadd/src/snapd_client.rs`'s own module doc comment for the full
+// story and the raw-request proof.
+//
+// Every call here opens its own short-lived proxy rather than caching
+// one (same "no state to get out of sync" reasoning
+// `bluetooth_manager.rs`'s `list_devices()` uses for its own
+// single-shot calls) - simpler than threading a shared, reconnect-aware
+// client through `app_store.rs`'s background install/remove thread,
+// which is not the GTK main thread and so cannot rely on any shared
+// GLib main-context state anyway. `gio::DBusProxy::new_sync()`/
+// `call_sync()` block the calling thread but do not require a running
+// main loop, so this is safe to call from that background thread
+// exactly the way the previous direct-socket version was.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
-use std::time::Duration;
+use gio::prelude::*;
 
-const SNAPD_SOCKET: &str = "/run/snapd.socket";
+const DAEMON_BUS_NAME: &str = "com.ubuntu.Gamepad.Daemon";
+const DAEMON_PATH: &str = "/com/ubuntu/Gamepad/Daemon";
+const DAEMON_IFACE: &str = "com.ubuntu.Gamepad.Daemon1";
 
-/// One HTTP round trip's parsed result: the status line's code and the
-/// response body (snapd always sends a JSON object, even for errors).
-struct RawResponse {
-    status: u16,
-    body: String,
-}
-
-/// Everything that can go wrong talking to snapd - deliberately flat
-/// (not per-endpoint) since every caller handles failure the same way:
-/// show an error banner and let the user retry.
+/// Everything that can go wrong talking to gamepadd's Store API -
+/// deliberately flat (not per-endpoint) since every caller in
+/// app_store.rs handles failure the same way: show an error banner and
+/// let the user retry. `Connect` now covers "gamepadd itself is
+/// unreachable" (the system-bus equivalent of the old direct-socket
+/// client's own `Connect` variant, which meant "no /run/snapd.socket").
 #[derive(Debug)]
 pub enum SnapdError {
-    Connect(std::io::Error),
-    Io(std::io::Error),
-    /// The body did not parse as the JSON shape snapd's docs promise.
-    BadResponse(String),
-    /// snapd answered but reported `"type": "error"` - the wrapped string
-    /// is its `result.message`.
-    Snapd(String),
+    Connect(String),
+    /// gamepadd's own D-Bus method call failed - the wrapped string is
+    /// whatever `zbus`/snapd_client.rs's own error `Display` produced on
+    /// gamepadd's side (see that module for what those look like, e.g.
+    /// a raw snapd `result.message`).
+    Call(String),
 }
 
 impl std::fmt::Display for SnapdError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SnapdError::Connect(e) => write!(f, "could not connect to snapd: {e}"),
-            SnapdError::Io(e) => write!(f, "snapd request failed: {e}"),
-            SnapdError::BadResponse(s) => write!(f, "unexpected snapd response: {s}"),
-            SnapdError::Snapd(s) => write!(f, "{s}"),
+            SnapdError::Connect(e) => write!(f, "could not reach gamepadd: {e}"),
+            SnapdError::Call(e) => write!(f, "{e}"),
         }
     }
 }
 
 /// One task inside an in-flight snapd "change" (install/remove), as
-/// reported by `GET /v2/changes/{id}` - see `poll_change()`.
+/// reported by gamepadd's `PollChange` method - see `poll_change()`.
 #[derive(Debug, Clone)]
 pub struct ChangeProgress {
     /// Human-readable task summary, e.g. "Download snap
@@ -76,329 +84,128 @@ pub struct ChangeProgress {
     pub err: Option<String>,
 }
 
-/// A snap entry as `GET /v2/snaps` or `GET /v2/find` reports it - only
-/// the fields app_store.rs's reconciliation actually needs.
-#[derive(Debug, Clone, serde::Deserialize)]
+/// A snap entry as gamepadd's `ListInstalledSnaps` reports it - only the
+/// fields app_store.rs's reconciliation actually needs.
+#[derive(Debug, Clone)]
 pub struct InstalledSnap {
     pub name: String,
     pub version: String,
-    #[serde(default)]
     pub revision: String,
 }
 
-fn connect() -> Result<UnixStream, SnapdError> {
-    UnixStream::connect(SNAPD_SOCKET).map_err(SnapdError::Connect)
+fn connect_proxy() -> Result<gio::DBusProxy, SnapdError> {
+    let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
+        .map_err(|e| SnapdError::Connect(e.to_string()))?;
+
+    gio::DBusProxy::new_sync(
+        &connection,
+        gio::DBusProxyFlags::NONE,
+        None,
+        Some(DAEMON_BUS_NAME),
+        DAEMON_PATH,
+        DAEMON_IFACE,
+        gio::Cancellable::NONE,
+    )
+    .map_err(|e| SnapdError::Connect(e.to_string()))
 }
 
-/// Sends one HTTP/1.1 request over a fresh connection and reads the
-/// whole response. snapd's REST API is small and low-volume enough
-/// (a handful of calls per Store-view visit, not a hot path) that a new
-/// connection per call is simpler than pooling, and matches how the
-/// upstream `snap` CLI's own `client` package behaves internally.
-fn request(method: &str, path: &str, body: Option<&str>) -> Result<RawResponse, SnapdError> {
-    let mut stream = connect()?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(20)))
-        .map_err(SnapdError::Io)?;
-
-    let payload = body.unwrap_or("");
-    let mut request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: snapd\r\nConnection: close\r\n"
-    );
-    if !payload.is_empty() {
-        request.push_str("Content-Type: application/json\r\n");
-        request.push_str(&format!("Content-Length: {}\r\n", payload.len()));
-    }
-    request.push_str("\r\n");
-    request.push_str(payload);
-
-    stream.write_all(request.as_bytes()).map_err(SnapdError::Io)?;
-
-    let mut reader = BufReader::new(&mut stream);
-    let mut status_line = String::new();
-    reader.read_line(&mut status_line).map_err(SnapdError::Io)?;
-    let status: u16 = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(|| SnapdError::BadResponse(status_line.clone()))?;
-
-    let mut content_length: Option<usize> = None;
-    let mut chunked = false;
-    loop {
-        let mut header = String::new();
-        reader.read_line(&mut header).map_err(SnapdError::Io)?;
-        let header = header.trim_end();
-        if header.is_empty() {
-            break;
-        }
-        if let Some(value) = header.strip_prefix("Content-Length:") {
-            content_length = value.trim().parse().ok();
-        }
-        if header.to_ascii_lowercase().starts_with("transfer-encoding:")
-            && header.to_ascii_lowercase().contains("chunked")
-        {
-            chunked = true;
-        }
-    }
-
-    let body = if chunked {
-        read_chunked_body(&mut reader)?
-    } else if let Some(len) = content_length {
-        let mut buf = vec![0u8; len];
-        reader.read_exact(&mut buf).map_err(SnapdError::Io)?;
-        String::from_utf8_lossy(&buf).into_owned()
-    } else {
-        let mut buf = String::new();
-        reader.read_to_string(&mut buf).map_err(SnapdError::Io)?;
-        buf
-    };
-
-    Ok(RawResponse { status, body })
+fn call(proxy: &gio::DBusProxy, method: &str, args: Option<&glib::Variant>) -> Result<glib::Variant, SnapdError> {
+    proxy
+        .call_sync(method, args, gio::DBusCallFlags::NONE, -1, gio::Cancellable::NONE)
+        .map_err(|e| SnapdError::Call(e.to_string()))
 }
 
-/// snapd's Go `net/http` server falls back to chunked transfer-encoding
-/// whenever a handler streams a response without setting an explicit
-/// `Content-Length` up front - true for at least some of its JSON
-/// handlers depending on version, so this has to be handled rather than
-/// assumed away.
-fn read_chunked_body(reader: &mut BufReader<&mut UnixStream>) -> Result<String, SnapdError> {
-    let mut body = Vec::new();
-    loop {
-        let mut size_line = String::new();
-        reader.read_line(&mut size_line).map_err(SnapdError::Io)?;
-        let size = usize::from_str_radix(size_line.trim(), 16)
-            .map_err(|_| SnapdError::BadResponse(format!("bad chunk size: {size_line:?}")))?;
-        if size == 0 {
-            break;
-        }
-        let mut chunk = vec![0u8; size];
-        reader.read_exact(&mut chunk).map_err(SnapdError::Io)?;
-        body.extend_from_slice(&chunk);
-        // Trailing CRLF after every chunk's data.
-        let mut crlf = [0u8; 2];
-        reader.read_exact(&mut crlf).map_err(SnapdError::Io)?;
-    }
-    Ok(String::from_utf8_lossy(&body).into_owned())
-}
-
-/// Every snapd response has this envelope
-/// (`{"type": "sync"|"async"|"error", "status-code": N, "result": ...}`)
-/// - see snapd's `daemon/response.go`. `change` is only present on an
-/// `async` response (the id to poll via `poll_change()`).
-#[derive(Debug, serde::Deserialize)]
-struct Envelope {
-    #[serde(rename = "type")]
-    kind: String,
-    #[serde(default)]
-    change: Option<String>,
-    #[serde(default)]
-    result: serde_json::Value,
-}
-
-fn parse_envelope(raw: &RawResponse) -> Result<Envelope, SnapdError> {
-    let envelope: Envelope = serde_json::from_str(&raw.body)
-        .map_err(|e| SnapdError::BadResponse(format!("{e}: {}", raw.body)))?;
-    if envelope.kind == "error" || raw.status >= 400 {
-        let message = envelope
-            .result
-            .get("message")
-            .and_then(|m| m.as_str())
-            .unwrap_or("unknown snapd error")
-            .to_string();
-        return Err(SnapdError::Snapd(message));
-    }
-    Ok(envelope)
-}
-
-/// True once `/run/snapd.socket` accepts a connection - used to decide
-/// whether the Store view should offer install/remove at all (e.g. the
-/// nested development mode PLAN.md describes has no snapd underneath),
-/// same "probe, don't assume" shape as bluetooth_manager.rs's own
+/// True once gamepadd itself is reachable *and* reports its own
+/// `/run/snapd.socket` as reachable - used to decide whether the Store
+/// view should offer install/remove at all (e.g. the nested development
+/// mode PLAN.md describes has no gamepadd underneath either), same
+/// "probe, don't assume" shape as bluetooth_manager.rs's own
 /// `connect_proxy()`.
 pub fn is_available() -> bool {
-    UnixStream::connect(SNAPD_SOCKET).is_ok()
+    let Ok(proxy) = connect_proxy() else { return false };
+    call(&proxy, "IsSnapdAvailable", None)
+        .ok()
+        .and_then(|v| v.get::<bool>())
+        .unwrap_or(false)
 }
 
-/// `GET /v2/snaps` - every currently-installed snap, used by
-/// app_store.rs to mark catalog entries "Installed" and to gate the
-/// "Remove" action on `removable` catalog games that are actually
+/// gamepadd's `ListInstalledSnaps` - every currently-installed snap,
+/// used by app_store.rs to mark catalog entries "Installed" and to gate
+/// the "Remove" action on `removable` catalog games that are actually
 /// present.
 pub fn list_installed() -> Result<Vec<InstalledSnap>, SnapdError> {
-    let raw = request("GET", "/v2/snaps", None)?;
-    let envelope = parse_envelope(&raw)?;
-    serde_json::from_value(envelope.result)
-        .map_err(|e| SnapdError::BadResponse(e.to_string()))
+    let proxy = connect_proxy()?;
+    let reply = call(&proxy, "ListInstalledSnaps", None)?;
+    let (snaps,) = reply
+        .get::<(Vec<(String, String, String)>,)>()
+        .ok_or_else(|| SnapdError::Call("unexpected ListInstalledSnaps reply shape".to_string()))?;
+    Ok(snaps
+        .into_iter()
+        .map(|(name, version, revision)| InstalledSnap { name, version, revision })
+        .collect())
 }
 
-/// `POST /v2/snaps/{name}` with `{"action": "install", "channel": ...}` -
-/// returns the change id to hand to `poll_change()`. `classic` mirrors
-/// the catalog entry's own `install_flags` containing `--classic` (see
-/// gamepad-game-store's schema).
+/// gamepadd's `InstallSnap` - returns the change id to hand to
+/// `poll_change()`. `classic` mirrors the catalog entry's own
+/// `install_flags` containing `--classic` (see gamepad-game-store's
+/// schema).
 pub fn start_install(name: &str, channel: &str, classic: bool) -> Result<String, SnapdError> {
-    let body = serde_json::json!({
-        "action": "install",
-        "channel": channel,
-        "classic": classic,
-    })
-    .to_string();
-    let raw = request("POST", &format!("/v2/snaps/{name}"), Some(&body))?;
-    let envelope = parse_envelope(&raw)?;
-    envelope
-        .change
-        .ok_or_else(|| SnapdError::BadResponse("install response had no change id".into()))
+    let proxy = connect_proxy()?;
+    let args = (name, channel, classic).to_variant();
+    let reply = call(&proxy, "InstallSnap", Some(&args))?;
+    let (change_id,) = reply
+        .get::<(String,)>()
+        .ok_or_else(|| SnapdError::Call("unexpected InstallSnap reply shape".to_string()))?;
+    Ok(change_id)
 }
 
-/// `POST /v2/snaps/{name}` with `{"action": "remove"}` - callers must
-/// have already checked the catalog entry's `removable` flag
-/// (app_store.rs::CatalogGame::removable) before offering this at all;
-/// nothing on the snapd side enforces that policy, it is UI-level trust
-/// in the curated catalog per this feature's design.
+/// gamepadd's `RemoveSnap` - callers must have already checked the
+/// catalog entry's `removable` flag (app_store.rs::CatalogGame::removable)
+/// before offering this at all; nothing on gamepadd's side enforces that
+/// policy, it is UI-level trust in the curated catalog per this
+/// feature's design.
 pub fn start_remove(name: &str) -> Result<String, SnapdError> {
-    let body = serde_json::json!({ "action": "remove" }).to_string();
-    let raw = request("POST", &format!("/v2/snaps/{name}"), Some(&body))?;
-    let envelope = parse_envelope(&raw)?;
-    envelope
-        .change
-        .ok_or_else(|| SnapdError::BadResponse("remove response had no change id".into()))
+    let proxy = connect_proxy()?;
+    let args = (name,).to_variant();
+    let reply = call(&proxy, "RemoveSnap", Some(&args))?;
+    let (change_id,) = reply
+        .get::<(String,)>()
+        .ok_or_else(|| SnapdError::Call("unexpected RemoveSnap reply shape".to_string()))?;
+    Ok(change_id)
 }
 
-/// `POST /v2/interfaces` connecting `snap_name:plug_name` to
+/// gamepadd's `ConnectInterface`, connecting `plug_snap:plug_name` to
 /// `slot_snap:slot_name` - used after a successful install to connect
 /// `wayland` (to `gamepad-shell:wayland`) and `joystick` (to the core
-/// snap's slot), per this feature's post-install wiring. Synchronous
-/// (interface connection is fast - no change-polling needed), and
-/// intentionally tolerant of failure: a game whose snap does not declare
-/// a given plug at all (e.g. no `joystick` plug) fails this call
-/// harmlessly, so callers log and move on rather than treating it as
-/// fatal to the install - see app_store.rs's `connect_game_interfaces()`.
+/// snap's slot), per this feature's post-install wiring. Intentionally
+/// tolerant of failure on the caller's side: a game snap that does not
+/// declare a given plug at all (e.g. no `joystick` plug) fails this call
+/// harmlessly, so app_store.rs's `connect_game_interfaces()` logs and
+/// moves on rather than treating it as fatal to the install.
 pub fn connect_interface(
     plug_snap: &str,
     plug_name: &str,
     slot_snap: &str,
     slot_name: &str,
 ) -> Result<(), SnapdError> {
-    let body = serde_json::json!({
-        "action": "connect",
-        "plugs": [{"snap": plug_snap, "plug": plug_name}],
-        "slots": [{"snap": slot_snap, "slot": slot_name}],
-    })
-    .to_string();
-    let raw = request("POST", "/v2/interfaces", Some(&body))?;
-    let envelope = parse_envelope(&raw)?;
-    // This endpoint can itself be async (returns a change id) on newer
-    // snapd - if so, wait for it inline since callers treat interface
-    // wiring as a fire-and-forget best-effort step, not something the UI
-    // shows its own progress for.
-    if let Some(change_id) = envelope.change {
-        let _ = poll_change_until_ready(&change_id, Duration::from_secs(10));
-    }
+    let proxy = connect_proxy()?;
+    let args = (plug_snap, plug_name, slot_snap, slot_name).to_variant();
+    call(&proxy, "ConnectInterface", Some(&args))?;
     Ok(())
 }
 
-/// `GET /v2/changes/{id}` once - see `ChangeProgress`'s doc comment.
-/// Public so a background thread (spawned by app_store.rs, since a real
-/// install/remove can take a while) can call it repeatedly without this
-/// module owning any polling/threading policy itself - same separation
-/// tdp_manager.rs draws between "read one value" and its caller's own
-/// refresh cadence.
+/// gamepadd's `PollChange` once - see `ChangeProgress`'s doc comment.
+/// Called repeatedly from a background thread (spawned by
+/// app_store.rs, since a real install/remove can take a while) without
+/// this module owning any polling/threading policy itself - same
+/// separation tdp_manager.rs draws between "read one value" and its
+/// caller's own refresh cadence.
 pub fn poll_change(change_id: &str) -> Result<ChangeProgress, SnapdError> {
-    let raw = request("GET", &format!("/v2/changes/{change_id}"), None)?;
-    let envelope = parse_envelope(&raw)?;
-    let result = envelope.result;
-
-    let ready = result.get("ready").and_then(|v| v.as_bool()).unwrap_or(false);
-    let err = result
-        .get("err")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-
-    let tasks = result.get("tasks").and_then(|v| v.as_array());
-    let (mut done, mut total, mut label) = (0u64, 0u64, String::new());
-    if let Some(tasks) = tasks {
-        for task in tasks {
-            let progress = task.get("progress");
-            done += progress.and_then(|p| p.get("done")).and_then(|v| v.as_u64()).unwrap_or(0);
-            total += progress.and_then(|p| p.get("total")).and_then(|v| v.as_u64()).unwrap_or(1);
-            // The currently-running task's own summary is the most useful
-            // one-line label - later (still-pending) tasks overwrite
-            // completed ones here, so this naturally lands on the last
-            // task touched, close enough to "current" for a progress
-            // label without snapd exposing an explicit "active task".
-            if task.get("status").and_then(|v| v.as_str()) == Some("Doing") {
-                label = task.get("summary").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            }
-        }
-    }
-    if label.is_empty() {
-        label = if ready { "Done".to_string() } else { "Working…".to_string() };
-    }
-
-    Ok(ChangeProgress { label, done, total: total.max(1), ready, err })
-}
-
-/// Blocks the calling thread (meant to be called from the background
-/// thread app_store.rs spawns for install/remove, never the GTK main
-/// thread) until the change is ready or `timeout` elapses.
-fn poll_change_until_ready(change_id: &str, timeout: Duration) -> Result<ChangeProgress, SnapdError> {
-    let start = std::time::Instant::now();
-    loop {
-        let progress = poll_change(change_id)?;
-        if progress.ready {
-            return Ok(progress);
-        }
-        if start.elapsed() > timeout {
-            return Err(SnapdError::BadResponse("timed out waiting for change".into()));
-        }
-        std::thread::sleep(Duration::from_millis(300));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_change_progress_from_tasks() {
-        let raw = RawResponse {
-            status: 200,
-            body: serde_json::json!({
-                "type": "sync",
-                "status-code": 200,
-                "result": {
-                    "ready": false,
-                    "err": "",
-                    "tasks": [
-                        {"summary": "Download snap", "status": "Done",
-                         "progress": {"done": 100, "total": 100}},
-                        {"summary": "Mount snap", "status": "Doing",
-                         "progress": {"done": 3, "total": 10}},
-                    ]
-                }
-            })
-            .to_string(),
-        };
-        let envelope = parse_envelope(&raw).unwrap();
-        let result = envelope.result;
-        let ready = result.get("ready").and_then(|v| v.as_bool()).unwrap();
-        assert!(!ready);
-        let tasks = result.get("tasks").unwrap().as_array().unwrap();
-        assert_eq!(tasks.len(), 2);
-    }
-
-    #[test]
-    fn error_envelope_surfaces_message() {
-        let raw = RawResponse {
-            status: 400,
-            body: serde_json::json!({
-                "type": "error",
-                "status-code": 400,
-                "result": {"message": "snap not found"}
-            })
-            .to_string(),
-        };
-        let err = parse_envelope(&raw).unwrap_err();
-        assert!(matches!(err, SnapdError::Snapd(m) if m == "snap not found"));
-    }
+    let proxy = connect_proxy()?;
+    let args = (change_id,).to_variant();
+    let reply = call(&proxy, "PollChange", Some(&args))?;
+    let (label, done, total, ready, err) = reply
+        .get::<(String, u64, u64, bool, String)>()
+        .ok_or_else(|| SnapdError::Call("unexpected PollChange reply shape".to_string()))?;
+    Ok(ChangeProgress { label, done, total, ready, err: (!err.is_empty()).then_some(err) })
 }

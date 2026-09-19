@@ -26,6 +26,7 @@ mod gpu;
 mod platform_profile;
 mod rapl;
 mod ryzenadj;
+mod snapd_client;
 
 // msi_claw is a lib.rs module now (gamepadd::msi_claw), not a
 // private mod here - see lib.rs's own doc comment for why: src/bin/

@@ -30,21 +30,6 @@ confinement: strict
 platforms:
   amd64:
 
-# Local, signed flat apt repo carrying a Mir 2.25.2-5+bypass1 rebuild with
-# debian/patches/1008_linux-dmabuf-advertise-scanout-tranche.patch (see
-# mir-bypass-repo/ - built from the same Ubuntu 26.04 mir 2.25.2-5 source
-# package, version bumped so apt prefers it over the stock archive
-# packages the compositor part's stage-packages below would otherwise
-# pull). Signed with an ephemeral, sign-only local key (snap/keys/
-# 9467CCB8.asc) generated just for this repo - snapcraft's apt source
-# schema requires a key-id unconditionally, no unsigned/local escape
-# hatch, unlike a PPA entry. Temporary: this whole block goes away once
-# the SCANOUT-tranche fix lands in the actual Ubuntu archive.
-package-repositories:
-  - type: apt
-    url: file:///root/project/mir-bypass-repo
-    key-id: 2F91B9DC4A28537B3E5BAA71CFE9CC559467CCB8
-
 # snapd hardcodes `User=root` in the systemd unit it generates for every
 # *system*-scope daemon app - there is no snapcraft.yaml key that changes
 # that, so a system-scope app instead starts as root and immediately
@@ -576,31 +561,31 @@ apps:
       # like network-bind does, so no snap connect step is needed on the
       # target.
       - network
-      # Ubuntu Store (app_store.rs/app_store_ui.rs/snapd_client.rs):
-      # install/remove/interface-connect calls all go over
-      # /run/snapd.socket, never the `snap` CLI. snapd's daemon
-      # authorizer treats a request from a process whose snap has this
-      # interface connected as already-authorized root access with no
-      # polkit prompt - the mechanism this feature's design relies on to
-      # install/remove games without ever being able to show a sudo/
-      # polkit password dialog (there is nowhere on a handheld's gamepad-
-      # only input to type one). Trusts that whoever has physical access
-      # to connect this interface (`snap connect gamepad-shell:snapd-
-      # control`) is authorized to install/remove games on the device -
-      # see snapd_client.rs's own module doc comment for the full
-      # reasoning. Not auto-connected (snapd-control never is, for any
-      # snap) - a one-time `snap connect` during device provisioning/
-      # seeding is required, the same as bluez/steam-shortcuts above.
-      - snapd-control
       # Client side of btinputd's private Bluetooth API (see the
       # dbus-btinput-client plug's own comment above) - Settings >
       # Bluetooth (settings_bluetooth_ui.rs) now talks to btinputd through
       # this instead of org.bluez directly.
       - dbus-btinput-client
-      # Client side of gamepadd's private TDP API (see the
+      # Client side of gamepadd's private TDP/Store API (see the
       # dbus-gamepadd-client plug's own comment above) - Settings >
-      # Performance (tdp_manager.rs) and the Quick Access Menu talk to
-      # gamepadd through this.
+      # Performance (tdp_manager.rs), the Quick Access Menu, and now the
+      # Ubuntu Store (shell/src/snapd_client.rs) all talk to gamepadd
+      # through this. The Store's install/remove/interface-connect calls
+      # used to go directly from this app to /run/snapd.socket over a
+      # `snapd-control` plug declared right here - moved to the
+      # `gamepadd` app's own plugs list below instead, since that turned
+      # out not to work: confirmed live against a real device that
+      # snapd's own authorizer (daemon/access.go's `authenticatedAccess`,
+      # which `POST /v2/snaps/{name}` install/remove actually uses)
+      # requires the connecting process to be UID 0 - `snapd-control`
+      # only grants the AppArmor rule to open the socket file at all, it
+      # does not make snapd itself treat a non-root confined process as
+      # authorized the way this app's own earlier doc comment here
+      # assumed. gamepadd already runs as real root (see its own
+      # `User=root` service file) for RAPL/MSR/hidraw access, so the
+      # actual snapd calls live there now, over D-Bus, same as TDP
+      # control - see gamepadd/src/snapd_client.rs and
+      # shell/src/snapd_client.rs's own module doc comments.
       - dbus-gamepadd-client
       # See the hidraw-legion-go-s plug's own comment above.
       - hidraw-legion-go-s
@@ -704,6 +689,25 @@ apps:
       # evdev nodes have, and this app (unlike gamepad-shell, daemon-
       # scope: user) already runs as real root.
       - hidraw-msi-claw
+      # Ubuntu Store (gamepadd/src/snapd_client.rs, called over D-Bus by
+      # shell/src/snapd_client.rs/app_store.rs/app_store_ui.rs):
+      # install/remove/interface-connect calls all go over
+      # /run/snapd.socket, never the `snap` CLI. This plug's AppArmor
+      # rule is what lets this app open that socket at all - it is
+      # gamepadd's own real root UID (see this app's `User=root` service
+      # file) that then satisfies snapd's own request authorizer
+      # (daemon/access.go's `authenticatedAccess`, confirmed live against
+      # a real device to require UID 0 - see this app's own D-Bus API's
+      # doc comment in api.rs for the full story on why this plug moved
+      # here from the gamepad-shell app it started on), not the
+      # interface itself - snapd-control alone does not bypass that
+      # check for a non-root process. Trusts that whoever has physical
+      # access to connect this interface (`snap connect gamepad-
+      # shell:snapd-control`) is authorized to install/remove games on
+      # the device. Not auto-connected (snapd-control never is, for any
+      # snap) - a one-time `snap connect` during device provisioning/
+      # seeding is required, the same as bluez/steam-shortcuts above.
+      - snapd-control
       # FixControllerMode (api.rs) calls org.freedesktop.login1.Manager's
       # Reboot method directly, same as shell/src/power.rs's reboot() -
       # see that interface's own snapd AppArmor policy for why the same

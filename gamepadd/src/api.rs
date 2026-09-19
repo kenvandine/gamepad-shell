@@ -28,6 +28,7 @@ use crate::backend::{Backend, Vendor};
 use crate::battery::Battery;
 use crate::gpu::{GpuProfile, XeGpu};
 use crate::platform_profile::PlatformProfile;
+use crate::snapd_client;
 
 const BUS_NAME: &str = "com.ubuntu.Gamepad.Daemon";
 const OBJECT_PATH: &str = "/com/ubuntu/Gamepad/Daemon";
@@ -338,6 +339,99 @@ impl PowerApi {
 
         tracing::info!("FixControllerModeLive requested (drift-detector-triggered)");
         Ok(gamepadd::msi_claw::send_switch_to_xinput_mode())
+    }
+
+    // ------------------------------------------------------------------
+    // Ubuntu Store (see snapd_client.rs's own module doc comment for why
+    // these calls live here rather than in the shell's own process: only
+    // a real root UID gets past snapd's own request authorizer for
+    // install/remove, and this daemon is the one thing in this snap that
+    // already runs as one). Every method below just runs the matching
+    // snapd_client.rs call on a blocking-pool thread (`spawn_blocking` -
+    // that module's HTTP-over-AF_UNIX client is entirely synchronous
+    // std I/O, and would otherwise stall this daemon's whole tokio
+    // executor for however long snapd takes) and maps its Result to a
+    // zbus one, same shape as this API's existing hardware-backend
+    // methods above. None of these are rate-limited the way
+    // `set_tdp_watts()` etc. are: an install/remove is already a single,
+    // deliberate, human-initiated action gated by the shell's own "one
+    // at a time" install button state, not a value a caller could spam.
+
+    /// Whether `/run/snapd.socket` is even reachable - the shell's own
+    /// `snapd_available()`/Store-view gate now asks this over D-Bus
+    /// instead of probing the socket itself, since it no longer has
+    /// (and no longer needs) any direct access to it at all.
+    async fn is_snapd_available(&self) -> bool {
+        tokio::task::spawn_blocking(snapd_client::is_available).await.unwrap_or(false)
+    }
+
+    /// `GET /v2/snaps` - every currently-installed snap, as
+    /// `(name, version, revision)` tuples (zbus has no direct analogue
+    /// of snapd_client::InstalledSnap as a custom D-Bus type without a
+    /// lot of extra ceremony for three fields used nowhere else).
+    async fn list_installed_snaps(&self) -> zbus::fdo::Result<Vec<(String, String, String)>> {
+        tokio::task::spawn_blocking(snapd_client::list_installed)
+            .await
+            .map_err(|error| zbus::fdo::Error::Failed(format!("snapd request panicked: {error}")))?
+            .map(|snaps| snaps.into_iter().map(|s| (s.name, s.version, s.revision)).collect())
+            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    }
+
+    /// `POST /v2/snaps/{name}` with `{"action": "install", ...}` -
+    /// returns the change id for `poll_change()` below.
+    async fn install_snap(&self, name: String, channel: String, classic: bool) -> zbus::fdo::Result<String> {
+        tracing::info!(snap = name.as_str(), channel = channel.as_str(), classic, "Store: installing snap");
+        tokio::task::spawn_blocking(move || snapd_client::start_install(&name, &channel, classic))
+            .await
+            .map_err(|error| zbus::fdo::Error::Failed(format!("snapd request panicked: {error}")))?
+            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    }
+
+    /// `POST /v2/snaps/{name}` with `{"action": "remove"}` - callers
+    /// (the shell's app_store.rs) must have already checked the catalog
+    /// entry's own `removable` flag before ever offering this; nothing
+    /// here re-checks that, matching snapd_client::start_remove()'s own
+    /// doc comment on where that policy boundary lives.
+    async fn remove_snap(&self, name: String) -> zbus::fdo::Result<String> {
+        tracing::info!(snap = name.as_str(), "Store: removing snap");
+        tokio::task::spawn_blocking(move || snapd_client::start_remove(&name))
+            .await
+            .map_err(|error| zbus::fdo::Error::Failed(format!("snapd request panicked: {error}")))?
+            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    }
+
+    /// `GET /v2/changes/{id}` once - returns
+    /// `(label, done, total, ready, err)`, `err` an empty string for
+    /// "no error yet" (zbus has no direct `Option<String>` out
+    /// parameter shorthand as clean as this). Called repeatedly by the
+    /// shell's own background polling thread, same cadence as when this
+    /// lived shell-side.
+    async fn poll_change(&self, change_id: String) -> zbus::fdo::Result<(String, u64, u64, bool, String)> {
+        tokio::task::spawn_blocking(move || snapd_client::poll_change(&change_id))
+            .await
+            .map_err(|error| zbus::fdo::Error::Failed(format!("snapd request panicked: {error}")))?
+            .map(|p| (p.label, p.done, p.total, p.ready, p.err.unwrap_or_default()))
+            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    }
+
+    /// `POST /v2/interfaces` connecting `plug_snap:plug_name` to
+    /// `slot_snap:slot_name` - used after a successful install to wire
+    /// up `wayland` and `joystick`, see snapd_client::connect_interface()'s
+    /// own doc comment for why this is best-effort from the shell's
+    /// side (a game snap missing a given plug fails this harmlessly).
+    async fn connect_interface(
+        &self,
+        plug_snap: String,
+        plug_name: String,
+        slot_snap: String,
+        slot_name: String,
+    ) -> zbus::fdo::Result<()> {
+        tokio::task::spawn_blocking(move || {
+            snapd_client::connect_interface(&plug_snap, &plug_name, &slot_snap, &slot_name)
+        })
+        .await
+        .map_err(|error| zbus::fdo::Error::Failed(format!("snapd request panicked: {error}")))?
+        .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
     }
 }
 
