@@ -447,6 +447,80 @@ button.app-card:focus .app-name {
   background-color: alpha(#000000, 0.35);
 }
 
+/* Screenshot carousel (app_store_ui.rs's `build_detail_page()`) - the
+ * stack itself has no visible chrome of its own (it's just a viewport
+ * for the current .store-screenshot image), the round prev/next buttons
+ * float over its edges, and the "n / N" indicator sits underneath. */
+.store-screenshot-stack {
+  border-radius: 14px;
+}
+
+.store-screenshot-nav {
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: 999px;
+  margin: 0 14px;
+  font-size: 22px;
+  font-weight: 700;
+  color: #FFFFFF;
+  background-color: alpha(#000000, 0.45);
+  border: 2px solid alpha(#FFFFFF, 0.16);
+}
+
+.store-screenshot-nav:hover,
+.store-screenshot-nav:focus {
+  background-color: alpha(#000000, 0.65);
+  border-color: @ubuntu_orange;
+}
+
+.store-screenshot-indicator {
+  font-size: 13px;
+  color: @shell_fg_dim;
+}
+
+/* The flat, borderless trigger button wrapping each screenshot's
+ * GtkPicture (populate_screenshots()) - clicking/pressing A on it opens
+ * screenshot_popover. Kept invisible as a button (no fill/border of its
+ * own) so it doesn't compete visually with the image it wraps; a focus
+ * ring is still shown so gamepad/keyboard users can see it's selected. */
+.store-screenshot-trigger {
+  background: none;
+  border: none;
+  padding: 0;
+  border-radius: 14px;
+}
+
+.store-screenshot-trigger:focus {
+  outline: 3px solid @ubuntu_orange;
+  outline-offset: 2px;
+}
+
+/* The "most of the vertical space" full-size screenshot viewer
+ * (open_screenshot_popover() in app_store_ui.rs) - a borderless,
+ * arrow-less GtkPopover reusing the carousel's own stack/nav/indicator
+ * widgets (reparented in, not duplicated) at a much larger size. */
+.store-screenshot-popover {
+  padding: 0;
+}
+
+popover.store-screenshot-popover contents {
+  background-color: #262626;
+  border: 1px solid alpha(#FFFFFF, 0.18);
+  border-radius: 20px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+  padding: 18px;
+}
+
+.store-screenshot-popover-box {
+  background: none;
+}
+
+.store-screenshot-popover-hint {
+  font-size: 13px;
+  color: @shell_fg_dim;
+  margin-bottom: 4px;
+}
+
 /* Reuses the same card language as button.app-card for its border/
  * background rather than introducing a fourth "panel" look - this is
  * just a plain progress meter, not a focusable/selectable tile. */

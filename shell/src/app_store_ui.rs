@@ -59,7 +59,23 @@ use gp_shell::CHANNEL_POLL;
 /// catalog size) rather than a fixed handful of launcher tiles.
 const CARD_ICON_SIZE: i32 = 96;
 const DETAIL_ICON_SIZE: i32 = 128;
+/// Inline preview height inside the detail page - deliberately modest
+/// (a taste of the artwork, not the main event) since the real viewing
+/// experience is the popover below.
 const SCREENSHOT_HEIGHT: i32 = 220;
+/// The popover's own size - "most of the vertical space" per this
+/// feature's design ask, sized well past any single handheld's actual
+/// screen resolution on purpose: `GtkPopover` clamps its own allocation
+/// to whatever actually fits on screen, so asking for more than fits is
+/// harmless and means this doesn't need per-device tuning.
+const SCREENSHOT_POPOVER_WIDTH: i32 = 900;
+const SCREENSHOT_POPOVER_HEIGHT: i32 = 640;
+/// Crossfade/slide duration for stepping between screenshots - short
+/// enough to feel responsive to a shoulder-button tap, long enough to
+/// actually read as motion rather than a flicker (matches the ~200ms
+/// "snappy but visible" feel `main.rs`'s own view-switch animations use
+/// elsewhere in the shell).
+const SCREENSHOT_TRANSITION_MS: u32 = 220;
 
 pub struct StorePageState {
     root: gtk::Widget,
@@ -75,8 +91,45 @@ pub struct StorePageState {
     detail_publisher: gtk::Label,
     detail_summary: gtk::Label,
     detail_description: gtk::Label,
-    detail_screens: gtk::Box,
-    detail_screens_scroller: gtk::Widget,
+    /// The screenshot carousel: one named page per screenshot
+    /// (`"0"`, `"1"`, ...), stepped with `GtkStack`'s own slide
+    /// transition rather than a hand-rolled animation - see
+    /// `go_to_screenshot()`. Each page is a flat, borderless button
+    /// wrapping a `GtkPicture` (not a bare image) so activating the
+    /// current screenshot (click, or **A** once it has focus) is what
+    /// opens `screenshot_popover` - see `open_screenshot_popover()`.
+    detail_screens_stack: gtk::Stack,
+    /// The composite widget (stack + overlaid prev/next buttons +
+    /// indicator label) - this whole thing gets *reparented* between
+    /// `inline_screens_slot` (its home inside the normal detail page
+    /// layout) and the popover's own content box when the popover opens
+    /// and closes, rather than existing as two separate copies. See
+    /// `open_screenshot_popover()`/`close_screenshot_popover()`.
+    detail_screens_viewer: gtk::Widget,
+    /// Stable placeholder `detail_screens_viewer` normally lives in,
+    /// inside the regular (non-popover) detail page flow - reparenting
+    /// a GTK widget requires somewhere stable to put it back.
+    inline_screens_slot: gtk::Box,
+    detail_screens_prev: gtk::Button,
+    detail_screens_next: gtk::Button,
+    detail_screens_indicator: gtk::Label,
+    /// The "most of the vertical space" screenshot viewer this
+    /// feature's design asked for - a borderless, arrow-less
+    /// `GtkPopover` (same widget/idiom `main.rs`'s own Volume/Power
+    /// popovers use, just sized for a picture instead of a menu) rather
+    /// than a hand-rolled overlay+scrim, so it gets autohide-on-outside-
+    /// click/Escape and focus trapping for free from GTK itself.
+    screenshot_popover: gtk::Popover,
+    /// The popover's inner content box - `open_screenshot_popover()`
+    /// appends `detail_screens_viewer` into this each time it opens; the
+    /// popover's own `closed` signal handler moves it back out.
+    screenshot_popover_box: gtk::Box,
+    /// Which page of `detail_screens_stack` is current - kept alongside
+    /// the stack's own child name so `next_screenshot()`/
+    /// `prev_screenshot()` don't need to parse it back out of a string
+    /// on every step.
+    screenshot_index: Cell<usize>,
+    screenshot_count: Cell<usize>,
     detail_install_button: gtk::Button,
     detail_remove_button: gtk::Button,
     detail_not_removable_note: gtk::Label,
@@ -257,6 +310,50 @@ fn load_remote_image(state: &Rc<StorePageState>, url: &str, image: &gtk::Image, 
     });
 }
 
+/// Same fetch/cache/poll machinery as `load_remote_image()`, but for a
+/// `GtkPicture` rather than a `GtkImage` - screenshots use `Picture` (not
+/// `Image`) so `ContentFit::Contain` can scale each one to fill whatever
+/// size the carousel currently has, inline or blown up in
+/// `screenshot_popover`, without the "quite small" fixed-icon-style
+/// sizing `GtkImage`'s `pixel_size` gives.
+fn load_remote_picture(state: &Rc<StorePageState>, url: &str, picture: &gtk::Picture) {
+    if url.is_empty() {
+        return;
+    }
+
+    if let Some(texture) = state.image_cache.borrow().get(url) {
+        picture.set_paintable(Some(texture));
+        return;
+    }
+
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let url_owned = url.to_string();
+    std::thread::spawn(move || {
+        let result = fetch_image_bytes(&url_owned);
+        let _ = tx.send(result);
+    });
+
+    let state = state.clone();
+    let picture = picture.clone();
+    let url_owned = url.to_string();
+    let rx: Receiver<Result<Vec<u8>, String>> = rx;
+    glib::source::timeout_add_local(CHANNEL_POLL, move || match rx.try_recv() {
+        Ok(Ok(bytes)) => {
+            if let Ok(texture) = gtk::gdk::Texture::from_bytes(&glib::Bytes::from(&bytes)) {
+                picture.set_paintable(Some(&texture));
+                state.image_cache.borrow_mut().insert(url_owned.clone(), texture);
+            }
+            glib::ControlFlow::Break
+        }
+        Ok(Err(error)) => {
+            tracing::debug!(url = %url_owned, %error, "store screenshot fetch failed");
+            glib::ControlFlow::Break
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+    });
+}
+
 fn fetch_image_bytes(url: &str) -> Result<Vec<u8>, String> {
     use soup::prelude::*;
     let message = soup::Message::new("GET", url).map_err(|e| e.to_string())?;
@@ -270,6 +367,7 @@ fn fetch_image_bytes(url: &str) -> Result<Vec<u8>, String> {
 // --------------------------------------------------------------- browse
 
 fn show_browse(state: &Rc<StorePageState>) {
+    state.screenshot_popover.popdown();
     state.inner_stack.set_visible_child_name("browse");
 }
 
@@ -404,6 +502,7 @@ fn apply_search_filter(state: &Rc<StorePageState>) {
 // --------------------------------------------------------------- detail
 
 fn show_detail(state: &Rc<StorePageState>, game: CatalogGame) {
+    state.screenshot_popover.popdown();
     state.detail_title.set_text(&game.title);
     state.detail_publisher.set_text(if game.publisher.is_empty() {
         "Ubuntu Store"
@@ -417,18 +516,7 @@ fn show_detail(state: &Rc<StorePageState>, game: CatalogGame) {
     state.detail_icon.set_pixel_size(DETAIL_ICON_SIZE);
     load_remote_image(state, &game.icon_url, &state.detail_icon, DETAIL_ICON_SIZE);
 
-    while let Some(child) = state.detail_screens.first_child() {
-        state.detail_screens.remove(&child);
-    }
-    for shot in &game.screenshots {
-        let image = gtk::Image::new();
-        image.set_pixel_size(SCREENSHOT_HEIGHT);
-        image.add_css_class("store-screenshot");
-        image.set_size_request(-1, SCREENSHOT_HEIGHT);
-        state.detail_screens.append(&image);
-        load_remote_image(state, &shot.url, &image, SCREENSHOT_HEIGHT);
-    }
-    state.detail_screens_scroller.set_visible(!game.screenshots.is_empty());
+    populate_screenshots(state, &game);
 
     state.detail_status.set_visible(false);
     state.detail_progress.set_visible(false);
@@ -439,6 +527,134 @@ fn show_detail(state: &Rc<StorePageState>, game: CatalogGame) {
 
     state.inner_stack.set_visible_child_name("detail");
     state.detail_install_button.grab_focus();
+}
+
+/// (Re)builds the screenshot carousel for `game`: one named `GtkStack`
+/// page per screenshot, always starting on page 0 with no transition
+/// (`GtkStackTransitionType::None`, restored to `SlideLeftRight`
+/// immediately after) so reopening the detail page never animates in
+/// from whatever page a previous game happened to be left on. Downloads
+/// every screenshot up front, same as the row-of-images layout this
+/// replaced - a curated catalog entry only has a handful of screenshots,
+/// so there is no paging-heavy image count to worry about deferring.
+fn populate_screenshots(state: &Rc<StorePageState>, game: &CatalogGame) {
+    while let Some(child) = state.detail_screens_stack.first_child() {
+        state.detail_screens_stack.remove(&child);
+    }
+
+    let transition = state.detail_screens_stack.transition_type();
+    state.detail_screens_stack.set_transition_type(gtk::StackTransitionType::None);
+
+    for (index, shot) in game.screenshots.iter().enumerate() {
+        let picture = gtk::Picture::new();
+        picture.set_content_fit(gtk::ContentFit::Contain);
+        picture.set_can_shrink(true);
+        picture.add_css_class("store-screenshot");
+
+        // Wrapped in a flat, borderless button rather than a bare
+        // picture: this is the only trigger `open_screenshot_popover()`
+        // needs - clicking (or, once it has D-pad focus, pressing **A**
+        // via the existing generic "focused button -> emit_clicked()"
+        // routing in `handle_button()`) is what opens the popover, with
+        // no extra special-case wiring required here.
+        let trigger = gtk::Button::new();
+        trigger.add_css_class("store-screenshot-trigger");
+        trigger.set_child(Some(&picture));
+        {
+            let state = state.clone();
+            trigger.connect_clicked(move |_| open_screenshot_popover(&state));
+        }
+
+        state.detail_screens_stack.add_named(&trigger, Some(&index.to_string()));
+        load_remote_picture(state, &shot.url, &picture);
+    }
+
+    state.screenshot_count.set(game.screenshots.len());
+    state.screenshot_index.set(0);
+    if !game.screenshots.is_empty() {
+        state.detail_screens_stack.set_visible_child_name("0");
+    }
+    state.detail_screens_stack.set_transition_type(transition);
+
+    state.detail_screens_viewer.set_visible(!game.screenshots.is_empty());
+    let multiple = game.screenshots.len() > 1;
+    state.detail_screens_prev.set_visible(multiple);
+    state.detail_screens_next.set_visible(multiple);
+    update_screenshot_indicator(state);
+}
+
+fn update_screenshot_indicator(state: &Rc<StorePageState>) {
+    let count = state.screenshot_count.get();
+    if count > 1 {
+        state.detail_screens_indicator.set_visible(true);
+        state.detail_screens_indicator.set_text(&format!("{} / {}", state.screenshot_index.get() + 1, count));
+    } else {
+        state.detail_screens_indicator.set_visible(false);
+    }
+}
+
+/// Steps the carousel to `new_index`, sliding left for `forward` steps
+/// and right otherwise - `GtkStack` picks the slide direction from
+/// `set_transition_type()` rather than from the two child names, so this
+/// has to be set explicitly on every step (see `GtkStackTransitionType`'s
+/// own docs: `SlideLeft`/`SlideRight` are unconditional, unlike
+/// `SlideLeftRight` which infers direction from sibling order and would
+/// pick the wrong one here since pages are added once, up front, not in
+/// visit order).
+fn go_to_screenshot(state: &Rc<StorePageState>, new_index: usize, forward: bool) {
+    let count = state.screenshot_count.get();
+    if count == 0 {
+        return;
+    }
+    state.screenshot_index.set(new_index);
+    state.detail_screens_stack.set_transition_type(if forward {
+        gtk::StackTransitionType::SlideLeft
+    } else {
+        gtk::StackTransitionType::SlideRight
+    });
+    state.detail_screens_stack.set_visible_child_name(&new_index.to_string());
+    update_screenshot_indicator(state);
+}
+
+/// Wraps forward past the last screenshot back to the first - a
+/// carousel, not a bounded strip, so the shoulder-button/arrow-button
+/// shortcut never dead-ends.
+fn next_screenshot(state: &Rc<StorePageState>) {
+    let count = state.screenshot_count.get();
+    if count == 0 {
+        return;
+    }
+    let next = (state.screenshot_index.get() + 1) % count;
+    go_to_screenshot(state, next, true);
+}
+
+fn prev_screenshot(state: &Rc<StorePageState>) {
+    let count = state.screenshot_count.get();
+    if count == 0 {
+        return;
+    }
+    let prev = (state.screenshot_index.get() + count - 1) % count;
+    go_to_screenshot(state, prev, false);
+}
+
+/// Blows the carousel up to (most of) full-screen size: reparents the
+/// live `detail_screens_viewer` widget out of its small inline slot and
+/// into the popover's content box, grows the stack's size request to
+/// match, then pops the popover open. The popover's own `closed` signal
+/// (see `build_store_page()`) is what puts everything back - covering
+/// both an explicit **B** press and GTK's own autohide (Escape / click
+/// outside), so there is exactly one reparent-back code path rather than
+/// two that could drift out of sync.
+fn open_screenshot_popover(state: &Rc<StorePageState>) {
+    if state.screenshot_count.get() == 0 {
+        return;
+    }
+    if state.detail_screens_viewer.parent().as_ref() == Some(state.inline_screens_slot.upcast_ref()) {
+        state.detail_screens_viewer.unparent();
+        state.screenshot_popover_box.append(&state.detail_screens_viewer);
+        state.detail_screens_stack.set_size_request(SCREENSHOT_POPOVER_WIDTH, SCREENSHOT_POPOVER_HEIGHT);
+    }
+    state.screenshot_popover.popup();
 }
 
 fn update_detail_buttons(state: &Rc<StorePageState>) {
@@ -564,6 +780,16 @@ pub fn focus_default(state: &Rc<StorePageState>) {
 }
 
 pub fn handle_button(state: &Rc<StorePageState>, root_window: &gtk::Window, button: PadButton) -> StoreAction {
+    if state.screenshot_popover.is_visible() {
+        match button {
+            PadButton::B => state.screenshot_popover.popdown(),
+            PadButton::Left | PadButton::L1 => prev_screenshot(state),
+            PadButton::Right | PadButton::R1 => next_screenshot(state),
+            _ => {}
+        }
+        return StoreAction::Handled;
+    }
+
     if state.osk_widget.is_visible() {
         match button {
             PadButton::Up => {
@@ -628,6 +854,8 @@ pub fn handle_button(state: &Rc<StorePageState>, root_window: &gtk::Window, butt
                 return StoreAction::RequestClose;
             }
         }
+        PadButton::L1 if in_detail => prev_screenshot(state),
+        PadButton::R1 if in_detail => next_screenshot(state),
         _ => {}
     }
 
@@ -644,8 +872,12 @@ fn build_detail_page() -> (
     gtk::Label,
     gtk::Label,
     gtk::Label,
-    gtk::Box,
+    gtk::Stack,
     gtk::Widget,
+    gtk::Box,
+    gtk::Button,
+    gtk::Button,
+    gtk::Label,
     gtk::Button,
     gtk::Button,
     gtk::Label,
@@ -682,12 +914,53 @@ fn build_detail_page() -> (
     header.append(&title_box);
     root.append(&header);
 
-    let screens = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    let screens_scroller = gtk::ScrolledWindow::new();
-    screens_scroller.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
-    screens_scroller.set_child(Some(&screens));
-    screens_scroller.set_min_content_height(SCREENSHOT_HEIGHT + 16);
-    root.append(&screens_scroller);
+    // Screenshot carousel: a GtkStack (one named page per screenshot,
+    // stepped with its own slide transition - see `go_to_screenshot()`)
+    // with a round prev/next button overlaid at each edge and a "n / N"
+    // indicator underneath. L1/R1 step it too (see `handle_button()`),
+    // same "shoulder buttons page something" convention as
+    // qam_ui.rs/settings_ui.rs's tab switching - these buttons are just
+    // the pointer/focus-navigable equivalent of that shortcut.
+    let screens_stack = gtk::Stack::new();
+    screens_stack.set_transition_type(gtk::StackTransitionType::SlideLeftRight);
+    screens_stack.set_transition_duration(SCREENSHOT_TRANSITION_MS);
+    screens_stack.set_size_request(-1, SCREENSHOT_HEIGHT);
+    screens_stack.add_css_class("store-screenshot-stack");
+
+    let screens_overlay = gtk::Overlay::new();
+    screens_overlay.set_child(Some(&screens_stack));
+
+    let prev_button = gtk::Button::with_label("\u{2039}");
+    prev_button.add_css_class("store-screenshot-nav");
+    prev_button.set_halign(gtk::Align::Start);
+    prev_button.set_valign(gtk::Align::Center);
+    prev_button.set_visible(false);
+    screens_overlay.add_overlay(&prev_button);
+
+    let next_button = gtk::Button::with_label("\u{203A}");
+    next_button.add_css_class("store-screenshot-nav");
+    next_button.set_halign(gtk::Align::End);
+    next_button.set_valign(gtk::Align::Center);
+    next_button.set_visible(false);
+    screens_overlay.add_overlay(&next_button);
+
+    let screens_indicator = gtk::Label::new(None);
+    screens_indicator.add_css_class("store-screenshot-indicator");
+    screens_indicator.set_halign(gtk::Align::Center);
+    screens_indicator.set_visible(false);
+
+    let screens_viewer = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    screens_viewer.append(&screens_overlay);
+    screens_viewer.append(&screens_indicator);
+
+    // A stable placeholder in the normal detail-page flow for
+    // `screens_viewer` to live in - it gets reparented out of here and
+    // into `screenshot_popover_box` when the popover opens (see
+    // `open_screenshot_popover()`), then back into this slot when it
+    // closes.
+    let inline_screens_slot = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    inline_screens_slot.append(&screens_viewer);
+    root.append(&inline_screens_slot);
 
     let description = gtk::Label::new(None);
     description.add_css_class("store-detail-description");
@@ -736,8 +1009,12 @@ fn build_detail_page() -> (
         publisher,
         summary,
         description,
-        screens,
-        screens_scroller.upcast(),
+        screens_stack,
+        screens_viewer.upcast(),
+        inline_screens_slot,
+        prev_button,
+        next_button,
+        screens_indicator,
         install_button,
         remove_button,
         not_removable_note,
@@ -796,8 +1073,12 @@ pub fn build_store_page() -> Rc<StorePageState> {
         detail_publisher,
         detail_summary,
         detail_description,
-        detail_screens,
-        detail_screens_scroller,
+        detail_screens_stack,
+        detail_screens_viewer,
+        detail_inline_screens_slot,
+        detail_screens_prev,
+        detail_screens_next,
+        detail_screens_indicator,
         detail_install_button,
         detail_remove_button,
         detail_not_removable_note,
@@ -829,6 +1110,29 @@ pub fn build_store_page() -> Rc<StorePageState> {
     osk_scroller.set_focusable(false);
     overlay.add_overlay(&osk_scroller);
 
+    // ------------------------------------------------------------ screenshot popover
+    // "Most of the vertical space" viewer for the currently-selected
+    // screenshot - a borderless, arrow-less `GtkPopover` anchored to the
+    // inline carousel slot (same idiom as `main.rs`'s Power/Volume
+    // popovers, just sized to show a picture rather than a menu).
+    // `GtkPopover` clamps its requested size to whatever actually fits
+    // on screen, so requesting more than any handheld's real resolution
+    // in `SCREENSHOT_POPOVER_WIDTH`/`_HEIGHT` is deliberate and harmless.
+    let screenshot_popover_hint = gtk::Label::new(Some("B to close \u{2022} \u{2039}/\u{203A} or LB/RB to browse"));
+    screenshot_popover_hint.add_css_class("store-screenshot-popover-hint");
+
+    let screenshot_popover_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    screenshot_popover_box.add_css_class("store-screenshot-popover-box");
+    screenshot_popover_box.set_size_request(SCREENSHOT_POPOVER_WIDTH, SCREENSHOT_POPOVER_HEIGHT);
+    screenshot_popover_box.append(&screenshot_popover_hint);
+
+    let screenshot_popover = gtk::Popover::new();
+    screenshot_popover.add_css_class("store-screenshot-popover");
+    screenshot_popover.set_has_arrow(false);
+    screenshot_popover.set_autohide(true);
+    screenshot_popover.set_child(Some(&screenshot_popover_box));
+    screenshot_popover.set_parent(&detail_inline_screens_slot);
+
     let state = Rc::new(StorePageState {
         root: overlay.upcast(),
         inner_stack,
@@ -841,8 +1145,16 @@ pub fn build_store_page() -> Rc<StorePageState> {
         detail_publisher,
         detail_summary,
         detail_description,
-        detail_screens,
-        detail_screens_scroller,
+        detail_screens_stack,
+        detail_screens_viewer,
+        inline_screens_slot: detail_inline_screens_slot,
+        detail_screens_prev,
+        detail_screens_next,
+        detail_screens_indicator,
+        screenshot_popover,
+        screenshot_popover_box,
+        screenshot_index: Cell::new(0),
+        screenshot_count: Cell::new(0),
         detail_install_button,
         detail_remove_button,
         detail_not_removable_note,
@@ -888,6 +1200,33 @@ pub fn build_store_page() -> Rc<StorePageState> {
         let state = state.clone();
         let button = state.detail_remove_button.clone();
         button.connect_clicked(move |_| start_remove_ui(&state));
+    }
+    {
+        let state = state.clone();
+        let button = state.detail_screens_prev.clone();
+        button.connect_clicked(move |_| prev_screenshot(&state));
+    }
+    {
+        let state = state.clone();
+        let button = state.detail_screens_next.clone();
+        button.connect_clicked(move |_| next_screenshot(&state));
+    }
+    {
+        let state = state.clone();
+        let popover = state.screenshot_popover.clone();
+        popover.connect_closed(move |_| {
+            // Guard against a defensive `popdown()` firing `closed` when
+            // the viewer was never actually moved into the popover in
+            // the first place (e.g. `show_browse()`/`show_detail()` call
+            // `popdown()` unconditionally just in case) - `unparent()`
+            // on a widget with no parent is a GTK critical warning, not
+            // a silent no-op.
+            if state.detail_screens_viewer.parent().as_ref() == Some(state.screenshot_popover_box.upcast_ref()) {
+                state.detail_screens_viewer.unparent();
+                state.inline_screens_slot.append(&state.detail_screens_viewer);
+                state.detail_screens_stack.set_size_request(-1, SCREENSHOT_HEIGHT);
+            }
+        });
     }
 
     state

@@ -39,10 +39,22 @@ typing part of a game's title always finds it fastest.
 Selecting a card opens its details: a larger icon, screenshots, the full
 description, publisher, and an **Install** (or **Remove**) button.
 
+If a game has more than one screenshot, they show one at a time in a
+carousel — step through them with **LB**/**RB**, or select the **‹**/**›**
+arrows over the image. A small "n / N" counter under the image shows
+where you are; it loops around at either end.
+
+Select the screenshot itself (**A**, or click/tap it) to view it full
+size in a popover that fills most of the screen — handy for reading
+in-game text or checking detail that's hard to see at the small inline
+size. **LB**/**RB** (or **‹**/**›**) still step between screenshots while
+it's open; **B** closes it and returns you to the details page.
+
 | Button | Action |
 | --- | --- |
-| **A** | Install (or Remove) the highlighted game |
-| **B** | Back to the browse grid |
+| **A** | Install (or Remove) the highlighted game, or open the focused screenshot full size |
+| **B** | Back to the browse grid (or, if a screenshot is open full size, back to the details page) |
+| **LB** / **RB** | Previous / next screenshot |
 
 ## Installing a game
 
