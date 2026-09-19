@@ -1378,20 +1378,30 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
 
     // See this function's own doc comment: on a known handheld's built-in
     // pad, Guide's tap-to-Home and hold-to-switcher meanings are both
-    // suppressed - a plain tap (release without ever crossing into a
-    // chord below) instead toggles the Store directly, the one
-    // meaningful thing left for this button to do on this hardware.
-    // `guide_chord_consumed` still guards this exactly like the
-    // Home-toggle case further down: a Guide+Y (HUD) or Guide+Select
-    // (Controller Test) chord - the only two still reachable on this
-    // hardware, since Guide+X is deliberately not (see that check's own
-    // doc comment) - that already fired while this was held must not
-    // *also* toggle the Store when Guide is finally released.
+    // suppressed - a plain tap while the shell itself owns the screen
+    // instead toggles the Store directly, the one meaningful thing left
+    // for this button to do on this hardware. While a game (or Steam)
+    // owns the tap instead, it's left alone entirely, same as the
+    // non-quirk Home-toggle case below - see active_app_owns_guide_tap().
+    // `guide_chord_consumed` still guards this exactly like that
+    // Home-toggle case too: a Guide+Y (HUD) or Guide+Select (Controller
+    // Test) chord - the only two still reachable on this hardware, since
+    // Guide+X is deliberately not (see that check's own doc comment) -
+    // that already fired while this was held must not *also* toggle the
+    // Store when Guide is finally released.
     if state.gamepad.kind().quirks().disable_button_overlay_shortcuts {
         if !pressed {
             if state.guide_chord_consumed.get() {
                 state.guide_chord_consumed.set(false);
-            } else {
+            } else if state.overlay_visible.get() || !active_app_owns_guide_tap(state) {
+                // Same "does the shell or a game/Steam own this tap"
+                // gate as the non-quirk Home-toggle case further down:
+                // while a game (or Steam itself) is fullscreen, this
+                // plain tap is left alone entirely for its own
+                // guide-button menu, exactly as this function's doc
+                // comment says quirk devices should behave - it's only
+                // ever the Store's trigger while the shell itself
+                // already owns the screen.
                 toggle_store(state);
             }
         }
