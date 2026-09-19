@@ -69,7 +69,7 @@ const GUIDE_HOLD: Duration = Duration::from_millis(380);
 /// specifically. Only ever reached on an external pad (a generic Xbox
 /// controller or a DualShock/DualSense) in the first place - a known
 /// handheld's own built-in pad suppresses this button path entirely, see
-/// `Quirks::disable_button_home_switcher_qam`.
+/// `Quirks::disable_button_overlay_shortcuts`.
 const GUIDE_HOLD_IN_GAME: Duration = Duration::from_millis(1500);
 /// How long L1+L2+R1+R2 must be held together, with only our own launcher
 /// on screen, before `trigger_controller_fix()` fires - see
@@ -876,6 +876,12 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
             }
         }
         "osk-toggle" => toggle_osk(state),
+        // "-show", not "-toggle" - sent by the bottom-edge swipe gesture
+        // (compositor/window_manager.cpp's handle_edge_gesture_touch()),
+        // same reasoning as "qam-show"/"home-show" above: a repeated swipe
+        // must reliably land on "showing" the OSK, not alternate
+        // open/closed the way a second toggle would.
+        "osk-show" => show_osk(state),
         cmd if cmd.starts_with("display-layouts ") || cmd.starts_with("display-current ") => {
             settings_ui::handle_ipc_command(&state.settings, cmd);
         }
@@ -1094,7 +1100,16 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     // Start summons the on-screen keyboard over whatever is running, the
     // same way Guide summons the launcher - only while a game owns the
     // screen; inside our own overlay there is nothing to type into.
-    if button == PadButton::Start && pressed && !state.overlay_visible.get() {
+    // Suppressed on a known handheld's own built-in pad - see
+    // `Quirks::disable_button_overlay_shortcuts` - since Start (the
+    // "hamburger"/three-bars button) is one plenty of games bind for their
+    // own in-game menu, and the bottom-edge swipe already reaches the OSK
+    // on those devices.
+    if button == PadButton::Start
+        && pressed
+        && !state.overlay_visible.get()
+        && !state.gamepad.kind().quirks().disable_button_overlay_shortcuts
+    {
         toggle_osk(state);
         return;
     }
@@ -1179,12 +1194,12 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     // own overlay-only meaning below, and cancels Guide's pending
     // hold-timer so the switcher does not also open once Guide is
     // eventually released). Suppressed on a known handheld's own built-in
-    // pad - see `Quirks::disable_button_home_switcher_qam` - so A simply falls
+    // pad - see `Quirks::disable_button_overlay_shortcuts` - so A simply falls
     // through to its own normal meaning below instead.
     if button == PadButton::A
         && pressed
         && state.guide_down.get()
-        && !state.gamepad.kind().quirks().disable_button_home_switcher_qam
+        && !state.gamepad.kind().quirks().disable_button_overlay_shortcuts
     {
         state.guide_chord_consumed.set(true);
         if let Some(source) = state.guide_hold_source.borrow_mut().take() {
@@ -1202,7 +1217,7 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     // the kind of handheld whose touchscreen swipe now covers this.
     if button == PadButton::Share
         && pressed
-        && !state.gamepad.kind().quirks().disable_button_home_switcher_qam
+        && !state.gamepad.kind().quirks().disable_button_overlay_shortcuts
     {
         toggle_qam(state);
         return;
@@ -1263,7 +1278,7 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
 /// after a hold commits whatever is currently selected there.
 ///
 /// On a known handheld's own built-in pad, both of those meanings are
-/// suppressed entirely (see `Quirks::disable_button_home_switcher_qam`) -
+/// suppressed entirely (see `Quirks::disable_button_overlay_shortcuts`) -
 /// its touchscreen edge-swipe gestures already reach Home/Switcher/QAM,
 /// and this is exactly the button Steam's own guide-menu (and plenty of
 /// games' own pause menus) want to see land on *them* instead, tap or
@@ -1293,7 +1308,7 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
     // pad, Guide's tap-to-Home and hold-to-switcher meanings are both
     // suppressed - return before either the press-side hold timer or the
     // release-side tap-toggles-Home logic below ever run.
-    if state.gamepad.kind().quirks().disable_button_home_switcher_qam {
+    if state.gamepad.kind().quirks().disable_button_overlay_shortcuts {
         return;
     }
 

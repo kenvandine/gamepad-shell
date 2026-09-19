@@ -91,7 +91,7 @@ private:
     /// simultaneous touches are left alone.
     struct EdgeGesture
     {
-        enum class Edge { none, left, right, bottom };
+        enum class Edge { none, left, right, top, bottom };
 
         bool active = false;
         std::int32_t id = 0;
@@ -105,7 +105,7 @@ private:
     };
     EdgeGesture edge_gesture;
 
-    /// Screen-edge swipe gestures (switcher/QAM/Home) - the touch twin of
+    /// Screen-edge swipe gestures (switcher/QAM/Home/OSK) - the touch twin of
     /// handle_global_event()'s keyboard shortcuts, called from it for
     /// mir_input_event_type_touch events. Named apart from the base class's
     /// own virtual handle_touch_event() (ordinary touch-to-focus dispatch,

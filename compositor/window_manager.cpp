@@ -339,11 +339,20 @@ void gp::WindowManager::close_active_application()
 /// apart from the base class's handle_touch_event().
 ///
 /// Recognizes at most one gesture at a time: a fresh touch landing inside
-/// the left/right/bottom edge band starts tracking it (and is swallowed
-/// immediately - see the comment on that branch below for why), further
-/// movement of that same touch past swipe_commit_fraction fires the
-/// matching IPC command once, and lifting it ends tracking. Any other touch
-/// - before, during, or after - is left alone.
+/// the left/right/top/bottom edge band starts tracking it (and is
+/// swallowed immediately - see the comment on that branch below for why),
+/// further movement of that same touch past swipe_commit_fraction fires
+/// the matching IPC command once, and lifting it ends tracking. Any other
+/// touch - before, during, or after - is left alone.
+///
+/// Edge-to-destination mapping: left -> switcher, right -> QAM,
+/// top (swipe down) -> Home, bottom (swipe up) -> OSK. The OSK's own
+/// physical button (the "hamburger"/three-bars button most controllers
+/// ship) is a button plenty of games bind for their own in-game menu, so -
+/// like Guide's own tap/hold meanings, see device_profile.rs's
+/// Quirks::disable_button_overlay_shortcuts - it is not wired to the OSK
+/// at all on a known handheld's own built-in pad, leaving this bottom-edge
+/// swipe as that device's only way to reach it.
 bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
 {
     // GAMEPAD_DEBUG_TOUCH=1 traces gesture tracking start/commit/end live -
@@ -413,9 +422,13 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
                     if (-dx > width * swipe_commit_fraction && -dx > swipe_straightness_ratio * std::abs(dy))
                         command = "qam-show";
                     break;
+                case EdgeGesture::Edge::top:
+                    if (dy > height * swipe_commit_fraction && dy > swipe_straightness_ratio * std::abs(dx))
+                        command = "home-show";
+                    break;
                 case EdgeGesture::Edge::bottom:
                     if (-dy > height * swipe_commit_fraction && -dy > swipe_straightness_ratio * std::abs(dx))
-                        command = "home-show";
+                        command = "osk-show";
                     break;
                 case EdgeGesture::Edge::none:
                     break;
@@ -478,6 +491,8 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
             edge = EdgeGesture::Edge::left;
         else if (x > width * (1 - edge_band_fraction))
             edge = EdgeGesture::Edge::right;
+        else if (y < height * edge_band_fraction)
+            edge = EdgeGesture::Edge::top;
         else if (y > height * (1 - edge_band_fraction))
             edge = EdgeGesture::Edge::bottom;
 

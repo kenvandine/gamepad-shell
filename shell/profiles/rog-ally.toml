@@ -19,4 +19,4 @@ vendor = 0x0b05
 product = 0x1b4c
 
 [quirks]
-disable_button_home_switcher_qam = true
+disable_button_overlay_shortcuts = true

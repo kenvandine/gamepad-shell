@@ -704,7 +704,7 @@ fn try_open_device(
         product = device.input_id().product(),
         bus = ?device.input_id().bus_type(),
         profile = kind.id(),
-        disable_button_home_switcher_qam = kind.quirks().disable_button_home_switcher_qam,
+        disable_button_overlay_shortcuts = kind.quirks().disable_button_overlay_shortcuts,
         "controller connected"
     );
 
