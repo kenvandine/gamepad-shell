@@ -576,6 +576,22 @@ apps:
       # like network-bind does, so no snap connect step is needed on the
       # target.
       - network
+      # Ubuntu Store (app_store.rs/app_store_ui.rs/snapd_client.rs):
+      # install/remove/interface-connect calls all go over
+      # /run/snapd.socket, never the `snap` CLI. snapd's daemon
+      # authorizer treats a request from a process whose snap has this
+      # interface connected as already-authorized root access with no
+      # polkit prompt - the mechanism this feature's design relies on to
+      # install/remove games without ever being able to show a sudo/
+      # polkit password dialog (there is nowhere on a handheld's gamepad-
+      # only input to type one). Trusts that whoever has physical access
+      # to connect this interface (`snap connect gamepad-shell:snapd-
+      # control`) is authorized to install/remove games on the device -
+      # see snapd_client.rs's own module doc comment for the full
+      # reasoning. Not auto-connected (snapd-control never is, for any
+      # snap) - a one-time `snap connect` during device provisioning/
+      # seeding is required, the same as bluez/steam-shortcuts above.
+      - snapd-control
       # Client side of btinputd's private Bluetooth API (see the
       # dbus-btinput-client plug's own comment above) - Settings >
       # Bluetooth (settings_bluetooth_ui.rs) now talks to btinputd through
