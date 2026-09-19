@@ -212,6 +212,30 @@ pub enum InstallEvent {
     Error(String),
 }
 
+/// Rewrites a raw snapd error into something a controller-only user (or
+/// whoever's on the other end of a support request) can actually act on.
+/// snapd answers install/remove requests with a bare `"access denied"`
+/// message (no further detail) whenever the connecting process's snap
+/// does not have `snapd-control` connected - see snapd_client.rs's own
+/// module doc comment on the interface-as-authorization trust model this
+/// feature relies on instead of polkit. That is by far the most likely
+/// real-world cause of this exact message (the interface is deliberately
+/// never auto-connected - see snap/snapcraft.yaml's own comment on the
+/// `snapd-control` plug), so surface the fix directly rather than
+/// leaving someone to go dig through source to learn what "access
+/// denied" even refers to here.
+pub fn explain_snapd_error(raw: &str) -> String {
+    if raw.to_ascii_lowercase().contains("access denied") {
+        format!(
+            "{raw} — the snapd-control interface is not connected yet. \
+             Run `snap connect gamepad-shell:snapd-control` once during \
+             device setup, then try again."
+        )
+    } else {
+        raw.to_string()
+    }
+}
+
 /// Installs `game`, then best-effort connects the interfaces its catalog
 /// entry lists (`wayland` to this snap's own `wayland` slot, `joystick`
 /// to the core-provided slot) once the install change is ready - see
@@ -228,7 +252,7 @@ fn run_install(game: &CatalogGame, tx: &SyncSender<InstallEvent>) {
     let change_id = match snapd_client::start_install(&game.name, &game.channel, game.classic()) {
         Ok(id) => id,
         Err(e) => {
-            let _ = tx.send(InstallEvent::Error(e.to_string()));
+            let _ = tx.send(InstallEvent::Error(explain_snapd_error(&e.to_string())));
             return;
         }
     };
@@ -237,7 +261,7 @@ fn run_install(game: &CatalogGame, tx: &SyncSender<InstallEvent>) {
         match snapd_client::poll_change(&change_id) {
             Ok(progress) => {
                 if let Some(err) = progress.err {
-                    let _ = tx.send(InstallEvent::Error(err));
+                    let _ = tx.send(InstallEvent::Error(explain_snapd_error(&err)));
                     return;
                 }
                 let _ = tx.send(InstallEvent::Progress {
@@ -250,7 +274,7 @@ fn run_install(game: &CatalogGame, tx: &SyncSender<InstallEvent>) {
                 }
             }
             Err(e) => {
-                let _ = tx.send(InstallEvent::Error(e.to_string()));
+                let _ = tx.send(InstallEvent::Error(explain_snapd_error(&e.to_string())));
                 return;
             }
         }
@@ -292,7 +316,7 @@ pub fn start_remove(game: CatalogGame) -> Receiver<InstallEvent> {
         let change_id = match snapd_client::start_remove(&game.name) {
             Ok(id) => id,
             Err(e) => {
-                let _ = tx.send(InstallEvent::Error(e.to_string()));
+                let _ = tx.send(InstallEvent::Error(explain_snapd_error(&e.to_string())));
                 return;
             }
         };
@@ -300,7 +324,7 @@ pub fn start_remove(game: CatalogGame) -> Receiver<InstallEvent> {
             match snapd_client::poll_change(&change_id) {
                 Ok(progress) => {
                     if let Some(err) = progress.err {
-                        let _ = tx.send(InstallEvent::Error(err));
+                        let _ = tx.send(InstallEvent::Error(explain_snapd_error(&err)));
                         return;
                     }
                     let _ = tx.send(InstallEvent::Progress {
@@ -313,7 +337,7 @@ pub fn start_remove(game: CatalogGame) -> Receiver<InstallEvent> {
                     }
                 }
                 Err(e) => {
-                    let _ = tx.send(InstallEvent::Error(e.to_string()));
+                    let _ = tx.send(InstallEvent::Error(explain_snapd_error(&e.to_string())));
                     return;
                 }
             }
@@ -456,5 +480,17 @@ mod tests {
         let parsed: CatalogGame = serde_json::from_str(json).unwrap();
         assert!(!parsed.removable);
         assert!(parsed.builtin);
+    }
+
+    #[test]
+    fn explain_snapd_error_adds_connect_hint_for_access_denied() {
+        let explained = explain_snapd_error("access denied");
+        assert!(explained.contains("access denied"));
+        assert!(explained.contains("snap connect gamepad-shell:snapd-control"));
+    }
+
+    #[test]
+    fn explain_snapd_error_leaves_other_messages_untouched() {
+        assert_eq!(explain_snapd_error("snap not found"), "snap not found");
     }
 }

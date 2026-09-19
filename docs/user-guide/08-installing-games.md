@@ -8,8 +8,11 @@ checked.
 
 ## Opening the Store
 
-Press **Guide + X** at any time to open it. It slides in over whatever
-you're doing, the same way Home or the Quick Access Menu does.
+Press **Guide + X** at any time to open it (on the MSI Claw and Legion
+Go S, a plain tap of the Guide/Legion button opens it instead — see
+[Finding Your Way Around](03-navigating-the-shell.md#the-guide-button)).
+It slides in over whatever you're doing, the same way Home or the Quick
+Access Menu does.
 
 The top of the screen reads **"Ubuntu Store"** while you're in it (instead
 of "Ubuntu Library"), so it's always clear which view you're looking at.
@@ -73,3 +76,16 @@ supported baseline for your device.
 - If every Install button reads "Store unavailable", `snapd` isn't
   reachable on your device — this is unusual on a normal setup and
   usually clears up after a restart.
+- If Install fails immediately with **"access denied"**, the one-time
+  device setup step that lets Ubuntu Gamepad talk to `snapd` directly
+  hasn't been done yet. From a terminal on the device (or over `ssh`),
+  run:
+
+  ```
+  snap connect gamepad-shell:snapd-control
+  ```
+
+  This only needs to be run once per device — it's what lets the Store
+  install and remove games without ever needing a password prompt (there
+  is nowhere on a gamepad-only screen to type one). Try Install again
+  afterward.
