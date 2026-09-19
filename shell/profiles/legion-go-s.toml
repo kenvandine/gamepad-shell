@@ -72,7 +72,7 @@ allow_usb_bus = true
 
 [quirks]
 clear_stuck_ff_effects = true
-disable_button_switcher_qam = true
+disable_button_home_switcher_qam = true
 
 # Same X/Y swap as the MSI Claw (see msi-claw.toml's own comment) -
 # confirmed live 2026-09-17 on the WCH-based revision: a physical Y

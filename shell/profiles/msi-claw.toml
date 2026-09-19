@@ -33,7 +33,7 @@ product = 0x1902
 clear_stuck_ff_effects = true
 controller_fix_chord = true
 msi_drift_signal = true
-disable_button_switcher_qam = true
+disable_button_home_switcher_qam = true
 
 [button_remap]
 X = "Y"

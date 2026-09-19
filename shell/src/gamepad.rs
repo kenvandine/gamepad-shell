@@ -697,7 +697,16 @@ fn try_open_device(
         .unwrap_or_else(DeviceProfile::fallback_xbox),
     );
 
-    tracing::info!(name = device.name().unwrap_or("unknown"), path = %path.display(), "controller connected");
+    tracing::info!(
+        name = device.name().unwrap_or("unknown"),
+        path = %path.display(),
+        vendor = device.input_id().vendor(),
+        product = device.input_id().product(),
+        bus = ?device.input_id().bus_type(),
+        profile = kind.id(),
+        disable_button_home_switcher_qam = kind.quirks().disable_button_home_switcher_qam,
+        "controller connected"
+    );
 
     Some(DeviceState {
         path: path.to_path_buf(),

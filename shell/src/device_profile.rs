@@ -47,21 +47,29 @@ pub struct Quirks {
     /// signal tracking - see `record_msi_claw_drift_signal()`.
     #[serde(default)]
     pub msi_drift_signal: bool,
-    /// Suppresses Guide-hold-opens-switcher, Guide+A-opens-QAM and the
-    /// dedicated Share-button-opens-QAM on this device's own built-in pad
-    /// (see `main.rs`'s `handle_guide_button()`/`handle_gamepad_event()`).
-    /// Set on every known handheld chassis (MSI Claw, Legion Go S, ROG
-    /// Ally) now that their touchscreens have edge-swipe gestures for the
-    /// same destinations: confirmed live that a bare Guide press races
-    /// Steam's own guide-button menu (our switcher popped up in front of
-    /// it before Steam ever got to respond), and plenty of other games
-    /// use Guide for their own in-game menu too. Left false for an
-    /// external pad (a generic Xbox controller or a DualShock/DualSense -
-    /// see `fallback_xbox()`/`playstation.toml`), which has no
-    /// touchscreen of its own to fall back on and so keeps the button
-    /// path, just gated by a longer in-game hold - see `GUIDE_HOLD_IN_GAME`.
+    /// Suppresses Guide's own tap-to-Home, hold-to-switcher, Guide+A-opens-
+    /// QAM, and the dedicated Share-button-opens-QAM entirely on this
+    /// device's own built-in pad (see `main.rs`'s
+    /// `handle_guide_button()`/`handle_gamepad_event()`) - Guide is left
+    /// alone for the game (or Steam's own guide-button menu) to see, with
+    /// nothing here racing it. Set on every known handheld chassis (MSI
+    /// Claw, Legion Go S, ROG Ally) now that their touchscreens have
+    /// edge-swipe gestures reaching all three of Home/Switcher/QAM:
+    /// confirmed live that a bare Guide press raced Steam's own
+    /// guide-button menu (our switcher popped up in front of it before
+    /// Steam ever got to respond), and separately, confirmed live on a
+    /// Legion Go S that even after switcher/QAM were suppressed, a plain
+    /// Guide tap still popped the Home overlay over a running game via its
+    /// tap-to-Home meaning - just as unwanted as the switcher/QAM race,
+    /// for the same reason (redundant with the touchscreen swipe, and
+    /// still stealing a button press a game or Steam menu might want).
+    /// Left false for an external pad (a generic Xbox controller or a
+    /// DualShock/DualSense - see `fallback_xbox()`/`playstation.toml`),
+    /// which has no touchscreen of its own to fall back on and so keeps
+    /// the full button path, just gated by a longer in-game hold - see
+    /// `GUIDE_HOLD_IN_GAME`.
     #[serde(default)]
-    pub disable_button_switcher_qam: bool,
+    pub disable_button_home_switcher_qam: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -481,12 +489,12 @@ mod tests {
     }
 
     #[test]
-    fn known_handhelds_disable_button_switcher_qam() {
+    fn known_handhelds_disable_button_home_switcher_qam() {
         let profiles = bundled();
         for (vendor, product) in [(0x0db0, 0x1901), (0x17ef, 0x6189), (0x0b05, 0x1abe)] {
             let resolved = resolve(&profiles, vendor, product, true, None, None).unwrap();
             assert!(
-                resolved.quirks.disable_button_switcher_qam,
+                resolved.quirks.disable_button_home_switcher_qam,
                 "{} should suppress button-triggered switcher/QAM",
                 resolved.id
             );
@@ -497,7 +505,7 @@ mod tests {
     fn external_pads_keep_button_switcher_qam() {
         let profiles = bundled();
         let playstation = resolve(&profiles, 0x054c, 0x0ce6, true, None, None).unwrap();
-        assert!(!playstation.quirks.disable_button_switcher_qam);
-        assert!(!DeviceProfile::fallback_xbox().quirks.disable_button_switcher_qam);
+        assert!(!playstation.quirks.disable_button_home_switcher_qam);
+        assert!(!DeviceProfile::fallback_xbox().quirks.disable_button_home_switcher_qam);
     }
 }

@@ -69,7 +69,7 @@ const GUIDE_HOLD: Duration = Duration::from_millis(380);
 /// specifically. Only ever reached on an external pad (a generic Xbox
 /// controller or a DualShock/DualSense) in the first place - a known
 /// handheld's own built-in pad suppresses this button path entirely, see
-/// `Quirks::disable_button_switcher_qam`.
+/// `Quirks::disable_button_home_switcher_qam`.
 const GUIDE_HOLD_IN_GAME: Duration = Duration::from_millis(1500);
 /// How long L1+L2+R1+R2 must be held together, with only our own launcher
 /// on screen, before `trigger_controller_fix()` fires - see
@@ -1179,12 +1179,12 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     // own overlay-only meaning below, and cancels Guide's pending
     // hold-timer so the switcher does not also open once Guide is
     // eventually released). Suppressed on a known handheld's own built-in
-    // pad - see `Quirks::disable_button_switcher_qam` - so A simply falls
+    // pad - see `Quirks::disable_button_home_switcher_qam` - so A simply falls
     // through to its own normal meaning below instead.
     if button == PadButton::A
         && pressed
         && state.guide_down.get()
-        && !state.gamepad.kind().quirks().disable_button_switcher_qam
+        && !state.gamepad.kind().quirks().disable_button_home_switcher_qam
     {
         state.guide_chord_consumed.set(true);
         if let Some(source) = state.guide_hold_source.borrow_mut().take() {
@@ -1202,7 +1202,7 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     // the kind of handheld whose touchscreen swipe now covers this.
     if button == PadButton::Share
         && pressed
-        && !state.gamepad.kind().quirks().disable_button_switcher_qam
+        && !state.gamepad.kind().quirks().disable_button_home_switcher_qam
     {
         toggle_qam(state);
         return;
@@ -1262,13 +1262,15 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
 /// (landing on index 1 - "the app you were just in"), and releasing
 /// after a hold commits whatever is currently selected there.
 ///
-/// On a known handheld's own built-in pad this hold-to-switcher path is
-/// suppressed entirely (see `Quirks::disable_button_switcher_qam`) - its
-/// touchscreen edge-swipe gestures already reach the switcher, and this
-/// is exactly the button Steam's own guide-menu (and plenty of games'
-/// own pause menus) want to see land on *them* instead. A tap still
-/// toggles Home as normal below, since no hold timer ever arms to
-/// consume it.
+/// On a known handheld's own built-in pad, both of those meanings are
+/// suppressed entirely (see `Quirks::disable_button_home_switcher_qam`) -
+/// its touchscreen edge-swipe gestures already reach Home/Switcher/QAM,
+/// and this is exactly the button Steam's own guide-menu (and plenty of
+/// games' own pause menus) want to see land on *them* instead, tap or
+/// hold. `guide_down` above still updates normally either way, so the
+/// unrelated Guide+Y (perf HUD) and Guide+Select (Controller Test) chords
+/// - checked directly against it in `handle_gamepad_event()`, never
+/// routed through this function - keep working regardless.
 ///
 /// On an external pad (no touchscreen of its own to fall back on) the
 /// button path stays, but while a game/app is running - or Steam (or a
@@ -1287,15 +1289,19 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
 fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
     state.guide_down.set(pressed);
 
+    // See this function's own doc comment: on a known handheld's built-in
+    // pad, Guide's tap-to-Home and hold-to-switcher meanings are both
+    // suppressed - return before either the press-side hold timer or the
+    // release-side tap-toggles-Home logic below ever run.
+    if state.gamepad.kind().quirks().disable_button_home_switcher_qam {
+        return;
+    }
+
     if pressed {
         state.guide_handled.set(false);
         state.guide_chord_consumed.set(false);
         if let Some(source) = state.guide_hold_source.borrow_mut().take() {
             source.remove();
-        }
-
-        if state.gamepad.kind().quirks().disable_button_switcher_qam {
-            return;
         }
 
         let hold = if !state.overlay_visible.get()
