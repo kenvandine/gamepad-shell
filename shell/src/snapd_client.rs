@@ -123,9 +123,16 @@ fn call(proxy: &gio::DBusProxy, method: &str, args: Option<&glib::Variant>) -> R
 /// `connect_proxy()`.
 pub fn is_available() -> bool {
     let Ok(proxy) = connect_proxy() else { return false };
+    // gamepadd's `IsSnapdAvailable` has a single `bool` out-arg in its
+    // Rust signature, but every D-Bus method reply body is a tuple of
+    // its out-args regardless of count, so the actual reply GVariant
+    // type is `(b)`, not bare `b` - `get::<(bool,)>()` is the correct
+    // match here, not `get::<bool>()` (which would silently fail to
+    // parse and this would always report unavailable).
     call(&proxy, "IsSnapdAvailable", None)
         .ok()
-        .and_then(|v| v.get::<bool>())
+        .and_then(|v| v.get::<(bool,)>())
+        .map(|(available,)| available)
         .unwrap_or(false)
 }
 
