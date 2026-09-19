@@ -23,10 +23,14 @@ The Store opens on a **browse view**: every game in the catalog, sorted
 alphabetically, shown as a grid of cards — the same look as your Home
 library.
 
+![the Ubuntu Store's browse view — an alphabetical grid of game cards with a search box above it, styled like the Home library.](screenshots/42-store-browse-grid.png)
+
 A search box sits above the grid. Highlight it and press **A** to bring up
 the on-screen keyboard, then type to filter. Search checks the game's
 name first, then its short summary, then its full description — so
 typing part of a game's title always finds it fastest.
+
+![the Store's search box filled in with a partial game name, with the grid below narrowed down to matching cards.](screenshots/43-store-search-filtered.png)
 
 | Button | Action |
 | --- | --- |
@@ -39,6 +43,8 @@ typing part of a game's title always finds it fastest.
 Selecting a card opens its details: a larger icon, screenshots, the full
 description, publisher, and an **Install** (or **Remove**) button.
 
+![a game's details page in the Store, showing its icon, title, publisher, screenshot carousel, description, and Install button.](screenshots/44-store-game-details.png)
+
 If a game has more than one screenshot, they show one at a time in a
 carousel — step through them with **LB**/**RB**, or select the **‹**/**›**
 arrows over the image. A small "n / N" counter under the image shows
@@ -49,6 +55,8 @@ size in a popover that fills most of the screen — handy for reading
 in-game text or checking detail that's hard to see at the small inline
 size. **LB**/**RB** (or **‹**/**›**) still step between screenshots while
 it's open; **B** closes it and returns you to the details page.
+
+![a screenshot open full size in its popover, filling most of the screen, with the "n / N" indicator and prev/next arrows still visible.](screenshots/45-store-screenshot-popover.png)
 
 | Button | Action |
 | --- | --- |
@@ -65,6 +73,8 @@ Nothing else needs to happen on your end: no password prompt ever
 appears, since your device already trusts you to install and remove games
 on it directly.
 
+![the game details page mid-install, showing the progress bar and status label under the Install button.](screenshots/46-store-install-progress.png)
+
 Once installed, the game shows up in your Home library right away — hold
 **Y** on it to pin it to your curated list the same way you would any
 other app (see [Finding Your Way Around](03-navigating-the-shell.md#the-home-screen)).
@@ -80,6 +90,8 @@ A few games that came pre-installed as part of your device's original
 setup are not removable, and show a note explaining that instead of a
 Remove button. This is intentional — they're part of the tested,
 supported baseline for your device.
+
+![a details page for a non-removable base-system game, showing the "Part of the base system" note in place of a Remove button.](screenshots/47-store-not-removable-note.png)
 
 ## If the Store won't install anything
 
