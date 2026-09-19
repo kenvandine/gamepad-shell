@@ -56,4 +56,8 @@ xkbcommon = { version = "0.9.0", features = ["wayland", "memmap2"] }
 memmap2 = "0.9"
 soup3 = "0.9"
 serde = { version = "1.0", features = ["derive"] }
+# Ubuntu Store catalog parsing (app_store.rs) and snapd REST responses
+# (snapd_client.rs) - both are plain JSON, unlike the TOML device
+# profiles above.
+serde_json = "1.0"
 toml = "1.1"
