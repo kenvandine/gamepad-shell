@@ -30,6 +30,9 @@ controller in your hands.
 7. **[Troubleshooting](07-troubleshooting.md)** — quick fixes for the most
    common first-day hiccups, plus **Controller Test** for verifying every
    button, stick, and trigger works as expected.
+8. **[Installing Games](08-installing-games.md)** — browsing, searching,
+   and installing games from the curated **Ubuntu Store**, and pinning
+   them to your library.
 
 Every page in this guide is meant to work equally well printed out, read on
 a phone, or read on a second monitor while you set the device up next to
@@ -43,7 +46,7 @@ you.
 ./render-docs --out user-guide.pdf 00-installing-from-usb.md 01-first-boot-and-wifi.md
 ```
 
-Run with no file arguments to render every numbered chapter (00-07) in
+Run with no file arguments to render every numbered chapter (00-08) in
 order into `user-guide.pdf`. It needs Chrome/Chromium on `$PATH` (used
 headless for the Markdown→PDF step) and sets up its own Python venv
 on first run. See `./render-docs --help` for options.

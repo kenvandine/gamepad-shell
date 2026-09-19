@@ -1,0 +1,75 @@
+# 8. Installing Games
+
+The **Ubuntu Store** is a curated list of games that have actually been
+tested and verified to work well on your device — not a search box into
+the entire Snap Store. If it's in the Store, it's meant to just work:
+controller input, screen legibility, and Wayland output have all been
+checked.
+
+## Opening the Store
+
+Press **Guide + X** at any time to open it. It slides in over whatever
+you're doing, the same way Home or the Quick Access Menu does.
+
+The top of the screen reads **"Ubuntu Store"** while you're in it (instead
+of "Ubuntu Library"), so it's always clear which view you're looking at.
+
+## Browsing and searching
+
+The Store opens on a **browse view**: every game in the catalog, sorted
+alphabetically, shown as a grid of cards — the same look as your Home
+library.
+
+A search box sits above the grid. Highlight it and press **A** to bring up
+the on-screen keyboard, then type to filter. Search checks the game's
+name first, then its short summary, then its full description — so
+typing part of a game's title always finds it fastest.
+
+| Button | Action |
+| --- | --- |
+| **D-pad / Left Stick** | Move the highlight around the grid, or into the search box |
+| **A** | Open the highlighted game's details, or the keyboard if the search box is highlighted |
+| **B** | Close the Store and return to whatever you were doing |
+
+## Game details
+
+Selecting a card opens its details: a larger icon, screenshots, the full
+description, publisher, and an **Install** (or **Remove**) button.
+
+| Button | Action |
+| --- | --- |
+| **A** | Install (or Remove) the highlighted game |
+| **B** | Back to the browse grid |
+
+## Installing a game
+
+Press **A** on **Install** and a progress bar appears immediately —
+downloading, then installing. This can take anywhere from a few seconds to
+a couple of minutes depending on the game's size and your connection.
+Nothing else needs to happen on your end: no password prompt ever
+appears, since your device already trusts you to install and remove games
+on it directly.
+
+Once installed, the game shows up in your Home library right away — hold
+**Y** on it to pin it to your curated list the same way you would any
+other app (see [Finding Your Way Around](03-navigating-the-shell.md#the-home-screen)).
+Its controller and screen output are connected automatically, so it's
+ready to play the moment install finishes.
+
+## Removing a game
+
+Most games can be removed the same way — open its details from the Store
+and press **A** on **Remove**.
+
+A few games that came pre-installed as part of your device's original
+setup are not removable, and show a note explaining that instead of a
+Remove button. This is intentional — they're part of the tested,
+supported baseline for your device.
+
+## If the Store won't install anything
+
+- Check that you have an internet connection — the Store needs one both
+  to browse the catalog and to actually download a game.
+- If every Install button reads "Store unavailable", `snapd` isn't
+  reachable on your device — this is unusual on a normal setup and
+  usually clears up after a restart.

@@ -41,6 +41,7 @@ everywhere:
 | **Guide + A** | Open the **Quick Access Menu** |
 | **Guide + Y** | Show/hide the **Performance HUD** |
 | **Guide + Select** (held) | Open **Controller Test** — see [Troubleshooting](07-troubleshooting.md#testing-your-buttons-sticks-and-triggers) |
+| **Guide + X** | Open the **Ubuntu Store** — see below |
 
 While Steam or a game is running, a plain **tap** of the Guide button is
 left for Steam's own quick-access menu instead — use a **hold** to reach
@@ -76,6 +77,13 @@ It has three tabs:
 - **System** — at-a-glance device status.
 
 Press **B**, or **Guide + A** again, to close it and return to your game.
+
+## The Ubuntu Store
+
+**Guide + X** opens the **Ubuntu Store** — a curated list of games that
+have been tested and verified to work well on your device. See
+[Installing Games](08-installing-games.md) for the full walkthrough:
+browsing, searching, installing, and pinning a game to your Home library.
 
 ## Touchscreen edge swipes
 
