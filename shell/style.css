@@ -496,14 +496,17 @@ button.app-card:focus .app-name {
 }
 
 /* The "most of the vertical space" full-size screenshot viewer
- * (open_screenshot_popover() in app_store_ui.rs) - a borderless,
- * arrow-less GtkPopover reusing the carousel's own stack/nav/indicator
- * widgets (reparented in, not duplicated) at a much larger size. */
+ * (open_screenshot_popover() in app_store_ui.rs) - a full-screen
+ * backdrop (.store-screenshot-popover) layered over the whole page via
+ * GtkOverlay, dimming everything behind it, with a centered panel
+ * (.store-screenshot-popover-box) that reuses the carousel's own
+ * stack/nav/indicator widgets (reparented in, not duplicated) at a much
+ * larger size. */
 .store-screenshot-popover {
-  padding: 0;
+  background-color: alpha(#000000, 0.72);
 }
 
-popover.store-screenshot-popover contents {
+.store-screenshot-popover-box {
   background-color: #262626;
   border: 1px solid alpha(#FFFFFF, 0.18);
   border-radius: 20px;
@@ -511,15 +514,12 @@ popover.store-screenshot-popover contents {
   padding: 18px;
 }
 
-.store-screenshot-popover-box {
-  background: none;
-}
-
 .store-screenshot-popover-hint {
   font-size: 13px;
   color: @shell_fg_dim;
   margin-bottom: 4px;
 }
+
 
 /* Reuses the same card language as button.app-card for its border/
  * background rather than introducing a fourth "panel" look - this is

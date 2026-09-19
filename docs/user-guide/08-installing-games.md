@@ -51,12 +51,13 @@ arrows over the image. A small "n / N" counter under the image shows
 where you are; it loops around at either end.
 
 Select the screenshot itself (**A**, or click/tap it) to view it full
-size in a popover that fills most of the screen — handy for reading
-in-game text or checking detail that's hard to see at the small inline
-size. **LB**/**RB** (or **‹**/**›**) still step between screenshots while
-it's open; **B** closes it and returns you to the details page.
+size in a centered popover that fills most of the screen — handy for
+reading in-game text or checking detail that's hard to see at the small
+inline size. **LB**/**RB** (or **‹**/**›**) still step between
+screenshots while it's open; **B** closes it and returns you to the
+details page.
 
-![a screenshot open full size in its popover, filling most of the screen, with the "n / N" indicator and prev/next arrows still visible.](screenshots/45-store-screenshot-popover.png)
+![a screenshot open full size in a centered popover filling most of the screen, with the "n / N" indicator and prev/next arrows still visible.](screenshots/45-store-screenshot-popover.png)
 
 | Button | Action |
 | --- | --- |

@@ -63,13 +63,12 @@ const DETAIL_ICON_SIZE: i32 = 128;
 /// (a taste of the artwork, not the main event) since the real viewing
 /// experience is the popover below.
 const SCREENSHOT_HEIGHT: i32 = 220;
-/// The popover's own size - "most of the vertical space" per this
-/// feature's design ask, sized well past any single handheld's actual
-/// screen resolution on purpose: `GtkPopover` clamps its own allocation
-/// to whatever actually fits on screen, so asking for more than fits is
-/// harmless and means this doesn't need per-device tuning.
-const SCREENSHOT_POPOVER_WIDTH: i32 = 900;
-const SCREENSHOT_POPOVER_HEIGHT: i32 = 640;
+/// Margin left around the popover's centered panel when open - the
+/// panel itself expands to fill whatever space is left on the actual
+/// device's screen (rather than requesting a fixed pixel size that
+/// could overflow a smaller display), so "most of the vertical space"
+/// scales correctly across every supported resolution.
+const SCREENSHOT_POPOVER_MARGIN: i32 = 56;
 /// Crossfade/slide duration for stepping between screenshots - short
 /// enough to feel responsive to a shoulder-button tap, long enough to
 /// actually read as motion rather than a flicker (matches the ~200ms
@@ -114,15 +113,20 @@ pub struct StorePageState {
     detail_screens_next: gtk::Button,
     detail_screens_indicator: gtk::Label,
     /// The "most of the vertical space" screenshot viewer this
-    /// feature's design asked for - a borderless, arrow-less
-    /// `GtkPopover` (same widget/idiom `main.rs`'s own Volume/Power
-    /// popovers use, just sized for a picture instead of a menu) rather
-    /// than a hand-rolled overlay+scrim, so it gets autohide-on-outside-
-    /// click/Escape and focus trapping for free from GTK itself.
-    screenshot_popover: gtk::Popover,
-    /// The popover's inner content box - `open_screenshot_popover()`
-    /// appends `detail_screens_viewer` into this each time it opens; the
-    /// popover's own `closed` signal handler moves it back out.
+    /// feature's design asked for - a custom full-screen backdrop
+    /// (added as an overlay layer on the store page's own `gtk::Overlay`,
+    /// same pattern this file's own OSK overlay uses) rather than a
+    /// native `GtkPopover`: a `GtkPopover`'s surface-positioning logic
+    /// anchors relative to a parent widget's rectangle and has no
+    /// "center on screen" mode, whereas a plain `GtkBox` with
+    /// `halign`/`valign` set to `Center` centers its content reliably
+    /// using ordinary GTK layout, regardless of where the triggering
+    /// screenshot happens to sit on the (scrollable) detail page.
+    screenshot_popover: gtk::Box,
+    /// The centered panel inside `screenshot_popover` -
+    /// `open_screenshot_popover()` appends `detail_screens_viewer` into
+    /// this each time it opens; `close_screenshot_popover()` moves it
+    /// back out.
     screenshot_popover_box: gtk::Box,
     /// Which page of `detail_screens_stack` is current - kept alongside
     /// the stack's own child name so `next_screenshot()`/
@@ -367,7 +371,7 @@ fn fetch_image_bytes(url: &str) -> Result<Vec<u8>, String> {
 // --------------------------------------------------------------- browse
 
 fn show_browse(state: &Rc<StorePageState>) {
-    state.screenshot_popover.popdown();
+    close_screenshot_popover(state);
     state.inner_stack.set_visible_child_name("browse");
 }
 
@@ -502,7 +506,7 @@ fn apply_search_filter(state: &Rc<StorePageState>) {
 // --------------------------------------------------------------- detail
 
 fn show_detail(state: &Rc<StorePageState>, game: CatalogGame) {
-    state.screenshot_popover.popdown();
+    close_screenshot_popover(state);
     state.detail_title.set_text(&game.title);
     state.detail_publisher.set_text(if game.publisher.is_empty() {
         "Ubuntu Store"
@@ -637,14 +641,14 @@ fn prev_screenshot(state: &Rc<StorePageState>) {
     go_to_screenshot(state, prev, false);
 }
 
-/// Blows the carousel up to (most of) full-screen size: reparents the
-/// live `detail_screens_viewer` widget out of its small inline slot and
-/// into the popover's content box, grows the stack's size request to
-/// match, then pops the popover open. The popover's own `closed` signal
-/// (see `build_store_page()`) is what puts everything back - covering
-/// both an explicit **B** press and GTK's own autohide (Escape / click
-/// outside), so there is exactly one reparent-back code path rather than
-/// two that could drift out of sync.
+/// Blows the carousel up to fill most of the screen, centered: reparents
+/// the live `detail_screens_viewer` widget out of its small inline slot
+/// and into the centered panel inside `screenshot_popover`'s full-screen
+/// backdrop, lets the stack expand to fill the panel (rather than
+/// forcing a fixed pixel size that could overflow a smaller display),
+/// then shows the backdrop. `close_screenshot_popover()` is the one
+/// place that reverses this - called from **B** in `handle_button()` -
+/// so there is exactly one reparent-back code path.
 fn open_screenshot_popover(state: &Rc<StorePageState>) {
     if state.screenshot_count.get() == 0 {
         return;
@@ -652,9 +656,25 @@ fn open_screenshot_popover(state: &Rc<StorePageState>) {
     if state.detail_screens_viewer.parent().as_ref() == Some(state.inline_screens_slot.upcast_ref()) {
         state.detail_screens_viewer.unparent();
         state.screenshot_popover_box.append(&state.detail_screens_viewer);
-        state.detail_screens_stack.set_size_request(SCREENSHOT_POPOVER_WIDTH, SCREENSHOT_POPOVER_HEIGHT);
+        state.detail_screens_stack.set_size_request(-1, -1);
+        state.detail_screens_stack.set_vexpand(true);
+        state.detail_screens_viewer.set_vexpand(true);
     }
-    state.screenshot_popover.popup();
+    state.screenshot_popover.set_visible(true);
+}
+
+/// Reverses `open_screenshot_popover()`: moves `detail_screens_viewer`
+/// back into its small inline slot, shrinks the stack back down to its
+/// inline preview height, and hides the backdrop.
+fn close_screenshot_popover(state: &Rc<StorePageState>) {
+    if state.detail_screens_viewer.parent().as_ref() == Some(state.screenshot_popover_box.upcast_ref()) {
+        state.detail_screens_viewer.unparent();
+        state.inline_screens_slot.append(&state.detail_screens_viewer);
+        state.detail_screens_viewer.set_vexpand(false);
+        state.detail_screens_stack.set_vexpand(false);
+        state.detail_screens_stack.set_size_request(-1, SCREENSHOT_HEIGHT);
+    }
+    state.screenshot_popover.set_visible(false);
 }
 
 fn update_detail_buttons(state: &Rc<StorePageState>) {
@@ -782,7 +802,7 @@ pub fn focus_default(state: &Rc<StorePageState>) {
 pub fn handle_button(state: &Rc<StorePageState>, root_window: &gtk::Window, button: PadButton) -> StoreAction {
     if state.screenshot_popover.is_visible() {
         match button {
-            PadButton::B => state.screenshot_popover.popdown(),
+            PadButton::B => close_screenshot_popover(state),
             PadButton::Left | PadButton::L1 => prev_screenshot(state),
             PadButton::Right | PadButton::R1 => next_screenshot(state),
             _ => {}
@@ -1112,26 +1132,46 @@ pub fn build_store_page() -> Rc<StorePageState> {
 
     // ------------------------------------------------------------ screenshot popover
     // "Most of the vertical space" viewer for the currently-selected
-    // screenshot - a borderless, arrow-less `GtkPopover` anchored to the
-    // inline carousel slot (same idiom as `main.rs`'s Power/Volume
-    // popovers, just sized to show a picture rather than a menu).
-    // `GtkPopover` clamps its requested size to whatever actually fits
-    // on screen, so requesting more than any handheld's real resolution
-    // in `SCREENSHOT_POPOVER_WIDTH`/`_HEIGHT` is deliberate and harmless.
+    // screenshot - a full-screen backdrop layered on top of everything
+    // else via this page's own `overlay` (the same "overlay layer"
+    // pattern the OSK just above uses), with its panel centered using
+    // plain `halign`/`valign` layout rather than `GtkPopover`'s
+    // anchor-rectangle positioning, which has no "center on screen" mode
+    // and would otherwise anchor near wherever the screenshot happens to
+    // sit on the (scrollable) detail page rather than the middle of the
+    // actual display.
     let screenshot_popover_hint = gtk::Label::new(Some("B to close \u{2022} \u{2039}/\u{203A} or LB/RB to browse"));
     screenshot_popover_hint.add_css_class("store-screenshot-popover-hint");
 
     let screenshot_popover_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
     screenshot_popover_box.add_css_class("store-screenshot-popover-box");
-    screenshot_popover_box.set_size_request(SCREENSHOT_POPOVER_WIDTH, SCREENSHOT_POPOVER_HEIGHT);
+    // Fill/expand on both axes plus a symmetric margin, rather than a
+    // fixed pixel size - the panel becomes "screen size minus a margin"
+    // on whatever the real display resolution turns out to be, so it
+    // both fills most of the vertical space *and* stays centered without
+    // needing per-device tuning.
+    screenshot_popover_box.set_halign(gtk::Align::Fill);
+    screenshot_popover_box.set_valign(gtk::Align::Fill);
+    screenshot_popover_box.set_hexpand(true);
+    screenshot_popover_box.set_vexpand(true);
+    screenshot_popover_box.set_margin_start(SCREENSHOT_POPOVER_MARGIN);
+    screenshot_popover_box.set_margin_end(SCREENSHOT_POPOVER_MARGIN);
+    screenshot_popover_box.set_margin_top(SCREENSHOT_POPOVER_MARGIN);
+    screenshot_popover_box.set_margin_bottom(SCREENSHOT_POPOVER_MARGIN);
     screenshot_popover_box.append(&screenshot_popover_hint);
 
-    let screenshot_popover = gtk::Popover::new();
+    // The backdrop itself fills the whole page (hence Fill/expand on
+    // both axes) so its centered child panel lands in the middle of the
+    // actual screen no matter where in the detail page the trigger was.
+    let screenshot_popover = gtk::Box::new(gtk::Orientation::Vertical, 0);
     screenshot_popover.add_css_class("store-screenshot-popover");
-    screenshot_popover.set_has_arrow(false);
-    screenshot_popover.set_autohide(true);
-    screenshot_popover.set_child(Some(&screenshot_popover_box));
-    screenshot_popover.set_parent(&detail_inline_screens_slot);
+    screenshot_popover.set_hexpand(true);
+    screenshot_popover.set_vexpand(true);
+    screenshot_popover.set_halign(gtk::Align::Fill);
+    screenshot_popover.set_valign(gtk::Align::Fill);
+    screenshot_popover.set_visible(false);
+    screenshot_popover.append(&screenshot_popover_box);
+    overlay.add_overlay(&screenshot_popover);
 
     let state = Rc::new(StorePageState {
         root: overlay.upcast(),
@@ -1211,23 +1251,7 @@ pub fn build_store_page() -> Rc<StorePageState> {
         let button = state.detail_screens_next.clone();
         button.connect_clicked(move |_| next_screenshot(&state));
     }
-    {
-        let state = state.clone();
-        let popover = state.screenshot_popover.clone();
-        popover.connect_closed(move |_| {
-            // Guard against a defensive `popdown()` firing `closed` when
-            // the viewer was never actually moved into the popover in
-            // the first place (e.g. `show_browse()`/`show_detail()` call
-            // `popdown()` unconditionally just in case) - `unparent()`
-            // on a widget with no parent is a GTK critical warning, not
-            // a silent no-op.
-            if state.detail_screens_viewer.parent().as_ref() == Some(state.screenshot_popover_box.upcast_ref()) {
-                state.detail_screens_viewer.unparent();
-                state.inline_screens_slot.append(&state.detail_screens_viewer);
-                state.detail_screens_stack.set_size_request(-1, SCREENSHOT_HEIGHT);
-            }
-        });
-    }
-
     state
 }
+
+
