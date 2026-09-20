@@ -1,3 +1,17 @@
+gamepad-shell (0.2.1) resolute; urgency=medium
+
+  * Store view: compare installed snaps against the device's model
+    assertion (GET /v2/model), not the curated catalog's own
+    `removable` flag, to decide whether a game is part of the base
+    system and should not be removable - fixes model-seeded snaps
+    (e.g. steam) incorrectly showing a Remove action, including when
+    sideloaded rather than installed from the store.
+  * Fix that check on real Ubuntu Core devices: snapd's GET /v2/model
+    returns the raw signed assertion body, not a JSON envelope, so
+    parse the assertion text directly instead of assuming JSON.
+
+ -- Ken VanDine <ken.vandine@canonical.com>  Sun, 20 Sep 2026 12:00:00 -0400
+
 gamepad-shell (0.2.0) resolute; urgency=medium
 
   * Catch packaging up with the feature/fix commits that landed since
