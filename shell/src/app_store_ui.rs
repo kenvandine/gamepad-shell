@@ -75,6 +75,16 @@ const SCREENSHOT_POPOVER_MARGIN: i32 = 56;
 /// "snappy but visible" feel `main.rs`'s own view-switch animations use
 /// elsewhere in the shell).
 const SCREENSHOT_TRANSITION_MS: u32 = 220;
+/// Left-stick deflection past which `handle_stick_axis()` treats a screenshot
+/// flip as pressed - a "flick" gesture (one flip per push past this, not a
+/// continuous repeat), mirrored after `trigger_pressed()`'s own digital-
+/// from-analog shape.
+const SCREENSHOT_STICK_PRESS: f64 = 0.6;
+/// Below this, `handle_stick_axis()` re-arms so the next push past
+/// `SCREENSHOT_STICK_PRESS` fires again - the hysteresis gap between the two
+/// stops a deflection resting near the threshold from chattering between
+/// screenshots.
+const SCREENSHOT_STICK_RELEASE: f64 = 0.3;
 
 pub struct StorePageState {
     root: gtk::Widget,
@@ -134,6 +144,11 @@ pub struct StorePageState {
     /// on every step.
     screenshot_index: Cell<usize>,
     screenshot_count: Cell<usize>,
+    /// Left-stick "armed" state for `handle_stick_axis()`'s flick gesture -
+    /// `true` once a push has fired a flip, cleared once the stick returns
+    /// past `SCREENSHOT_STICK_RELEASE`, so holding the stick over doesn't
+    /// repeat-fire every axis event.
+    screenshot_stick_armed: Cell<bool>,
     detail_install_button: gtk::Button,
     detail_remove_button: gtk::Button,
     detail_not_removable_note: gtk::Label,
@@ -882,6 +897,34 @@ pub fn handle_button(state: &Rc<StorePageState>, root_window: &gtk::Window, butt
     StoreAction::Handled
 }
 
+/// Left-stick counterpart to `handle_button()`'s D-pad/L1/R1 screenshot
+/// navigation - `main.rs` calls this on every `GamepadEvent::StickAxis {
+/// left: true, .. }` while the Store view is showing. Reacts in the same
+/// two places `handle_button()`'s L1/R1 arm does (the popover, and the
+/// inline carousel on the detail page) so the stick is a full substitute
+/// for the bumpers, not just a popover-only shortcut.
+pub fn handle_stick_axis(state: &Rc<StorePageState>, x: f64) {
+    let in_detail = state.inner_stack.visible_child_name().as_deref() == Some("detail");
+    if !state.screenshot_popover.is_visible() && !in_detail {
+        return;
+    }
+
+    if state.screenshot_stick_armed.get() {
+        if x.abs() < SCREENSHOT_STICK_RELEASE {
+            state.screenshot_stick_armed.set(false);
+        }
+        return;
+    }
+
+    if x <= -SCREENSHOT_STICK_PRESS {
+        state.screenshot_stick_armed.set(true);
+        prev_screenshot(state);
+    } else if x >= SCREENSHOT_STICK_PRESS {
+        state.screenshot_stick_armed.set(true);
+        next_screenshot(state);
+    }
+}
+
 // ---------------------------------------------------------------- build
 
 #[allow(clippy::type_complexity)]
@@ -1140,7 +1183,7 @@ pub fn build_store_page() -> Rc<StorePageState> {
     // and would otherwise anchor near wherever the screenshot happens to
     // sit on the (scrollable) detail page rather than the middle of the
     // actual display.
-    let screenshot_popover_hint = gtk::Label::new(Some("B to close \u{2022} \u{2039}/\u{203A} or LB/RB to browse"));
+    let screenshot_popover_hint = gtk::Label::new(Some("B to close \u{2022} \u{2039}/\u{203A}, LB/RB, or left stick to browse"));
     screenshot_popover_hint.add_css_class("store-screenshot-popover-hint");
 
     let screenshot_popover_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -1195,6 +1238,7 @@ pub fn build_store_page() -> Rc<StorePageState> {
         screenshot_popover_box,
         screenshot_index: Cell::new(0),
         screenshot_count: Cell::new(0),
+        screenshot_stick_armed: Cell::new(false),
         detail_install_button,
         detail_remove_button,
         detail_not_removable_note,

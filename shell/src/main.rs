@@ -1010,12 +1010,24 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
             tracing::info!(?button, pressed, overlay_visible = state.overlay_visible.get(), "DIAG raw button event");
             (button, pressed)
         }
-        // Raw analog data only Controller Test has any use for - see
-        // controller_test_ui.rs's own module doc comment. Nothing below
-        // this match (navigation, Guide dispatch, ...) reacts to stick/
-        // trigger position at all, so this is a hard return either way,
-        // not just while that view is showing.
-        GamepadEvent::StickAxis { .. } | GamepadEvent::TriggerAxis { .. } => {
+        // Raw analog data Controller Test has use for (see
+        // controller_test_ui.rs's own module doc comment), plus the left
+        // stick's own X deflection, which the Store's screenshot viewer
+        // reads as a flick-to-flip gesture (see
+        // app_store_ui::handle_stick_axis()) alongside its existing D-pad/
+        // L1/R1 navigation. Nothing else below this match (navigation,
+        // Guide dispatch, ...) reacts to stick/trigger position at all, so
+        // this is a hard return either way, not just while those views are
+        // showing.
+        GamepadEvent::StickAxis { left, x, .. } => {
+            if state.view.get() == View::ControllerTest {
+                controller_test_ui::handle_event(&state.controller_test, event);
+            } else if left && state.overlay_visible.get() && state.view.get() == View::Store {
+                app_store_ui::handle_stick_axis(&state.store, x);
+            }
+            return;
+        }
+        GamepadEvent::TriggerAxis { .. } => {
             if state.view.get() == View::ControllerTest {
                 controller_test_ui::handle_event(&state.controller_test, event);
             }
