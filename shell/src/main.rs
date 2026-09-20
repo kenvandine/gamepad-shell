@@ -16,6 +16,7 @@
 
 mod app_store_ui;
 mod controller_test_ui;
+mod edge_gesture_overlay;
 mod hud;
 mod network_info_ui;
 mod qam_ui;
@@ -344,6 +345,10 @@ struct ShellState {
     /// hardware volume key fires (VolumeUp/VolumeDown/VolumeMute events
     /// from gamepad.rs's keyboard listener).
     volume_osd: Rc<volume_osd::VolumeOsd>,
+    /// Screen-edge gesture guide (the ring + direction/distance arrow) -
+    /// see edge_gesture_overlay.rs. Driven by "edge-gesture-*" commands
+    /// from the compositor's handle_edge_gesture_touch().
+    edge_gesture_overlay: Rc<edge_gesture_overlay::EdgeGestureOverlay>,
     /// Tracks whether Guide is currently held, so Y (or a future chord
     /// button) can tell "this press is part of a Guide chord" apart from
     /// its own normal tap/hold meaning - see handle_guide_button().
@@ -568,6 +573,7 @@ fn activate_main_ui(app: &adw::Application) {
     let osk_window = build_osk_window(app);
     let hud = hud::build(app, ipc.clone());
     let volume_osd = volume_osd::build(app);
+    let edge_gesture_overlay = edge_gesture_overlay::build(app);
 
     // Built after `hud` (the QAM's Performance tab reuses its Rc<Hud>
     // rather than a second HUD instance) and added into the already-built
@@ -684,6 +690,7 @@ fn activate_main_ui(app: &adw::Application) {
         list_reload_source: RefCell::new(None),
         hud,
         volume_osd,
+        edge_gesture_overlay,
         guide_down: Cell::new(false),
         guide_chord_consumed: Cell::new(false),
     });
@@ -910,6 +917,9 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
         "osk-show" => show_osk(state),
         cmd if cmd.starts_with("display-layouts ") || cmd.starts_with("display-current ") => {
             settings_ui::handle_ipc_command(&state.settings, cmd);
+        }
+        cmd if cmd.starts_with("edge-gesture-") => {
+            edge_gesture_overlay::handle_ipc_command(&state.edge_gesture_overlay, cmd);
         }
         // Fans out to both: the Settings > Performance page (if open) and
         // the corner HUD (if raised) each keep their own copy of the

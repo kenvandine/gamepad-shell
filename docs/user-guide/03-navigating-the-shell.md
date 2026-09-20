@@ -96,21 +96,38 @@ browsing, searching, installing, and pinning a game to your Home library.
 
 ## Touchscreen edge swipes
 
-If your device has a touchscreen, you can reach Home, the Task Switcher, and
-the Quick Access Menu with a swipe instead of the Guide button, any time a
-game or app is running full-screen:
+If your device has a touchscreen, you can reach Home, the Task Switcher, the
+Quick Access Menu, and the on-screen keyboard with a swipe instead of the
+Guide button or **Start**, any time a game or app is running full-screen:
 
 | Gesture | Action |
 | --- | --- |
 | Swipe in from the **left edge** | Open the Task Switcher |
 | Swipe in from the **right edge** | Open the Quick Access Menu |
-| Swipe up from the **bottom edge** | Toggle Home |
+| Swipe down from the **top edge** | Show the Home screen |
+| Swipe up from the **bottom edge** | Open the on-screen keyboard |
 
-These work exactly like their Guide-button equivalents above — they're just
-a second way to reach the same three destinations, handy since a game
-running full-screen can occasionally end up fighting the controller for the
-Guide button. They only respond while a game or app owns the screen; inside
-the launcher or Settings, use the controller or D-pad as usual.
+These work exactly like their Guide-button (or **Start**) equivalents above
+— they're just a second way to reach the same destinations, handy since a
+game running full-screen can occasionally end up fighting the controller
+for the Guide button. They only respond while a game or app owns the
+screen; inside the launcher or Settings, use the controller or D-pad as
+usual.
+
+As soon as your finger touches down inside an edge, a small on-screen guide
+appears so you can see exactly what's being detected: a ring follows your
+fingertip, and a line grows from where you first touched down out to the
+point your finger needs to reach — brighter along the part you've already
+covered, dimmer for what's left — so you always know which direction to
+keep going and how much farther.
+
+![a game running full-screen mid-swipe from the left edge, showing the touch ring following the fingertip and the direction/distance guide line running from the start point toward the target.](screenshots/48-edge-gesture-guide.png)
+
+On the **left and right edges** specifically, the swipe doesn't need to be
+perfectly horizontal: a thumb swiping in from the side bezel while that
+same hand still grips the device naturally curves toward the bottom of the
+screen rather than travelling dead level, and the gesture is tuned to
+expect that.
 
 ## The Performance HUD
 

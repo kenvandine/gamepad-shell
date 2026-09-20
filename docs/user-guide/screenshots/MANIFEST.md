@@ -58,6 +58,7 @@ regular photos are fine for the hardware/button close-ups.
 | 45 | `45-store-screenshot-popover.png` | Ch. 8 | A screenshot opened full size in its popover, filling most of the screen, with the "n / N" indicator visible |
 | 46 | `46-store-install-progress.png` | Ch. 8 | Game details page mid-install, showing the progress bar and status label |
 | 47 | `47-store-not-removable-note.png` | Ch. 8 | Details page for a non-removable base-system game, showing the "Part of the base system" note in place of Remove |
+| 48 | `48-edge-gesture-guide.png` | Ch. 3 | Game running full-screen, captured partway through an edge swipe, with the touch ring and the direction/distance guide line both visible |
 
 ## Tips for consistent-looking shots
 
