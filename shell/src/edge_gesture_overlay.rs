@@ -8,9 +8,14 @@
 //
 //  - When a touch lands inside an edge band, a subtle ring appears around
 //    it - "we saw a possible gesture start here".
-//  - As that touch moves, an arrow grows from its *current* position,
-//    pointing the direction the swipe is being read in, sized to show how
-//    much farther it has to travel before the gesture fires.
+//  - A guide line grows from that same start point out to a fixed target -
+//    where the touch needs to reach for the gesture to fire - so it reads
+//    as a finish line, not a value that shrinks out from under the finger
+//    as the touch approaches it. The line's direction still follows the
+//    touch's actual drag (falling back to the gesture's canonical
+//    direction before the drag is long enough to read one from), and the
+//    portion already covered is drawn brighter than the portion still
+//    ahead, so it also doubles as a progress indicator.
 //
 // The shell has no way to see these touches itself (a fullscreen game
 // always holds focus - see handle_edge_gesture_touch()'s own doc comment
@@ -73,10 +78,10 @@ impl TouchEdge {
         }
     }
 
-    /// Left/right gestures measure "remaining" against the output's width,
-    /// top/bottom against its height - matches primary_dimension in
-    /// window_manager.cpp's handle_edge_gesture_touch(), which is what
-    /// computed the "remaining" field this reads.
+    /// Left/right gestures measure their target distance against the
+    /// output's width, top/bottom against its height - matches
+    /// primary_dimension in window_manager.cpp's handle_edge_gesture_touch(),
+    /// which is what computed `GestureState::target_fraction`.
     fn is_horizontal(self) -> bool {
         matches!(self, TouchEdge::Left | TouchEdge::Right)
     }
@@ -92,9 +97,14 @@ struct GestureState {
     start_y: f64,
     cur_x: f64,
     cur_y: f64,
-    /// 0..1 fraction of the gesture's primary dimension still needed
-    /// before it fires - see this module's own doc comment.
-    remaining: f64,
+    /// 0..1 fraction of the gesture's primary dimension the touch needs to
+    /// travel to fire - captured once from "edge-gesture-start"'s own
+    /// <remaining> (always the full commit distance at that point - see
+    /// handle_edge_gesture_touch()'s doc comment in window_manager.cpp)
+    /// and never revised from a later "edge-gesture-update", so the guide
+    /// line's target end stays a stable finish line instead of shrinking
+    /// in from under the touch as it approaches.
+    target_fraction: f64,
 }
 
 pub struct EdgeGestureOverlay {
@@ -131,8 +141,16 @@ const ACCENT: (f64, f64, f64) = (233.0 / 255.0, 84.0 / 255.0, 32.0 / 255.0);
 pub fn handle_ipc_command(overlay: &Rc<EdgeGestureOverlay>, command: &str) {
     if let Some(rest) = command.strip_prefix("edge-gesture-start ") {
         let mut fields = rest.split_whitespace();
-        let (Some(edge), Some(x), Some(y)) = (
+        // The compositor sends its own initial <remaining> (== the full
+        // commit distance, nothing covered yet) rather than leaving this
+        // end to assume one for the gap before the first
+        // "edge-gesture-update" arrives - a real swipe can fire before a
+        // second message ever does (see handle_edge_gesture_touch()'s own
+        // doc comment in window_manager.cpp), so the very first frame
+        // drawn has to already show the real target, not a placeholder.
+        let (Some(edge), Some(x), Some(y), Some(target_fraction)) = (
             fields.next().and_then(TouchEdge::parse),
+            fields.next().and_then(|v| v.parse::<f64>().ok()),
             fields.next().and_then(|v| v.parse::<f64>().ok()),
             fields.next().and_then(|v| v.parse::<f64>().ok()),
         ) else {
@@ -140,12 +158,17 @@ pub fn handle_ipc_command(overlay: &Rc<EdgeGestureOverlay>, command: &str) {
         };
 
         *overlay.state.borrow_mut() =
-            Some(GestureState { edge, start_x: x, start_y: y, cur_x: x, cur_y: y, remaining: 1.0 });
+            Some(GestureState { edge, start_x: x, start_y: y, cur_x: x, cur_y: y, target_fraction });
         overlay.window.set_visible(true);
         overlay.area.queue_draw();
     } else if let Some(rest) = command.strip_prefix("edge-gesture-update ") {
         let mut fields = rest.split_whitespace();
-        let (Some(x), Some(y), Some(remaining)) = (
+        // The third field (how much of the target distance is left) is
+        // part of the wire format but unused here - the guide line's
+        // target end is fixed from "start" (see `target_fraction`'s own
+        // doc comment above), and its progress split is instead computed
+        // straight from cur_x/cur_y in draw_gesture_guide().
+        let (Some(x), Some(y), Some(_remaining)) = (
             fields.next().and_then(|v| v.parse::<f64>().ok()),
             fields.next().and_then(|v| v.parse::<f64>().ok()),
             fields.next().and_then(|v| v.parse::<f64>().ok()),
@@ -160,7 +183,6 @@ pub fn handle_ipc_command(overlay: &Rc<EdgeGestureOverlay>, command: &str) {
         if let Some(state) = overlay.state.borrow_mut().as_mut() {
             state.cur_x = x;
             state.cur_y = y;
-            state.remaining = remaining;
         } else {
             return;
         }
@@ -214,9 +236,12 @@ pub fn build(app: &adw::Application) -> Rc<EdgeGestureOverlay> {
     overlay
 }
 
-/// Draws the start-point ring and, once the touch has moved, the
-/// direction/distance arrow - see this module's own doc comment for what
-/// each communicates.
+/// Draws the start-point ring and the start->target guide line - see this
+/// module's own doc comment for what each communicates. The line's start
+/// and end are both fixed for the lifetime of the gesture (the end is
+/// `target_fraction` out from the start, along the current drag direction);
+/// only the brightness split between its covered and not-yet-covered
+/// portions moves live, as a progress indicator.
 fn draw_gesture_guide(ctx: &gtk::cairo::Context, width: f64, height: f64, state: &GestureState) {
     let radius = width.min(height) * TOUCH_POINT_RADIUS_FRACTION;
     let start_x = state.start_x * width;
@@ -234,34 +259,51 @@ fn draw_gesture_guide(ctx: &gtk::cairo::Context, width: f64, height: f64, state:
 
     let cur_x = state.cur_x * width;
     let cur_y = state.cur_y * height;
-    let dx = cur_x - start_x;
-    let dy = cur_y - start_y;
+    let drag_x = cur_x - start_x;
+    let drag_y = cur_y - start_y;
+    let drag_len = drag_x.hypot(drag_y);
 
-    let (dir_x, dir_y) = if dx.hypot(dy) >= MIN_DRAG_FOR_DIRECTION_PX {
-        let len = dx.hypot(dy);
-        (dx / len, dy / len)
+    let (dir_x, dir_y) = if drag_len >= MIN_DRAG_FOR_DIRECTION_PX {
+        (drag_x / drag_len, drag_y / drag_len)
     } else {
         state.edge.canonical_direction()
     };
 
     let primary_dimension = if state.edge.is_horizontal() { width } else { height };
-    let arrow_length = state.remaining.clamp(0.0, 1.0) * primary_dimension;
-    if arrow_length < 1.0 {
+    let target_len = state.target_fraction.clamp(0.0, 1.0) * primary_dimension;
+    if target_len < 1.0 {
         return;
     }
+    let tip_x = start_x + dir_x * target_len;
+    let tip_y = start_y + dir_y * target_len;
 
-    let tip_x = cur_x + dir_x * arrow_length;
-    let tip_y = cur_y + dir_y * arrow_length;
+    // How far along the fixed start->target line the touch has actually
+    // gotten: the drag vector's own projection onto that line, not its raw
+    // length, so drifting off-axis doesn't read as more progress than the
+    // touch has really made toward the target.
+    let progress_len = (drag_x * dir_x + drag_y * dir_y).clamp(0.0, target_len);
+    let progress_x = start_x + dir_x * progress_len;
+    let progress_y = start_y + dir_y * progress_len;
 
     ctx.set_line_width(ARROW_STROKE_WIDTH);
     ctx.set_line_cap(gtk::cairo::LineCap::Round);
+
     ctx.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.85);
-    ctx.move_to(cur_x, cur_y);
+    ctx.move_to(start_x, start_y);
+    ctx.line_to(progress_x, progress_y);
+    let _ = ctx.stroke();
+
+    ctx.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.35);
+    ctx.move_to(progress_x, progress_y);
     ctx.line_to(tip_x, tip_y);
     let _ = ctx.stroke();
 
+    // Arrowhead at the fixed target - always shown, at the same dim
+    // alpha as the not-yet-covered portion, so it reads as "aim here"
+    // rather than "you have arrived".
     let heading = dir_y.atan2(dir_x);
-    let head_length = ARROWHEAD_LENGTH.min(arrow_length * 0.6);
+    let head_length = ARROWHEAD_LENGTH.min(target_len * 0.6);
+    ctx.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.55);
     for sign in [-1.0, 1.0] {
         let wing_angle = heading + std::f64::consts::PI - sign * ARROWHEAD_SPREAD_RADIANS;
         ctx.move_to(tip_x, tip_y);

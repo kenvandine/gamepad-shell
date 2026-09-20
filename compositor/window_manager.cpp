@@ -42,10 +42,22 @@ auto constexpr modifier_mask =
 /// Claw): the first pass (4%/8%, with a stricter 2:1 straightness ratio
 /// below) needed too long and too straight a drag to reliably catch a real
 /// thumb swiping off the bezel - widened the catch band and shortened the
-/// commit distance here in response. GAMEPAD_DEBUG_TOUCH=1 logs each stage
-/// live (see debug_touch below) if these need another pass.
+/// commit distance here in response.
+///
+/// swipe_commit_fraction was tuned a second time once the shell grew a
+/// live ring+arrow guide for this (edge_gesture_overlay.rs): at 0.05 a
+/// real thumb swipe crossed it in one or two touch samples, so the whole
+/// start/update/end sequence usually lands in a single main-loop poll on
+/// the shell side (see wire_channels() in shell/src/main.rs) and the
+/// guide never gets an on-screen frame to actually show - confirmed live,
+/// it read as a single-frame flash rather than a guide. Lengthened here
+/// so there is real travel distance for the guide to animate across
+/// before the gesture fires; the straightness cone widened further below
+/// (swipe_downward_ratio) is what keeps this longer drag from being
+/// mistaken for a scroll/pan on the way in. GAMEPAD_DEBUG_TOUCH=1 logs
+/// each stage live (see debug_touch below) if either needs another pass.
 auto constexpr edge_band_fraction = 0.06f;
-auto constexpr swipe_commit_fraction = 0.05f;
+auto constexpr swipe_commit_fraction = 0.15f;
 
 /// How far off-axis a swipe may drift and still count, expressed as the
 /// ratio the in-axis delta must exceed the off-axis one by. 1.0 is a 45°
@@ -373,15 +385,20 @@ void gp::WindowManager::close_active_application()
 /// the same control socket - the shell has no way to see these touches
 /// itself (see this method's own doc comment in window_manager.h), so it
 /// relies entirely on this method telling it what to draw:
-///   "edge-gesture-start <edge> <x> <y>"          - tracking just started
-///   "edge-gesture-update <x> <y> <remaining>"     - still tracking, not yet fired
-///   "edge-gesture-end"                            - fired, lost, or lifted
+///   "edge-gesture-start <edge> <x> <y> <remaining>" - tracking just started
+///   "edge-gesture-update <x> <y> <remaining>"        - still tracking, not yet fired
+///   "edge-gesture-end"                               - fired, lost, or lifted
 /// <edge> is one of left/right/top/bottom; <x>/<y> are the touch's current
 /// position as a 0..1 fraction of the output's width/height; <remaining>
 /// is how much farther along the gesture's primary axis the touch still
 /// has to travel before it fires, as a 0..1 fraction of that axis's own
 /// dimension (width for left/right, height for top/bottom) - i.e. what the
 /// shell needs to size the "swipe this much farther" guide arrow.
+/// "start" carries its own <remaining> (always swipe_commit_fraction, since
+/// no distance has been covered yet) rather than leaving the shell to
+/// assume a value for the gap before the first "update" arrives - the
+/// first frame drawn must already be correct, since a real swipe can fire
+/// before a second message ever arrives.
 bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
 {
     // GAMEPAD_DEBUG_TOUCH=1 traces gesture tracking start/commit/end live -
@@ -602,9 +619,13 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
             .start_y = y,
             .fired = false};
 
+        // No distance has been covered yet, so "remaining" is simply the
+        // full commit distance - see this method's own doc comment for why
+        // this is sent up front rather than left for the first "update".
         std::ostringstream out;
         out.precision(4);
-        out << std::fixed << "edge-gesture-start " << edge_name(edge) << ' ' << (x / width) << ' ' << (y / height);
+        out << std::fixed << "edge-gesture-start " << edge_name(edge) << ' ' << (x / width) << ' ' << (y / height)
+            << ' ' << swipe_commit_fraction;
         ipc.send(out.str());
         return true;
     }
