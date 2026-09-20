@@ -28,6 +28,7 @@ From the original request:
 | G11 | Gamepad-navigable on-screen keyboard, for logging into things like a Steam account | `shell/src/osk.rs`, `shell/src/vkbd.rs` |
 | G12 | Integrated Settings (About, Network, Bluetooth, Display, Time) built into the shell; nothing launches `gnome-control-center` anymore | `shell/src/settings_*.rs`, `shell/src/network_manager.rs`, `shell/src/bluetooth_manager.rs` |
 | G13 | Bluetooth pairing/management, and Xbox One/PS5/Steam Controller support over both USB and Bluetooth | `shell/src/bluetooth_manager.rs`, `shell/src/gamepad.rs` |
+| G14 | Integrated app store: install curated game snaps (a hand-tested catalog, not a live Snap Store search) via gamepadd's private D-Bus API (which itself calls snapd's REST API as real root), no sudo/polkit prompt, opened with Guide + X | `shell/src/app_store.rs`, `shell/src/app_store_ui.rs`, `shell/src/snapd_client.rs`, `gamepadd/src/snapd_client.rs`, [`kenvandine/gamepad-game-store`](https://github.com/kenvandine/gamepad-game-store) |
 
 ---
 
@@ -161,6 +162,8 @@ A pure Cargo crate using GTK4, libadwaita and gtk4-layer-shell via gtk4-rs
 | `settings_display_ui.rs` / `settings_display.rs` | Display page UI and its layout label/persisted-choice logic |
 | `settings_time_ui.rs` / `timedate_manager.rs` | Time page UI and its `org.freedesktop.timedate1` client |
 | `settings_perf_ui.rs` / `hud.rs` | Performance page UI and the corner performance HUD overlay |
+| `app_store.rs` / `snapd_client.rs` (shell) + `gamepadd/src/snapd_client.rs` | Ubuntu Store catalog fetch/cache/search stays in the shell; install/remove/interface-connect are relayed over gamepadd's private D-Bus API to `gamepadd/src/snapd_client.rs`, which talks to snapd's REST API (`/run/snapd.socket`) as real root — no `snap` CLI, no polkit prompt. Confirmed live that `snapd-control` alone does not authorize a non-root process for install/remove, hence the split |
+| `app_store_ui.rs` | Ubuntu Store page UI: card-grid browse/search, per-game detail view (screenshots, description), install/remove progress bar |
 | `network_info.rs` / `network_info_ui.rs` | Debug-mode IP address display |
 | `power.rs` | System reboot/power off |
 | `vpointer.rs` | `zwlr_virtual_pointer_manager_v1` client for pointer emulation |
@@ -880,6 +883,19 @@ Two separate problems followed from this, fixed differently:
 
 ### Remaining
 
+- [ ] Verify the Ubuntu Store end to end on real hardware: `snap connect
+      gamepad-shell:snapd-control` during provisioning, browse/search the
+      catalog, install `antsy-alien-attack-pico` from the seed catalog,
+      confirm the wayland/joystick interfaces auto-connect and the game is
+      actually playable, confirm it appears (and can be pinned) on Home,
+      then remove it — the first attempt at this failed live with
+      "access denied" even with `snapd-control` connected (traced to
+      snapd's own `authenticatedAccess` check on install/remove requiring
+      real root, which `snapd-control` does not grant by itself — see
+      `gamepadd/src/snapd_client.rs`'s doc comment); install/remove now
+      goes through `gamepadd` (real root) over D-Bus instead of directly
+      from the shell, but this has only been unit-tested so far, not
+      re-verified against a real `snapd` since that fix
 - [ ] Verify SS4.14's Settings > Display scale picker on real hardware: pick
       each of 100%/150%/175%/200%, confirm it renders immediately with no
       restart, and that the choice survives a reboot (it should, since it

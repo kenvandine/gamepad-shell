@@ -52,6 +52,12 @@ regular photos are fine for the hardware/button close-ups.
 | 39 | `39-installer-complete.png` | Ch. 0 | "Installation Complete" dialog reporting bytes written — **filled**, rendered from the real dialog |
 | 40 | `40-installer-reboot-menu.png` | Ch. 0 | Final reboot/power-off menu — **filled**, rendered from the real dialog |
 | 41 | `41-controller-test.png` | Ch. 7 | Controller Test view open, showing tiles, stick indicators, coverage checklist, and raw event log — **filled** |
+| 42 | `42-store-browse-grid.png` | Ch. 8 | Ubuntu Store open on its default browse view — alphabetical grid of game cards with the search box above it |
+| 43 | `43-store-search-filtered.png` | Ch. 8 | Store search box with a partial game name typed in, grid filtered to matching cards |
+| 44 | `44-store-game-details.png` | Ch. 8 | A game's Store details page — icon, title, publisher, screenshot carousel, description, and Install button |
+| 45 | `45-store-screenshot-popover.png` | Ch. 8 | A screenshot opened full size in its popover, filling most of the screen, with the "n / N" indicator visible |
+| 46 | `46-store-install-progress.png` | Ch. 8 | Game details page mid-install, showing the progress bar and status label |
+| 47 | `47-store-not-removable-note.png` | Ch. 8 | Details page for a non-removable base-system game, showing the "Part of the base system" note in place of Remove |
 
 ## Tips for consistent-looking shots
 

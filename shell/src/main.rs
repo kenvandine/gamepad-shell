@@ -14,6 +14,7 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod app_store_ui;
 mod controller_test_ui;
 mod hud;
 mod network_info_ui;
@@ -139,6 +140,9 @@ enum View {
     /// Live button/stick/trigger diagnostic view - see
     /// controller_test_ui.rs's module doc comment.
     ControllerTest,
+    /// The curated game-install/launch view - see app_store_ui.rs's
+    /// module doc comment.
+    Store,
 }
 
 /// An in-flight launch the "Starting..." banner and its watchdog are
@@ -187,6 +191,7 @@ struct ShellState {
     settings: Rc<settings_ui::SettingsPageState>,
     qam: Rc<qam_ui::QamPageState>,
     controller_test: Rc<controller_test_ui::ControllerTestPageState>,
+    store: Rc<app_store_ui::StorePageState>,
     volume_button: gtk::Button,
     volume_popover: gtk::Popover,
     power_button: gtk::Button,
@@ -577,6 +582,14 @@ fn activate_main_ui(app: &adw::Application) {
     let controller_test = controller_test_ui::build_page();
     overlay.stack.add_named(&controller_test_ui::widget(&controller_test), Some("controller-test"));
 
+    // Same shape again - see app_store_ui.rs's own module doc comment for
+    // why this page needs to be wired to main.rs directly (its
+    // on_changed callback below) rather than living purely in the
+    // gp_shell library crate like qam_ui/controller_test_ui's own pages
+    // do not need to.
+    let store = app_store_ui::build_store_page();
+    overlay.stack.add_named(&app_store_ui::widget(&store), Some("store"));
+
     // Must come after the windows exist: binding either protocol needs
     // a display, and the toplevel manager immediately reports any
     // toplevels already open.
@@ -611,6 +624,7 @@ fn activate_main_ui(app: &adw::Application) {
         settings: overlay.settings,
         qam,
         controller_test,
+        store,
         volume_button: overlay.volume_button,
         volume_popover: overlay.volume_popover,
         power_button: overlay.power_button,
@@ -673,6 +687,18 @@ fn activate_main_ui(app: &adw::Application) {
         guide_down: Cell::new(false),
         guide_chord_consumed: Cell::new(false),
     });
+
+    // Wires the Store page's post-install/remove callback now that
+    // `state` (and the curated catalog/app grid it owns) actually exists
+    // - see app_store_ui.rs's own module doc comment for why this lives
+    // here rather than inside that module.
+    {
+        let state = state.clone();
+        app_store_ui::set_on_changed(&state.store.clone(), move || {
+            state.catalog.borrow_mut().reload();
+            rebuild_app_grid(&state);
+        });
+    }
 
     watch_curated_list(&state);
 
@@ -1081,6 +1107,33 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
         return;
     }
 
+    // Guide+X: toggle the Store view on/off - see app_store_ui.rs's own
+    // module doc comment. Same chord shape as Guide+A (checked
+    // unconditionally so it works to enter and exit, ahead of Controller
+    // Test's own short-circuit, and cancels Guide's pending hold-timer so
+    // releasing Guide afterward does not also toggle Home) and, like
+    // Guide+A, suppressed on a known handheld's own built-in pad (see
+    // `Quirks::disable_button_overlay_shortcuts`) - handle_guide_button()
+    // gives a plain Guide tap this same destination on those devices
+    // instead, rather than risk a *second*, never-tested two-button
+    // combo through the same physical button that legion-go-s.toml's own
+    // doc comment already confirmed a hard reboot from for Guide+A.
+    // toggle_store() itself guards against opening over a live game, so
+    // this chord is inert (beyond consuming the hold-timer above) while
+    // one owns the screen, rather than covering it with the Store.
+    if button == PadButton::X
+        && pressed
+        && state.guide_down.get()
+        && !state.gamepad.kind().quirks().disable_button_overlay_shortcuts
+    {
+        state.guide_chord_consumed.set(true);
+        if let Some(source) = state.guide_hold_source.borrow_mut().take() {
+            source.remove();
+        }
+        toggle_store(state);
+        return;
+    }
+
     // Full short-circuit while Controller Test is showing - every
     // button here is otherwise real input the rest of this function
     // would act on (Guide opens Home, Guide+A opens the QAM, Y toggles
@@ -1135,6 +1188,16 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
         if pressed
             && qam_ui::handle_button(&state.qam, &state.overlay_window, button)
                 == qam_ui::QamAction::RequestClose
+        {
+            hide_overlay(state);
+        }
+        return;
+    }
+
+    if state.overlay_visible.get() && state.view.get() == View::Store {
+        if pressed
+            && app_store_ui::handle_button(&state.store, &state.overlay_window, button)
+                == app_store_ui::StoreAction::RequestClose
         {
             hide_overlay(state);
         }
@@ -1282,7 +1345,19 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
 /// its touchscreen edge-swipe gestures already reach Home/Switcher/QAM,
 /// and this is exactly the button Steam's own guide-menu (and plenty of
 /// games' own pause menus) want to see land on *them* instead, tap or
-/// hold. `guide_down` above still updates normally either way, so the
+/// hold. That leaves a plain tap of the button genuinely unused on these
+/// devices - repurposed below as a direct single-button toggle for the
+/// Ubuntu Store (see app_store_ui.rs's own module doc comment), which is
+/// literally "the Legion button" this feature's design goal calls out by
+/// name on the Legion Go S. Deliberately a plain tap, not a Guide+X
+/// chord the way non-quirk pads get it (see the Guide+X check in
+/// `handle_gamepad_event()`): legion-go-s.toml's own doc comment
+/// documents a confirmed hard reboot from a Guide+A press on that
+/// hardware's embedded controller, entirely below the OS - nothing rules
+/// out another two-button combo through the same physical button
+/// tripping the same firmware path, so no *new* Guide-chord is
+/// introduced on quirk devices, only this single-button repurposing.
+/// `guide_down` above still updates normally either way, so the
 /// unrelated Guide+Y (perf HUD) and Guide+Select (Controller Test) chords
 /// - checked directly against it in `handle_gamepad_event()`, never
 /// routed through this function - keep working regardless.
@@ -1306,9 +1381,28 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
 
     // See this function's own doc comment: on a known handheld's built-in
     // pad, Guide's tap-to-Home and hold-to-switcher meanings are both
-    // suppressed - return before either the press-side hold timer or the
-    // release-side tap-toggles-Home logic below ever run.
+    // suppressed - a plain tap while the shell itself owns the screen
+    // instead toggles the Store directly, the one meaningful thing left
+    // for this button to do on this hardware. While a game owns the
+    // screen instead, it's left alone entirely - guarded inside
+    // toggle_store() itself via `apps_running` (not
+    // active_app_owns_guide_tap(), which only answers "is this
+    // specifically Steam or a Steam-launched game" and would otherwise
+    // leave the Store free to pop up over any other, unrecognized game).
+    // `guide_chord_consumed` still guards this exactly like that
+    // Home-toggle case too: a Guide+Y (HUD) or Guide+Select (Controller
+    // Test) chord - the only two still reachable on this hardware, since
+    // Guide+X is deliberately not (see that check's own doc comment) -
+    // that already fired while this was held must not *also* toggle the
+    // Store when Guide is finally released.
     if state.gamepad.kind().quirks().disable_button_overlay_shortcuts {
+        if !pressed {
+            if state.guide_chord_consumed.get() {
+                state.guide_chord_consumed.set(false);
+            } else {
+                toggle_store(state);
+            }
+        }
         return;
     }
 
@@ -2010,6 +2104,22 @@ fn toggle_controller_test(state: &Rc<ShellState>) {
     }
 }
 
+/// Guide+X (and, on quirk devices, plain Guide - see handle_guide_button())
+/// toggle target - see app_store_ui.rs's own module doc comment. Opening
+/// is guarded to only ever happen while the shell already owns the
+/// screen - some other overlay view already up, or nothing running at
+/// all (`apps_running` unset) - so a live game is never covered by the
+/// Store popping up on top of it. Exiting is unconditional and falls back
+/// to `hide_overlay()`'s own "nothing running, show Home instead of
+/// blanking" guard, same as toggle_controller_test() just above.
+fn toggle_store(state: &Rc<ShellState>) {
+    if state.view.get() == View::Store {
+        hide_overlay(state);
+    } else if state.overlay_visible.get() || !state.apps_running.get() {
+        show_overlay(state, View::Store);
+    }
+}
+
 fn show_overlay(state: &Rc<ShellState>, view: View) {
     let was_visible = state.overlay_visible.get();
 
@@ -2042,6 +2152,11 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
             state.stack.set_visible_child_name("controller-test");
             state.source_label.set_text("Controller Test");
             controller_test_ui::on_show(&state.controller_test, &state.gamepad);
+        }
+        View::Store => {
+            state.stack.set_visible_child_name("store");
+            state.source_label.set_text("Store");
+            app_store_ui::on_show(&state.store);
         }
     }
 
@@ -2110,6 +2225,10 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
         // quick glance back at the game, not a page worth remembering a
         // scroll position in across opens.
         qam_ui::focus_default(&state.qam);
+    } else if view == View::Store {
+        // Same "always resets" reasoning as Qam above - see
+        // app_store_ui.rs's own on_show()/focus_default() doc comments.
+        app_store_ui::focus_default(&state.store);
     }
 }
 
