@@ -123,11 +123,6 @@ keep going and how much farther.
 
 ![a game running full-screen mid-swipe from the left edge, showing the touch ring following the fingertip and the direction/distance guide line running from the start point toward the target.](screenshots/48-edge-gesture-guide.png)
 
-> 🖼️ **Screenshot needed:** `screenshots/48-edge-gesture-guide.png` — a game
-> running full-screen, captured partway through an edge swipe (left, right,
-> top, or bottom) so both the touch ring and the guide line — bright near
-> the start point, dimmer toward the target — are visible on screen.
-
 On the **left and right edges** specifically, the swipe doesn't need to be
 perfectly horizontal: a thumb swiping in from the side bezel while that
 same hand still grips the device naturally curves toward the bottom of the
