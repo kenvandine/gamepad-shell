@@ -14,9 +14,11 @@
 
 #include <xkbcommon/xkbcommon-keysyms.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <sstream>
 
 using namespace miral;
 using namespace miral::toolkit;
@@ -51,6 +53,19 @@ auto constexpr swipe_commit_fraction = 0.05f;
 /// is what real thumb swipes off a screen edge - which pivot rather than
 /// travel in a straight line - were missing most of the time.
 auto constexpr swipe_straightness_ratio = 1.0f;
+
+/// Left/right edges only: the ratio used in place of
+/// swipe_straightness_ratio when the off-axis drift is downward (dy >= 0).
+/// A thumb swiping in from a side bezel while that same hand is still
+/// gripping the device naturally arcs toward the bottom of the screen
+/// rather than travelling dead-level - a lower ratio here permits a much
+/// larger downward dy for the same dx (0.5 is roughly a 63° cone below
+/// horizontal, versus swipe_straightness_ratio's 45°). Upward drift keeps
+/// the stricter general ratio: an upward-arcing thumb swipe off a side
+/// edge is not an ergonomic pattern real grips produce, so there is
+/// nothing to accommodate there.
+auto constexpr swipe_downward_ratio = 0.5f;
+
 }
 
 gp::WindowManager::WindowManager(WindowManagerTools const& tools, ShellIpc& ipc) :
@@ -353,6 +368,20 @@ void gp::WindowManager::close_active_application()
 /// Quirks::disable_button_overlay_shortcuts - it is not wired to the OSK
 /// at all on a known handheld's own built-in pad, leaving this bottom-edge
 /// swipe as that device's only way to reach it.
+///
+/// Also drives the shell's on-screen guide (edge_gesture_overlay.rs) over
+/// the same control socket - the shell has no way to see these touches
+/// itself (see this method's own doc comment in window_manager.h), so it
+/// relies entirely on this method telling it what to draw:
+///   "edge-gesture-start <edge> <x> <y>"          - tracking just started
+///   "edge-gesture-update <x> <y> <remaining>"     - still tracking, not yet fired
+///   "edge-gesture-end"                            - fired, lost, or lifted
+/// <edge> is one of left/right/top/bottom; <x>/<y> are the touch's current
+/// position as a 0..1 fraction of the output's width/height; <remaining>
+/// is how much farther along the gesture's primary axis the touch still
+/// has to travel before it fires, as a 0..1 fraction of that axis's own
+/// dimension (width for left/right, height for top/bottom) - i.e. what the
+/// shell needs to size the "swipe this much farther" guide arrow.
 bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
 {
     // GAMEPAD_DEBUG_TOUCH=1 traces gesture tracking start/commit/end live -
@@ -379,6 +408,21 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
     auto const height = static_cast<float>(output.size.height.as_int());
     auto const point_count = mir_touch_event_point_count(event);
 
+    // Named apart from EdgeGesture::Edge's own enumerators (a case label
+    // can't double as a string), and local rather than a free function
+    // since EdgeGesture is a private nested type - only a member sees it.
+    auto const edge_name = [](EdgeGesture::Edge edge) -> char const* {
+        switch (edge)
+        {
+        case EdgeGesture::Edge::left: return "left";
+        case EdgeGesture::Edge::right: return "right";
+        case EdgeGesture::Edge::top: return "top";
+        case EdgeGesture::Edge::bottom: return "bottom";
+        case EdgeGesture::Edge::none: return "none";
+        }
+        return "none";
+    };
+
     if (edge_gesture.active)
     {
         for (unsigned int i = 0; i < point_count; ++i)
@@ -392,6 +436,7 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
                     std::cerr << "handheld: edge gesture ended (touch up), fired="
                               << edge_gesture.fired << '\n';
                 edge_gesture = {};
+                ipc.send("edge-gesture-end");
                 return true;
             }
 
@@ -411,22 +456,46 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
                 // switcher-next already has this property for free (it
                 // steps forward rather than closing), so it's unchanged.
                 char const* command = nullptr;
+                // Primary-axis progress and its dimension, filled in by
+                // every switch case below regardless of whether it also
+                // fires a command - what edge-gesture-update's own
+                // "remaining" field is computed from, and (unlike the
+                // straightness check right next to each case) not
+                // conditioned on the swipe currently being on-axis, so the
+                // shell's guide arrow keeps tracking distance-to-fire even
+                // while the drag is temporarily outside the cone below.
+                float primary_delta = 0;
+                float primary_dimension = width;
 
                 switch (edge_gesture.edge)
                 {
                 case EdgeGesture::Edge::left:
-                    if (dx > width * swipe_commit_fraction && dx > swipe_straightness_ratio * std::abs(dy))
+                {
+                    primary_delta = dx;
+                    primary_dimension = width;
+                    auto const ratio = dy >= 0 ? swipe_downward_ratio : swipe_straightness_ratio;
+                    if (dx > width * swipe_commit_fraction && dx > ratio * std::abs(dy))
                         command = "switcher-next";
                     break;
+                }
                 case EdgeGesture::Edge::right:
-                    if (-dx > width * swipe_commit_fraction && -dx > swipe_straightness_ratio * std::abs(dy))
+                {
+                    primary_delta = -dx;
+                    primary_dimension = width;
+                    auto const ratio = dy >= 0 ? swipe_downward_ratio : swipe_straightness_ratio;
+                    if (-dx > width * swipe_commit_fraction && -dx > ratio * std::abs(dy))
                         command = "qam-show";
                     break;
+                }
                 case EdgeGesture::Edge::top:
+                    primary_delta = dy;
+                    primary_dimension = height;
                     if (dy > height * swipe_commit_fraction && dy > swipe_straightness_ratio * std::abs(dx))
                         command = "home-show";
                     break;
                 case EdgeGesture::Edge::bottom:
+                    primary_delta = -dy;
+                    primary_dimension = height;
                     if (-dy > height * swipe_commit_fraction && -dy > swipe_straightness_ratio * std::abs(dx))
                         command = "osk-show";
                     break;
@@ -441,6 +510,22 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
                         std::cerr << "handheld: edge gesture fired, sending " << command
                                   << " (dx=" << dx << " dy=" << dy << ")\n";
                     ipc.send(command);
+                    // The gesture is done; the shell's guide should
+                    // disappear immediately rather than linger showing
+                    // the last pre-fire frame until the finger actually
+                    // lifts.
+                    ipc.send("edge-gesture-end");
+                }
+                else
+                {
+                    auto const commit_px = primary_dimension * swipe_commit_fraction;
+                    auto const remaining = std::clamp(commit_px - primary_delta, 0.0f, commit_px) / primary_dimension;
+
+                    std::ostringstream out;
+                    out.precision(4);
+                    out << std::fixed << "edge-gesture-update " << (x / width) << ' ' << (y / height) << ' '
+                        << remaining;
+                    ipc.send(out.str());
                 }
             }
 
@@ -452,6 +537,7 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
         if (debug_touch)
             std::cerr << "handheld: edge gesture lost its tracked touch, resetting\n";
         edge_gesture = {};
+        ipc.send("edge-gesture-end");
         return false;
     }
 
@@ -515,6 +601,11 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
             .start_x = x,
             .start_y = y,
             .fired = false};
+
+        std::ostringstream out;
+        out.precision(4);
+        out << std::fixed << "edge-gesture-start " << edge_name(edge) << ' ' << (x / width) << ' ' << (y / height);
+        ipc.send(out.str());
         return true;
     }
 

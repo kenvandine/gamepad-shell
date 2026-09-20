@@ -1,0 +1,307 @@
+// Gamepad Shell - screen-edge gesture guide (layer-shell overlay)
+//
+// A fullscreen, click-through overlay that gives the edge-swipe gestures
+// (compositor/window_manager.cpp's handle_edge_gesture_touch()) a visible
+// hint of what they detected, the same way real platforms' own edge
+// gestures show a peek of what's about to happen rather than asking the
+// user to just trust a bare threshold:
+//
+//  - When a touch lands inside an edge band, a subtle ring appears around
+//    it - "we saw a possible gesture start here".
+//  - As that touch moves, an arrow grows from its *current* position,
+//    pointing the direction the swipe is being read in, sized to show how
+//    much farther it has to travel before the gesture fires.
+//
+// The shell has no way to see these touches itself (a fullscreen game
+// always holds focus - see handle_edge_gesture_touch()'s own doc comment
+// in window_manager.h), so every bit of this is driven by
+// "edge-gesture-start"/"edge-gesture-update"/"edge-gesture-end" commands
+// the compositor sends over the same control socket as everything else in
+// ipc.rs - see handle_edge_gesture_touch()'s doc comment in
+// window_manager.cpp for the exact wire format.
+//
+// Architecture mirrors hud.rs: `build()` returns an `Rc<EdgeGestureOverlay>`
+// stored in `ShellState`; `handle_ipc_command()` is main.rs's direct
+// fan-out target, called for every "edge-gesture-*" command.
+//
+// Copyright (C) 2026 Canonical Ltd.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gtk4 as gtk;
+use gtk::prelude::*;
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use libadwaita as adw;
+
+/// Which screen edge a tracked gesture started from - mirrors
+/// EdgeGesture::Edge in compositor/window_manager.h, but this end only
+/// ever learns about one over the wire (as the text this module parses),
+/// never shares the type itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TouchEdge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl TouchEdge {
+    /// Named apart from `FromStr::from_str` (clippy::should_implement_trait
+    /// otherwise) - same reasoning as hud.rs's `HudLevel::from_nick()`.
+    fn parse(s: &str) -> Option<TouchEdge> {
+        match s {
+            "left" => Some(TouchEdge::Left),
+            "right" => Some(TouchEdge::Right),
+            "top" => Some(TouchEdge::Top),
+            "bottom" => Some(TouchEdge::Bottom),
+            _ => None,
+        }
+    }
+
+    /// The direction the guide arrow points before the touch has moved far
+    /// enough to read an actual direction from (see draw_gesture_guide()'s
+    /// MIN_DRAG_FOR_DIRECTION_PX check) - what a gesture "means" before any
+    /// drag has happened at all.
+    fn canonical_direction(self) -> (f64, f64) {
+        match self {
+            TouchEdge::Left => (1.0, 0.0),
+            TouchEdge::Right => (-1.0, 0.0),
+            TouchEdge::Top => (0.0, 1.0),
+            TouchEdge::Bottom => (0.0, -1.0),
+        }
+    }
+
+    /// Left/right gestures measure "remaining" against the output's width,
+    /// top/bottom against its height - matches primary_dimension in
+    /// window_manager.cpp's handle_edge_gesture_touch(), which is what
+    /// computed the "remaining" field this reads.
+    fn is_horizontal(self) -> bool {
+        matches!(self, TouchEdge::Left | TouchEdge::Right)
+    }
+}
+
+/// One in-progress gesture, in 0..1 fractions of the output's width/height -
+/// exactly what the compositor sends, so the draw function is the only
+/// place that ever multiplies back out to pixels (using the DrawingArea's
+/// own live width/height, rather than a size cached at some other time).
+struct GestureState {
+    edge: TouchEdge,
+    start_x: f64,
+    start_y: f64,
+    cur_x: f64,
+    cur_y: f64,
+    /// 0..1 fraction of the gesture's primary dimension still needed
+    /// before it fires - see this module's own doc comment.
+    remaining: f64,
+}
+
+pub struct EdgeGestureOverlay {
+    window: gtk::Window,
+    area: gtk::DrawingArea,
+    state: RefCell<Option<GestureState>>,
+}
+
+/// Nominal radius of the nominal "touch point" the ring/dot are drawn
+/// around, as a fraction of the shorter output dimension - there is no
+/// real touch-contact size on the wire (see window_manager.cpp's own
+/// comment on why), so this is a fixed stand-in tuned to look like a
+/// fingertip rather than a pinprick or a palm.
+const TOUCH_POINT_RADIUS_FRACTION: f64 = 0.014;
+/// "About 15% larger than the touch point" - the outer ring's radius as a
+/// multiple of TOUCH_POINT_RADIUS_FRACTION.
+const RING_SCALE: f64 = 1.15;
+/// Below this many pixels of actual movement, the arrow falls back to
+/// `TouchEdge::canonical_direction()` rather than normalizing near-zero
+/// noise into a direction that means nothing yet.
+const MIN_DRAG_FOR_DIRECTION_PX: f64 = 3.0;
+const ARROW_STROKE_WIDTH: f64 = 5.0;
+const ARROWHEAD_LENGTH: f64 = 16.0;
+const ARROWHEAD_SPREAD_RADIANS: f64 = 0.5;
+
+/// Ubuntu orange (`@ubuntu_orange` in style.css) - cairo draw functions
+/// paint outside CSS, so this is the same accent spelled out as RGB rather
+/// than looked up, matching settings_perf_ui.rs's own histogram colors.
+const ACCENT: (f64, f64, f64) = (233.0 / 255.0, 84.0 / 255.0, 32.0 / 255.0);
+
+/// Direct fan-out target for main.rs's IPC dispatch, alongside
+/// hud::handle_ipc_command() - see handle_edge_gesture_touch()'s doc
+/// comment in window_manager.cpp for the wire format each arm parses.
+pub fn handle_ipc_command(overlay: &Rc<EdgeGestureOverlay>, command: &str) {
+    if let Some(rest) = command.strip_prefix("edge-gesture-start ") {
+        let mut fields = rest.split_whitespace();
+        let (Some(edge), Some(x), Some(y)) = (
+            fields.next().and_then(TouchEdge::parse),
+            fields.next().and_then(|v| v.parse::<f64>().ok()),
+            fields.next().and_then(|v| v.parse::<f64>().ok()),
+        ) else {
+            return;
+        };
+
+        *overlay.state.borrow_mut() =
+            Some(GestureState { edge, start_x: x, start_y: y, cur_x: x, cur_y: y, remaining: 1.0 });
+        overlay.window.set_visible(true);
+        overlay.area.queue_draw();
+    } else if let Some(rest) = command.strip_prefix("edge-gesture-update ") {
+        let mut fields = rest.split_whitespace();
+        let (Some(x), Some(y), Some(remaining)) = (
+            fields.next().and_then(|v| v.parse::<f64>().ok()),
+            fields.next().and_then(|v| v.parse::<f64>().ok()),
+            fields.next().and_then(|v| v.parse::<f64>().ok()),
+        ) else {
+            return;
+        };
+
+        // Ignored, not started fresh, if "start" was somehow missed (e.g.
+        // a shell restart mid-gesture) - there is no edge/start position
+        // to draw a sensible guide around without it, and the next "end"
+        // will arrive regardless once the touch lifts.
+        if let Some(state) = overlay.state.borrow_mut().as_mut() {
+            state.cur_x = x;
+            state.cur_y = y;
+            state.remaining = remaining;
+        } else {
+            return;
+        }
+        overlay.area.queue_draw();
+    } else if command == "edge-gesture-end" {
+        *overlay.state.borrow_mut() = None;
+        overlay.window.set_visible(false);
+    }
+}
+
+/// Builds the overlay window (hidden at first) and adds it to `app`. Anchored
+/// to all four edges like build_background_window()'s wallpaper, but on the
+/// Overlay layer so it draws over the running game, and click-through (see
+/// `area.set_can_target(false)` below) so it never itself intercepts
+/// anything - the compositor already swallows every touch while a gesture
+/// is tracked (see handle_edge_gesture_touch()'s own doc comment), so this
+/// window's only job is drawing.
+pub fn build(app: &adw::Application) -> Rc<EdgeGestureOverlay> {
+    let window = gtk::Window::new();
+    window.init_layer_shell();
+    window.set_namespace(Some("gamepad-shell-edge-gesture"));
+    window.set_layer(Layer::Overlay);
+    window.set_keyboard_mode(KeyboardMode::None);
+    for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
+        window.set_anchor(edge, true);
+    }
+    window.set_exclusive_zone(-1);
+    window.add_css_class("edge-gesture-overlay");
+
+    let area = gtk::DrawingArea::new();
+    area.set_hexpand(true);
+    area.set_vexpand(true);
+    area.set_can_target(false);
+
+    window.set_child(Some(&area));
+    window.set_visible(false);
+    app.add_window(&window);
+
+    let overlay = Rc::new(EdgeGestureOverlay { window, area, state: RefCell::new(None) });
+
+    let draw_overlay = overlay.clone();
+    overlay.area.set_draw_func(move |_area, ctx, width, height| {
+        ctx.set_source_rgba(0.0, 0.0, 0.0, 0.0);
+        let _ = ctx.paint();
+
+        if let Some(state) = draw_overlay.state.borrow().as_ref() {
+            draw_gesture_guide(ctx, width as f64, height as f64, state);
+        }
+    });
+
+    overlay
+}
+
+/// Draws the start-point ring and, once the touch has moved, the
+/// direction/distance arrow - see this module's own doc comment for what
+/// each communicates.
+fn draw_gesture_guide(ctx: &gtk::cairo::Context, width: f64, height: f64, state: &GestureState) {
+    let radius = width.min(height) * TOUCH_POINT_RADIUS_FRACTION;
+    let start_x = state.start_x * width;
+    let start_y = state.start_y * height;
+
+    ctx.set_line_width(1.5);
+    ctx.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.20);
+    ctx.arc(start_x, start_y, radius, 0.0, std::f64::consts::TAU);
+    let _ = ctx.fill();
+
+    ctx.set_line_width(3.0);
+    ctx.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.55);
+    ctx.arc(start_x, start_y, radius * RING_SCALE, 0.0, std::f64::consts::TAU);
+    let _ = ctx.stroke();
+
+    let cur_x = state.cur_x * width;
+    let cur_y = state.cur_y * height;
+    let dx = cur_x - start_x;
+    let dy = cur_y - start_y;
+
+    let (dir_x, dir_y) = if dx.hypot(dy) >= MIN_DRAG_FOR_DIRECTION_PX {
+        let len = dx.hypot(dy);
+        (dx / len, dy / len)
+    } else {
+        state.edge.canonical_direction()
+    };
+
+    let primary_dimension = if state.edge.is_horizontal() { width } else { height };
+    let arrow_length = state.remaining.clamp(0.0, 1.0) * primary_dimension;
+    if arrow_length < 1.0 {
+        return;
+    }
+
+    let tip_x = cur_x + dir_x * arrow_length;
+    let tip_y = cur_y + dir_y * arrow_length;
+
+    ctx.set_line_width(ARROW_STROKE_WIDTH);
+    ctx.set_line_cap(gtk::cairo::LineCap::Round);
+    ctx.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.85);
+    ctx.move_to(cur_x, cur_y);
+    ctx.line_to(tip_x, tip_y);
+    let _ = ctx.stroke();
+
+    let heading = dir_y.atan2(dir_x);
+    let head_length = ARROWHEAD_LENGTH.min(arrow_length * 0.6);
+    for sign in [-1.0, 1.0] {
+        let wing_angle = heading + std::f64::consts::PI - sign * ARROWHEAD_SPREAD_RADIANS;
+        ctx.move_to(tip_x, tip_y);
+        ctx.line_to(tip_x + head_length * wing_angle.cos(), tip_y + head_length * wing_angle.sin());
+    }
+    let _ = ctx.stroke();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_every_wire_edge() {
+        assert_eq!(TouchEdge::parse("left"), Some(TouchEdge::Left));
+        assert_eq!(TouchEdge::parse("right"), Some(TouchEdge::Right));
+        assert_eq!(TouchEdge::parse("top"), Some(TouchEdge::Top));
+        assert_eq!(TouchEdge::parse("bottom"), Some(TouchEdge::Bottom));
+    }
+
+    #[test]
+    fn rejects_unknown_edge_text() {
+        assert_eq!(TouchEdge::parse("none"), None);
+        assert_eq!(TouchEdge::parse(""), None);
+        assert_eq!(TouchEdge::parse("Left"), None);
+    }
+
+    #[test]
+    fn horizontal_edges_are_left_and_right_only() {
+        assert!(TouchEdge::Left.is_horizontal());
+        assert!(TouchEdge::Right.is_horizontal());
+        assert!(!TouchEdge::Top.is_horizontal());
+        assert!(!TouchEdge::Bottom.is_horizontal());
+    }
+
+    #[test]
+    fn canonical_directions_point_toward_screen_center() {
+        assert_eq!(TouchEdge::Left.canonical_direction(), (1.0, 0.0));
+        assert_eq!(TouchEdge::Right.canonical_direction(), (-1.0, 0.0));
+        assert_eq!(TouchEdge::Top.canonical_direction(), (0.0, 1.0));
+        assert_eq!(TouchEdge::Bottom.canonical_direction(), (0.0, -1.0));
+    }
+}

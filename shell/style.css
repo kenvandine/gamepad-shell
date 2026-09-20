@@ -1279,3 +1279,12 @@ window.volume-osd {
   font-size: 13px;
   font-weight: 600;
 }
+
+/* ---------------------------------------------------- edge gesture guide */
+
+/* Fullscreen click-through overlay drawn by edge_gesture_overlay.rs's
+ * DrawingArea - the window itself carries no visible chrome of its own,
+ * only the ring/arrow the draw function paints directly with cairo. */
+window.edge-gesture-overlay {
+  background-color: transparent;
+}
