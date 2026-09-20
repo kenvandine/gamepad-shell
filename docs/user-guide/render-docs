@@ -17,8 +17,9 @@ Renders one or more user-guide Markdown chapters into a single PDF.
                     never included automatically).
 
 Example:
-  ./render-docs --out user-guide.pdf \\
-      00-installing-from-usb.md 01-first-boot-and-wifi.md
+  ./render-docs --out installation-guide.pdf \\
+      --title "Ubuntu Gamepad — Installation Guide" \\
+      installing-from-usb.md
 
 Requires a Chrome/Chromium build for the actual Markdown->PDF step
 (google-chrome, google-chrome-stable, chromium, or chromium-browser -

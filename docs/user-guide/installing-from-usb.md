@@ -1,4 +1,4 @@
-# 0. Installing from USB
+# Installing from USB
 
 If your device already came with Ubuntu Gamepad installed, skip ahead to
 **[First Boot & Connecting to Wi-Fi →](01-first-boot-and-wifi.md)**.

@@ -58,7 +58,6 @@ hr { border: none; border-top: 1px solid #ccc; margin: 2em 0; }
 .chapter.first { page-break-before: avoid; }
 .titlepage {
   page-break-after: always;
-  display: flex; flex-direction: column;
 }
 .titlepage .hero {
   width: 100%; margin: 0 0 2em; display: block;

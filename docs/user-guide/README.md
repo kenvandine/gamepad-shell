@@ -8,11 +8,13 @@ controller or a Bluetooth controller you've paired to it.
 No mouse or keyboard needed — everything here can be done with the
 controller in your hands.
 
+Flashing a brand-new device from a USB stick? See the separate
+**[Installation Guide](installing-from-usb.md)** first — it's not part of
+this guide, since most readers' devices already come with Ubuntu Gamepad
+installed.
+
 ## What's in this guide
 
-0. **[Installing from USB](00-installing-from-usb.md)** — flash a new
-   device from a USB installer stick before its first boot. Skip this if
-   your device already came with Ubuntu Gamepad installed.
 1. **[First Boot & Connecting to Wi-Fi](01-first-boot-and-wifi.md)** —
    power on your device for the first time and get it online.
 2. **[Signing into Steam](02-signing-into-steam.md)** — log into your Steam
@@ -43,13 +45,24 @@ you.
 `render-docs` renders any number of these chapters into a single PDF:
 
 ```sh
-./render-docs --out user-guide.pdf 00-installing-from-usb.md 01-first-boot-and-wifi.md
+./render-docs --out user-guide.pdf 01-first-boot-and-wifi.md 02-signing-into-steam.md
 ```
 
-Run with no file arguments to render every numbered chapter (00-08) in
+Run with no file arguments to render every numbered chapter (01-08) in
 order into `user-guide.pdf`. It needs Chrome/Chromium on `$PATH` (used
 headless for the Markdown→PDF step) and sets up its own Python venv
 on first run. See `./render-docs --help` for options.
+
+The Installation Guide is built the same way, from its own chapter file:
+
+```sh
+./render-docs --out installation-guide.pdf \
+    --title "Ubuntu Gamepad — Installation Guide" \
+    installing-from-usb.md
+```
+
+It's not named `NN-*.md`, so it's never picked up by the no-argument
+default build above.
 
 ---
 
