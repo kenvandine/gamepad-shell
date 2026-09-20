@@ -137,6 +137,23 @@ pub fn is_installed(installed: &[snapd_client::InstalledSnap], game: &CatalogGam
     installed.iter().any(|s| s.name == game.name)
 }
 
+/// Whether `game` should be offered a Remove action - the authoritative
+/// check is "is this snap part of the device's model assertion" (see
+/// `snapd_client::list_model_snaps()`), not the catalog's own hand-
+/// authored `removable` flag: a side-loaded build of a model snap has a
+/// different revision than the store's, so a catalog entry keyed on
+/// "removable: false" can drift out of sync with what's actually seeded,
+/// which is exactly the bug this replaces. Falls back to the catalog's
+/// `removable` flag when `model_snaps` is empty - `list_model_snaps()`
+/// failing (old gamepadd, no snapd, a nested dev-mode session) should
+/// not silently make every seeded game removable.
+pub fn is_removable(model_snaps: &[String], game: &CatalogGame) -> bool {
+    if model_snaps.is_empty() {
+        return game.removable;
+    }
+    !model_snaps.iter().any(|n| n == &game.name)
+}
+
 /// Loads whatever catalog is on disk from the last successful fetch, if
 /// any - `None` on first run before any fetch has ever completed.
 pub fn load_cached() -> Option<Vec<CatalogGame>> {
@@ -338,8 +355,8 @@ fn connect_game_interfaces(game: &CatalogGame) {
     }
 }
 
-/// Removes `game` - callers (app_store_ui.rs) must only offer this for
-/// `game.removable == true`; nothing below re-checks that, matching
+/// Removes `game` - callers (app_store_ui.rs) must only offer this once
+/// `is_removable()` returns `true`; nothing below re-checks that, matching
 /// snapd_client::start_remove()'s own doc comment on where that policy
 /// boundary lives.
 pub fn start_remove(game: CatalogGame) -> Receiver<InstallEvent> {
@@ -504,6 +521,29 @@ mod tests {
         assert!(parsed.removable);
         assert!(!parsed.builtin);
         assert_eq!(parsed.channel, "stable");
+    }
+
+    #[test]
+    fn is_removable_checks_model_snaps_over_catalog_flag() {
+        let model_snaps = vec!["pc-kernel".to_string(), "seeded-game".to_string()];
+        let seeded = game("seeded-game", "Seeded Game", "", "");
+        let mut catalog_says_removable = game("seeded-game", "Seeded Game", "", "");
+        catalog_says_removable.removable = true;
+        assert!(!is_removable(&model_snaps, &seeded));
+        assert!(!is_removable(&model_snaps, &catalog_says_removable));
+
+        let not_seeded = game("other-game", "Other Game", "", "");
+        assert!(is_removable(&model_snaps, &not_seeded));
+    }
+
+    #[test]
+    fn is_removable_falls_back_to_catalog_flag_when_model_unavailable() {
+        let mut not_removable = game("foo", "Foo", "", "");
+        not_removable.removable = false;
+        assert!(!is_removable(&[], &not_removable));
+
+        let removable = game("bar", "Bar", "", "");
+        assert!(is_removable(&[], &removable));
     }
 
     #[test]

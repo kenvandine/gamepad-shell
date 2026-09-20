@@ -377,6 +377,21 @@ impl PowerApi {
             .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
     }
 
+    /// `GET /v2/model` - every snap name the device's model assertion
+    /// itself requires (kernel/gadget/base/required-snaps, or the
+    /// `snaps` stanza's non-optional entries on a grade dangerous/signed
+    /// UC20+ model). The shell's app_store.rs uses this as the
+    /// authoritative "not removable" signal in place of the curated
+    /// catalog's own `removable` flag, since a side-loaded build of a
+    /// model snap keeps its name but not its revision/store metadata -
+    /// see snapd_client::model_snap_names()'s own doc comment.
+    async fn list_model_snaps(&self) -> zbus::fdo::Result<Vec<String>> {
+        tokio::task::spawn_blocking(snapd_client::model_snap_names)
+            .await
+            .map_err(|error| zbus::fdo::Error::Failed(format!("snapd request panicked: {error}")))?
+            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    }
+
     /// `POST /v2/snaps/{name}` with `{"action": "install", ...}` -
     /// returns the change id for `poll_change()` below.
     async fn install_snap(&self, name: String, channel: String, classic: bool) -> zbus::fdo::Result<String> {
@@ -388,8 +403,8 @@ impl PowerApi {
     }
 
     /// `POST /v2/snaps/{name}` with `{"action": "remove"}` - callers
-    /// (the shell's app_store.rs) must have already checked the catalog
-    /// entry's own `removable` flag before ever offering this; nothing
+    /// (the shell's app_store.rs) must have already checked
+    /// `app_store::is_removable()` before ever offering this; nothing
     /// here re-checks that, matching snapd_client::start_remove()'s own
     /// doc comment on where that policy boundary lives.
     async fn remove_snap(&self, name: String) -> zbus::fdo::Result<String> {

@@ -152,6 +152,22 @@ pub fn list_installed() -> Result<Vec<InstalledSnap>, SnapdError> {
         .collect())
 }
 
+/// gamepadd's `ListModelSnaps` - every snap name the device's model
+/// assertion requires, used by app_store.rs as the authoritative
+/// "not removable" signal instead of the catalog's own `removable` flag
+/// (see gamepadd/src/snapd_client.rs::model_snap_names()'s doc comment
+/// for why: a side-loaded build of a model snap keeps its name but not
+/// its revision, so name is still the right comparison key, same as
+/// `is_installed()` above).
+pub fn list_model_snaps() -> Result<Vec<String>, SnapdError> {
+    let proxy = connect_proxy()?;
+    let reply = call(&proxy, "ListModelSnaps", None)?;
+    let (names,) = reply
+        .get::<(Vec<String>,)>()
+        .ok_or_else(|| SnapdError::Call("unexpected ListModelSnaps reply shape".to_string()))?;
+    Ok(names)
+}
+
 /// gamepadd's `InstallSnap` - returns the change id to hand to
 /// `poll_change()`. `classic` mirrors the catalog entry's own
 /// `install_flags` containing `--classic` (see gamepad-game-store's
@@ -166,10 +182,10 @@ pub fn start_install(name: &str, channel: &str, classic: bool) -> Result<String,
     Ok(change_id)
 }
 
-/// gamepadd's `RemoveSnap` - callers must have already checked the
-/// catalog entry's `removable` flag (app_store.rs::CatalogGame::removable)
-/// before offering this at all; nothing on gamepadd's side enforces that
-/// policy, it is UI-level trust in the curated catalog per this
+/// gamepadd's `RemoveSnap` - callers must have already checked
+/// `app_store::is_removable()` (the device model's own snap list, not the
+/// catalog's `removable` flag) before offering this at all; nothing on
+/// gamepadd's side enforces that policy, it is UI-level trust per this
 /// feature's design.
 pub fn start_remove(name: &str) -> Result<String, SnapdError> {
     let proxy = connect_proxy()?;

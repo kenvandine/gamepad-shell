@@ -158,6 +158,13 @@ pub struct StorePageState {
 
     catalog: RefCell<Vec<CatalogGame>>,
     installed: RefCell<Vec<InstalledSnap>>,
+    /// Every snap name the device's model assertion requires - see
+    /// `app_store::is_removable()`'s doc comment for why this, not the
+    /// catalog's own `removable` flag, is the authoritative "not
+    /// removable" signal. Refreshed alongside `installed` (same
+    /// `refresh_installed()` call) since both only change on Store-view
+    /// open or after an install/remove completes.
+    model_snaps: RefCell<Vec<String>>,
     query: RefCell<String>,
     current_game: RefCell<Option<CatalogGame>>,
 
@@ -394,6 +401,10 @@ fn refresh_installed(state: &Rc<StorePageState>) {
     match snapd_client::list_installed() {
         Ok(list) => *state.installed.borrow_mut() = list,
         Err(error) => tracing::debug!(%error, "could not list installed snaps"),
+    }
+    match snapd_client::list_model_snaps() {
+        Ok(names) => *state.model_snaps.borrow_mut() = names,
+        Err(error) => tracing::debug!(%error, "could not list model snaps"),
     }
 }
 
@@ -706,7 +717,8 @@ fn update_detail_buttons(state: &Rc<StorePageState>) {
         "Store unavailable"
     });
 
-    state.detail_remove_button.set_visible(installed && game.removable && !busy);
+    let removable = app_store::is_removable(&state.model_snaps.borrow(), &game);
+    state.detail_remove_button.set_visible(installed && removable && !busy);
     state.detail_remove_button.set_sensitive(snapd_ok);
 
     // "Part of the base system" - the "games that were part of the
@@ -714,7 +726,7 @@ fn update_detail_buttons(state: &Rc<StorePageState>) {
     // design goal, surfaced as a plain note rather than a disabled
     // Remove button (nothing to click makes "why can't I remove this"
     // more confusing, not less).
-    state.detail_not_removable_note.set_visible(installed && !game.removable && !busy);
+    state.detail_not_removable_note.set_visible(installed && !removable && !busy);
 }
 
 fn start_install_ui(state: &Rc<StorePageState>) {
@@ -724,7 +736,7 @@ fn start_install_ui(state: &Rc<StorePageState>) {
 
 fn start_remove_ui(state: &Rc<StorePageState>) {
     let Some(game) = state.current_game.borrow().clone() else { return };
-    if !game.removable {
+    if !app_store::is_removable(&state.model_snaps.borrow(), &game) {
         return;
     }
     begin_install_or_remove(state, app_store::start_remove(game), "Removing\u{2026}");
@@ -1247,6 +1259,7 @@ pub fn build_store_page() -> Rc<StorePageState> {
         detail_status,
         catalog: RefCell::new(Vec::new()),
         installed: RefCell::new(Vec::new()),
+        model_snaps: RefCell::new(Vec::new()),
         query: RefCell::new(String::new()),
         current_game: RefCell::new(None),
         fetch_poll_source: RefCell::new(None),

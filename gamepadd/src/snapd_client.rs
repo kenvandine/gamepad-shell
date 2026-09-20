@@ -113,6 +113,19 @@ fn connect() -> Result<UnixStream, SnapdError> {
 /// connection per call is simpler than pooling, and matches how the
 /// upstream `snap` CLI's own `client` package behaves internally.
 fn request(method: &str, path: &str, body: Option<&str>) -> Result<RawResponse, SnapdError> {
+    request_with_headers(method, path, body, &[])
+}
+
+/// Same as `request()`, plus caller-supplied extra header lines - only
+/// `model_snap_names()` needs this, to force `Accept: application/json`
+/// on `GET /v2/model` (snapd's default response there is the signed
+/// assertion body, not the JSON headers this call actually wants).
+fn request_with_headers(
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    extra_headers: &[(&str, &str)],
+) -> Result<RawResponse, SnapdError> {
     let mut stream = connect()?;
     stream
         .set_read_timeout(Some(Duration::from_secs(20)))
@@ -122,6 +135,9 @@ fn request(method: &str, path: &str, body: Option<&str>) -> Result<RawResponse, 
     let mut request = format!(
         "{method} {path} HTTP/1.1\r\nHost: snapd\r\nConnection: close\r\n"
     );
+    for (name, value) in extra_headers {
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
     if !payload.is_empty() {
         request.push_str("Content-Type: application/json\r\n");
         request.push_str(&format!("Content-Length: {}\r\n", payload.len()));
@@ -248,6 +264,196 @@ pub fn list_installed() -> Result<Vec<InstalledSnap>, SnapdError> {
         .map_err(|e| SnapdError::BadResponse(e.to_string()))
 }
 
+/// One entry in a grade dangerous/signed UC20+ model assertion's `snaps`
+/// stanza - see `model_snap_names()`. `presence` is absent (meaning
+/// "required") for most entries; only ever set to `"optional"` in
+/// practice.
+#[derive(Debug, serde::Deserialize)]
+struct ModelSnapEntry {
+    name: String,
+    #[serde(default)]
+    presence: String,
+}
+
+/// `GET /v2/model` - every snap name the device's *model assertion*
+/// itself requires, i.e. the actual ground truth for "this snap ships
+/// with the appliance and should not be removable" (see this feature's
+/// design goal, quoted in the shell's app_store.rs).
+///
+/// Sent with `Accept: application/json` on the (unconfirmed, but
+/// harmless to ask for) chance a given snapd version honors it and
+/// returns the assertion headers as a JSON object - **confirmed live
+/// against a real device that this is not what actually happens**:
+/// snapd 1337.2.77 answers `GET /v2/model` with `Content-Type:
+/// application/x.ubuntu.assertion` regardless of the Accept header sent,
+/// i.e. the HTTP body *is* the raw signed assertion text (headers, a
+/// blank line, then the base64 signature) - not a `{"type":...,
+/// "result":...}` JSON envelope at all, so `parse_envelope()` cannot be
+/// used here. Both shapes are handled below by sniffing the first
+/// non-whitespace byte of the body.
+///
+/// Two model-assertion shapes exist in the wild, so both are checked:
+/// - Core16/18-style models: `kernel`/`gadget`/`base` each a plain snap
+///   name (optionally `name=channel`, e.g. `"pc-kernel=20"` - only the
+///   part before `=` matters here), plus a `required-snaps` list of
+///   plain names.
+/// - grade dangerous/signed UC20+ models (confirmed the shape a real
+///   `gamepad-amd64` device's assertion actually uses): a `snaps` list
+///   of objects covering kernel/gadget/base/app snaps alike, each
+///   "required" unless explicitly marked `presence: optional`.
+///
+/// Matching this against an installed snap is by **name only** (see
+/// this function's caller, app_store.rs::is_removable()) - deliberately
+/// the same key `is_installed()` already uses, since a side-loaded
+/// build of a model snap has a different revision and no store
+/// snap-id at all, but the same name, and the model assertion only ever
+/// pins snaps by name/snap-id, never by revision.
+pub fn model_snap_names() -> Result<Vec<String>, SnapdError> {
+    let raw = request_with_headers("GET", "/v2/model", None, &[("Accept", "application/json")])?;
+    if raw.body.trim_start().starts_with('{') {
+        let envelope = parse_envelope(&raw)?;
+        return Ok(snap_names_from_model_headers(&envelope.result));
+    }
+    if raw.status >= 400 {
+        return Err(SnapdError::BadResponse(raw.body));
+    }
+    Ok(snap_names_from_model_assertion(&raw.body))
+}
+
+/// Parses the `snaps:`/`required-snaps:`/`kernel:`/`gadget:`/`base:`
+/// headers directly out of a raw signed model assertion's text body -
+/// the shape `model_snap_names()` actually gets back in practice (see
+/// its own doc comment). Deliberately a small hand-written line scanner
+/// rather than a pulled-in YAML parser: the assertion header format is
+/// YAML-*like*, not full YAML (e.g. its own multi-line string folding
+/// rules), and the only two shapes this needs to recognize -
+/// `key: value` scalars and `key:` followed by an indented list (either
+/// of bare `- value` strings, or of `-`-only markers each followed by
+/// indented `sub-key: value` map fields) - are simple enough to scan
+/// directly, matching this module's own "small protocol by hand" choice
+/// for the HTTP client just above.
+///
+/// Only the header block is ever scanned: parsing stops at the first
+/// blank line, which is what separates an assertion's headers from its
+/// (here, empty) body and, after a second blank line, its signature -
+/// never reached.
+fn snap_names_from_model_assertion(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let lines: Vec<&str> = text.lines().take_while(|line| !line.is_empty()).collect();
+
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        // Top-level headers are never indented - an indented line here
+        // is a list item already consumed by the `"snaps"`/
+        // `"required-snaps"` arms below, so skip it if seen standalone.
+        if line.starts_with(' ') {
+            i += 1;
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            i += 1;
+            continue;
+        };
+        let value = value.trim();
+        i += 1;
+
+        match key {
+            "kernel" | "gadget" | "base" if !value.is_empty() => {
+                if let Some(name) = value.split('=').next().filter(|s| !s.is_empty()) {
+                    names.push(name.to_string());
+                }
+            }
+            "required-snaps" => {
+                while i < lines.len() {
+                    let trimmed = lines[i].trim_start();
+                    if !lines[i].starts_with(' ') || !trimmed.starts_with("- ") {
+                        break;
+                    }
+                    let name = trimmed.trim_start_matches("- ").trim();
+                    if !name.is_empty() {
+                        names.push(name.to_string());
+                    }
+                    i += 1;
+                }
+            }
+            "snaps" => {
+                let mut entry_name: Option<String> = None;
+                let mut entry_optional = false;
+                while i < lines.len() {
+                    let trimmed = lines[i].trim();
+                    if !lines[i].starts_with(' ') {
+                        break;
+                    }
+                    if trimmed == "-" {
+                        take_snap_entry(&mut names, &mut entry_name, &mut entry_optional);
+                    } else if let Some((sub_key, sub_value)) = trimmed.split_once(':') {
+                        let sub_value = sub_value.trim();
+                        match sub_key {
+                            "name" => entry_name = Some(sub_value.to_string()),
+                            "presence" => entry_optional = sub_value == "optional",
+                            _ => {}
+                        }
+                    }
+                    i += 1;
+                }
+                take_snap_entry(&mut names, &mut entry_name, &mut entry_optional);
+            }
+            _ => {}
+        }
+    }
+
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Finishes one `snaps:` list item for `snap_names_from_model_assertion()`
+/// - called both when a new `-` item marker starts (to flush the
+/// previous one) and once more after the loop ends (to flush the last).
+fn take_snap_entry(names: &mut Vec<String>, entry_name: &mut Option<String>, entry_optional: &mut bool) {
+    if let Some(name) = entry_name.take() {
+        if !*entry_optional {
+            names.push(name);
+        }
+    }
+    *entry_optional = false;
+}
+
+/// The parsing half of `model_snap_names()`, split out so it can be
+/// tested against hand-built header JSON without a real snapd socket -
+/// see this file's own `tests` module for both model-assertion shapes.
+fn snap_names_from_model_headers(headers: &serde_json::Value) -> Vec<String> {
+    let mut names = Vec::new();
+
+    for key in ["kernel", "gadget", "base"] {
+        if let Some(value) = headers.get(key).and_then(|v| v.as_str()) {
+            let name = value.split('=').next().unwrap_or(value);
+            if !name.is_empty() {
+                names.push(name.to_string());
+            }
+        }
+    }
+
+    if let Some(required) = headers.get("required-snaps").and_then(|v| v.as_array()) {
+        names.extend(required.iter().filter_map(|v| v.as_str()).map(str::to_string));
+    }
+
+    if let Some(snaps) = headers.get("snaps").and_then(|v| v.as_array()) {
+        for entry in snaps {
+            if let Ok(entry) = serde_json::from_value::<ModelSnapEntry>(entry.clone()) {
+                if entry.presence != "optional" {
+                    names.push(entry.name);
+                }
+            }
+        }
+    }
+
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// `POST /v2/snaps/{name}` with `{"action": "install", "channel": ...}` -
 /// returns the change id to hand to `poll_change()`. `classic` mirrors
 /// the catalog entry's own `install_flags` containing `--classic` (see
@@ -267,10 +473,11 @@ pub fn start_install(name: &str, channel: &str, classic: bool) -> Result<String,
 }
 
 /// `POST /v2/snaps/{name}` with `{"action": "remove"}` - callers must
-/// have already checked the catalog entry's `removable` flag
-/// (the shell's app_store.rs::CatalogGame::removable) before offering
-/// this at all; nothing on the snapd side enforces that policy, it is
-/// UI-level trust in the curated catalog per this feature's design.
+/// have already checked `app_store::is_removable()` (the device model's
+/// own snap list, not the catalog's `removable` flag - see that
+/// function's doc comment) before offering this at all; nothing on the
+/// snapd side enforces that policy, it is UI-level trust per this
+/// feature's design.
 pub fn start_remove(name: &str) -> Result<String, SnapdError> {
     let body = serde_json::json!({ "action": "remove" }).to_string();
     let raw = request("POST", &format!("/v2/snaps/{name}"), Some(&body))?;
@@ -402,6 +609,133 @@ mod tests {
         assert!(!ready);
         let tasks = result.get("tasks").unwrap().as_array().unwrap();
         assert_eq!(tasks.len(), 2);
+    }
+
+    #[test]
+    fn model_snap_names_parses_core18_style_headers() {
+        let headers = serde_json::json!({
+            "kernel": "pc-kernel=20",
+            "gadget": "pc",
+            "base": "core20",
+            "required-snaps": ["some-required-app"],
+        });
+        let mut names = snap_names_from_model_headers(&headers);
+        names.sort();
+        assert_eq!(names, vec!["core20", "pc", "pc-kernel", "some-required-app"]);
+    }
+
+    #[test]
+    fn model_snap_names_parses_uc20_snaps_stanza_and_skips_optional() {
+        let headers = serde_json::json!({
+            "snaps": [
+                {"name": "pc-kernel", "id": "abc", "type": "kernel"},
+                {"name": "pc", "id": "def", "type": "gadget"},
+                {"name": "antsy-alien-attack-pico", "id": "ghi", "type": "app"},
+                {"name": "some-optional-app", "id": "jkl", "type": "app", "presence": "optional"},
+            ]
+        });
+        let mut names = snap_names_from_model_headers(&headers);
+        names.sort();
+        assert_eq!(names, vec!["antsy-alien-attack-pico", "pc", "pc-kernel"]);
+    }
+
+    /// Captured verbatim via `snap debug api /v2/model` against a real
+    /// `gamepad-amd64` device (`snapd 1337.2.77+g68395ab`) - this, not the
+    /// JSON-headers shape above, is what `GET /v2/model` actually returns
+    /// in practice (see `model_snap_names()`'s doc comment for the full
+    /// story). Truncated after the signing-key line: the parser stops at
+    /// the first blank line anyway, so the base64 signature block below it
+    /// is never reached.
+    const REAL_DEVICE_MODEL_ASSERTION: &str = "type: model
+authority-id: EH9A6Xg1QtCjYt4v3QlBVTPLAHDvEIn6
+series: 16
+brand-id: EH9A6Xg1QtCjYt4v3QlBVTPLAHDvEIn6
+model: gamepad-amd64
+architecture: amd64
+base: core26
+grade: dangerous
+snaps:
+  -
+    default-channel: latest/stable
+    name: pc-gamepad
+    type: gadget
+  -
+    default-channel: 26/stable
+    id: pYVQrBcKmBa0mZ4CCN7ExT6jH8rY1hza
+    name: pc-kernel
+    type: kernel
+  -
+    default-channel: latest/stable
+    id: cUqM61hRuZAJYmIS898Ux66VY61gBbZf
+    name: core26
+    type: base
+  -
+    default-channel: latest/stable
+    id: 99T7MUlRhtI3U0QFgl5mXXESAiSwt776
+    name: core
+    type: core
+  -
+    default-channel: latest/edge
+    name: gamepad-shell
+    type: app
+  -
+    default-channel: latest/edge
+    name: gamepad-2048
+    type: app
+  -
+    default-channel: latest/stable
+    id: NeoQngJVBf2wKC48bxnF2xqmfEFGdVnx
+    name: steam
+    type: app
+timestamp: 2026-09-03T12:00:00Z
+sign-key-sha3-384: yMwfqWZHe8FItvMoFkIeOdE7SlcmyBl6YYb1FBHQ092jUybeQxoP_az9DfIuyrC6
+
+AcLBcwQAAQoAHRYhBFVuUzGxZKe92VYiOBNXvKwNkT5sBQJqrTLCAAoJEBNXvKwNkT5s";
+
+    #[test]
+    fn model_snap_names_parses_real_device_assertion_text() {
+        let mut names = snap_names_from_model_assertion(REAL_DEVICE_MODEL_ASSERTION);
+        names.sort();
+        assert_eq!(
+            names,
+            vec!["core", "core26", "gamepad-2048", "gamepad-shell", "pc-gamepad", "pc-kernel", "steam"]
+        );
+    }
+
+    #[test]
+    fn model_snap_names_from_assertion_skips_optional_snaps_entries() {
+        let text = "type: model
+snaps:
+  -
+    name: required-game
+    type: app
+  -
+    name: optional-game
+    type: app
+    presence: optional
+timestamp: 2026-09-03T12:00:00Z
+
+signature-not-parsed";
+        let mut names = snap_names_from_model_assertion(text);
+        names.sort();
+        assert_eq!(names, vec!["required-game"]);
+    }
+
+    #[test]
+    fn model_snap_names_from_assertion_parses_core18_style_headers() {
+        let text = "type: model
+kernel: pc-kernel=20
+gadget: pc
+base: core20
+required-snaps:
+  - some-required-app
+  - another-required-app
+timestamp: 2026-09-03T12:00:00Z
+
+signature-not-parsed";
+        let mut names = snap_names_from_model_assertion(text);
+        names.sort();
+        assert_eq!(names, vec!["another-required-app", "core20", "pc", "pc-kernel", "some-required-app"]);
     }
 
     #[test]
