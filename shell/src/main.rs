@@ -1118,6 +1118,9 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     // instead, rather than risk a *second*, never-tested two-button
     // combo through the same physical button that legion-go-s.toml's own
     // doc comment already confirmed a hard reboot from for Guide+A.
+    // toggle_store() itself guards against opening over a live game, so
+    // this chord is inert (beyond consuming the hold-timer above) while
+    // one owns the screen, rather than covering it with the Store.
     if button == PadButton::X
         && pressed
         && state.guide_down.get()
@@ -1380,9 +1383,12 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
     // pad, Guide's tap-to-Home and hold-to-switcher meanings are both
     // suppressed - a plain tap while the shell itself owns the screen
     // instead toggles the Store directly, the one meaningful thing left
-    // for this button to do on this hardware. While a game (or Steam)
-    // owns the tap instead, it's left alone entirely, same as the
-    // non-quirk Home-toggle case below - see active_app_owns_guide_tap().
+    // for this button to do on this hardware. While a game owns the
+    // screen instead, it's left alone entirely - guarded inside
+    // toggle_store() itself via `apps_running` (not
+    // active_app_owns_guide_tap(), which only answers "is this
+    // specifically Steam or a Steam-launched game" and would otherwise
+    // leave the Store free to pop up over any other, unrecognized game).
     // `guide_chord_consumed` still guards this exactly like that
     // Home-toggle case too: a Guide+Y (HUD) or Guide+Select (Controller
     // Test) chord - the only two still reachable on this hardware, since
@@ -1393,15 +1399,7 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
         if !pressed {
             if state.guide_chord_consumed.get() {
                 state.guide_chord_consumed.set(false);
-            } else if state.overlay_visible.get() || !active_app_owns_guide_tap(state) {
-                // Same "does the shell or a game/Steam own this tap"
-                // gate as the non-quirk Home-toggle case further down:
-                // while a game (or Steam itself) is fullscreen, this
-                // plain tap is left alone entirely for its own
-                // guide-button menu, exactly as this function's doc
-                // comment says quirk devices should behave - it's only
-                // ever the Store's trigger while the shell itself
-                // already owns the screen.
+            } else {
                 toggle_store(state);
             }
         }
@@ -2106,13 +2104,18 @@ fn toggle_controller_test(state: &Rc<ShellState>) {
     }
 }
 
-/// Guide+X toggle target - see app_store_ui.rs's own module doc comment.
-/// Same "exit falls back to hide_overlay()'s own guard" shape as
-/// toggle_controller_test() just above.
+/// Guide+X (and, on quirk devices, plain Guide - see handle_guide_button())
+/// toggle target - see app_store_ui.rs's own module doc comment. Opening
+/// is guarded to only ever happen while the shell already owns the
+/// screen - some other overlay view already up, or nothing running at
+/// all (`apps_running` unset) - so a live game is never covered by the
+/// Store popping up on top of it. Exiting is unconditional and falls back
+/// to `hide_overlay()`'s own "nothing running, show Home instead of
+/// blanking" guard, same as toggle_controller_test() just above.
 fn toggle_store(state: &Rc<ShellState>) {
     if state.view.get() == View::Store {
         hide_overlay(state);
-    } else {
+    } else if state.overlay_visible.get() || !state.apps_running.get() {
         show_overlay(state, View::Store);
     }
 }
