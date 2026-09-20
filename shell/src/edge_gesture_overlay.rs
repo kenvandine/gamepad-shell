@@ -7,8 +7,8 @@
 // user to just trust a bare threshold:
 //
 //  - When a touch lands inside an edge band, a subtle ring appears around
-//    it - "we saw a possible gesture start here".
-//  - A guide line grows from that same start point out to a fixed target -
+//    it and follows it every frame - "this is the touch we're reading".
+//  - A guide line grows from the gesture's start point out to a fixed target -
 //    where the touch needs to reach for the gesture to fire - so it reads
 //    as a finish line, not a value that shrinks out from under the finger
 //    as the touch approaches it. The line's direction still follows the
@@ -236,32 +236,32 @@ pub fn build(app: &adw::Application) -> Rc<EdgeGestureOverlay> {
     overlay
 }
 
-/// Draws the start-point ring and the start->target guide line - see this
-/// module's own doc comment for what each communicates. The line's start
-/// and end are both fixed for the lifetime of the gesture (the end is
-/// `target_fraction` out from the start, along the current drag direction);
-/// only the brightness split between its covered and not-yet-covered
-/// portions moves live, as a progress indicator.
+/// Draws the touch-following ring and the start->target guide line - see
+/// this module's own doc comment for what each communicates. The ring
+/// tracks the touch's *current* position every frame; the line's start and
+/// end stay fixed for the lifetime of the gesture (the end is
+/// `target_fraction` out from the start, along the current drag direction),
+/// with only the brightness split between its covered and not-yet-covered
+/// portions moving live, as a progress indicator.
 fn draw_gesture_guide(ctx: &gtk::cairo::Context, width: f64, height: f64, state: &GestureState) {
     let radius = width.min(height) * TOUCH_POINT_RADIUS_FRACTION;
     let start_x = state.start_x * width;
     let start_y = state.start_y * height;
-
-    ctx.set_line_width(1.5);
-    ctx.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.20);
-    ctx.arc(start_x, start_y, radius, 0.0, std::f64::consts::TAU);
-    let _ = ctx.fill();
-
-    ctx.set_line_width(3.0);
-    ctx.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.55);
-    ctx.arc(start_x, start_y, radius * RING_SCALE, 0.0, std::f64::consts::TAU);
-    let _ = ctx.stroke();
-
     let cur_x = state.cur_x * width;
     let cur_y = state.cur_y * height;
     let drag_x = cur_x - start_x;
     let drag_y = cur_y - start_y;
     let drag_len = drag_x.hypot(drag_y);
+
+    ctx.set_line_width(1.5);
+    ctx.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.20);
+    ctx.arc(cur_x, cur_y, radius, 0.0, std::f64::consts::TAU);
+    let _ = ctx.fill();
+
+    ctx.set_line_width(3.0);
+    ctx.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.55);
+    ctx.arc(cur_x, cur_y, radius * RING_SCALE, 0.0, std::f64::consts::TAU);
+    let _ = ctx.stroke();
 
     let (dir_x, dir_y) = if drag_len >= MIN_DRAG_FOR_DIRECTION_PX {
         (drag_x / drag_len, drag_y / drag_len)
