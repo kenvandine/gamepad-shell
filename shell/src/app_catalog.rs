@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use gio::prelude::*;
 use gio_unix::DesktopAppInfo;
 
+use crate::app_store;
 use crate::native_gamepad;
 
 /// Compile-time default; see main.rs's identical constant. Never present
@@ -204,6 +205,30 @@ fn should_show(info: &DesktopAppInfo) -> bool {
 /// entry Steam wrote for one of its installed games.
 fn is_steam_game(info: &DesktopAppInfo) -> bool {
     info.string("Exec").is_some_and(|exec| native_gamepad::steam_uri_from_exec(&exec).is_some())
+}
+
+/// snapd names every desktop file it writes `<snap>_<app>.desktop` (see
+/// `/var/lib/snapd/desktop/applications/`, confirmed live - e.g.
+/// `blender_blender.desktop`) - splitting on the first underscore recovers
+/// the snap name a given desktop-file id belongs to.
+fn snap_name_from_desktop_id(id: &str) -> Option<&str> {
+    id.split_once('_').map(|(snap, _rest)| snap)
+}
+
+/// Names of every game in this shell's own curated Snap Store catalog
+/// (see app_store.rs), read from the on-disk cache of the last successful
+/// fetch - no network call here, so this stays cheap enough to run on
+/// every `reload()`. Empty (not an error) before the Store has ever been
+/// opened once, or if the cache file is missing/unparseable.
+fn snap_store_game_names() -> HashSet<String> {
+    app_store::load_cached().map(|games| games.into_iter().map(|g| g.name).collect()).unwrap_or_default()
+}
+
+/// Whether `id` names a `.desktop` entry snapd wrote for a snap that is a
+/// known game in this shell's Store catalog - see
+/// `snap_name_from_desktop_id()`/`snap_store_game_names()`.
+fn is_snap_store_game(id: &str, game_names: &HashSet<String>) -> bool {
+    snap_name_from_desktop_id(id).is_some_and(|snap| game_names.contains(snap))
 }
 
 /// Resolves a store shortcut's bare `Icon=` name (Steam writes e.g.
@@ -464,6 +489,39 @@ impl AppCatalog {
         }
     }
 
+    /// Layers in every installed game from this shell's own curated Snap
+    /// Store catalog (see `is_snap_store_game()`) not already present -
+    /// the same additive idea as `append_steam_games()` right above, and
+    /// for the same reason: a game the user just installed from the Store
+    /// should show up in the default launcher view without them also
+    /// having to favorite it (see `app_store_ui::set_on_changed()`'s
+    /// `reload()` call in main.rs, which runs right after an install
+    /// completes). Never added to `favorites`, so `is_favorite()` stays
+    /// false and no pin badge shows, same as a Steam game. Skipped in
+    /// "show all" mode, where `append_all_installed()` already covers
+    /// every installed app including these.
+    fn append_snap_games(&mut self, seen: &mut HashSet<String>) {
+        let game_names = snap_store_game_names();
+        if game_names.is_empty() {
+            return;
+        }
+
+        for info in gio::AppInfo::all() {
+            let Some(desktop_info) = info.downcast_ref::<DesktopAppInfo>() else { continue };
+            if !should_show(desktop_info) {
+                continue;
+            }
+            let Some(id) = AppInfoExt::id(desktop_info) else { continue };
+            if seen.contains(id.as_str()) || !is_snap_store_game(&id, &game_names) {
+                continue;
+            }
+
+            let (launches, last_used) = apply_usage(&self.usage, &id);
+            self.apps.push(App { id: id.to_string(), source: AppSource::Gio(desktop_info.clone()), launches, last_used });
+            seen.insert(id.to_string());
+        }
+    }
+
     /// Directory Steam (and, later, other stores that write their own
     /// per-game shortcuts - GOG/Epic/etc.) puts its `.desktop` files in.
     ///
@@ -572,6 +630,7 @@ impl AppCatalog {
         let mut seen: HashSet<String> = self.apps.iter().map(|app| app.id.clone()).collect();
         if !self.show_all {
             self.append_steam_games(&mut seen);
+            self.append_snap_games(&mut seen);
         }
         // Runs in every mode - see append_store_shortcuts()'s doc comment
         // on why append_all_installed() can never cover this on its own.
@@ -612,7 +671,27 @@ mod tests {
         remove_if_present(&paths.user_apps_list);
         remove_if_present(&paths.system_apps_list);
         remove_if_present(&paths.usage_ini);
+        remove_if_present(&cached_catalog_path(paths));
         let _ = std::fs::remove_dir_all(store_shortcuts_dir_for_test(paths));
+    }
+
+    /// Mirrors `app_store::cache_path()`'s own derivation
+    /// (`$XDG_CACHE_HOME/gamepad-shell/store-catalog.json`) using
+    /// `paths.cache_home` rather than calling `glib::user_cache_dir()` a
+    /// second time - same reasoning as `store_shortcuts_dir_for_test()`.
+    fn cached_catalog_path(paths: &XdgPaths) -> PathBuf {
+        paths.cache_home.join("gamepad-shell/store-catalog.json")
+    }
+
+    /// Seeds a fake `store-catalog.json`, as if the Store view had already
+    /// fetched it once (see `app_store::fetch_blocking()`), so
+    /// `append_snap_games()` has catalog names to match against.
+    fn write_cached_catalog(paths: &XdgPaths, game_names: &[&str]) {
+        let games: Vec<String> = game_names
+            .iter()
+            .map(|name| format!(r#"{{"name":"{name}","title":"{name}","summary":""}}"#))
+            .collect();
+        write(&cached_catalog_path(paths), &format!(r#"{{"games":[{}]}}"#, games.join(",")));
     }
 
     /// Mirrors `AppCatalog::store_shortcuts_dir()`'s own derivation
@@ -667,11 +746,12 @@ mod tests {
         let catalog = AppCatalog::new();
         let ids = ids(&catalog);
 
-        assert_eq!(ids.len(), 4);
+        assert_eq!(ids.len(), 5);
         assert!(ids.contains(&"normal-one.desktop".to_string()));
         assert!(ids.contains(&"normal-two.desktop".to_string()));
         assert!(ids.contains(&"wm-class-app.desktop".to_string()));
         assert!(ids.contains(&"steam-game.desktop".to_string()));
+        assert!(ids.contains(&"snap-game_snap-game.desktop".to_string()));
         assert!(!catalog.show_all());
     }
 
@@ -711,6 +791,69 @@ mod tests {
         catalog.set_show_all(true);
 
         assert_eq!(ids(&catalog).iter().filter(|id| id.as_str() == "steam-game.desktop").count(), 1);
+    }
+
+    #[test]
+    fn snap_store_game_auto_surfaces_without_being_favorited() {
+        let _guard = test_lock().lock().unwrap();
+        let paths = init_xdg();
+        reset(&paths);
+        write(&paths.user_apps_list, "normal-one.desktop\n");
+        write_cached_catalog(&paths, &["snap-game"]);
+
+        let catalog = AppCatalog::new();
+
+        assert!(ids(&catalog).contains(&"snap-game_snap-game.desktop".to_string()));
+        assert!(!catalog.is_favorite("snap-game_snap-game.desktop"));
+    }
+
+    #[test]
+    fn snap_store_game_not_in_catalog_does_not_surface() {
+        let _guard = test_lock().lock().unwrap();
+        let paths = init_xdg();
+        reset(&paths);
+        write(&paths.user_apps_list, "normal-one.desktop\n");
+        // Cached catalog exists but does not mention "snap-game" - only a
+        // known game snap should auto-surface, not every snap-named
+        // desktop entry.
+        write_cached_catalog(&paths, &["some-other-game"]);
+
+        let catalog = AppCatalog::new();
+
+        assert!(!ids(&catalog).contains(&"snap-game_snap-game.desktop".to_string()));
+    }
+
+    #[test]
+    fn snap_store_game_already_curated_is_not_duplicated() {
+        let _guard = test_lock().lock().unwrap();
+        let paths = init_xdg();
+        reset(&paths);
+        write(&paths.user_apps_list, "normal-one.desktop\nsnap-game_snap-game.desktop\n");
+        write_cached_catalog(&paths, &["snap-game"]);
+
+        let catalog = AppCatalog::new();
+
+        assert_eq!(
+            ids(&catalog).iter().filter(|id| id.as_str() == "snap-game_snap-game.desktop").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn show_all_does_not_duplicate_snap_store_game() {
+        let _guard = test_lock().lock().unwrap();
+        let paths = init_xdg();
+        reset(&paths);
+        write(&paths.user_apps_list, "normal-one.desktop\n");
+        write_cached_catalog(&paths, &["snap-game"]);
+
+        let mut catalog = AppCatalog::new();
+        catalog.set_show_all(true);
+
+        assert_eq!(
+            ids(&catalog).iter().filter(|id| id.as_str() == "snap-game_snap-game.desktop").count(),
+            1
+        );
     }
 
     /// `parse_store_shortcut()` in isolation, independent of whether

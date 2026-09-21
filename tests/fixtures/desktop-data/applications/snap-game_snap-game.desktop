@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Snap Game
+Exec=env BAMF_DESKTOP_FILE_HINT=/var/lib/snapd/desktop/applications/snap-game_snap-game.desktop /snap/bin/snap-game
+Icon=snap-game
+Terminal=false
