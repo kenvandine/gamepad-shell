@@ -2572,8 +2572,9 @@ fn close_selection(state: &Rc<ShellState>) {
         }
     };
 
-    if let Some(id) = id {
-        force_close_toplevel(state, id);
+    match id {
+        Some(id) => force_close_toplevel(state, id),
+        None => tracing::info!(view = ?state.view.get(), "close_selection: no toplevel resolved, nothing to close"),
     }
 }
 
@@ -2587,9 +2588,11 @@ fn close_selection(state: &Rc<ShellState>) {
 const FORCE_CLOSE_GRACE: Duration = Duration::from_millis(3000);
 
 fn force_close_toplevel(state: &Rc<ShellState>, toplevel_id: u64) {
-    if let Some(client) = state.toplevels.borrow().as_ref() {
+    let sent = state.toplevels.borrow().as_ref().is_some_and(|client| {
         client.close(toplevel_id);
-    }
+        true
+    });
+    tracing::info!(toplevel_id, sent, "requested polite toplevel close");
 
     let held_state = state.clone();
     glib::source::timeout_add_local_once(FORCE_CLOSE_GRACE, move || {
@@ -2603,14 +2606,23 @@ fn on_force_close_timeout(state: &Rc<ShellState>, toplevel_id: u64) {
         .borrow()
         .as_ref()
         .and_then(|client| client.items().find(|t| t.id == toplevel_id).cloned());
-    let Some(toplevel) = toplevel else { return };
+    let Some(toplevel) = toplevel else {
+        tracing::info!(toplevel_id, "force-close timeout: toplevel already gone, nothing to do");
+        return;
+    };
     if toplevel.closed {
+        tracing::info!(toplevel_id, "force-close timeout: toplevel already closed politely");
         return;
     }
 
     let Some(id) = toplevels::resolve_app_info(toplevel.app_id.as_deref())
         .and_then(|info| info.id().map(|s| s.to_string()))
     else {
+        tracing::info!(
+            toplevel_id,
+            app_id = toplevel.app_id.as_deref(),
+            "force-close timeout: could not resolve app info for this toplevel, giving up"
+        );
         return;
     };
 
