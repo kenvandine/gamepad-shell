@@ -26,12 +26,16 @@
 #include <mir/graphics/platform.h>
 #include <mir/renderer/gl/gl_surface.h>
 #include <mir/renderers/gl/renderer.h>
+#include <mir/thread_name.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -53,6 +57,38 @@ auto executable_of(pid_t pid) -> std::string
 
     target[len] = '\0';
     return target;
+}
+
+/// True if a still-alive process named "Xwayland" has `parent_pid` as its
+/// parent. Used by main()'s Xwayland watchdog - see its own comment for
+/// why: MirAL's XWaylandConnector has no mechanism of its own to notice
+/// the Xwayland process it forked dying after a successful start, so this
+/// compositor has to watch for it externally via /proc instead.
+auto xwayland_child_running(pid_t parent_pid) -> bool
+{
+    std::error_code ec;
+    for (auto const& entry : std::filesystem::directory_iterator{"/proc", ec})
+    {
+        auto const name = entry.path().filename().string();
+        if (name.empty() || !std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isdigit(c); }))
+            continue;
+
+        std::ifstream status{entry.path() / "status"};
+        std::string line;
+        bool is_xwayland = false;
+        pid_t ppid = -1;
+        while (std::getline(status, line))
+        {
+            if (line.rfind("Name:", 0) == 0)
+                is_xwayland = line.find("Xwayland") != std::string::npos;
+            else if (line.rfind("PPid:", 0) == 0)
+                ppid = std::atoi(line.c_str() + 5);
+        }
+
+        if (is_xwayland && ppid == parent_pid)
+            return true;
+    }
+    return false;
 }
 
 /// Shell privileges are granted on the executable behind the connection, not
@@ -114,6 +150,46 @@ auto format_capture_state(bool enabled) -> std::string
 int main(int argc, char const* argv[])
 {
     miral::MirRunner runner{argc, argv};
+
+    // MirAL's XWaylandConnector lazily forks Xwayland on the first X11
+    // connection attempt, then hands it the listening sockets directly
+    // (Xwayland, not Mir, calls accept() on them from then on). If that
+    // Xwayland process later dies on its own, nothing in Mir notices:
+    // there is no SIGCHLD/pidfd watch anywhere in its frontend, so it
+    // just leaves its XWaylandServer pointing at a dead process forever,
+    // and every later X11 client fails to connect for the rest of this
+    // session - confirmed live debugging a gamepad-minecraft crash where
+    // only reinstalling/reverting gamepad-shell (which really just
+    // restarted this process) ever recovered it, regardless of which
+    // build was installed.
+    //
+    // We can't patch Mir's own frontend from here, so the recovery is
+    // coarser: watch our own child processes for an "Xwayland" that
+    // disappears after having been seen running, and fail out with a
+    // non-zero exit so restart-condition: on-failure (snap/snapcraft.yaml)
+    // restarts the whole session - the same recovery manual testing
+    // already confirmed works, just automatic instead of requiring
+    // someone to notice and SSH in.
+    std::thread xwayland_watchdog{[]
+        {
+            mir::set_thread_name("Xwayland watchdog");
+            auto const self_pid = getpid();
+            bool seen_running = false;
+            while (true)
+            {
+                std::this_thread::sleep_for(std::chrono::seconds(5));
+                if (xwayland_child_running(self_pid))
+                {
+                    seen_running = true;
+                }
+                else if (seen_running)
+                {
+                    std::cerr << "handheld: Xwayland exited unexpectedly; restarting the session to recover\n";
+                    std::_Exit(1);
+                }
+            }
+        }};
+    xwayland_watchdog.detach();
 
     miral::ExternalClientLauncher external_client;
     gp::ShellIpc ipc{runner};
