@@ -446,7 +446,18 @@ fn spawn_ffmpeg(
     }
 
     if audio_source.is_some() {
-        command.args(["-map", "0:v", "-map", "1:a"]);
+        // The pulse input is a live, unbounded stream that never sends
+        // EOF on its own - unlike the rawvideo input, which does once
+        // this process's own capture loop stops and drops its stdin
+        // pipe. Without `-shortest`, ffmpeg would keep waiting on that
+        // still-open audio input forever after the video side finishes,
+        // so this process's own `ffmpeg.wait()` (see main()) would
+        // never return - the Ctrl-C/caller-gone handling above stops
+        // *this* process's own capture loop just fine, but then hangs
+        // right there, confirmed live as "ctrl-c doesn't stop [the
+        // recording]". `-shortest` makes ffmpeg finalize the output as
+        // soon as the shorter (here, always the video) input ends.
+        command.args(["-map", "0:v", "-map", "1:a", "-shortest"]);
     }
 
     command.args([
