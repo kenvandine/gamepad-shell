@@ -641,10 +641,30 @@ apps:
       - wayland-client
       - home
       - system-observe
+      # gp-record.rs now captures system audio too (the default sink's
+      # monitor, via ffmpeg's own `pulse` input device) unless run with
+      # --no-audio - reaching PipeWire's Pulse-compat socket at
+      # .../snap.pipewire/pulse/native needs *both* of these, confirmed
+      # live via a real AppArmor DENIED (a `pactl` run inside this app's
+      # own confinement, connecting to that exact path, with only
+      # audio-record declared, was rejected outright): audio-record's
+      # own AppArmor rules (interfaces/builtin/audio_record.go, upstream
+      # snapd) are just a comment - by design, it is only a permission
+      # flag the audio service itself queries snapd for (whether to
+      # allow a *recording* stream at all) - every actual AppArmor rule
+      # for the socket path itself, including the
+      # `/run/user/[0-9]*/snap.pipewire/pulse/native` one this needs,
+      # lives on audio-playback instead (interfaces/builtin/
+      # audio_playback.go's `audioPlaybackConnectedPlugAppArmorCore`),
+      # same as the `gamepad-shell` app above (its own volume control
+      # needs both for exactly this reason too).
+      - audio-playback
+      - audio-record
     environment:
-      # libpulse.so.0 (needed unconditionally by ffmpeg's libavdevice, even
-      # though gp-record.rs's own encode path never touches PulseAudio -
-      # see the rust-bins part's libpulse0 stage-packages entry) has
+      # libpulse.so.0 (needed by ffmpeg's libavdevice, which now gets
+      # exercised for real via the `pulse` input device gp-record.rs
+      # adds when capturing audio - see the rust-bins part's libpulse0
+      # stage-packages entry) has
       # RUNPATH=/usr/lib/x86_64-linux-gnu/pulseaudio hardcoded in - the
       # host's path, same "compiled-in host path" class of problem as
       # every other *_PATH override in the gamepad-shell app above.

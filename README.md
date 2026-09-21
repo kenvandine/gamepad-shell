@@ -326,10 +326,12 @@ use them.
 
 * **`gp-shot [path]`** (default `handheld-screenshot.png`) - grabs a single
   frame and saves it as a PNG.
-* **`gamepad-record [-d seconds] [-fps N] <path.mp4>`** - grabs frames
-  continuously and pipes them into `ffmpeg` to encode an MP4; notices the
-  caller going away (e.g. the ssh session dropping) and still waits for
-  `ffmpeg` to finish writing a properly finalized file before exiting.
+* **`gamepad-record [-d seconds] [-fps N] [--no-audio] <path.mp4>`** -
+  grabs frames continuously and pipes them into `ffmpeg` to encode an MP4,
+  capturing system audio (the default sink's monitor, not the microphone)
+  alongside it unless `--no-audio` is given; notices the caller going away
+  (e.g. the ssh session dropping) and still waits for `ffmpeg` to finish
+  writing a properly finalized file before exiting.
 
 On a `.deb` install, both are on `$PATH` directly:
 

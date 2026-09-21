@@ -9,6 +9,13 @@
 // gamepad-compositor to use this, real device or nested dev session
 // alike.
 //
+// Audio is captured too, by default (disable with --no-audio): ffmpeg's
+// own `pulse` input device grabs the default sink's monitor (what's
+// actually playing - game audio, UI sounds - not the microphone) over
+// PipeWire's Pulse-compat socket, the same one shell/src/volume_manager.rs
+// talks to - see this file's own pulse_server() for the snap-confinement
+// path remap that mirrors that module's.
+//
 // Installed on the device as gamepad-record (see debian/rules); the
 // source stays gp-record.rs, this tree's convention for dev-tool source
 // files regardless of what the built binary ends up named. On a strict-
@@ -311,6 +318,73 @@ fn program_in_path(name: &str) -> bool {
     std::env::split_paths(&path).any(|dir| dir.join(name).is_file())
 }
 
+/// `unix:/run/user/<uid>/snap.pipewire/pulse/native`, only when running
+/// under this snap's own confinement - same socket
+/// shell/src/volume_manager.rs's own `pulse_server()` talks to (see that
+/// module's doc comment for why this specific path). Unlike that
+/// module's copy, this does *not* read `$XDG_RUNTIME_DIR` to build it:
+/// volume_manager.rs backs the `gamepad-shell` app, daemon-scope: user,
+/// which never goes through `snap run` and so keeps the bare,
+/// unconfined `$XDG_RUNTIME_DIR`; this binary backs the `record`/
+/// `screenshot` apps, which do go through `snap run` and get
+/// `$XDG_RUNTIME_DIR` remapped to a per-snap sandbox dir instead - the
+/// exact same problem snap/local/gamepad-wayland-client-launch's own
+/// doc comment describes and works around for `WAYLAND_DISPLAY`,
+/// confirmed live to also bite this real, unconfined `/run/user/<uid>`
+/// path every real Wayland/Pulse socket on the system actually lives
+/// under, snap or no snap, regardless of `$XDG_RUNTIME_DIR`'s value.
+/// `None` on the classic .deb, where ffmpeg's own default pulse socket
+/// discovery is already correct as-is. Duplicated here rather than
+/// shared via a common crate - see this file's own header comment on
+/// dev-tool sources staying self-contained.
+fn pulse_server() -> Option<String> {
+    std::env::var_os("SNAP")?;
+    Some(format!("unix:/run/user/{}/snap.pipewire/pulse/native", Uid::current()))
+}
+
+/// Shared by every Pulse-compat CLI tool this module shells out to
+/// (just `pactl`, for now) - mirrors shell/src/volume_manager.rs's own
+/// `pulse_command()` (see that module's doc comment for why the
+/// LD_LIBRARY_PATH append is needed under this snap's confinement).
+fn pulse_command(bin: &str) -> Command {
+    let mut command = Command::new(bin);
+    if let Some(server) = pulse_server() {
+        command.arg("--server").arg(server);
+    }
+    if let Some(snap) = std::env::var_os("SNAP") {
+        let mut lib_path = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
+        if !lib_path.is_empty() {
+            lib_path.push(":");
+        }
+        lib_path.push(std::path::Path::new(&snap).join("usr/lib/x86_64-linux-gnu/pulseaudio"));
+        command.env("LD_LIBRARY_PATH", lib_path);
+    }
+    command
+}
+
+/// The actual monitor source name for whatever the default sink
+/// currently is (e.g. `alsa_output.pci-....analog-stereo.monitor`) -
+/// resolved up front, rather than just handing ffmpeg's `pulse` indev
+/// the PulseAudio CLI's own `@DEFAULT_SINK@`/`@DEFAULT_MONITOR@`
+/// macro syntax, because that syntax is a `pactl`/`pa_simple`-only
+/// convenience: ffmpeg's indev looks up the device name it's given via
+/// `pa_context_get_source_info_by_name()` verbatim, which does not
+/// expand those macros - confirmed live, a real recording attempt
+/// against the literal string `@DEFAULT_MONITOR@` failed immediately
+/// with "Error opening input: No such process" (libpulse's
+/// PA_ERR_NOENTITY, translated to that string), never reaching
+/// ffmpeg's `default` per-device fallback since a name was given.
+/// `None` (and the caller falls back to video-only) if pactl is
+/// missing or there is no default sink to have a monitor of.
+fn default_monitor_source() -> Option<String> {
+    let output = pulse_command("pactl").arg("get-default-sink").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let sink = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!sink.is_empty()).then(|| format!("{sink}.monitor"))
+}
+
 /// Runs in the forked child, before exec - puts ffmpeg in its own process
 /// group so a Ctrl-C in a real interactive terminal, which sends SIGINT to
 /// the whole foreground process group, does not reach it directly (it
@@ -322,46 +396,87 @@ fn program_in_path(name: &str) -> bool {
 /// moov-atom-less, truncated MP4 in real (Ctrl-C in a terminal) use, a
 /// failure `kill -INT` on just this process's PID during development
 /// never exercised.
-fn spawn_ffmpeg(output_path: &str, width: u32, height: u32, fps: u32, pix_fmt: &str) -> std::io::Result<Child> {
-    unsafe {
-        Command::new("ffmpeg")
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "warning",
-                "-nostats",
-                "-y",
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                pix_fmt,
-                "-video_size",
-                &format!("{width}x{height}"),
-                "-framerate",
-                &fps.to_string(),
-                "-i",
-                "pipe:0",
-                // yuv444p (full chroma, no subsampling) + crf 0 = lossless
-                // libx264 - screen content (flat fills, text edges) shows
-                // visible color fringing under yuv420p's 2x2 subsampling.
-                // Bigger files and a profile not every player supports,
-                // but this is a QA/bug-report tool - quality wins.
-                "-pix_fmt",
-                "yuv444p",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "0",
-                "-movflags",
-                "+faststart",
-                output_path,
-            ])
-            .stdin(Stdio::piped())
-            .pre_exec(|| nix::unistd::setpgid(Pid::from_raw(0), Pid::from_raw(0)).map_err(std::io::Error::from))
-            .spawn()
+fn spawn_ffmpeg(
+    output_path: &str,
+    width: u32,
+    height: u32,
+    fps: u32,
+    pix_fmt: &str,
+    audio_source: Option<&str>,
+    pulse_server: Option<&str>,
+) -> std::io::Result<Child> {
+    let mut command = Command::new("ffmpeg");
+    command.args(["-hide_banner", "-loglevel", "warning", "-nostats", "-y"]);
+
+    // Input 0: the raw frames this process writes to ffmpeg's stdin as
+    // they're captured.
+    command.args([
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        pix_fmt,
+        "-video_size",
+        &format!("{width}x{height}"),
+        "-framerate",
+        &fps.to_string(),
+        "-i",
+        "pipe:0",
+    ]);
+
+    if let Some(source) = audio_source {
+        // Input 1: the default sink's monitor - what's actually playing
+        // on the device (game audio, UI sounds), not the microphone,
+        // since this is meant to capture a demo of the shell/game, not
+        // commentary over it. Resolved to an actual source name by the
+        // caller (see default_monitor_source()'s own doc comment for
+        // why this cannot just be the `@DEFAULT_MONITOR@` macro).
+        // `-server` overrides the pulse indev's own default socket
+        // discovery for the snap build, same "compiled-in host path"
+        // fixup pulse_server()'s own doc comment describes for the
+        // `pactl`/`paplay` case in shell/src/volume_manager.rs; given
+        // right before this input's own `-i`, not as a process env
+        // var, since options placed before an `-i` apply only to that
+        // one input, not every input on the command line (the
+        // rawvideo input above takes none of these pulse-specific
+        // options).
+        if let Some(server) = pulse_server {
+            command.args(["-server", server]);
+        }
+        command.args(["-f", "pulse", "-i", source]);
     }
+
+    if audio_source.is_some() {
+        command.args(["-map", "0:v", "-map", "1:a"]);
+    }
+
+    command.args([
+        // yuv444p (full chroma, no subsampling) + crf 0 = lossless
+        // libx264 - screen content (flat fills, text edges) shows
+        // visible color fringing under yuv420p's 2x2 subsampling.
+        // Bigger files and a profile not every player supports,
+        // but this is a QA/bug-report tool - quality wins.
+        "-pix_fmt",
+        "yuv444p",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "0",
+    ]);
+
+    if audio_source.is_some() {
+        command.args(["-c:a", "aac", "-b:a", "192k"]);
+    }
+
+    command.args(["-movflags", "+faststart", output_path]);
+    command.stdin(Stdio::piped());
+
+    unsafe {
+        command.pre_exec(|| nix::unistd::setpgid(Pid::from_raw(0), Pid::from_raw(0)).map_err(std::io::Error::from));
+    }
+
+    command.spawn()
 }
 
 /// The captured buffer's stride can be wider than width * bytes-per-pixel
@@ -386,12 +501,14 @@ struct Args {
     output_path: Option<String>,
     duration_seconds: u64,
     fps: u32,
+    audio: bool,
 }
 
 fn parse_args() -> Result<Args, ExitCode> {
     let mut output_path = None;
     let mut duration_seconds = 0u64;
     let mut fps = DEFAULT_FPS;
+    let mut audio = true;
 
     let args: Vec<String> = std::env::args().collect();
     let mut i = 1;
@@ -409,13 +526,18 @@ fn parse_args() -> Result<Args, ExitCode> {
                 i += 1;
                 fps = args[i].parse().unwrap_or(0);
             }
+            "--no-audio" => {
+                audio = false;
+            }
             "-h" | "--help" => {
                 println!(
-                    "Usage: {} [-o FILE] [-d SECONDS] [-r FPS] [FILE]\n\
-                     Records the handheld's screen to an MP4 until Ctrl-C or -d elapses.\n\
+                    "Usage: {} [-o FILE] [-d SECONDS] [-r FPS] [--no-audio] [FILE]\n\
+                     Records the handheld's screen (and its system audio, by\n\
+                     default) to an MP4 until Ctrl-C or -d elapses.\n\
                      \x20 -o, --output FILE     output path (default: handheld-demo-<timestamp>.mp4)\n\
                      \x20 -d, --duration SECS   stop automatically after this many seconds\n\
-                     \x20 -r, --fps FPS         capture rate (default: {DEFAULT_FPS})",
+                     \x20 -r, --fps FPS         capture rate (default: {DEFAULT_FPS})\n\
+                     \x20     --no-audio        video only, skip capturing system audio",
                     args[0]
                 );
                 return Err(ExitCode::SUCCESS);
@@ -428,7 +550,7 @@ fn parse_args() -> Result<Args, ExitCode> {
         i += 1;
     }
 
-    Ok(Args { output_path, duration_seconds, fps })
+    Ok(Args { output_path, duration_seconds, fps, audio })
 }
 
 fn main() -> ExitCode {
@@ -527,7 +649,27 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
 
-    let mut ffmpeg = match spawn_ffmpeg(&output_path, rec.width, rec.height, args.fps, pix_fmt) {
+    let pulse_server = pulse_server();
+    let audio_source = if args.audio {
+        match default_monitor_source() {
+            Some(source) => Some(source),
+            None => {
+                eprintln!("could not determine the default audio sink's monitor; recording video only");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let mut ffmpeg = match spawn_ffmpeg(
+        &output_path,
+        rec.width,
+        rec.height,
+        args.fps,
+        pix_fmt,
+        audio_source.as_deref(),
+        pulse_server.as_deref(),
+    ) {
         Ok(child) => child,
         Err(error) => {
             eprintln!("cannot start ffmpeg: {error}");
@@ -541,10 +683,11 @@ fn main() -> ExitCode {
         frame_count = 1;
 
         eprintln!(
-            "recording {}x{} at {} fps to {output_path}{} - Ctrl-C to stop",
+            "recording {}x{} at {} fps{} to {output_path}{} - Ctrl-C to stop",
             rec.width,
             rec.height,
             args.fps,
+            if audio_source.is_some() { " with audio" } else { " (video only)" },
             if args.duration_seconds > 0 { " (auto-stops)" } else { "" }
         );
 
