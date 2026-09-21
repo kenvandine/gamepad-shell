@@ -233,14 +233,13 @@ struct ShellState {
     apps_running: Cell<bool>,
     /// App id -> PID of the process this shell itself launched it as,
     /// pruned as toplevels close - see prune_launch_pids()/
-    /// force_close_toplevel(). Only launch_steam_game_in_gamepadui()
-    /// still populates this (it execs Steam directly, so it has a real
-    /// pid); launch_app()'s normal path goes through
+    /// force_close_toplevel(). Nothing currently inserts into this map:
+    /// `launch_app()`'s normal path goes through
     /// io.snapcraft.PrivilegedDesktopLauncher over D-Bus instead (see its
-    /// own doc comment), which is fire-and-forget with no pid available,
-    /// so apps launched that way get no force-kill backup - only the
-    /// polite toplevel close() request, same as anything already running
-    /// when the shell started.
+    /// own doc comment), which is fire-and-forget with no pid available.
+    /// Apps launched that way still get a force-kill backup, just not
+    /// through this map - see `on_force_close_timeout()`'s systemd-scope
+    /// fallback.
     launch_pids: RefCell<HashMap<String, nix::unistd::Pid>>,
     /// The floating "Starting <App>..." pill shown while `pending_launch`
     /// is `Some` - see `show_launch_banner()`. A sibling overlay child of
@@ -2580,10 +2579,11 @@ fn close_selection(state: &Rc<ShellState>) {
 
 /// `zwlr_foreign_toplevel_handle_v1_close()` only asks nicely; a game that
 /// never hooks up a close handler (the common case) would otherwise sit
-/// there forever. Backed up with `killpg()` if the toplevel is still
-/// around after a few seconds. Only apps this shell itself launched (see
-/// `launch_app()`, which gives each its own session) can be force-killed
-/// this way.
+/// there forever. Backed up after a few seconds if the toplevel is still
+/// around: `killpg()` for the rare app this shell holds a real pid for
+/// (see `launch_pids`), and stopping its systemd scope for everything
+/// else - which today means every snap, since that's how they're all
+/// launched. See `on_force_close_timeout()`.
 const FORCE_CLOSE_GRACE: Duration = Duration::from_millis(3000);
 
 fn force_close_toplevel(state: &Rc<ShellState>, toplevel_id: u64) {
@@ -2614,20 +2614,101 @@ fn on_force_close_timeout(state: &Rc<ShellState>, toplevel_id: u64) {
         return;
     };
 
-    let Some(pid) = state.launch_pids.borrow_mut().remove(&id) else {
+    if let Some(pid) = state.launch_pids.borrow_mut().remove(&id) {
+        // pid <= 1 should be impossible (the pid callback only fires with
+        // a real child pid) but killpg(0, ...) would take out our own
+        // session, so refuse to gamble on that.
+        if pid.as_raw() > 1 {
+            tracing::info!(
+                id,
+                pid = pid.as_raw(),
+                "app ignored the close request; killing"
+            );
+            let _ = nix::sys::signal::killpg(pid, nix::sys::signal::Signal::SIGKILL);
+        }
+        return;
+    }
+
+    // No tracked pid - the common case (see `launch_pids`' doc comment).
+    // Fall back to stopping the systemd scope snapd launched the app in,
+    // if `id` looks like one of its desktop-file ids.
+    tracing::info!(id, "app ignored the close request; stopping its systemd scope");
+    stop_snap_app_scope(&id);
+}
+
+/// Best-effort backup for `on_force_close_timeout()`, for apps
+/// `launch_pids` has no pid for - in practice, every snap, since they're
+/// all launched via `open_desktop_entry()`'s fire-and-forget D-Bus call
+/// (see its doc comment). snapd runs those through `systemd-run --user
+/// --collect --`, which puts the app in its own transient scope
+/// (`snap.<snap-name>.<app-name>-<uuid>.scope`) but hands nothing back to
+/// identify it - not a pid, not the unit name.
+///
+/// Rather than try to capture that unit name at launch time, this looks
+/// it up on demand: snap desktop-file ids are always
+/// "<snap-name>_<app-name>" (see /var/lib/snapd/desktop/applications/,
+/// e.g. gamepad-ai-chat's own "gamepad-ai-chat_gamepad-ai-chat.desktop"),
+/// and snap names can't contain underscores, so splitting `id` on the
+/// first `_` reliably recovers both halves of the scope's glob pattern.
+/// `ListUnitsByPatterns` resolves that glob to whatever the live uuid
+/// actually is, and `StopUnit` on the result - unlike a raw pid kill -
+/// lets systemd's own `KillMode=control-group` handling for the scope
+/// cascade the kill to every process in the app's cgroup, including any
+/// children it spawned. Confirmed live against gamepad-ai-chat: a
+/// SIGKILL to just its tracked leader pid orphaned the model-server
+/// processes it had spawned; `systemctl --user stop` on its scope did
+/// not.
+///
+/// Silently gives up at any step (not a snap's id, systemd not reachable,
+/// no matching unit) - this is a backup for a backup, and `id` not
+/// looking like "<snap>_<app>" just means it wasn't a snap launch, not an
+/// error.
+fn stop_snap_app_scope(id: &str) {
+    let Some((snap_name, app_name)) = id.split_once('_') else {
+        return;
+    };
+    let pattern = format!("snap.{snap_name}.{app_name}-*.scope");
+
+    let Ok(connection) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
         return;
     };
 
-    // pid <= 1 should be impossible (the pid callback only fires with a
-    // real child pid) but killpg(0, ...) would take out our own session,
-    // so refuse to gamble on that.
-    if pid.as_raw() > 1 {
-        tracing::info!(
-            id,
-            pid = pid.as_raw(),
-            "app ignored the close request; killing"
+    let no_states: Vec<String> = Vec::new();
+    let patterns = vec![pattern.clone()];
+    let Ok(reply) = connection.call_sync(
+        Some("org.freedesktop.systemd1"),
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+        "ListUnitsByPatterns",
+        Some(&(no_states, patterns).to_variant()),
+        None,
+        gio::DBusCallFlags::NONE,
+        -1,
+        gio::Cancellable::NONE,
+    ) else {
+        return;
+    };
+
+    // Reply is `(a(ssssssouso))`: a 1-tuple wrapping an array of unit-info
+    // tuples. Only the first field of each (the unit name) is needed.
+    let units = reply.child_value(0);
+    for i in 0..units.n_children() {
+        let Some(unit_name) = units.child_value(i).child_value(0).str().map(str::to_string)
+        else {
+            continue;
+        };
+        tracing::info!(id, unit = unit_name, pattern, "stopping app's systemd scope");
+        let _ = connection.call_sync(
+            Some("org.freedesktop.systemd1"),
+            "/org/freedesktop/systemd1",
+            "org.freedesktop.systemd1.Manager",
+            "StopUnit",
+            Some(&(unit_name.as_str(), "replace").to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
         );
-        let _ = nix::sys::signal::killpg(pid, nix::sys::signal::Signal::SIGKILL);
     }
 }
 
