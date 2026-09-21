@@ -43,9 +43,6 @@ code next — either from the Steam Mobile app or your email.
 
 ![the Steam Guard code entry screen in Big Picture mode.](screenshots/13-steam-guard-code.png)
 
-> 🖼️ **Screenshot needed:** `screenshots/13-steam-guard-code.png` — the
-> Steam Guard code entry screen in Big Picture mode.
-
 Type the code the same way as your password, then press **A** to confirm.
 
 ## You're in
