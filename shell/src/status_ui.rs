@@ -37,7 +37,9 @@ pub struct StatusWidgets {
 
 fn make_icon(icon_name: &str) -> gtk::Image {
     let icon = gtk::Image::from_icon_name(icon_name);
-    icon.set_pixel_size(20);
+    // Matches the -gtk-icon-size of the circular top-bar buttons' emblems
+    // (style.css) so the status icons and button emblems line up in size.
+    icon.set_pixel_size(26);
     icon
 }
 

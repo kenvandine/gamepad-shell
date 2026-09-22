@@ -136,14 +136,14 @@ window.shell-overlay {
  * end_box's, so an extra margin here would read as a bigger gap on one
  * side of it than the others. */
 button.volume-button {
-  padding: 8px;
+  padding: 5px;
   border-radius: 999px;
   border: 1px solid alpha(#FFFFFF, 0.15);
   background-image: none;
   background-color: alpha(#FFFFFF, 0.08);
   color: @shell_fg;
-  min-width: 38px;
-  min-height: 38px;
+  min-width: 44px;
+  min-height: 44px;
   transition: background-color 140ms ease-out,
               border-color 140ms ease-out,
               box-shadow 140ms ease-out;
@@ -175,14 +175,14 @@ button.volume-button:focus:hover {
 
 button.settings-button,
 button.power-button {
-  padding: 8px;
+  padding: 5px;
   border-radius: 999px;
   border: 1px solid alpha(#FFFFFF, 0.15);
   background-image: none;
   background-color: alpha(#FFFFFF, 0.08);
   color: @shell_fg;
-  min-width: 38px;
-  min-height: 38px;
+  min-width: 44px;
+  min-height: 44px;
   margin-left: 10px;
   transition: background-color 140ms ease-out,
               border-color 140ms ease-out,
@@ -205,6 +205,17 @@ button.power-button:focus:hover {
   border-color: @ubuntu_orange;
   box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.4);
   outline: none;
+}
+
+/* Emblem size inside the circular top-bar buttons.  The circle is 56px
+ * across (1px border + 5px padding + 44px content, each side); a 26px
+ * emblem spans about half the circle - big enough to read at arm's
+ * length, with a comfortable ring left around it.  Left at GTK's default 16px
+ * the emblems looked lost in the middle of a lot of empty ring. */
+button.volume-button image,
+button.settings-button image,
+button.power-button image {
+  -gtk-icon-size: 26px;
 }
 
 /* --------------------------------------------- power/volume popovers */
