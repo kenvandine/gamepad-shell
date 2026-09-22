@@ -1,3 +1,11 @@
+gamepad-shell (0.2.3) resolute; urgency=medium
+
+  * Top bar: enlarge the emblems in the circular volume/settings/power
+    buttons so they better fill their circles, and size the network,
+    Bluetooth and battery status icons to match.
+
+ -- Ken VanDine <ken.vandine@canonical.com>  Tue, 22 Sep 2026 16:00:00 -0400
+
 gamepad-shell (0.2.2) resolute; urgency=medium
 
   * Edge gestures: interfere less with touch games - narrow the edge band
