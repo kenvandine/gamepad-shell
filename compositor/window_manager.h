@@ -102,6 +102,10 @@ private:
         /// swipe that keeps moving after crossing the threshold doesn't
         /// send it again before the finger lifts.
         bool fired = false;
+        /// Set once "edge-gesture-start" has been sent to the shell - held
+        /// back until the touch has moved guide_reveal_fraction inward, so
+        /// a tap that never becomes a swipe never shows a guide either.
+        bool revealed = false;
     };
     EdgeGesture edge_gesture;
 

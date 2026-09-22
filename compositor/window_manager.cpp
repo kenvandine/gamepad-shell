@@ -56,8 +56,34 @@ auto constexpr modifier_mask =
 /// (swipe_downward_ratio) is what keeps this longer drag from being
 /// mistaken for a scroll/pan on the way in. GAMEPAD_DEBUG_TOUCH=1 logs
 /// each stage live (see debug_touch below) if either needs another pass.
-auto constexpr edge_band_fraction = 0.06f;
-auto constexpr swipe_commit_fraction = 0.15f;
+///
+/// edge_band_fraction was then narrowed again, and changed to measure
+/// against the output's *shorter* dimension on every edge, once touch
+/// games came into play: every touch-down inside the band is swallowed
+/// before it is known to be a swipe, so at 6% of each axis a game's own
+/// buttons near an edge (up to ~9mm in on a 7" panel's sides) could not
+/// be tapped at all. A real bezel swipe starts off the glass, so its
+/// first touch sample lands within a few pixels of the edge anyway - a
+/// thin band (~3mm on the MSI Claw's 7" panel, ~3.5mm on the Legion Go
+/// S's 8") still catches those while leaving deliberate taps near an edge
+/// to the game. The shorter dimension keeps the band the same physical
+/// width on every edge, rather than top/bottom being ~40% thinner than
+/// left/right the way a per-axis fraction of a 16:9 panel made them.
+///
+/// swipe_commit_fraction moved to the shorter dimension for the same
+/// reason: at 15% of each axis a top/bottom swipe fired after ~13mm on a
+/// 16:9 panel but a left/right one needed ~23mm. It now keeps the ~23mm
+/// the left/right swipes were tuned at (0.15 of 1920px) on every edge -
+/// 0.27 of the shorter side, ~23mm on the MSI Claw's 7" 1920x1080 panel.
+auto constexpr edge_band_fraction = 0.035f;
+auto constexpr swipe_commit_fraction = 0.27f;
+
+/// How far a tracked touch must travel inward (as a fraction of the
+/// output's shorter dimension, like the two above) before the shell's
+/// guide is shown at all. A tap that lands in the edge band is
+/// still swallowed, but no longer also flashes a guide line over the game
+/// for a gesture that was never going to happen.
+auto constexpr guide_reveal_fraction = 0.02f;
 
 /// How far off-axis a swipe may drift and still count, expressed as the
 /// ratio the in-axis delta must exceed the off-axis one by. 1.0 is a 45°
@@ -385,16 +411,19 @@ void gp::WindowManager::close_active_application()
 /// the same control socket - the shell has no way to see these touches
 /// itself (see this method's own doc comment in window_manager.h), so it
 /// relies entirely on this method telling it what to draw:
-///   "edge-gesture-start <edge> <x> <y> <remaining>" - tracking just started
+///   "edge-gesture-start <edge> <x> <y> <remaining>" - moved guide_reveal_fraction in
 ///   "edge-gesture-update <x> <y> <remaining>"        - still tracking, not yet fired
 ///   "edge-gesture-end"                               - fired, lost, or lifted
+/// None of these are sent for a touch that never moves guide_reveal_fraction
+/// inward (e.g. a tap on a game's button inside the edge band); "start"
+/// carries the original touch-down point, not the current one.
 /// <edge> is one of left/right/top/bottom; <x>/<y> are the touch's current
 /// position as a 0..1 fraction of the output's width/height; <remaining>
 /// is how much farther along the gesture's primary axis the touch still
 /// has to travel before it fires, as a 0..1 fraction of that axis's own
 /// dimension (width for left/right, height for top/bottom) - i.e. what the
 /// shell needs to size the "swipe this much farther" guide arrow.
-/// "start" carries its own <remaining> (always swipe_commit_fraction, since
+/// "start" carries its own <remaining> (always the full commit distance, since
 /// no distance has been covered yet) rather than leaving the shell to
 /// assume a value for the gap before the first "update" arrives - the
 /// first frame drawn must already be correct, since a real swipe can fire
@@ -423,6 +452,11 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
     auto const output = tools.active_output();
     auto const width = static_cast<float>(output.size.width.as_int());
     auto const height = static_cast<float>(output.size.height.as_int());
+    // Band, reveal and commit distances are all measured against the
+    // shorter dimension so they are the same physical size on every edge -
+    // see edge_band_fraction's own doc comment.
+    auto const short_side = std::min(width, height);
+    auto const commit_px = short_side * swipe_commit_fraction;
     auto const point_count = mir_touch_event_point_count(event);
 
     // Named apart from EdgeGesture::Edge's own enumerators (a case label
@@ -452,8 +486,9 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
                 if (debug_touch)
                     std::cerr << "handheld: edge gesture ended (touch up), fired="
                               << edge_gesture.fired << '\n';
+                if (edge_gesture.revealed)
+                    ipc.send("edge-gesture-end");
                 edge_gesture = {};
-                ipc.send("edge-gesture-end");
                 return true;
             }
 
@@ -491,7 +526,7 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
                     primary_delta = dx;
                     primary_dimension = width;
                     auto const ratio = dy >= 0 ? swipe_downward_ratio : swipe_straightness_ratio;
-                    if (dx > width * swipe_commit_fraction && dx > ratio * std::abs(dy))
+                    if (dx > commit_px && dx > ratio * std::abs(dy))
                         command = "switcher-next";
                     break;
                 }
@@ -500,20 +535,20 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
                     primary_delta = -dx;
                     primary_dimension = width;
                     auto const ratio = dy >= 0 ? swipe_downward_ratio : swipe_straightness_ratio;
-                    if (-dx > width * swipe_commit_fraction && -dx > ratio * std::abs(dy))
+                    if (-dx > commit_px && -dx > ratio * std::abs(dy))
                         command = "qam-show";
                     break;
                 }
                 case EdgeGesture::Edge::top:
                     primary_delta = dy;
                     primary_dimension = height;
-                    if (dy > height * swipe_commit_fraction && dy > swipe_straightness_ratio * std::abs(dx))
+                    if (dy > commit_px && dy > swipe_straightness_ratio * std::abs(dx))
                         command = "home-show";
                     break;
                 case EdgeGesture::Edge::bottom:
                     primary_delta = -dy;
                     primary_dimension = height;
-                    if (-dy > height * swipe_commit_fraction && -dy > swipe_straightness_ratio * std::abs(dx))
+                    if (-dy > commit_px && -dy > swipe_straightness_ratio * std::abs(dx))
                         command = "osk-show";
                     break;
                 case EdgeGesture::Edge::none:
@@ -531,11 +566,37 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
                     // disappear immediately rather than linger showing
                     // the last pre-fire frame until the finger actually
                     // lifts.
-                    ipc.send("edge-gesture-end");
+                    if (edge_gesture.revealed)
+                        ipc.send("edge-gesture-end");
+                    edge_gesture.revealed = false;
+                }
+                else if (!edge_gesture.revealed && primary_delta < short_side * guide_reveal_fraction)
+                {
+                    // Not far enough inward yet to look like a swipe
+                    // rather than a tap - keep the guide hidden.
                 }
                 else
                 {
-                    auto const commit_px = primary_dimension * swipe_commit_fraction;
+                    if (!edge_gesture.revealed)
+                    {
+                        edge_gesture.revealed = true;
+                        if (debug_touch)
+                            std::cerr << "handheld: edge gesture guide revealed (dx=" << dx << " dy=" << dy
+                                      << ")\n";
+
+                        // From the original touch-down point, not the
+                        // current one, so the guide's target line still
+                        // measures the full commit distance from where
+                        // the swipe actually began; the update right
+                        // below then moves the ring to the touch.
+                        std::ostringstream start;
+                        start.precision(4);
+                        start << std::fixed << "edge-gesture-start " << edge_name(edge_gesture.edge) << ' '
+                              << (edge_gesture.start_x / width) << ' ' << (edge_gesture.start_y / height) << ' '
+                              << (commit_px / primary_dimension);
+                        ipc.send(start.str());
+                    }
+
                     auto const remaining = std::clamp(commit_px - primary_delta, 0.0f, commit_px) / primary_dimension;
 
                     std::ostringstream out;
@@ -553,8 +614,9 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
         // the same as it lifting, rather than leaving tracking stuck on.
         if (debug_touch)
             std::cerr << "handheld: edge gesture lost its tracked touch, resetting\n";
+        if (edge_gesture.revealed)
+            ipc.send("edge-gesture-end");
         edge_gesture = {};
-        ipc.send("edge-gesture-end");
         return false;
     }
 
@@ -589,14 +651,15 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
         auto const x = mir_touch_event_axis_value(event, i, mir_touch_axis_x);
         auto const y = mir_touch_event_axis_value(event, i, mir_touch_axis_y);
 
+        auto const band = short_side * edge_band_fraction;
         auto edge = EdgeGesture::Edge::none;
-        if (x < width * edge_band_fraction)
+        if (x < band)
             edge = EdgeGesture::Edge::left;
-        else if (x > width * (1 - edge_band_fraction))
+        else if (x > width - band)
             edge = EdgeGesture::Edge::right;
-        else if (y < height * edge_band_fraction)
+        else if (y < band)
             edge = EdgeGesture::Edge::top;
-        else if (y > height * (1 - edge_band_fraction))
+        else if (y > height - band)
             edge = EdgeGesture::Edge::bottom;
 
         if (edge == EdgeGesture::Edge::none)
@@ -619,14 +682,9 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
             .start_y = y,
             .fired = false};
 
-        // No distance has been covered yet, so "remaining" is simply the
-        // full commit distance - see this method's own doc comment for why
-        // this is sent up front rather than left for the first "update".
-        std::ostringstream out;
-        out.precision(4);
-        out << std::fixed << "edge-gesture-start " << edge_name(edge) << ' ' << (x / width) << ' ' << (y / height)
-            << ' ' << swipe_commit_fraction;
-        ipc.send(out.str());
+        // Nothing is sent to the shell yet - "edge-gesture-start" waits
+        // until the touch has moved guide_reveal_fraction inward (see the
+        // tracking branch above), so a tap here shows no guide.
         return true;
     }
 

@@ -6,8 +6,13 @@
 // gestures show a peek of what's about to happen rather than asking the
 // user to just trust a bare threshold:
 //
-//  - When a touch lands inside an edge band, a subtle ring appears around
-//    it and follows it every frame - "this is the touch we're reading".
+//  - A small marker stays at the point the touch started from - "this is
+//    where we caught it". A real bezel swipe starts off the glass, so that
+//    point is usually right at the screen edge; the marker is nudged just
+//    far enough inward to be fully visible rather than drawn half off it.
+//  - A larger halo follows the touch every frame - "this is the touch
+//    we're reading" - sized to show around a thumb rather than vanish
+//    underneath it.
 //  - A guide line grows from the gesture's start point out to a fixed target -
 //    where the touch needs to reach for the gesture to fire - so it reads
 //    as a finish line, not a value that shrinks out from under the finger
@@ -113,15 +118,20 @@ pub struct EdgeGestureOverlay {
     state: RefCell<Option<GestureState>>,
 }
 
-/// Nominal radius of the nominal "touch point" the ring/dot are drawn
-/// around, as a fraction of the shorter output dimension - there is no
-/// real touch-contact size on the wire (see window_manager.cpp's own
-/// comment on why), so this is a fixed stand-in tuned to look like a
-/// fingertip rather than a pinprick or a palm.
-const TOUCH_POINT_RADIUS_FRACTION: f64 = 0.014;
-/// "About 15% larger than the touch point" - the outer ring's radius as a
-/// multiple of TOUCH_POINT_RADIUS_FRACTION.
+/// Radius of the start-point marker's filled dot, as a fraction of the
+/// shorter output dimension - there is no real touch-contact size on the
+/// wire (see window_manager.cpp's own comment on why), so this is a fixed
+/// stand-in. It marks a point the finger has already left, so it only
+/// needs to be visible, not to frame anything.
+const START_MARKER_RADIUS_FRACTION: f64 = 0.014;
+/// "About 15% larger than the dot" - the start marker's outer ring radius
+/// as a multiple of START_MARKER_RADIUS_FRACTION.
 const RING_SCALE: f64 = 1.15;
+/// Radius of the halo that follows the live touch, as a fraction of the
+/// shorter output dimension - about 5mm on a 7" panel, so it reads as a
+/// ring around a thumb rather than a dot hidden underneath one (the
+/// start marker's own size was, which is why this is separate).
+const TOUCH_HALO_RADIUS_FRACTION: f64 = 0.06;
 /// Below this many pixels of actual movement, the arrow falls back to
 /// `TouchEdge::canonical_direction()` rather than normalizing near-zero
 /// noise into a direction that means nothing yet.
@@ -236,15 +246,16 @@ pub fn build(app: &adw::Application) -> Rc<EdgeGestureOverlay> {
     overlay
 }
 
-/// Draws the touch-following ring and the start->target guide line - see
-/// this module's own doc comment for what each communicates. The ring
-/// tracks the touch's *current* position every frame; the line's start and
+/// Draws the start marker, the touch-following halo and the start->target
+/// guide line - see this module's own doc comment for what each
+/// communicates. The halo tracks the touch's *current* position every
+/// frame; the marker and the line's start and
 /// end stay fixed for the lifetime of the gesture (the end is
 /// `target_fraction` out from the start, along the current drag direction),
 /// with only the brightness split between its covered and not-yet-covered
 /// portions moving live, as a progress indicator.
 fn draw_gesture_guide(ctx: &gtk::cairo::Context, width: f64, height: f64, state: &GestureState) {
-    let radius = width.min(height) * TOUCH_POINT_RADIUS_FRACTION;
+    let short_side = width.min(height);
     let start_x = state.start_x * width;
     let start_y = state.start_y * height;
     let cur_x = state.cur_x * width;
@@ -253,14 +264,33 @@ fn draw_gesture_guide(ctx: &gtk::cairo::Context, width: f64, height: f64, state:
     let drag_y = cur_y - start_y;
     let drag_len = drag_x.hypot(drag_y);
 
-    ctx.set_line_width(1.5);
-    ctx.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.20);
-    ctx.arc(cur_x, cur_y, radius, 0.0, std::f64::consts::TAU);
+    // Start marker - only the marker itself is nudged on-screen (see
+    // start_marker_center()); the guide line below still starts from the
+    // real start point, so its length stays the true commit distance.
+    let marker_radius = short_side * START_MARKER_RADIUS_FRACTION;
+    let marker_ring_width = 3.0;
+    let (marker_x, marker_y) = start_marker_center(
+        start_x,
+        start_y,
+        width,
+        height,
+        marker_radius * RING_SCALE + marker_ring_width / 2.0,
+    );
+
+    ctx.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.35);
+    ctx.arc(marker_x, marker_y, marker_radius, 0.0, std::f64::consts::TAU);
     let _ = ctx.fill();
 
+    ctx.set_line_width(marker_ring_width);
+    ctx.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.70);
+    ctx.arc(marker_x, marker_y, marker_radius * RING_SCALE, 0.0, std::f64::consts::TAU);
+    let _ = ctx.stroke();
+
+    // Touch halo - stroked only, no fill, so it doesn't tint the game
+    // under the thumb as it moves.
     ctx.set_line_width(3.0);
     ctx.set_source_rgba(ACCENT.0, ACCENT.1, ACCENT.2, 0.55);
-    ctx.arc(cur_x, cur_y, radius * RING_SCALE, 0.0, std::f64::consts::TAU);
+    ctx.arc(cur_x, cur_y, short_side * TOUCH_HALO_RADIUS_FRACTION, 0.0, std::f64::consts::TAU);
     let _ = ctx.stroke();
 
     let (dir_x, dir_y) = if drag_len >= MIN_DRAG_FOR_DIRECTION_PX {
@@ -312,6 +342,14 @@ fn draw_gesture_guide(ctx: &gtk::cairo::Context, width: f64, height: f64, state:
     let _ = ctx.stroke();
 }
 
+/// Where to draw the start marker: the real start point, clamped so a
+/// circle of `extent` radius around it stays fully on-screen. A bezel
+/// swipe's first touch sample is typically only a few pixels in from the
+/// edge, which would otherwise leave most of the marker drawn off it.
+fn start_marker_center(x: f64, y: f64, width: f64, height: f64, extent: f64) -> (f64, f64) {
+    (x.clamp(extent, (width - extent).max(extent)), y.clamp(extent, (height - extent).max(extent)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,6 +360,17 @@ mod tests {
         assert_eq!(TouchEdge::parse("right"), Some(TouchEdge::Right));
         assert_eq!(TouchEdge::parse("top"), Some(TouchEdge::Top));
         assert_eq!(TouchEdge::parse("bottom"), Some(TouchEdge::Bottom));
+    }
+
+    #[test]
+    fn start_marker_is_pulled_fully_on_screen() {
+        assert_eq!(start_marker_center(0.0, 500.0, 1920.0, 1080.0, 20.0), (20.0, 500.0));
+        assert_eq!(start_marker_center(1919.0, 1079.0, 1920.0, 1080.0, 20.0), (1900.0, 1060.0));
+    }
+
+    #[test]
+    fn start_marker_stays_put_when_already_on_screen() {
+        assert_eq!(start_marker_center(300.0, 400.0, 1920.0, 1080.0, 20.0), (300.0, 400.0));
     }
 
     #[test]
