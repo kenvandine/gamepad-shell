@@ -305,11 +305,11 @@ dependencies = [
 
 [[package]]
 name = "gamepad-compositor"
-version = "0.2.1"
+version = "0.2.2"
 
 [[package]]
 name = "gamepad-shell"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "chrono",
  "evdev",
@@ -338,7 +338,7 @@ dependencies = [
 
 [[package]]
 name = "gamepad-tools"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "chrono",
  "image",

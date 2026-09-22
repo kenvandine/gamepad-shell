@@ -1,3 +1,20 @@
+gamepad-shell (0.2.2) resolute; urgency=medium
+
+  * Edge gestures: interfere less with touch games - narrow the edge band
+    to ~3mm on every edge, only show the swipe guide once the touch has
+    moved inward, use the same ~23mm swipe distance on every edge, and
+    draw a start-point marker plus a halo that follows the thumb.
+  * Auto-surface games installed from the Snap Store catalog on Home,
+    matching the existing Steam-game auto-include behavior.
+  * Restart the session if Xwayland dies unexpectedly, instead of every
+    later X11 client failing to connect for the rest of the session.
+  * Force-close snap apps that ignore a close request by stopping their
+    systemd scope, and add diagnostic tracing to the force-close path.
+  * gamepad-shell.record: capture system audio by default (--no-audio to
+    opt out), and make Ctrl-C stop the recording when capturing audio.
+
+ -- Ken VanDine <ken.vandine@canonical.com>  Tue, 22 Sep 2026 12:00:00 -0400
+
 gamepad-shell (0.2.1) resolute; urgency=medium
 
   * Store view: compare installed snaps against the device's model
