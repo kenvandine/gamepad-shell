@@ -689,9 +689,7 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     let (nm, _nm_events) = NetworkManagerClient::new();
     let (bt, _bt_events) = BluetoothManagerClient::new();
 
-    let hud_settings = gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup("com.ubuntu.Gamepad", true))
-        .map(|_| gio::Settings::new("com.ubuntu.Gamepad"));
+    let hud_settings = gp_shell::gamepad_settings::settings();
 
     let state = Rc::new(QamPageState {
         root: root.into(),
@@ -801,7 +799,7 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
         let state = state.clone();
         button.connect_clicked(move |_| {
             if let Some(settings) = &state.hud_settings {
-                let _ = settings.set_string("hud-corner", corner.nick());
+                gp_shell::gamepad_settings::logged(settings.set_string("hud-corner", corner.nick()));
             }
             refresh_hud(&state);
         });

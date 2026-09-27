@@ -4,14 +4,11 @@
 // gp_shell::network_manager. Degrades to an "unavailable" state if
 // NetworkManager is not running.
 //
-// Owns its own on-screen keyboard, embedded inline and hidden until a
-// text field (Wi-Fi password, static IP fields) is activated - this page
-// never shows or targets it itself; that is the shared gamepad router's
-// job (settings_ui.rs), which drives it through the `NetworkOskHandle`
-// this module returns alongside the page widget. Unlike main.rs's own
-// OSK (which types into another application's surface through
-// VkbdClient), this one only ever types into a local GtkEditable, so it
-// has no vkbd of its own.
+// Owns its own on-screen keyboard (an `osk::EmbeddedOsk`), hidden until a
+// text field (Wi-Fi password, static IP fields) is tapped or activated -
+// returned alongside the page widget so the shared gamepad router
+// (settings_ui.rs) can float it over the whole Settings page and feed it
+// controller input.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -24,17 +21,13 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 
 use gp_shell::network_manager::{AccessPointInfo, ApSecurity, DeviceState, NetworkManagerClient, NetworkSnapshot};
-use gp_shell::osk::{self, build_osk_grid};
+use gp_shell::osk::EmbeddedOsk;
 use gp_shell::CHANNEL_POLL;
 
 struct NetworkPageState {
     nm: RefCell<NetworkManagerClient>,
 
     status_label: gtk::Label,
-    /// The page's scrollable content (Wi-Fi + Ethernet sections) - not
-    /// its outer root. Needed by osk::set_overlay_visible() to reserve
-    /// room for the OSK popover; see that function's doc comment.
-    content: gtk::Widget,
 
     wifi_stack: gtk::Stack,
     wifi_filter_entry: gtk::Entry,
@@ -70,184 +63,14 @@ struct NetworkPageState {
     eth_gateway_entry: gtk::Entry,
     eth_dns_entry: gtk::Entry,
 
-    osk_widget: gtk::Widget,
-    osk_first_key: gtk::Widget,
-    osk_shift_button: gtk::Button,
-    /// Letter/digit/punctuation key buttons only - what `set_osk_shift()`
-    /// redraws (lower/upper case) on every shift toggle.
-    osk_char_buttons: Vec<(gtk::Button, char)>,
-    osk_shift_active: Cell<bool>,
-    osk_local_entry: RefCell<Option<gtk::Editable>>,
-}
-
-/// Handle for the shared settings gamepad router (settings_ui.rs) to
-/// drive this page's embedded OSK without needing access to
-/// `NetworkPageState`'s private fields.
-#[derive(Clone)]
-pub struct NetworkOskHandle(Rc<NetworkPageState>);
-
-impl NetworkOskHandle {
-    pub fn widget(&self) -> gtk::Widget {
-        self.0.osk_widget.clone()
-    }
-
-    pub fn is_visible(&self) -> bool {
-        self.0.osk_widget.is_visible()
-    }
-
-    pub fn reset(&self) {
-        set_osk_shift(&self.0, false);
-        self.0.osk_first_key.grab_focus();
-    }
-
-    pub fn hide(&self) {
-        hide_osk(&self.0);
-    }
-
-    pub fn backspace(&self) {
-        osk_backspace(&self.0);
-    }
-
-    pub fn toggle_shift(&self) {
-        set_osk_shift(&self.0, !self.0.osk_shift_active.get());
-    }
-
-    /// Targets this OSK at `entry`, shows it, and resets it - visible
-    /// before reset()'s grab_focus(), not after: see
-    /// attach_osk_on_tap()'s identical reordering fix for why doing it
-    /// the other way silently drops the focus grab (GTK will not focus
-    /// an unmapped widget), which now also means GtkScrolledWindow never
-    /// gets a focus change to scroll into view.
-    pub fn show_for_editable(&self, entry: gtk::Editable) {
-        set_osk_entry(&self.0, Some(entry));
-        osk::set_overlay_visible(&self.0.osk_widget, &self.0.content, true);
-        self.reset();
-    }
-}
-
-// --------------------------------------------------------------- osk
-
-/// This page's own OSK hide, not main.rs's. Hands focus back to whatever
-/// entry the OSK was just typing into - the OSK grid's own buttons are
-/// about to be unmapped, and (see show_wifi_list()'s doc comment) nothing
-/// else reliably re-homes a gamepad's focus once that happens, which
-/// otherwise strands the next PadButton::A press on a dead widget.
-fn hide_osk(state: &Rc<NetworkPageState>) {
-    osk::set_overlay_visible(&state.osk_widget, &state.content, false);
-    if let Some(entry) = state.osk_local_entry.borrow().as_ref() {
-        entry.grab_focus();
-    }
-    set_osk_entry(state, None);
-}
-
-fn set_osk_entry(state: &Rc<NetworkPageState>, entry: Option<gtk::Editable>) {
-    *state.osk_local_entry.borrow_mut() = entry;
-}
-
-/// Pops this page's embedded OSK open when `entry` is actually tapped
-/// (a real mouse/touch click) - not merely because keyboard/d-pad
-/// navigation happened to pass real GTK keyboard focus through it on the
-/// way to something else. An earlier version of this wired off
-/// `GtkEventControllerFocus`'s focus-enter instead, on the theory that a
-/// controller whose d-pad/A report as plain arrow keys/a mouse click
-/// instead of real `PadButton` events (see DPAD_DEBUG_NOTES.md) needed
-/// *some* reliable "landed here" signal, since its A is a literal
-/// left-click under the pointer, not "activate whatever the d-pad just
-/// focused" the way a real gamepad's A is. In practice that fired on
-/// every focus change, including ones this page makes itself -
-/// `show_wifi_list()`'s own `wifi_filter_entry.grab_focus()` popped the
-/// OSK immediately on every visit to the Wi-Fi list, hijacking the very
-/// next Down press (which the OSK, once visible, intercepts for its own
-/// grid navigation instead of letting it reach the AP list below the
-/// search box). A `GtkGestureClick` fixes this while still covering both
-/// input styles: a real tap/click (mouse, touch, or the d-pad-as-keys
-/// controller's A, which *is* a literal click) fires it directly, and a
-/// real gamepad's A on a focused-but-unclicked entry still reaches it via
-/// `settings_ui.rs`'s `PadButton::A` branch (`show_for_editable()`) -
-/// arrow-key navigation alone no longer does.
-fn attach_osk_on_tap(state: &Rc<NetworkPageState>, entry: &gtk::Entry) {
-    let gesture = gtk::GestureClick::new();
-    let state = state.clone();
-    let entry_for_closure = entry.clone();
-    gesture.connect_pressed(move |_, _, _, _| {
-        set_osk_entry(&state, Some(entry_for_closure.clone().upcast()));
-        // Visible before grab_focus(): GTK refuses to focus a widget
-        // that is not yet mapped, so focusing first (the order this used
-        // to be in) silently no-ops - which would otherwise strand the
-        // OSK's own first key unfocused even though the popover itself
-        // is now showing.
-        osk::set_overlay_visible(&state.osk_widget, &state.content, true);
-        set_osk_shift(&state, false);
-        state.osk_first_key.grab_focus();
-    });
-    entry.add_controller(gesture);
-}
-
-fn set_osk_shift(state: &Rc<NetworkPageState>, active: bool) {
-    state.osk_shift_active.set(active);
-    if active {
-        state.osk_shift_button.add_css_class("active");
-    } else {
-        state.osk_shift_button.remove_css_class("active");
-    }
-    osk::set_char_button_labels(&state.osk_char_buttons, active);
-}
-
-fn osk_backspace(state: &Rc<NetworkPageState>) {
-    let borrowed = state.osk_local_entry.borrow();
-    let Some(entry) = borrowed.as_ref() else { return };
-    let pos = entry.position();
-    if pos > 0 {
-        entry.delete_text(pos - 1, pos);
-    }
-}
-
-fn osk_insert(state: &Rc<NetworkPageState>, text: &str) {
-    let borrowed = state.osk_local_entry.borrow();
-    let Some(entry) = borrowed.as_ref() else { return };
-    let mut pos = entry.position();
-    entry.insert_text(text, &mut pos);
-    entry.set_position(pos);
-}
-
-/// This page's OSK never has a vkbd of its own (see the module doc
-/// comment).
-fn press_osk_key(state: &Rc<NetworkPageState>, kind: osk::KeyKind, ch: char) {
-    match kind {
-        osk::KeyKind::Shift => set_osk_shift(state, !state.osk_shift_active.get()),
-        osk::KeyKind::Backspace => osk_backspace(state),
-        osk::KeyKind::Enter => {
-            if let Some(entry) = state.osk_local_entry.borrow().as_ref() {
-                // Not `entry.activate()`: confirmed live (a standalone
-                // gtk4-rs repro against this exact GTK 4.22 build) that
-                // gtk_widget_activate() is a no-op for GtkEntry - its
-                // widget class never registers an activate-signal, so the
-                // generic activate() mechanism has nothing to trigger.
-                // Emitting "activate" directly still reaches
-                // wifi_password_entry's own connect_activate() handler,
-                // since that is a real, connectable GObject signal - just
-                // not the one gtk_widget_activate() knows to fire.
-                entry.emit_by_name::<()>("activate", &[]);
-            }
-        }
-        osk::KeyKind::Space => osk_insert(state, " "),
-        osk::KeyKind::Close => hide_osk(state),
-        osk::KeyKind::Char => {
-            let typed = if state.osk_shift_active.get() { ch.to_ascii_uppercase() } else { ch };
-            osk_insert(state, &typed.to_string());
-
-            if state.osk_shift_active.get() {
-                set_osk_shift(state, false);
-            }
-        }
-    }
+    osk: EmbeddedOsk,
 }
 
 // --------------------------------------------------------------- Wi-Fi
 
 fn show_wifi_list(state: &Rc<NetworkPageState>) {
     *state.pending_ap.borrow_mut() = None;
-    hide_osk(state);
+    state.osk.hide();
     state.wifi_stack.set_visible_child_name("list");
 
     // GtkStack does not reliably hand focus to the newly-visible child on
@@ -679,7 +502,7 @@ fn build_ethernet_section(state_slot: &Rc<RefCell<Option<Rc<NetworkPageState>>>>
     }
 }
 
-pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
+pub fn build_network_settings_page() -> (gtk::Widget, EmbeddedOsk) {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.add_css_class("network-page");
 
@@ -702,9 +525,8 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
     let ethernet = build_ethernet_section(&state_slot);
     content.append(&ethernet.section);
 
-    let (osk_root, osk_first_key, osk_shift_button, osk_key_buttons) = build_osk_grid();
-    osk_root.set_visible(false);
-    let osk_char_buttons = osk::char_buttons(&osk_key_buttons);
+    let osk = EmbeddedOsk::new(false);
+    osk.set_content(&content);
 
     let scroller = gtk::ScrolledWindow::new();
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -719,8 +541,8 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
     scroller.set_min_content_height(0);
     root.append(&scroller);
 
-    // `osk_root` is deliberately left unparented here - settings_ui.rs's
-    // `build_settings_page()` collects it (via `NetworkOskHandle::widget()`)
+    // The OSK's widget is deliberately left unparented here - settings_ui.rs's
+    // `build_settings_page()` collects it (via `EmbeddedOsk::widget()`)
     // and adds it as an overlay child of the *whole* settings page, not
     // just this page's own content, so it has more than this page's own
     // (tab-row-shortened) height to float above. See that function's
@@ -732,7 +554,6 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
     let state = Rc::new(NetworkPageState {
         nm: RefCell::new(nm),
         status_label,
-        content: content.into(),
         wifi_stack: wifi.stack.downcast::<gtk::Stack>().expect("wifi_stack is a Stack"),
         wifi_filter_entry: wifi.filter_entry,
         wifi_list: wifi.list,
@@ -752,26 +573,28 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
         eth_prefix_entry: ethernet.prefix_entry,
         eth_gateway_entry: ethernet.gateway_entry,
         eth_dns_entry: ethernet.dns_entry,
-        osk_widget: osk_root,
-        osk_first_key,
-        osk_shift_button,
-        osk_char_buttons,
-        osk_shift_active: Cell::new(false),
-        osk_local_entry: RefCell::new(None),
+        osk,
     });
     *state_slot.borrow_mut() = Some(state.clone());
 
-    for (button, kind, ch) in osk_key_buttons {
-        let state = state.clone();
-        button.connect_clicked(move |_| press_osk_key(&state, kind, ch));
+    // Numeric fields open straight onto the numpad layer; the filter box
+    // is a live filter, where dictionary suggestions would only get in
+    // the way.
+    state.wifi_filter_entry.set_input_hints(gtk::InputHints::NO_SPELLCHECK);
+    for entry in [&state.eth_address_entry, &state.eth_gateway_entry, &state.eth_dns_entry] {
+        entry.set_input_purpose(gtk::InputPurpose::Number);
     }
-
-    attach_osk_on_tap(&state, &state.wifi_filter_entry.clone());
-    attach_osk_on_tap(&state, &state.wifi_password_entry.clone());
-    attach_osk_on_tap(&state, &state.eth_address_entry.clone());
-    attach_osk_on_tap(&state, &state.eth_prefix_entry.clone());
-    attach_osk_on_tap(&state, &state.eth_gateway_entry.clone());
-    attach_osk_on_tap(&state, &state.eth_dns_entry.clone());
+    state.eth_prefix_entry.set_input_purpose(gtk::InputPurpose::Digits);
+    for entry in [
+        &state.wifi_filter_entry,
+        &state.wifi_password_entry,
+        &state.eth_address_entry,
+        &state.eth_prefix_entry,
+        &state.eth_gateway_entry,
+        &state.eth_dns_entry,
+    ] {
+        state.osk.attach(entry);
+    }
 
     {
         let wifi_filter_entry = state.wifi_filter_entry.clone();
@@ -780,8 +603,8 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
     }
 
     // Enter in the password field - whether typed on a physical keyboard
-    // or sent by the embedded OSK's Enter key via `entry.activate()` in
-    // press_osk_key() - submits the connect attempt, same as pressing the
+    // or sent by the embedded OSK's Enter key (which emits "activate" -
+    // see osk::embedded) - submits the connect attempt, same as pressing the
     // Connect button.
     {
         let wifi_password_entry = state.wifi_password_entry.clone();
@@ -813,6 +636,6 @@ pub fn build_network_settings_page() -> (gtk::Widget, NetworkOskHandle) {
 
     refresh(&state);
 
-    let osk_handle = NetworkOskHandle(state);
-    (root.into(), osk_handle)
+    let osk = state.osk.clone();
+    (root.into(), osk)
 }

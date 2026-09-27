@@ -17,10 +17,8 @@
 // Wires together the settings pages built by the sibling settings_*_ui
 // modules (see CATEGORIES below for the current list) and routes gamepad
 // input to whichever one is showing - including forwarding to that
-// page's own embedded OSK, via the small `NetworkOskHandle`/
-// `TimeOskHandle` types those two pages return (see their module doc
-// comments for why a page-owned OSK cannot just be looked up
-// generically).
+// page's own embedded on-screen keyboard (the `osk::EmbeddedOsk` each
+// text-entry page returns alongside its widget).
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -36,14 +34,12 @@ use gp_shell::ipc::IpcHandle;
 
 use crate::build_hint_bar;
 
-use gp_shell::settings_bluetooth_ui::BluetoothOskHandle;
+use gp_shell::osk::EmbeddedOsk;
 use gp_shell::settings_display_ui::DisplayPageState;
-use gp_shell::settings_network_ui::NetworkOskHandle;
 use gp_shell::settings_perf_ui::PerfPageState;
-use gp_shell::settings_time_ui::TimeOskHandle;
 use gp_shell::{
-    settings_about_ui, settings_audio_ui, settings_bluetooth_ui, settings_display_ui, settings_network_ui, settings_perf_ui,
-    settings_time_ui,
+    settings_about_ui, settings_audio_ui, settings_bluetooth_ui, settings_display_ui, settings_keyboard_ui, settings_network_ui,
+    settings_perf_ui, settings_time_ui,
 };
 
 struct Category {
@@ -59,6 +55,7 @@ const CATEGORIES: &[Category] = &[
     Category { name: "display", label: "Display", icon: "video-display-symbolic" },
     Category { name: "audio", label: "Audio", icon: "audio-speakers-symbolic" },
     Category { name: "time", label: "Time", icon: "preferences-system-time-symbolic" },
+    Category { name: "keyboard", label: "Keyboard", icon: "input-keyboard-symbolic" },
     // Not speedometer-symbolic: that's Yaru/breeze-specific, absent from
     // Adwaita - confirmed broken (missing-image glyph) live on the
     // actual device, where the active icon theme falls back to Adwaita
@@ -69,70 +66,8 @@ const CATEGORIES: &[Category] = &[
 ];
 
 /// A page's embedded OSK, if it has one - see the module doc comment.
-/// `None` covers About/Display, which have no text fields.
-#[derive(Clone)]
-enum PageOsk {
-    None,
-    Network(NetworkOskHandle),
-    Bluetooth(BluetoothOskHandle),
-    Time(TimeOskHandle),
-}
-
-impl PageOsk {
-    fn widget(&self) -> Option<gtk::Widget> {
-        match self {
-            PageOsk::None => None,
-            PageOsk::Network(handle) => Some(handle.widget()),
-            PageOsk::Bluetooth(handle) => Some(handle.widget()),
-            PageOsk::Time(handle) => Some(handle.widget()),
-        }
-    }
-
-    fn is_visible(&self) -> bool {
-        match self {
-            PageOsk::None => false,
-            PageOsk::Network(handle) => handle.is_visible(),
-            PageOsk::Bluetooth(handle) => handle.is_visible(),
-            PageOsk::Time(handle) => handle.is_visible(),
-        }
-    }
-
-    fn hide(&self) {
-        match self {
-            PageOsk::None => {}
-            PageOsk::Network(handle) => handle.hide(),
-            PageOsk::Bluetooth(handle) => handle.hide(),
-            PageOsk::Time(handle) => handle.hide(),
-        }
-    }
-
-    fn backspace(&self) {
-        match self {
-            PageOsk::None => {}
-            PageOsk::Network(handle) => handle.backspace(),
-            PageOsk::Bluetooth(handle) => handle.backspace(),
-            PageOsk::Time(handle) => handle.backspace(),
-        }
-    }
-
-    fn toggle_shift(&self) {
-        match self {
-            PageOsk::None => {}
-            PageOsk::Network(handle) => handle.toggle_shift(),
-            PageOsk::Bluetooth(handle) => handle.toggle_shift(),
-            PageOsk::Time(handle) => handle.toggle_shift(),
-        }
-    }
-
-    fn show_for_editable(&self, entry: gtk::Editable) {
-        match self {
-            PageOsk::None => {}
-            PageOsk::Network(handle) => handle.show_for_editable(entry),
-            PageOsk::Bluetooth(handle) => handle.show_for_editable(entry),
-            PageOsk::Time(handle) => handle.show_for_editable(entry),
-        }
-    }
-}
+/// `None` for pages with no text fields.
+type PageOsk = Option<EmbeddedOsk>;
 
 pub struct SettingsPageState {
     root: gtk::Widget,
@@ -267,53 +202,31 @@ pub fn handle_button(state: &Rc<SettingsPageState>, root_window: &gtk::Window, b
     action
 }
 
-fn handle_button_inner(state: &Rc<SettingsPageState>, root_window: &gtk::Window, button: PadButton) -> SettingsAction {
-    let osk = state.page_osks[current_category_index(state)].clone();
+/// Button releases and left-stick motion only matter to a visible
+/// on-screen keyboard (hold-to-repeat, hold A for accents, stick
+/// navigation) - everything else in Settings acts on presses alone.
+pub fn handle_button_release(state: &Rc<SettingsPageState>, button: PadButton) {
+    if let Some(osk) = visible_osk(state) {
+        osk.handle_button(button, false);
+    }
+}
 
-    if osk.is_visible() {
-        match button {
-            PadButton::Up => {
-                if let Some(widget) = osk.widget() {
-                    widget.child_focus(gtk::DirectionType::Up);
-                }
-            }
-            PadButton::Down => {
-                if let Some(widget) = osk.widget() {
-                    widget.child_focus(gtk::DirectionType::Down);
-                }
-            }
-            PadButton::Left => {
-                if let Some(widget) = osk.widget() {
-                    widget.child_focus(gtk::DirectionType::Left);
-                }
-            }
-            PadButton::Right => {
-                if let Some(widget) = osk.widget() {
-                    widget.child_focus(gtk::DirectionType::Right);
-                }
-            }
-            PadButton::A => {
-                if let Some(focus) = gtk::prelude::GtkWindowExt::focus(root_window) {
-                    // Not focus.activate() - confirmed live (a standalone
-                    // gtk4-rs repro against this exact GTK 4.22 build)
-                    // that gtk_widget_activate() only fires GtkButton's
-                    // own "activate" signal, never "clicked" - every
-                    // connect_clicked() handler in this codebase (every
-                    // OSK key button included) was unreachable by
-                    // gamepad as a result. Emitting "clicked" directly is
-                    // what actually triggers them.
-                    if let Some(button) = focus.downcast_ref::<gtk::Button>() {
-                        button.emit_clicked();
-                    }
-                }
-            }
-            PadButton::B => osk.hide(),
-            PadButton::X => osk.backspace(),
-            PadButton::Y => osk.toggle_shift(),
-            _ => {}
-        }
+pub fn handle_stick(state: &Rc<SettingsPageState>, x: f64, y: f64) {
+    if let Some(osk) = visible_osk(state) {
+        osk.handle_stick(x, y);
+    }
+}
+
+fn visible_osk(state: &Rc<SettingsPageState>) -> Option<EmbeddedOsk> {
+    state.page_osks[current_category_index(state)].clone().filter(EmbeddedOsk::is_visible)
+}
+
+fn handle_button_inner(state: &Rc<SettingsPageState>, root_window: &gtk::Window, button: PadButton) -> SettingsAction {
+    if let Some(osk) = visible_osk(state) {
+        osk.handle_button(button, true);
         return SettingsAction::Handled;
     }
+    let osk = state.page_osks[current_category_index(state)].clone();
 
     let focus = gtk::prelude::GtkWindowExt::focus(root_window);
 
@@ -376,10 +289,17 @@ fn handle_button_inner(state: &Rc<SettingsPageState>, root_window: &gtk::Window,
         PadButton::A => {
             if let Some(focus) = focus {
                 if let Ok(editable) = focus.clone().downcast::<gtk::Editable>() {
-                    osk.show_for_editable(editable);
+                    if let Some(osk) = &osk {
+                        osk.show_for(editable);
+                    }
                 } else if let Some(button) = focus.downcast_ref::<gtk::Button>() {
-                    // Not focus.activate() - see the OSK-visible
-                    // PadButton::A branch above for why.
+                    // Not focus.activate() - confirmed live (a standalone
+                    // gtk4-rs repro against this exact GTK 4.22 build)
+                    // that gtk_widget_activate() only fires GtkButton's
+                    // own "activate" signal, never "clicked" - every
+                    // connect_clicked() handler in this codebase was
+                    // unreachable by gamepad as a result. Emitting
+                    // "clicked" directly is what actually triggers them.
                     button.emit_clicked();
                 }
             }
@@ -493,17 +413,22 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     let (time_page, time_osk) = settings_time_ui::build_time_settings_page();
     content.add_named(&time_page, Some("time"));
 
+    let (keyboard_page, keyboard_osk) = settings_keyboard_ui::build_keyboard_settings_page();
+    content.add_named(&keyboard_page, Some("keyboard"));
+
     let (perf_page, perf_state) = settings_perf_ui::build_performance_settings_page(ipc);
     content.add_named(&perf_page, Some("performance"));
 
-    let page_osks = vec![
-        PageOsk::None, // about
-        PageOsk::Network(network_osk),
-        PageOsk::Bluetooth(bluetooth_osk),
-        PageOsk::None, // display
-        PageOsk::None, // audio
-        PageOsk::Time(time_osk),
-        PageOsk::None, // performance
+    // Same order as CATEGORIES.
+    let page_osks: Vec<PageOsk> = vec![
+        None, // about
+        Some(network_osk),
+        Some(bluetooth_osk),
+        None, // display
+        None, // audio
+        Some(time_osk),
+        Some(keyboard_osk),
+        None, // performance
     ];
 
     let page_scroll_targets = vec![
@@ -513,6 +438,7 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         None,                 // display
         None,                 // audio
         None,                 // time
+        None,                 // keyboard
         None,                 // performance
     ];
 
@@ -533,57 +459,55 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     // window can offer.
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&root));
-    for osk in &page_osks {
-        if let Some(widget) = osk.widget() {
-            // Wrapped in its own ScrolledWindow rather than added to the
-            // overlay directly, so it can shrink and scroll internally
-            // instead of demanding all-or-nothing from the overlay.
-            //
-            // set_propagate_natural_height(true) is the fix that actually
-            // matters here, confirmed live with temporary allocation
-            // logging after two wrong guesses: GtkScrolledWindow's own
-            // *natural* height request defaults to ignoring its child
-            // entirely (GTK's own docs: "propagate-natural-height ...
-            // default FALSE"), falling back to some small built-in size -
-            // 14px, measured live, regardless of the ~430px the OSK grid
-            // actually wants. That default is harmless for every other
-            // scroller in this codebase, which is always vexpand'd inside
-            // a Box and so gets "whatever space is left" independent of
-            // its own natural-size request - but this one is positioned
-            // by its *natural* size (valign: End, not vexpand'd, since it
-            // should hug its content rather than fill the overlay), so an
-            // unpropagated natural height of ~14px is exactly what
-            // GtkOverlay gave it. min_content_height(0) (already correct)
-            // still lets it shrink below that natural size and scroll
-            // internally on a genuinely short screen.
-            let osk_scroller = gtk::ScrolledWindow::new();
-            osk_scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-            osk_scroller.set_child(Some(&widget));
-            osk_scroller.set_propagate_natural_height(true);
-            osk_scroller.set_min_content_height(0);
-            osk_scroller.set_valign(gtk::Align::End);
-            osk_scroller.set_halign(gtk::Align::Fill);
-            // Confirmed live (temporary focus-tracing added for the
-            // About-page scroll investigation): `set_overlay_visible()`
-            // only hides `widget` (the OSK's own grid) - this wrapper
-            // stays visible/mapped the whole time regardless of which
-            // category is showing or whether that page's OSK is even
-            // open, and GtkScrolledWindow defaults to focusable. Every
-            // one of these sits as a permanent overlay sibling of the
-            // whole settings page (see the loop's own doc comment on why
-            // that's needed for layout), so without this,
-            // `state.root.child_focus()` could wander sideways from
-            // whatever page is actually showing into one of these empty,
-            // logically-invisible wrappers instead of moving within (or
-            // failing to move within) that page's own content - exactly
-            // what happened to the About page's Up/Down scroll fallback.
-            // Not needed for the OSK's own functionality: OSK-internal
-            // navigation always calls `child_focus()` on `widget` (the
-            // grid) directly, in the `osk.is_visible()` branch above,
-            // never on this wrapper.
-            osk_scroller.set_focusable(false);
-            overlay.add_overlay(&osk_scroller);
-        }
+    for osk in page_osks.iter().flatten() {
+        let widget = osk.widget();
+        // Wrapped in its own ScrolledWindow rather than added to the
+        // overlay directly, so it can shrink and scroll internally
+        // instead of demanding all-or-nothing from the overlay.
+        //
+        // set_propagate_natural_height(true) is the fix that actually
+        // matters here, confirmed live with temporary allocation
+        // logging after two wrong guesses: GtkScrolledWindow's own
+        // *natural* height request defaults to ignoring its child
+        // entirely (GTK's own docs: "propagate-natural-height ...
+        // default FALSE"), falling back to some small built-in size -
+        // 14px, measured live, regardless of the ~430px the OSK grid
+        // actually wants. That default is harmless for every other
+        // scroller in this codebase, which is always vexpand'd inside
+        // a Box and so gets "whatever space is left" independent of
+        // its own natural-size request - but this one is positioned
+        // by its *natural* size (valign: End, not vexpand'd, since it
+        // should hug its content rather than fill the overlay), so an
+        // unpropagated natural height of ~14px is exactly what
+        // GtkOverlay gave it. min_content_height(0) (already correct)
+        // still lets it shrink below that natural size and scroll
+        // internally on a genuinely short screen.
+        let osk_scroller = gtk::ScrolledWindow::new();
+        osk_scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        osk_scroller.set_child(Some(&widget));
+        osk_scroller.set_propagate_natural_height(true);
+        osk_scroller.set_min_content_height(0);
+        osk_scroller.set_valign(gtk::Align::End);
+        osk_scroller.set_halign(gtk::Align::Fill);
+        // Confirmed live (temporary focus-tracing added for the
+        // About-page scroll investigation): `set_overlay_visible()`
+        // only hides `widget` (the OSK's own grid) - this wrapper
+        // stays visible/mapped the whole time regardless of which
+        // category is showing or whether that page's OSK is even
+        // open, and GtkScrolledWindow defaults to focusable. Every
+        // one of these sits as a permanent overlay sibling of the
+        // whole settings page (see the loop's own doc comment on why
+        // that's needed for layout), so without this,
+        // `state.root.child_focus()` could wander sideways from
+        // whatever page is actually showing into one of these empty,
+        // logically-invisible wrappers instead of moving within (or
+        // failing to move within) that page's own content - exactly
+        // what happened to the About page's Up/Down scroll fallback.
+        // Not needed for the OSK's own functionality: its keys are
+        // never focusable (it tracks its own controller cursor - see
+        // osk::keyboard), so nothing inside ever wants GTK focus.
+        osk_scroller.set_focusable(false);
+        overlay.add_overlay(&osk_scroller);
     }
 
     for (index, button) in category_buttons.iter().enumerate() {

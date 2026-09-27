@@ -14,15 +14,15 @@ regular photos are fine for the hardware/button close-ups.
 | 1 | `01-boot-logo.png` | Ch. 1 | Boot/splash screen (Ubuntu logo) at power-on |
 | 2 | `02-home-screen-first-boot.png` | Ch. 1 | Home screen immediately after first boot, before Wi-Fi/apps are set up |
 | 3 | `03-top-bar-gear-icon.png` | Ch. 1 | Close-up of the top status bar with the Settings gear icon focused/highlighted |
-| 4 | `04-settings-home.png` | Ch. 1 | Full Settings screen with all six category tiles |
+| 4 | `04-settings-home.png` | Ch. 1 | Full Settings screen: all eight categories (About, Network, Bluetooth, Display, Audio, Time, Keyboard, Performance) in the list down the left side, About page open — **needs re-shooting**: current image predates the Keyboard category |
 | 5 | `05-network-wifi-list.png` | Ch. 1 | Network settings page with a scanned list of nearby Wi-Fi networks |
-| 6 | `06-wifi-password-entry.png` | Ch. 1 | "Password for [network]" screen with on-screen keyboard visible |
+| 6 | `06-wifi-password-entry.png` | Ch. 1 | "Password for [network]" screen with the on-screen keyboard visible — **needs re-shooting**: current image shows the old keyboard |
 | 7 | `07-wifi-connecting.png` | Ch. 1 | "Connecting…" status message |
 | 8 | `08-wifi-connected.png` | Ch. 1 | Network page showing "Connected" label + Wi-Fi icon in top bar |
 | 9 | `09-home-steam-tile.png` | Ch. 2 | Home screen app grid with the Steam tile highlighted |
 | 10 | `10-steam-launching.png` | Ch. 2 | Steam splash/loading screen on first launch |
 | 11 | `11-steam-signin-screen.png` | Ch. 2 | Steam Big Picture sign-in screen, username field focused |
-| 12 | `12-steam-onscreen-keyboard.png` | Ch. 2 | On-screen keyboard open over a Steam text field |
+| 12 | `12-steam-onscreen-keyboard.png` | Ch. 2 | Steam's own on-screen keyboard open over a Steam text field (the current image is correct - it's Steam's keyboard, not the shell's) |
 | 13 | `13-steam-guard-code.png` | Ch. 2 | Steam Guard verification code entry screen |
 | 14 | `14-steam-bigpicture-library.png` | Ch. 2 | Steam Big Picture library/home screen after signing in |
 | 15 | `15-home-overview.png` | Ch. 3 | Full Home screen with app tiles + top bar (clock/battery/Wi-Fi/gear), annotated if possible |
@@ -53,12 +53,16 @@ regular photos are fine for the hardware/button close-ups.
 | 40 | `40-installer-reboot-menu.png` | Ch. 0 | Final reboot/power-off menu — **filled**, rendered from the real dialog |
 | 41 | `41-controller-test.png` | Ch. 7 | Controller Test view open, showing tiles, stick indicators, coverage checklist, and raw event log — **filled** |
 | 42 | `42-store-browse-grid.png` | Ch. 8 | Ubuntu Store open on its default browse view — alphabetical grid of game cards with the search box above it |
-| 43 | `43-store-search-filtered.png` | Ch. 8 | Store search box with a partial game name typed in, grid filtered to matching cards |
+| 43 | `43-store-search-filtered.png` | Ch. 8 | Store search box with a partial game name typed in, grid filtered to matching cards — **needs re-shooting**: current image shows the old on-screen keyboard |
 | 44 | `44-store-game-details.png` | Ch. 8 | A game's Store details page — icon, title, publisher, screenshot carousel, description, and Install button |
 | 45 | `45-store-screenshot-popover.png` | Ch. 8 | A screenshot opened full size in its popover, filling most of the screen, with the "n / N" indicator visible |
 | 46 | `46-store-install-progress.png` | Ch. 8 | Game details page mid-install, showing the progress bar and status label |
 | 47 | `47-store-not-removable-note.png` | Ch. 8 | Details page for a non-removable base-system game, showing the "Part of the base system" note in place of Remove |
 | 48 | `48-edge-gesture-guide.png` | Ch. 3 | Game running full-screen, captured partway through an edge swipe, with the touch ring and the direction/distance guide line both visible |
+| 49 | `49-osk-keyboard.png` | Ch. 3 | On-screen keyboard open over a running game (letters page), a few letters typed, word suggestions in the bar above the keys, controller cursor and button badges visible |
+| 50 | `50-osk-accents.png` | Ch. 3 | Accent choices for a letter (e.g. é è ê ë ē ė ę after holding **A** on **E**) in the bar above the keys, first one highlighted |
+| 51 | `51-osk-swipe.png` | Ch. 3 | Swipe typing mid-gesture: the orange trail across the letters, previous word's alternatives in the bar above (turn on Settings > Keyboard > Swipe typing first) |
+| 52 | `52-settings-keyboard.png` | Ch. 3 | Settings > Keyboard page: Try It box, Word suggestions / Swipe typing toggles, Layouts list |
 
 ## Tips for consistent-looking shots
 

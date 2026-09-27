@@ -18,13 +18,11 @@
 // shape as qam_ui.rs/controller_test_ui.rs: this module owns its own
 // gamepad routing via `handle_button()`, invoked from a dedicated
 // dispatch block in `on_pad_button()`, not through the Home-specific
-// `navigate()`/`activate_focused()` functions. Also owns its own inline
-// on-screen keyboard for the search entry, the same "page-owned OSK"
-// shape as settings_network_ui.rs/settings_time_ui.rs (see those
-// modules' doc comments) - except, unlike those, nothing outside this
-// module ever needs to drive it, since Store's `handle_button()` is not
-// routed through settings_ui.rs's shared page router, so there is no
-// need for a `*OskHandle` wrapper type here.
+// `navigate()`/`activate_focused()` functions. Also owns its own
+// `osk::EmbeddedOsk` for the search entry, the same page-owned keyboard
+// the Settings pages use, floated over this page's own overlay and fed
+// input by `handle_button()`/`handle_button_release()`/
+// `handle_stick_axis()` below.
 //
 // Bin-private (`main.rs`'s `mod app_store_ui;`), not part of the `gp_shell`
 // library crate, because it needs to call back into `main.rs` itself
@@ -47,7 +45,7 @@ use gtk::prelude::*;
 
 use gp_shell::app_store::{self, CatalogGame, FetchResult, InstallEvent};
 use gp_shell::gamepad::PadButton;
-use gp_shell::osk::{self, build_osk_grid};
+use gp_shell::osk::EmbeddedOsk;
 use gp_shell::snapd_client::{self, InstalledSnap};
 use gp_shell::CHANNEL_POLL;
 
@@ -183,12 +181,7 @@ pub struct StorePageState {
     /// into view or its detail page is reopened within the same session.
     image_cache: RefCell<HashMap<String, gtk::gdk::Texture>>,
 
-    osk_widget: gtk::Widget,
-    osk_first_key: gtk::Widget,
-    osk_shift_button: gtk::Button,
-    osk_char_buttons: Vec<(gtk::Button, char)>,
-    osk_shift_active: Cell<bool>,
-    osk_local_entry: RefCell<Option<gtk::Editable>>,
+    osk: EmbeddedOsk,
 }
 
 #[derive(PartialEq, Eq)]
@@ -207,82 +200,6 @@ pub fn widget(state: &Rc<StorePageState>) -> gtk::Widget {
 /// rebuild_app_grid(&state); }` (see this module's doc comment).
 pub fn set_on_changed(state: &Rc<StorePageState>, callback: impl Fn() + 'static) {
     *state.on_changed.borrow_mut() = Some(Box::new(callback));
-}
-
-// ------------------------------------------------------------------ osk
-
-fn hide_osk(state: &Rc<StorePageState>) {
-    osk::set_overlay_visible(&state.osk_widget, &state.root, false);
-    if let Some(entry) = state.osk_local_entry.borrow().as_ref() {
-        entry.grab_focus();
-    }
-    *state.osk_local_entry.borrow_mut() = None;
-}
-
-fn set_osk_shift(state: &Rc<StorePageState>, active: bool) {
-    state.osk_shift_active.set(active);
-    if active {
-        state.osk_shift_button.add_css_class("active");
-    } else {
-        state.osk_shift_button.remove_css_class("active");
-    }
-    osk::set_char_button_labels(&state.osk_char_buttons, active);
-}
-
-fn osk_backspace(state: &Rc<StorePageState>) {
-    let borrowed = state.osk_local_entry.borrow();
-    let Some(entry) = borrowed.as_ref() else { return };
-    let pos = entry.position();
-    if pos > 0 {
-        entry.delete_text(pos - 1, pos);
-    }
-}
-
-fn osk_insert(state: &Rc<StorePageState>, text: &str) {
-    let borrowed = state.osk_local_entry.borrow();
-    let Some(entry) = borrowed.as_ref() else { return };
-    let mut pos = entry.position();
-    entry.insert_text(text, &mut pos);
-    entry.set_position(pos);
-}
-
-fn press_osk_key(state: &Rc<StorePageState>, kind: osk::KeyKind, ch: char) {
-    match kind {
-        osk::KeyKind::Shift => set_osk_shift(state, !state.osk_shift_active.get()),
-        osk::KeyKind::Backspace => osk_backspace(state),
-        osk::KeyKind::Enter => hide_osk(state),
-        osk::KeyKind::Space => osk_insert(state, " "),
-        osk::KeyKind::Close => hide_osk(state),
-        osk::KeyKind::Char => {
-            let typed = if state.osk_shift_active.get() { ch.to_ascii_uppercase() } else { ch };
-            osk_insert(state, &typed.to_string());
-            if state.osk_shift_active.get() {
-                set_osk_shift(state, false);
-            }
-        }
-    }
-}
-
-/// See settings_network_ui.rs's `attach_osk_on_tap()` for the full
-/// reasoning - same fix, this page's own single search entry instead.
-fn attach_osk_on_tap(state: &Rc<StorePageState>, entry: &gtk::Entry) {
-    let gesture = gtk::GestureClick::new();
-    let state = state.clone();
-    let entry_for_closure = entry.clone();
-    gesture.connect_pressed(move |_, _, _, _| {
-        *state.osk_local_entry.borrow_mut() = Some(entry_for_closure.clone().upcast());
-        osk::set_overlay_visible(&state.osk_widget, &state.root, true);
-        set_osk_shift(&state, false);
-        state.osk_first_key.grab_focus();
-    });
-    entry.add_controller(gesture);
-}
-
-fn show_for_search_entry(state: &Rc<StorePageState>) {
-    *state.osk_local_entry.borrow_mut() = Some(state.search_entry.clone().upcast());
-    osk::set_overlay_visible(&state.osk_widget, &state.root, true);
-    set_osk_shift(state, false);
-    state.osk_first_key.grab_focus();
 }
 
 // --------------------------------------------------------------- images
@@ -837,34 +754,8 @@ pub fn handle_button(state: &Rc<StorePageState>, root_window: &gtk::Window, butt
         return StoreAction::Handled;
     }
 
-    if state.osk_widget.is_visible() {
-        match button {
-            PadButton::Up => {
-                if let Some(widget) = &state.osk_widget.first_child() {
-                    widget.child_focus(gtk::DirectionType::Up);
-                }
-            }
-            PadButton::Down => {
-                state.osk_widget.child_focus(gtk::DirectionType::Down);
-            }
-            PadButton::Left => {
-                state.osk_widget.child_focus(gtk::DirectionType::Left);
-            }
-            PadButton::Right => {
-                state.osk_widget.child_focus(gtk::DirectionType::Right);
-            }
-            PadButton::A => {
-                if let Some(focus) = gtk::prelude::GtkWindowExt::focus(root_window) {
-                    if let Some(button) = focus.downcast_ref::<gtk::Button>() {
-                        button.emit_clicked();
-                    }
-                }
-            }
-            PadButton::B => hide_osk(state),
-            PadButton::X => osk_backspace(state),
-            PadButton::Y => set_osk_shift(state, !state.osk_shift_active.get()),
-            _ => {}
-        }
+    if state.osk.is_visible() {
+        state.osk.handle_button(button, true);
         return StoreAction::Handled;
     }
 
@@ -886,8 +777,7 @@ pub fn handle_button(state: &Rc<StorePageState>, root_window: &gtk::Window, butt
         PadButton::A => {
             if let Some(focus) = gtk::prelude::GtkWindowExt::focus(root_window) {
                 if let Ok(editable) = focus.clone().downcast::<gtk::Editable>() {
-                    show_for_search_entry(state);
-                    let _ = editable;
+                    state.osk.show_for(editable);
                 } else if let Some(button) = focus.downcast_ref::<gtk::Button>() {
                     button.emit_clicked();
                 }
@@ -915,7 +805,19 @@ pub fn handle_button(state: &Rc<StorePageState>, root_window: &gtk::Window, butt
 /// two places `handle_button()`'s L1/R1 arm does (the popover, and the
 /// inline carousel on the detail page) so the stick is a full substitute
 /// for the bumpers, not just a popover-only shortcut.
-pub fn handle_stick_axis(state: &Rc<StorePageState>, x: f64) {
+/// Releases only matter to a visible keyboard (hold-to-repeat, hold A
+/// for accents) - see settings_ui.rs's identical function.
+pub fn handle_button_release(state: &Rc<StorePageState>, button: PadButton) {
+    if state.osk.is_visible() {
+        state.osk.handle_button(button, false);
+    }
+}
+
+pub fn handle_stick_axis(state: &Rc<StorePageState>, x: f64, y: f64) {
+    if state.osk.is_visible() {
+        state.osk.handle_stick(x, y);
+        return;
+    }
     let in_detail = state.inner_stack.visible_child_name().as_deref() == Some("detail");
     if !state.screenshot_popover.is_visible() && !in_detail {
         return;
@@ -1168,16 +1070,15 @@ pub fn build_store_page() -> Rc<StorePageState> {
     inner_stack.set_visible_child_name("browse");
 
     // ------------------------------------------------------------ osk
-    let (osk_root, osk_first_key, osk_shift_button, osk_key_buttons) = build_osk_grid();
-    osk_root.set_visible(false);
-    let osk_char_buttons = osk::char_buttons(&osk_key_buttons);
-
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&inner_stack));
 
+    // Search results update live, so Enter just closes the keyboard.
+    let osk = EmbeddedOsk::new(true);
+    osk.set_content(&inner_stack);
     let osk_scroller = gtk::ScrolledWindow::new();
     osk_scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-    osk_scroller.set_child(Some(&osk_root));
+    osk_scroller.set_child(Some(&osk.widget()));
     osk_scroller.set_propagate_natural_height(true);
     osk_scroller.set_min_content_height(0);
     osk_scroller.set_valign(gtk::Align::End);
@@ -1267,20 +1168,11 @@ pub fn build_store_page() -> Rc<StorePageState> {
         installing: Cell::new(false),
         on_changed: RefCell::new(None),
         image_cache: RefCell::new(HashMap::new()),
-        osk_widget: osk_root,
-        osk_first_key,
-        osk_shift_button,
-        osk_char_buttons,
-        osk_shift_active: Cell::new(false),
-        osk_local_entry: RefCell::new(None),
+        osk,
     });
 
-    for (button, kind, ch) in osk_key_buttons {
-        let state = state.clone();
-        button.connect_clicked(move |_| press_osk_key(&state, kind, ch));
-    }
-
-    attach_osk_on_tap(&state, &state.search_entry.clone());
+    state.search_entry.set_input_hints(gtk::InputHints::NO_SPELLCHECK);
+    state.osk.attach(&state.search_entry);
 
     {
         let state = state.clone();

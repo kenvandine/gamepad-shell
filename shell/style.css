@@ -707,54 +707,272 @@ tooltip {
 
 /* --------------------------------------------------- on-screen keyboard */
 
+/* See shell/src/osk/keyboard.rs. Every keyboard in the shell - the
+ * system-wide one over games and the ones embedded in Settings/Store -
+ * is the same widget, so these rules cover all of them. */
+
 window.osk-window {
-  background-color: alpha(#1B0D16, 0.94);
-  border-top: 2px solid alpha(#FFFFFF, 0.10);
+  background-color: transparent;
 }
 
 .osk {
-  padding: 12px 16px 6px 16px;
-  /* Settings pages (settings_network_ui.rs/settings_bluetooth_ui.rs/
-   * settings_time_ui.rs) add this as a GtkOverlay child anchored to the
-   * bottom, floating over whatever content is scrolled underneath it
-   * rather than sitting in that content's own document flow - it needs
-   * its own opaque, elevated look for that to read correctly. Redundant
-   * with window.osk-window's identical background/border below for
-   * main.rs's own full-screen OSK (that window is already fully opaque
-   * on its own), but harmless there. */
-  background-color: alpha(#1B0D16, 0.96);
-  border-top: 2px solid alpha(#FFFFFF, 0.10);
-  border-radius: 20px 20px 0 0;
+  padding: 6px 10px 8px 10px;
+  /* The embedded keyboards float as a GtkOverlay child over whatever
+   * content is scrolled underneath them, and the system-wide one floats
+   * over a live game - both need their own opaque, elevated panel. */
+  background-image: linear-gradient(to bottom, alpha(#241120, 0.97), alpha(#170A13, 0.98));
+  border-top: 1px solid alpha(#FFFFFF, 0.12);
+  border-radius: 18px 18px 0 0;
   box-shadow: 0 -12px 32px alpha(#000000, 0.45);
-}
-
-button.osk-key {
-  min-width: 40px;
-  min-height: 40px;
-  padding: 4px;
-  border-radius: 10px;
-  border: 2px solid alpha(#FFFFFF, 0.10);
-  background-image: none;
-  background-color: alpha(#FFFFFF, 0.08);
   color: @shell_fg;
-  font-size: 16px;
+}
+
+window.osk-window.docked-top .osk {
+  border-top: none;
+  border-bottom: 1px solid alpha(#FFFFFF, 0.12);
+  border-radius: 0 0 18px 18px;
+  box-shadow: 0 12px 32px alpha(#000000, 0.45);
+}
+
+/* ---- keys */
+
+.osk-key {
+  margin: 3px;
+  min-height: 44px;
+  border-radius: 9px;
+  border: 1px solid alpha(#FFFFFF, 0.07);
+  background-color: alpha(#FFFFFF, 0.13);
+  box-shadow: inset 0 -2px alpha(#000000, 0.28);
+  transition: background-color 90ms ease-out, border-color 90ms ease-out, box-shadow 90ms ease-out;
+}
+
+.osk-key-label {
+  font-size: 19px;
+  font-weight: 500;
+  color: @shell_fg;
+}
+
+.osk-key-letter .osk-key-label {
+  font-size: 21px;
+}
+
+/* Everything that isn't a character reads as secondary, like the darker
+ * modifier keycaps on a real keyboard. */
+.osk-key-special,
+.osk-key-mod,
+.osk-key-layer,
+.osk-key-shortcut,
+.osk-key-space {
+  background-color: alpha(#FFFFFF, 0.06);
+}
+
+.osk-key-special .osk-key-label,
+.osk-key-mod .osk-key-label,
+.osk-key-layer .osk-key-label,
+.osk-key-shortcut .osk-key-label {
+  font-size: 15px;
   font-weight: 600;
-  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+  color: alpha(#FFFFFF, 0.82);
 }
 
-button.osk-key:focus {
-  background-color: alpha(@ubuntu_orange, 0.30);
-  border-color: @ubuntu_orange;
-  outline: none;
+.osk-key-space .osk-key-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: alpha(#FFFFFF, 0.40);
 }
 
-button.osk-key.active {
+/* The numpad block on the &123 layer reads as its own group. */
+.osk.layer-symbols .osk-key-digit {
+  background-color: alpha(#FFFFFF, 0.20);
+}
+
+.osk-key-enter {
+  background-color: alpha(@ubuntu_orange, 0.78);
+  border-color: alpha(@ubuntu_orange_bright, 0.5);
+}
+
+.osk-key-enter .osk-key-label {
+  color: #FFFFFF;
+}
+
+.osk-key-spacer {
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+
+/* Keys carrying a badge lift their label clear of it - on a 1u key
+ * (the arrows, &123) the two would otherwise collide at the larger UI
+ * scales. Dropped again in touch mode, where the badges are hidden. */
+.osk-key.has-badge .osk-key-label {
+  margin-bottom: 9px;
+}
+
+.osk.touch .osk-key.has-badge .osk-key-label {
+  margin-bottom: 0;
+}
+
+/* The shifted symbol, small in the corner like a printed keycap. */
+.osk-key-sub {
+  margin: 3px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: alpha(#FFFFFF, 0.45);
+}
+
+/* Controller button that presses this key (X on Backspace, LT on Shift). */
+.osk-badge {
+  margin: 3px 4px;
+  padding: 0 4px;
+  min-height: 13px;
+  border-radius: 999px;
+  font-size: 8px;
+  font-weight: 800;
+  color: @ubuntu_aubergine;
+  background-color: alpha(#FFFFFF, 0.72);
+}
+
+/* Latched modifiers: one-shot Shift/Ctrl/Alt, and Caps Lock. */
+.osk-key.active {
+  background-color: alpha(@ubuntu_orange, 0.40);
+  border-color: alpha(@ubuntu_orange_bright, 0.8);
+}
+
+.osk-key.locked {
   background-color: @ubuntu_orange;
   border-color: @ubuntu_orange_bright;
 }
 
-button.osk-key-wide {
-  min-width: 120px;
+.osk-key.locked .osk-key-label {
+  color: #FFFFFF;
+}
+
+/* The controller cursor (osk::keyboard's own, not GTK focus). */
+.osk-key.selected {
+  background-color: alpha(@ubuntu_orange, 0.30);
+  border-color: @ubuntu_orange;
+  box-shadow: 0 0 0 2px @ubuntu_orange, 0 0 14px alpha(@ubuntu_orange, 0.55);
+}
+
+.osk-key.selected .osk-key-label {
+  color: #FFFFFF;
+}
+
+.osk-key.pressed {
+  background-color: alpha(#FFFFFF, 0.34);
+  box-shadow: inset 0 2px alpha(#000000, 0.30);
+}
+
+.osk-key.selected.pressed {
+  background-color: @ubuntu_orange_bright;
+}
+
+/* Touch mode: the controller cursor and button badges would just be
+ * noise to someone tapping - they come back on the next pad press. */
+.osk.touch .osk-key.selected {
+  background-color: alpha(#FFFFFF, 0.13);
+  border-color: alpha(#FFFFFF, 0.07);
+  box-shadow: inset 0 -2px alpha(#000000, 0.28);
+}
+
+.osk.touch .osk-key-special.selected,
+.osk.touch .osk-key-mod.selected,
+.osk.touch .osk-key-layer.selected,
+.osk.touch .osk-key-shortcut.selected,
+.osk.touch .osk-key-space.selected {
+  background-color: alpha(#FFFFFF, 0.06);
+}
+
+.osk.touch .osk-key-enter.selected {
+  background-color: alpha(@ubuntu_orange, 0.78);
+}
+
+.osk.touch .osk-key.selected .osk-key-label {
+  color: @shell_fg;
+}
+
+.osk.touch .osk-key.pressed {
+  background-color: alpha(#FFFFFF, 0.34);
+}
+
+.osk.touch .osk-badge {
+  opacity: 0;
+}
+
+/* ---- suggestion / tool strip */
+
+.osk-strip {
+  min-height: 36px;
+  margin: 0 3px;
+}
+
+.osk-strip button {
+  min-height: 34px;
+  padding: 2px 14px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background-image: none;
+  background-color: transparent;
+  box-shadow: none;
+  color: @shell_fg;
+  font-size: 16px;
+}
+
+.osk-strip button.osk-strip-tool {
+  background-color: alpha(#FFFFFF, 0.06);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.osk-strip button.osk-suggestion {
+  background-color: alpha(#FFFFFF, 0.05);
+}
+
+.osk-strip-items.alternates button.osk-alternate {
+  min-width: 48px;
+  font-size: 21px;
+  background-color: alpha(#FFFFFF, 0.13);
+}
+
+.osk-strip button:hover {
+  background-color: alpha(#FFFFFF, 0.14);
+}
+
+.osk-strip button:active {
+  background-color: alpha(#FFFFFF, 0.26);
+}
+
+.osk-strip button.selected {
+  border-color: @ubuntu_orange;
+  background-color: alpha(@ubuntu_orange, 0.30);
+  box-shadow: 0 0 12px alpha(@ubuntu_orange, 0.5);
+}
+
+.osk.touch .osk-strip button.selected {
+  border-color: transparent;
+  background-color: alpha(#FFFFFF, 0.06);
+  box-shadow: none;
+}
+
+.osk-strip .osk-badge {
+  margin: 0;
+}
+
+/* ---- Settings > Keyboard */
+
+.osk-layout-badge {
+  min-width: 34px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  color: @ubuntu_aubergine;
+  background-color: alpha(#FFFFFF, 0.85);
+}
+
+.osk-help-button {
+  font-weight: 700;
+  color: @shell_fg;
 }
 
 /* ------------------------------------------------------- quick access menu */

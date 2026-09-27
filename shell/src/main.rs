@@ -292,21 +292,16 @@ struct ShellState {
     /// absent, the on-screen keyboard still shows (so its Settings-entry
     /// use still works once that lands) but typing into another
     /// application's surface silently does nothing.
-    vkbd: Option<VkbdClient>,
+    vkbd: Option<Rc<VkbdClient>>,
     /// The one keycode currently held down for keyboard passthrough (see
     /// `forward_pad_as_keyboard_key()`), so a release is delivered even if
     /// the launcher opened while the button was held.
     passthrough_keycode: Cell<Option<evdev::KeyCode>>,
     osk_window: gtk::Window,
-    osk_root: gtk::Widget,
-    osk_first_key: gtk::Widget,
-    osk_shift_button: gtk::Button,
-    /// Letter/digit/punctuation key buttons only - what `set_osk_shift()`
-    /// redraws (lower/upper case) on every shift toggle, via
-    /// `osk::set_char_button_labels()`.
-    osk_char_buttons: Vec<(gtk::Button, char)>,
+    /// The system-wide keyboard - types into whatever app has focus
+    /// through `vkbd` (see `osk::VkbdTarget`).
+    osk: Rc<osk::Keyboard>,
     osk_visible: Cell<bool>,
-    osk_shift_active: Cell<bool>,
     /// `Some` unless the compositor did not offer
     /// zwlr_virtual_pointer_manager_v1 - see `VpointerClient::new()`.
     vpointer: Option<VpointerClient>,
@@ -600,7 +595,8 @@ fn activate_main_ui(app: &adw::Application) {
     // toplevels already open.
     let display = gtk::prelude::WidgetExt::display(&overlay.window);
     let toplevel_client = ToplevelClient::new(&display);
-    let vkbd = VkbdClient::new(&display);
+    let vkbd = VkbdClient::new(&display).map(Rc::new);
+    osk_window.target.set_client(vkbd.clone());
 
     // NULL/None when the compositor does not offer the protocol; the
     // stick then simply does nothing outside the launcher's own
@@ -611,10 +607,7 @@ fn activate_main_ui(app: &adw::Application) {
     let native_gamepad_ids = native_gamepad::load_native_gamepad_ids();
 
     let mut hint_glyphs = overlay.hint_glyphs;
-    hint_glyphs.extend(osk_window.hint_glyphs);
     hint_glyphs.extend(qam_ui::hint_glyphs(&qam));
-
-    let osk_char_buttons = osk::char_buttons(&osk_window.key_buttons);
 
     let state = Rc::new(ShellState {
         overlay_window: overlay.window,
@@ -673,12 +666,8 @@ fn activate_main_ui(app: &adw::Application) {
         vkbd,
         passthrough_keycode: Cell::new(None),
         osk_window: osk_window.window,
-        osk_root: osk_window.root,
-        osk_first_key: osk_window.first_key,
-        osk_shift_button: osk_window.shift_button,
-        osk_char_buttons,
+        osk: osk_window.keyboard,
         osk_visible: Cell::new(false),
-        osk_shift_active: Cell::new(false),
         vpointer,
         pointer_x: Cell::new(width as f64 / 2.0),
         pointer_y: Cell::new(height as f64 / 2.0),
@@ -762,9 +751,16 @@ fn activate_main_ui(app: &adw::Application) {
         });
     }
 
-    for (button, kind, ch) in osk_window.key_buttons {
-        let state = state.clone();
-        button.connect_clicked(move |_| press_osk_key(&state, kind, ch));
+    {
+        let hide_state = state.clone();
+        state.osk.set_on_hide(move || hide_osk(&hide_state));
+        let dock_state = state.clone();
+        state.osk.set_on_dock(move || {
+            let prefs = osk::prefs::prefs();
+            let next = if prefs.dock() == osk::prefs::Dock::Top { osk::prefs::Dock::Bottom } else { osk::prefs::Dock::Top };
+            prefs.set_dock(next);
+            apply_osk_dock(&dock_state.osk_window);
+        });
     }
 
     // Keyboard equivalents for every gamepad action - see
@@ -1020,19 +1016,27 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
             (button, pressed)
         }
         // Raw analog data Controller Test has use for (see
-        // controller_test_ui.rs's own module doc comment), plus the left
-        // stick's own X deflection, which the Store's screenshot viewer
-        // reads as a flick-to-flip gesture (see
-        // app_store_ui::handle_stick_axis()) alongside its existing D-pad/
-        // L1/R1 navigation. Nothing else below this match (navigation,
-        // Guide dispatch, ...) reacts to stick/trigger position at all, so
-        // this is a hard return either way, not just while those views are
-        // showing.
-        GamepadEvent::StickAxis { left, x, .. } => {
+        // controller_test_ui.rs's own module doc comment), the left
+        // stick's deflection for on-screen keyboard navigation (any
+        // keyboard that is up - see osk::Keyboard::handle_stick()), plus
+        // its X deflection, which the Store's screenshot viewer reads as a
+        // flick-to-flip gesture (see app_store_ui::handle_stick_axis())
+        // alongside its existing D-pad/L1/R1 navigation. Nothing else
+        // below this match (navigation, Guide dispatch, ...) reacts to
+        // stick/trigger position at all, so this is a hard return either
+        // way, not just while those views are showing.
+        GamepadEvent::StickAxis { left, x, y } => {
             if state.view.get() == View::ControllerTest {
                 controller_test_ui::handle_event(&state.controller_test, event);
+            } else if left && state.osk_visible.get() {
+                // The left stick navigates the on-screen keyboard, the
+                // same as the D-pad (it drives nothing else while the
+                // keyboard is up - see on_stick_motion()).
+                state.osk.handle_stick(x, y);
             } else if left && state.overlay_visible.get() && state.view.get() == View::Store {
-                app_store_ui::handle_stick_axis(&state.store, x);
+                app_store_ui::handle_stick_axis(&state.store, x, y);
+            } else if left && state.overlay_visible.get() && state.view.get() == View::Settings {
+                settings_ui::handle_stick(&state.settings, x, y);
             }
             return;
         }
@@ -1189,16 +1193,16 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     }
 
     if state.osk_visible.get() {
-        if pressed {
-            handle_osk_button(state, button);
-        }
+        // Releases too: hold-to-repeat and hold-A-for-accents need them.
+        state.osk.handle_button(button, pressed);
         return;
     }
 
     if state.overlay_visible.get() && state.view.get() == View::Settings {
-        if pressed
-            && settings_ui::handle_button(&state.settings, &state.overlay_window, button)
-                == settings_ui::SettingsAction::RequestClose
+        if !pressed {
+            settings_ui::handle_button_release(&state.settings, button);
+        } else if settings_ui::handle_button(&state.settings, &state.overlay_window, button)
+            == settings_ui::SettingsAction::RequestClose
         {
             hide_overlay(state);
         }
@@ -1216,9 +1220,10 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     }
 
     if state.overlay_visible.get() && state.view.get() == View::Store {
-        if pressed
-            && app_store_ui::handle_button(&state.store, &state.overlay_window, button)
-                == app_store_ui::StoreAction::RequestClose
+        if !pressed {
+            app_store_ui::handle_button_release(&state.store, button);
+        } else if app_store_ui::handle_button(&state.store, &state.overlay_window, button)
+            == app_store_ui::StoreAction::RequestClose
         {
             hide_overlay(state);
         }
@@ -1998,7 +2003,8 @@ fn show_osk(state: &Rc<ShellState>) {
         return;
     }
 
-    osk_reset(state);
+    state.osk.reset();
+    apply_osk_dock(&state.osk_window);
     state.osk_window.present();
     state.osk_visible.set(true);
     sync_gamepad_grab(state);
@@ -2022,94 +2028,17 @@ fn toggle_osk(state: &Rc<ShellState>) {
     }
 }
 
-fn osk_reset(state: &Rc<ShellState>) {
-    set_osk_shift(state, false);
-    state.osk_first_key.grab_focus();
-}
-
-fn set_osk_shift(state: &Rc<ShellState>, active: bool) {
-    state.osk_shift_active.set(active);
-    if active {
-        state.osk_shift_button.add_css_class("active");
+/// Docks the keyboard window to the bottom (default) or top edge, per
+/// the osk-position preference - top keeps it clear of a game's own text
+/// field when that sits at the bottom of the screen.
+fn apply_osk_dock(window: &gtk::Window) {
+    let top = osk::prefs::prefs().dock() == osk::prefs::Dock::Top;
+    window.set_anchor(Edge::Top, top);
+    window.set_anchor(Edge::Bottom, !top);
+    if top {
+        window.add_css_class("docked-top");
     } else {
-        state.osk_shift_button.remove_css_class("active");
-    }
-    osk::set_char_button_labels(&state.osk_char_buttons, active);
-}
-
-fn osk_backspace(state: &Rc<ShellState>) {
-    if let Some(vkbd) = &state.vkbd {
-        vkbd.send_backspace();
-    }
-}
-
-/// This is the system-wide OSK overlay, which only ever types into
-/// another application's surface through `VkbdClient` - unlike the
-/// per-page OSKs in settings_network_ui.rs/settings_time_ui.rs, it has no
-/// local-GtkEditable branch.
-fn press_osk_key(state: &Rc<ShellState>, kind: osk::KeyKind, ch: char) {
-    match kind {
-        osk::KeyKind::Shift => set_osk_shift(state, !state.osk_shift_active.get()),
-        osk::KeyKind::Backspace => osk_backspace(state),
-        osk::KeyKind::Enter => {
-            if let Some(vkbd) = &state.vkbd {
-                vkbd.send_enter();
-            }
-        }
-        osk::KeyKind::Space => {
-            if let Some(vkbd) = &state.vkbd {
-                vkbd.send_space();
-            }
-        }
-        osk::KeyKind::Close => hide_osk(state),
-        osk::KeyKind::Char => {
-            let typed = if state.osk_shift_active.get() {
-                ch.to_ascii_uppercase()
-            } else {
-                ch
-            };
-            if let Some(vkbd) = &state.vkbd {
-                vkbd.send_char(typed);
-            }
-
-            // Shift is single-shot, like a mobile keyboard: arm it, type
-            // one capital, then drop back down.
-            if state.osk_shift_active.get() {
-                set_osk_shift(state, false);
-            }
-        }
-    }
-}
-
-fn handle_osk_button(state: &Rc<ShellState>, button: PadButton) {
-    match button {
-        PadButton::Up => {
-            state.osk_root.child_focus(gtk::DirectionType::Up);
-        }
-        PadButton::Down => {
-            state.osk_root.child_focus(gtk::DirectionType::Down);
-        }
-        PadButton::Left => {
-            state.osk_root.child_focus(gtk::DirectionType::Left);
-        }
-        PadButton::Right => {
-            state.osk_root.child_focus(gtk::DirectionType::Right);
-        }
-        PadButton::A => {
-            if let Some(focus) = gtk::prelude::GtkWindowExt::focus(&state.osk_window) {
-                // Not focus.activate() - see activate_focused()'s doc
-                // comment for why gtk_widget_activate() cannot be used to
-                // press a GtkButton (every OSK key here is one) in this
-                // GTK version.
-                if let Some(button) = focus.downcast_ref::<gtk::Button>() {
-                    button.emit_clicked();
-                }
-            }
-        }
-        PadButton::B => hide_osk(state),
-        PadButton::X => osk_backspace(state),
-        PadButton::Y => set_osk_shift(state, !state.osk_shift_active.get()),
-        _ => {}
+        window.remove_css_class("docked-top");
     }
 }
 
@@ -2766,6 +2695,23 @@ fn refresh_hint_glyphs(state: &Rc<ShellState>) {
         "LB/RB"
     };
     state.shoulder_hint_label.set_text(shoulder_glyph);
+
+    // Every on-screen keyboard badges its keys with the buttons that
+    // press them (X on Backspace, LT on Shift...) - see osk::keyboard.
+    let osk_buttons = [
+        PadButton::A,
+        PadButton::B,
+        PadButton::X,
+        PadButton::Y,
+        PadButton::L1,
+        PadButton::R1,
+        PadButton::L2,
+        PadButton::R2,
+        PadButton::Select,
+        PadButton::StickClickLeft,
+        PadButton::StickClickRight,
+    ];
+    osk::set_pad_glyphs(osk_buttons.into_iter().map(|button| (button, button_glyph(&kind, button))).collect());
 }
 
 /// So an OEM/user editing apps.list by hand (or a config-management tool
@@ -3317,8 +3263,7 @@ fn schema_exists(schema_id: &str) -> bool {
 }
 
 fn resolve_wallpaper_path() -> Option<std::path::PathBuf> {
-    if schema_exists("com.ubuntu.Gamepad") {
-        let settings = gio::Settings::new("com.ubuntu.Gamepad");
+    if let Some(settings) = gp_shell::gamepad_settings::settings() {
         let uri = settings.string("wallpaper-uri");
         if let Some(path) = path_from_uri(&uri) {
             return Some(path);
@@ -3455,6 +3400,9 @@ fn button_glyph(kind: &PadKind, button: PadButton) -> String {
             PadButton::Y => return "\u{25b3}".to_string(),
             PadButton::L1 => return "L1".to_string(),
             PadButton::R1 => return "R1".to_string(),
+            PadButton::L2 => return "L2".to_string(),
+            PadButton::R2 => return "R2".to_string(),
+            PadButton::Select => return "Create".to_string(),
             PadButton::Guide => return "PS".to_string(),
             _ => {}
         }
@@ -3477,6 +3425,11 @@ fn button_glyph(kind: &PadKind, button: PadButton) -> String {
         PadButton::Y => "Y",
         PadButton::L1 => "LB",
         PadButton::R1 => "RB",
+        PadButton::L2 => "LT",
+        PadButton::R2 => "RT",
+        PadButton::Select => "View",
+        PadButton::StickClickLeft => "L3",
+        PadButton::StickClickRight => "R3",
         PadButton::Guide => "Guide",
         _ => "?",
     }
@@ -4366,17 +4319,17 @@ fn rebuild_switcher(state: &Rc<ShellState>) {
 
 struct OskWindow {
     window: gtk::Window,
-    root: gtk::Widget,
-    first_key: gtk::Widget,
-    shift_button: gtk::Button,
-    key_buttons: Vec<(gtk::Button, osk::KeyKind, char)>,
-    hint_glyphs: Vec<(gtk::Label, PadButton)>,
+    keyboard: Rc<osk::Keyboard>,
+    /// Filled in once the display exists - see activate_main_ui().
+    target: Rc<osk::VkbdTarget>,
 }
 
 /// This window never takes Wayland keyboard focus: the whole point of
-/// the panel is
-/// that the game or app underneath keeps it, and keys typed here go out
-/// through VkbdClient instead - see handle_osk_button()/press_osk_key().
+/// the panel is that the game or app underneath keeps it, and keys typed
+/// here go out through VkbdClient instead - see osk::VkbdTarget. No hint
+/// bar either: the controller buttons are badged on the keys themselves
+/// (see osk::keyboard's module comment), which keeps the panel a row
+/// shorter over the game.
 fn build_osk_window(app: &adw::Application) -> OskWindow {
     let window = gtk::Window::new();
     window.init_layer_shell();
@@ -4388,30 +4341,10 @@ fn build_osk_window(app: &adw::Application) -> OskWindow {
     window.set_anchor(Edge::Right, true);
     window.add_css_class("osk-window");
 
-    let (root, first_key, shift_button, key_buttons) = osk::build_osk_grid();
-
-    let box_ = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    box_.append(&root);
-
-    let kind = PadKind::fallback(); // relabeled once the real kind is known - see refresh_hint_glyphs()
-    let hints = [
-        (PadButton::A, "Type"),
-        (PadButton::B, "Close"),
-        (PadButton::X, "Backspace"),
-        (PadButton::Y, "Shift"),
-    ];
-    let hint_bar = build_hint_bar(&kind, &hints);
-    box_.append(&hint_bar.widget);
-
-    window.set_child(Some(&box_));
+    let target = osk::VkbdTarget::new();
+    let keyboard = osk::Keyboard::new(target.clone(), osk::Options { dockable: true });
+    window.set_child(Some(&keyboard.widget()));
     app.add_window(&window);
 
-    OskWindow {
-        window,
-        root,
-        first_key,
-        shift_button,
-        key_buttons,
-        hint_glyphs: hint_bar.glyphs,
-    }
+    OskWindow { window, keyboard, target }
 }

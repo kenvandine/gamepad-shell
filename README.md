@@ -40,12 +40,12 @@ The system uses a clean two-process architecture separating compositor window ma
 
 * **Gamepad-First Navigation**: Direct `/dev/input/event*` evdev access with Linux kernel input normalization (`BTN_SOUTH`, etc.), hotplug monitoring, analogue stick deadzones, and exclusive input grabbing (`EVIOCGRAB`) when the shell overlay is active.
 * **Curated App Launcher**: Supports a prioritized `apps.list` configuration (XDG user config → `/etc/xdg` OEM config → default system catalog). Live-reloaded via a `GFileMonitor` on the curated list (`shell/src/app_catalog.rs`).
-* **Task Switcher**: Controller-friendly task switching powered by `zwlr_foreign_toplevel_manager_v1` with Most Recently Used (MRU) order. On touchscreen devices it can also be raised with a left-edge swipe, alongside the QAM (right edge) and Home (bottom edge) - see [Controls & Keybindings](#controls--keybindings).
-* **Integrated Settings**: A full-screen page, opened from the gear icon in the top bar, built directly into the shell instead of launching an external app, navigated through a scrollable category rail down the left side - About (device/OS/hardware info, plus live CPU/GPU/RAM usage sparklines), Network (Wi-Fi and Ethernet, via NetworkManager/libnm), Bluetooth (pairing and managing devices, primarily game controllers, via BlueZ), Display (a curated set of resolution/refresh/scale layouts), Time (timezone, network time, manual override), and Performance (see below). The shell no longer launches `gnome-control-center`; the emulator/ISO images deliberately still ship it *installed* (just unused) rather than removing it, because removing it cascades to removing GDM itself - see PLAN.md §4.8.
+* **Task Switcher**: Controller-friendly task switching powered by `zwlr_foreign_toplevel_manager_v1` with Most Recently Used (MRU) order. On touchscreen devices it can also be raised with a left-edge swipe, alongside the QAM (right edge), Home (top edge) and the on-screen keyboard (bottom edge) - see [Controls & Keybindings](#controls--keybindings).
+* **Integrated Settings**: A full-screen page, opened from the gear icon in the top bar, built directly into the shell instead of launching an external app, navigated through a scrollable category rail down the left side - About (device/OS/hardware info, plus live CPU/GPU/RAM usage sparklines), Network (Wi-Fi and Ethernet, via NetworkManager/libnm), Bluetooth (pairing and managing devices, primarily game controllers, via BlueZ), Display (a curated set of resolution/refresh/scale layouts), Audio (output device and a test tone), Time (timezone, network time, manual override), Keyboard (on-screen keyboard languages, word suggestions and swipe typing), and Performance (see below). Everything a Settings page changes is saved to `~/.local/state/gamepad-shell/` - see [Configuration](#configuration). The shell no longer launches `gnome-control-center`; the emulator/ISO images deliberately still ship it *installed* (just unused) rather than removing it, because removing it cascades to removing GDM itself - see PLAN.md §4.8.
 * **Device Profiles (Controller HAL)**: Per-controller quirks - vendor/product recognition, a DMI fallback for built-in handheld pads, button remaps, the on-screen Guide-button label, and (for hardware whose evdev interface simply never reports some of its buttons at all) a raw-HID auxiliary channel - are data, not code: one TOML file per device under `shell/profiles/` (`shell/src/device_profile.rs`), bundled at compile time plus optionally overridden at runtime from `/etc/gamepad-shell/device-profiles/` or `$XDG_CONFIG_HOME/gamepad-shell/device-profiles/` (same precedence as the curated app list below). Adding a new controller is almost always just adding one TOML file - see [`docs/adding-device-support.md`](docs/adding-device-support.md).
 * **Bluetooth Controller Pairing**: Xbox One, PS5 (DualSense) and Steam Controller are all supported out of the box - the kernel's `xpad`/`hid-playstation`/`hid-steam` drivers already normalise them to the same generic gamepad interface `shell/src/gamepad.rs` reads regardless of whether they're connected over USB or Bluetooth. Pairing is hands-off: put a controller into pairing mode and it gets discovered and paired automatically, no menu required. All of this - adapter power, the pairing agent, host-initiated reconnect, and the auto-pair scan itself (auto-accepted, no PIN entry UI, all three pair via Just Works, whenever no controller is currently connected, retried periodically for as long as that stays true) - lives entirely in a standalone daemon, `gamepad-btinputd` (`btinputd/`, see `btinputd/src/api.rs`'s `autopair_loop()`), so it keeps working even when the shell isn't running. The shell's Settings > Bluetooth page (`shell/src/bluetooth_manager.rs`) is a thin client of btinputd's own private D-Bus API (`com.ubuntu.Gamepad.BtInput1`) rather than talking to BlueZ directly - btinputd is BlueZ's sole client, so the two processes can never race each other's pairing/discovery calls. Settings > Bluetooth is still there for picking a specific device by name, forgetting one, or watching the scan happen.
 * **Steam Integration**: The Guide/PS/Xbox button's plain tap is left alone while Steam itself or one of its games is running (`shell/src/native_gamepad.rs`), so Steam's own quick-access menu gets it instead of our Home toggle racing it; a long press still always reaches the shell's switcher. Steam's own per-game shortcuts run a plain `steam steam://rungameid/<id>` that cold-starts Steam in its desktop client rather than gamepadui - the launcher (`launch_app()` in `shell/src/main.rs`) detects that pattern and launches through `-gamepadui`/`SteamDeck=1` instead whenever Steam is not already running. Installed Steam games are also auto-surfaced in the app grid (`shell/src/app_catalog.rs`) without needing to be curated or manually pinned.
-* **On-Screen Keyboard**: A gamepad-navigable keyboard panel (`shell/src/osk.rs`) summoned over a running app with Start, for logging into things like a Steam account without a physical keyboard. Types into whatever has keyboard focus via `zwp_virtual_keyboard_manager_v1` (`shell/src/vkbd.rs`), restricted to the shell the same way layer-shell and foreign-toplevel are.
+* **On-Screen Keyboard**: A full PC-style keyboard (`shell/src/osk/`) summoned over a running app with a bottom-edge swipe (or Start, on an external controller) - Esc/Tab/Ctrl/Alt, arrows, F1–F12, one-tap symbol and editing-shortcut layers, long-press accents, several languages (US/UK English, German, French, Spanish, Italian, Portuguese, Swedish, Finnish), word suggestions and optional swipe typing, all equally usable by controller or touch. Types into whatever has keyboard focus via `zwp_virtual_keyboard_manager_v1` (`shell/src/vkbd.rs`), restricted to the shell the same way layer-shell and foreign-toplevel are; Settings > Keyboard picks the languages. The same component types into the shell's own text fields (Wi-Fi password, Store search...).
 * **Ubuntu Yaru Styling**: Authentic Ubuntu 26.04 "Resolute Raccoon" look-and-feel with Yaru dark theme integration, status bar (UPower, NetworkManager, clock), and custom animated tile focus feedback.
 * **Session & GDM Integration**: Includes a Wayland session entry (`gamepad.desktop`) and GDM autologin configuration helpers for handheld appliances.
 * **Performance Visibility**: The compositor continuously records its own frame cadence at near-zero cost, toggleable and viewable as a live histogram from Settings > Performance, or as an in-game corner HUD raised with Guide + Y - see [Performance Visibility](#performance-visibility) below.
@@ -70,20 +70,22 @@ The system uses a clean two-process architecture separating compositor window ma
 | **Y (tap)** | `F5` | Toggle between curated library and all installed applications |
 | **Y (hold ≥ 380ms)** | — | While browsing "all installed applications": pin/unpin the highlighted app to the curated library |
 | **LB / RB** | `←` / `→` (in switcher), `Up` / `Down` | Step through task switcher entries or grid rows |
-| **≡ (Start)** (while a game is running) | — | Show / hide the on-screen keyboard |
+| **≡ (Start)** (while a game is running) | — | Show / hide the on-screen keyboard. External controllers only - on the MSI Claw, Legion Go S and ROG Ally's built-in pads Start is left to the game, and the bottom-edge swipe opens the keyboard instead |
 | **≡ (Start) / ⧉ (Select)** (in the launcher) | — | Step the task switcher |
 | **D-pad / Left Stick** | Arrow Keys | Navigate app grid / launcher selection / keyboard |
 | — | `Ctrl` + `Alt` + `Backspace` | Request session end / exit |
 | **Swipe in from the left edge** (touchscreen, over a running game) | — | Open Task Switcher |
 | **Swipe in from the right edge** (touchscreen, over a running game) | — | Toggle the Quick Access Menu |
-| **Swipe up from the bottom edge** (touchscreen, over a running game) | — | Toggle Launcher / Home |
+| **Swipe down from the top edge** (touchscreen, over a running game) | — | Show Launcher / Home |
+| **Swipe up from the bottom edge** (touchscreen, over a running game) | — | Show the on-screen keyboard |
 
-While the on-screen keyboard is open: **A** types the highlighted key, **B** closes it, **X** is a Backspace shortcut, **Y** toggles Shift.
+While the on-screen keyboard is open: **A** types the highlighted key (hold for accents), **B** closes it, **X** is Backspace, **Y** is Space, **LB/RB** move the text cursor, **LT** is Shift (twice for Caps Lock), **RT** is Enter, **View** cycles letters → symbols → F-keys, **L3** toggles Caps Lock and **R3** switches language. **Up** from the top row reaches the suggestion bar. The buttons are also badged on the keys themselves. In the shell's own text fields (Settings, Store search), press **A** on the field or tap it to open the keyboard.
 
-The three edge-swipe gestures above (`compositor/window_manager.cpp`'s
+The four edge-swipe gestures above (`compositor/window_manager.cpp`'s
 `handle_edge_gesture_touch()`) are an alternative path to the same
-Home/Switcher/QAM actions the Guide button already reaches, not a
-replacement for it - they exist because the Guide button's hold timing has
+Home/Switcher/QAM/keyboard actions the Guide and Start buttons already
+reach (and, on the handhelds whose built-in pad leaves Guide and Start
+to games, the only path) rather than a replacement for them - they exist because the Guide button's hold timing has
 to race Steam's own guide-button menu for ownership of the same physical
 press (see `GUIDE_HOLD_STEAM_OWNED` in `shell/src/main.rs`), while a
 screen-edge swipe is a physically distinct input channel no game or launcher
@@ -264,8 +266,8 @@ just cheap).
   the Settings page (twice a second) while actually visible, and not at
   all while hidden. Anchored to the top-left corner by default; pick any
   of the 4 corners from Settings > Performance > HUD Position, persisted
-  as the `hud-corner` GSetting and re-anchored live without needing to
-  toggle the HUD.
+  as the `hud-corner` setting (see [Configuration](#configuration)) and
+  re-anchored live without needing to toggle the HUD.
 
 Both read the same two IPC commands the compositor answers on demand -
 `perf-report` (the summary line) and `perf-histogram` (bucket counts) -
@@ -356,10 +358,15 @@ scp player@handheld:demo.mp4 .
 ## Configuration
 
 * **App Catalog**: Custom app catalogs can be placed in `$XDG_CONFIG_HOME/gamepad-shell/apps.list` or `/etc/xdg/gamepad-shell/apps.list`.
-* **GSettings Schema**: `com.ubuntu.Gamepad`
+* **Shell settings**: defined by the `com.ubuntu.Gamepad` GSettings schema (`data/com.ubuntu.Gamepad.gschema.xml`), but read and written through a keyfile, `$XDG_STATE_HOME/gamepad-shell/settings.ini` (group `[gamepad]`; `~/snap/gamepad-shell/common/.local/state/gamepad-shell/settings.ini` under the snap, `~/.local/state/gamepad-shell/settings.ini` otherwise), rather than dconf - under the snap's strict confinement dconf writes are refused and silently reverted (`shell/src/gamepad_settings.rs`). Schema defaults and vendor overrides (`*.gschema.override`) still apply; the keyfile only holds what the user changed, and values already in dconf are carried over once. To change one by hand, edit `settings.ini` - `gsettings set com.ubuntu.Gamepad ...` no longer reaches the shell. Deleting the file resets everything to defaults. (The UI scale is the one exception, kept in its own `ui-scale` file in the same directory.)
   * `wallpaper-uri`: Custom wallpaper image URI.
-  * `show-all-apps`: Boolean toggle to display all installed desktop applications.
-  * `sort-order`: Grid sorting order (`alphabetical`, `frequent`, `custom`).
+  * `show-all-apps`, `sort-order` (`curated`, `alphabetical`, `recent`): declared in the schema but not currently read - the launcher always starts on the curated library in curated order, and **Y** toggles "all apps" for the session only.
+  * `clock-format`: Clock override (`''` follows the system, `12h`, `24h`) - Settings > Time.
+  * `hud-corner` / `hud-level`: Performance HUD position and detail - Settings > Performance, Guide + Y.
+  * `osk-layouts` / `osk-layout`: On-screen keyboard languages (`us`, `gb`, `de`, `fr`, `es`, `it`, `pt`, `sv`, `fi`) and the current one - Settings > Keyboard. Empty means the session language's layout plus US English.
+  * `osk-suggestions` / `osk-swipe`: Word suggestions (default on) and swipe typing (default off).
+  * `osk-position`: Where the on-screen keyboard docks (`bottom`, `top`) - its ⇅ button.
+* **On-screen keyboard word lists**: `data/osk/dict/<lang>.txt` (installed to `/usr/share/gamepad-shell/osk/dict/`); a user's own `~/.local/share/gamepad-shell/osk/dict/<lang>.txt` takes precedence. See `data/osk/dict/README.md` for format and licensing.
 
 ---
 

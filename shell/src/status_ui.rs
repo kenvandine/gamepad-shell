@@ -164,9 +164,7 @@ pub fn build_status_widget() -> StatusWidgets {
         .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
         .map(|_| gio::Settings::new("org.gnome.desktop.interface"));
 
-    let gamepad_settings = gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup("com.ubuntu.Gamepad", true))
-        .map(|_| gio::Settings::new("com.ubuntu.Gamepad"));
+    let gamepad_settings = gp_shell::gamepad_settings::settings();
 
     StatusWidgets {
         widget: root.into(),

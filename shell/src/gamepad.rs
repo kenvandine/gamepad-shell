@@ -51,11 +51,12 @@ pub enum PadButton {
     L1,
     R1,
     /// Left analog trigger, thresholded from `ABS_Z` into a digital
-    /// press/release - see `trigger_pressed()`. Only emitted for the
-    /// controller-fix chord (`main.rs`'s `track_controller_fix_chord()`);
-    /// nothing else in the shell's own navigation currently reacts to it.
+    /// press/release - see `trigger_pressed()`. Used by the
+    /// controller-fix chord (`main.rs`'s `track_controller_fix_chord()`)
+    /// and as Shift on the on-screen keyboard (`osk::keyboard`).
     L2,
-    /// Right analog trigger, thresholded from `ABS_RZ` - see `L2`.
+    /// Right analog trigger, thresholded from `ABS_RZ` - see `L2`. Enter
+    /// on the on-screen keyboard.
     R2,
     Start,
     Select,

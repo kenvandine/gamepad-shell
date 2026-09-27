@@ -570,9 +570,7 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     scroller.set_min_content_height(0);
     root.append(&scroller);
 
-    let settings = gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup("com.ubuntu.Gamepad", true))
-        .map(|_| gio::Settings::new("com.ubuntu.Gamepad"));
+    let settings = crate::gamepad_settings::settings();
 
     let state = Rc::new(PerfPageState {
         ipc,
@@ -602,7 +600,7 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
         let state = state.clone();
         button.connect_clicked(move |_| {
             if let Some(settings) = &state.settings {
-                let _ = settings.set_string("hud-corner", corner.nick());
+                crate::gamepad_settings::logged(settings.set_string("hud-corner", corner.nick()));
             }
         });
     }

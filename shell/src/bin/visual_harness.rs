@@ -14,7 +14,7 @@
 // $GAMEPAD_SHELL_BINARY only) - a plain xdg_toplevel is exactly
 // what is wanted here anyway.
 //
-// Usage: gp-visual-harness --page=about|network|display|bluetooth|time|performance|osk
+// Usage: gp-visual-harness --page=about|network|display|bluetooth|time|keyboard|performance|osk
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -27,8 +27,8 @@ use gtk::prelude::*;
 use libadwaita as adw;
 
 use gp_shell::{
-    ipc, osk, settings_about_ui, settings_bluetooth_ui, settings_display_ui, settings_network_ui, settings_perf_ui, settings_time_ui,
-    CHANNEL_POLL,
+    ipc, osk, settings_about_ui, settings_bluetooth_ui, settings_display_ui, settings_keyboard_ui, settings_network_ui, settings_perf_ui,
+    settings_time_ui, CHANNEL_POLL,
 };
 
 fn load_style() {
@@ -45,7 +45,7 @@ fn load_style() {
 fn main() {
     let page = std::env::args().find_map(|arg| arg.strip_prefix("--page=").map(str::to_string));
     let Some(page) = page else {
-        eprintln!("usage: gp-visual-harness --page=about|network|display|bluetooth|time|osk");
+        eprintln!("usage: gp-visual-harness --page=about|network|display|bluetooth|time|keyboard|performance|osk");
         std::process::exit(2);
     };
 
@@ -77,6 +77,7 @@ fn main() {
         }
         "bluetooth" => settings_bluetooth_ui::build_bluetooth_settings_page().0,
         "time" => settings_time_ui::build_time_settings_page().0,
+        "keyboard" => settings_keyboard_ui::build_keyboard_settings_page().0,
         "performance" => {
             let (ipc, events) = ipc::spawn();
             ipc_wait = Some(ipc.clone());
@@ -89,7 +90,15 @@ fn main() {
             });
             widget
         }
-        "osk" => osk::build_osk_grid().0,
+        "osk" => {
+            let keyboard = osk::Keyboard::new(osk::VkbdTarget::new(), osk::Options { dockable: true });
+            let widget = keyboard.widget();
+            widget.set_valign(gtk::Align::End);
+            // Kept alive for the process lifetime - the widget holds only
+            // weak references back to it.
+            std::mem::forget(keyboard);
+            widget
+        }
         other => {
             eprintln!("unknown page '{other}'");
             std::process::exit(2);

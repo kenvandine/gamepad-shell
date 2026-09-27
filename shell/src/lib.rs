@@ -9,9 +9,8 @@
 // shell/src/main.rs, alongside settings_ui.rs, their sidebar container)
 // specifically so a second binary - tests/visual's harness - can build
 // each settings page standalone for a screenshot without duplicating it.
-// osk::build_osk_grid()/build_osk_row() are here for the same reason: the
-// harness's own "osk" page, and every settings page's embedded OSK, both
-// need it.
+// The osk module is here for the same reason: the harness's own "osk"
+// page, and every settings page's embedded keyboard, both need it.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -30,6 +29,7 @@ pub mod backlight_manager;
 pub mod bluetooth_manager;
 pub mod device_profile;
 pub mod gamepad;
+pub mod gamepad_settings;
 pub mod geoip_manager;
 pub mod ipc;
 pub mod native_gamepad;
@@ -43,6 +43,7 @@ pub mod settings_audio_ui;
 pub mod settings_bluetooth_ui;
 pub mod settings_display;
 pub mod settings_display_ui;
+pub mod settings_keyboard_ui;
 pub mod settings_network_ui;
 pub mod settings_perf_ui;
 pub mod settings_time_ui;

@@ -44,11 +44,12 @@ everywhere:
 | **Guide + X** | Open the **Ubuntu Store** — see below |
 
 > On the MSI Claw and Legion Go S, the Guide button's tap and hold
-> meanings above are handled by touchscreen edge-swipes instead (see
+> meanings above — and the **Guide + A** and **Start** shortcuts — are
+> handled by touchscreen edge-swipes instead (see
 > [Touchscreen edge swipes](#touchscreen-edge-swipes) below), which
-> leaves the Guide button itself free to do just one thing: a plain
-> **tap** opens the **Ubuntu Store** directly, no **+ X** needed. See
-> your device's own control chapter for details.
+> leaves those buttons free for games. The Guide button itself does just
+> one thing there: a plain **tap** opens the **Ubuntu Store** directly,
+> no **+ X** needed. See your device's own control chapter for details.
 
 While Steam or a game is running, a plain **tap** of the Guide button is
 left for Steam's own quick-access menu instead — use a **hold** to reach
@@ -98,7 +99,8 @@ browsing, searching, installing, and pinning a game to your Home library.
 
 If your device has a touchscreen, you can reach Home, the Task Switcher, the
 Quick Access Menu, and the on-screen keyboard with a swipe instead of the
-Guide button or **Start**, any time a game or app is running full-screen:
+Guide button or **Start**, any time a game or app is running full-screen.
+On the MSI Claw and Legion Go S these swipes are how you reach all four:
 
 | Gesture | Action |
 | --- | --- |
@@ -144,23 +146,109 @@ changed from the Quick Access Menu's Performance tab or from
 
 ## The on-screen keyboard
 
-Whenever you need to type — a Wi-Fi password, a Steam login, a search box
-— press **Start** while an app is running to summon the on-screen
-keyboard.
+Whenever you need to type — a Steam login, a chat message, a game's
+console — **swipe up from the bottom edge** of the screen while an app is
+running to summon the on-screen keyboard. On a Bluetooth controller you
+can press **Start** instead. (On the MSI Claw and Legion Go S, the
+built-in **Start** button is left for games' own menus, so use the
+swipe.) In the shell's own text fields — a Wi-Fi password, the Store's
+search box — just press **A** on the field, or tap it.
+
+It's a full PC keyboard: Esc, Tab, Ctrl, Alt, the arrow keys and F1–F12
+are all there, so it works for games that expect a real keyboard, not
+just for typing text.
+
+![the on-screen keyboard open over a running game on the letters page, with the controller cursor on a key and the controller-button badges visible on Backspace, Space, Shift, Enter and the arrow keys.](screenshots/49-osk-keyboard.png)
+
+> 🖼️ **Screenshot needed:** `screenshots/49-osk-keyboard.png` — the
+> on-screen keyboard open over a running game (letters page), with a few
+> letters typed and word suggestions showing in the bar above the keys.
+
+The buttons that do the most common things are printed on the keys
+themselves, so you don't need to memorize this table:
 
 | Button | Action (on-screen keyboard) |
 | --- | --- |
-| **D-pad / Left Stick** | Move between keys |
-| **A** | Type the highlighted key |
-| **X** | Backspace |
-| **Y** | Toggle Shift |
+| **D-pad / Left Stick** | Move between keys (hold to keep moving) |
+| **A** | Type the highlighted key — **hold** it on a letter for accents (é, ñ, ü…) |
 | **B** | Close the keyboard |
+| **X** | Backspace (hold to keep deleting) |
+| **Y** | Space |
+| **LB / RB** | Move the text cursor left / right |
+| **LT** | Shift — press twice quickly for Caps Lock |
+| **RT** | Enter |
+| **View** | Switch between letters, symbols (**&123**) and F-keys (**Fn**) |
+| **Left stick press** | Caps Lock on/off |
+| **Right stick press** | Switch keyboard language (when more than one is enabled) |
+
+The keyboard has three pages, and **View** (or the **&123** / **ABC** /
+**Fn** keys) steps between them:
+
+- **Letters** — the everyday keyboard, laid out for your language.
+- **&123** — every symbol one press away (no Shift needed), plus a number
+  pad on the right: the page for passwords, codes, and addresses.
+- **Fn** — F1–F12, Home/End/Page Up/Page Down/Insert/Delete, and one-press
+  **Undo**, **Cut**, **Copy**, **Paste**, **Select all**, **Find**,
+  **Save**, and **Alt+Tab**.
+
+Push **Up** from the top row to reach the bar above the keys: word
+suggestions as you type, the language switcher, and the hide button.
+Holding **A** on a letter shows its accented versions in that same bar —
+move to the one you want and press **A**, or **B** to cancel.
+
+![the bar above the keys showing accented versions of "e" (é è ê ë ē ė ę) after holding A on the E key.](screenshots/50-osk-accents.png)
+
+> 🖼️ **Screenshot needed:** `screenshots/50-osk-accents.png` — the
+> accent choices for a letter (e.g. é è ê ë after holding **A** on **E**)
+> showing in the bar above the keys, with the first one highlighted.
+
+On a touchscreen, just tap the keys. Hold a letter for its accents, drag
+along the space bar to move the text cursor, and — if you turn on **Swipe
+typing** in **Settings > Keyboard** — slide across the letters to type a
+whole word at once. If a swiped word comes out wrong, pick the right one
+from the bar above the keys, or press Backspace once to remove the whole
+word.
+
+![a word being swiped across the letter keys, with the orange trail following the finger and alternative words in the bar above.](screenshots/51-osk-swipe.png)
+
+> 🖼️ **Screenshot needed:** `screenshots/51-osk-swipe.png` — swipe typing
+> in progress: a finger (or just the orange trail) mid-way across the
+> letters, with the previous word's alternatives in the bar above.
+
+**Ctrl**, **Alt** and **Shift** stay latched for just the next key after
+one tap, so shortcuts like Ctrl+V work from the controller too — tap
+**Ctrl** or **Alt** twice to lock it on until you tap it again.
+
+If the keyboard covers the text box you're typing into, the **⇅** button
+in that top bar moves it to the top of the screen (it remembers where you
+put it).
+
+### Keyboard languages and options
+
+**Settings > Keyboard** is where you choose which languages the keyboard
+offers — US and UK English, Deutsch, Français, Español, Italiano,
+Português, Svenska, and Suomi — and turn **Word suggestions** (on by
+default) and **Swipe typing** (off by default) on or off. With more than
+one language enabled, the language button at the left of the bar above
+the keys (or a press of the right stick) switches between them. The page
+also has a **Try It** box for testing everything out, and a list of every
+controller button's job.
+
+Nothing you type is ever learned or saved, and the shell's own password
+fields never show suggestions.
+
+![Settings > Keyboard, showing the Try It box, the Word suggestions and Swipe typing toggles, and the list of layouts with English (US) checked.](screenshots/52-settings-keyboard.png)
+
+> 🖼️ **Screenshot needed:** `screenshots/52-settings-keyboard.png` — the
+> Settings > Keyboard page (Try It box, Typing toggles, Layouts list).
 
 ## Settings
 
 Open **Settings** from the gear icon in the top bar (see
-[Chapter 1](01-first-boot-and-wifi.md#opening-settings)). It's organized
-as tiles rather than a menu list:
+[Chapter 1](01-first-boot-and-wifi.md#opening-settings)). Its categories
+are listed down the left side — **LB** / **RB** jump between them from
+anywhere in Settings. Anything you change is saved straight away and kept
+across restarts:
 
 | Tile | What's there |
 | --- | --- |
@@ -168,7 +256,9 @@ as tiles rather than a menu list:
 | **Network** | Wi-Fi and Ethernet |
 | **Bluetooth** | Pairing and managing Bluetooth controllers |
 | **Display** | Resolution, refresh rate, and scale |
+| **Audio** | Which output device sound plays through, plus a test tone |
 | **Time** | Timezone and clock |
+| **Keyboard** | On-screen keyboard languages, word suggestions, and swipe typing |
 | **Performance** | Power limit, GPU mode, and the Performance HUD |
 
 ![the Settings > Bluetooth page, showing "Saved & Paired Devices" and "Discovered Devices" sections (used again in (Chapter 6)(06-bluetooth-controllers.md)).](screenshots/20-settings-bluetooth.png)

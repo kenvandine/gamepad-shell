@@ -32,8 +32,9 @@ restart) followed by powering back on can help.
 
 ## My Bluetooth controller won't pair
 
-- Make sure Bluetooth is turned on (**Guide + A** to open the Quick Access
-  Menu, then check the Bluetooth toggle).
+- Make sure Bluetooth is turned on: open the Quick Access Menu
+  (**Guide + A**, or swipe in from the right edge of the screen on the
+  MSI Claw and Legion Go S) and check the Bluetooth toggle.
 - Re-enter pairing mode on the controller — most controllers time out of
   pairing mode after a minute or so if nothing connects.
 - If the controller previously paired with another device (a PC, a
@@ -75,11 +76,53 @@ alone for about a second to reset the checklist and start over. Hold
 ## Guide + A reboots my Legion Go S
 
 This is a known hardware quirk on some Legion Go S units, not a software
-bug: a quick **Guide + A** press reliably restarts the whole device. Use
-the dedicated **Share** button instead to open the Quick Access Menu —
-it goes to the same place without this risk. See
-[Chapter 5](05-legion-go-s-controls.md#button-map) for where Share sits
-on your device.
+bug: a quick **Guide + A** press reliably restarts the whole device.
+Ubuntu Gamepad doesn't use **Guide + A** on this device at all, so just
+avoid it — open the Quick Access Menu by **swiping in from the right
+edge** of the screen instead. See
+[Touchscreen edge swipes](03-navigating-the-shell.md#touchscreen-edge-swipes).
+
+## The on-screen keyboard won't open
+
+- Over a game or app, **swipe up from the bottom edge** of the screen. On
+  the MSI Claw and Legion Go S the built-in **Start** button doesn't open
+  it (games use that button for their own menus); on a Bluetooth
+  controller, **Start** works too.
+- In Settings or the Store, highlight the text field and press **A**, or
+  tap the field.
+- Edge swipes only respond while a game or app is on screen, not while
+  the launcher or Settings is showing.
+
+## The keyboard covers what I'm typing into
+
+Press the **⇅** button in the bar above the keys (push **Up** from the top
+row to reach it) to move the keyboard to the top of the screen. Press it
+again to move it back.
+
+## Swipe typing doesn't do anything
+
+- Turn it on first: **Settings > Keyboard > Swipe typing** (it's off by
+  default).
+- Swipe on the letters page — it's not available on the **&123** / **Fn**
+  pages, while **Ctrl** or **Alt** is latched, in password fields, or in
+  search boxes.
+- Start on the first letter of the word and lift on the last; a short
+  slide within one key still counts as a tap.
+
+## A setting won't stay changed
+
+Settings are saved the moment you change them and kept across restarts.
+If one keeps reverting — or you'd like to put every shell setting back to
+its default — delete the settings file and restart. Over SSH:
+
+```sh
+rm ~/snap/gamepad-shell/common/.local/state/gamepad-shell/settings.ini
+```
+
+(On a non-snap install the file is `~/.local/state/gamepad-shell/settings.ini`.)
+This resets things like the HUD position, clock format, and keyboard
+languages; your Wi-Fi networks, paired controllers, and installed games
+are stored elsewhere and aren't affected.
 
 ## Nothing here fixed it
 
