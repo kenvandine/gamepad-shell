@@ -801,6 +801,17 @@ window.osk-window.docked-top .osk {
   box-shadow: none;
 }
 
+/* Keys carrying a badge lift their label clear of it - on a 1u key
+ * (the arrows, &123) the two would otherwise collide at the larger UI
+ * scales. Dropped again in touch mode, where the badges are hidden. */
+.osk-key.has-badge .osk-key-label {
+  margin-bottom: 9px;
+}
+
+.osk.touch .osk-key.has-badge .osk-key-label {
+  margin-bottom: 0;
+}
+
 /* The shifted symbol, small in the corner like a printed keycap. */
 .osk-key-sub {
   margin: 3px 7px;
@@ -811,11 +822,11 @@ window.osk-window.docked-top .osk {
 
 /* Controller button that presses this key (X on Backspace, LT on Shift). */
 .osk-badge {
-  margin: 4px 5px;
-  padding: 0 5px;
-  min-height: 15px;
+  margin: 3px 4px;
+  padding: 0 4px;
+  min-height: 13px;
   border-radius: 999px;
-  font-size: 9px;
+  font-size: 8px;
   font-weight: 800;
   color: @ubuntu_aubergine;
   background-color: alpha(#FFFFFF, 0.72);

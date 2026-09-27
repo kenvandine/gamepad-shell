@@ -283,6 +283,7 @@ pub struct Options {
 pub struct Keyboard {
     me: Weak<Keyboard>,
     root: gtk::Widget,
+    clamp: adw::Clamp,
     panel: gtk::Box,
     strip_box: gtk::Box,
     layout_button: gtk::Button,
@@ -385,14 +386,9 @@ impl Keyboard {
         surface.add_overlay(&trail);
         panel.append(&surface);
 
-        // A 15-key row stretched across a 1920px panel would give absurd
-        // 120px keys; clamp to a comfortable width and center.
         let clamp = adw::Clamp::new();
-        clamp.set_maximum_size(1360);
-        // Full width right up to the maximum - on a handheld-sized panel
-        // every pixel of key width counts.
-        clamp.set_tightening_threshold(1360);
         clamp.set_child(Some(&panel));
+        apply_max_width(&clamp);
         clamp.add_css_class("osk-clamp");
 
         let prefs = prefs();
@@ -400,7 +396,8 @@ impl Keyboard {
 
         let keyboard = Rc::new_cyclic(|me| Keyboard {
             me: me.clone(),
-            root: clamp.upcast(),
+            root: clamp.clone().upcast(),
+            clamp,
             panel,
             strip_box,
             layout_button,
@@ -540,6 +537,8 @@ impl Keyboard {
     /// of the keys, current layout from preferences. Call every time the
     /// keyboard is shown.
     pub fn reset(&self) {
+        // Settings > Display may have changed the UI scale since last time.
+        apply_max_width(&self.clamp);
         self.stop_all_timers();
         self.shift.set(Latch::Off);
         self.caps.set(false);
@@ -1703,6 +1702,26 @@ fn sequence_id(event: &gdk::Event) -> usize {
     ptr as usize | 2
 }
 
+/// Widest the keyboard grows, in unscaled pixels - a 15-key row stretched
+/// across a whole desktop-sized panel gives absurdly wide keys.
+const MAX_WIDTH: f64 = 1360.0;
+
+/// Caps the keyboard's width in step with the shell's UI scale. Key
+/// heights come from style.css, which crate::style multiplies by that
+/// scale (150% by default); a fixed pixel cap here would leave the keys
+/// growing taller but not wider - narrow, near-square keys covering half
+/// a 1920x1200 panel at 200%. Scaled together, the keyboard keeps the
+/// same shape at every scale and simply fills the width of a handheld's
+/// panel at the default.
+fn apply_max_width(clamp: &adw::Clamp) {
+    let scale: f64 = crate::settings_display::current_ui_scale().parse().unwrap_or(1.0);
+    let max = (MAX_WIDTH * scale.max(1.0)).round() as i32;
+    clamp.set_maximum_size(max);
+    // Full width right up to the maximum - on a handheld-sized panel
+    // every pixel of key width counts.
+    clamp.set_tightening_threshold(max);
+}
+
 /// Most likely suggestion in the middle, runners-up either side - the
 /// phone-keyboard convention, and the slot Up reaches from the middle of
 /// the keys.
@@ -1791,6 +1810,9 @@ fn build_key(key: &Key, badge_button: Option<PadButton>) -> KeyWidget {
     badge.set_can_target(false);
     badge.set_visible(badge_button.is_some());
     widget.add_overlay(&badge);
+    if badge_button.is_some() {
+        widget.add_css_class("has-badge");
+    }
 
     if !key.alternates.is_empty() {
         widget.add_css_class("has-alternates");
