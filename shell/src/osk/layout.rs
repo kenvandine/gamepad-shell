@@ -569,17 +569,29 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "sv",
-        name: "Svenska / Suomi",
+        name: "Svenska",
         short: "SV",
         lang: "sv",
-        letters: LettersSpec {
-            row0: US_NUMBER_ROW,
-            row1: "q w e r t y u i o p å [{ ]}",
-            row2: "a s d f g h j k l ö ä",
-            row3: "<> z x c v b n m ,; .: /?",
-        },
+        letters: SWEDISH_FINNISH_LETTERS,
+    },
+    // The same keys as Swedish (Finland uses the Swedish layout), but its
+    // own language - so its suggestions and swipe typing use a Finnish
+    // word list, not Swedish.
+    LayoutSpec {
+        id: "fi",
+        name: "Suomi",
+        short: "FI",
+        lang: "fi",
+        letters: SWEDISH_FINNISH_LETTERS,
     },
 ];
+
+const SWEDISH_FINNISH_LETTERS: LettersSpec = LettersSpec {
+    row0: US_NUMBER_ROW,
+    row1: "q w e r t y u i o p å [{ ]}",
+    row2: "a s d f g h j k l ö ä",
+    row3: "<> z x c v b n m ,; .: /?",
+};
 
 /// Every built-in layout, built once.
 pub fn all() -> &'static [Layout] {
@@ -608,8 +620,8 @@ pub fn default_layout() -> &'static Layout {
 
 /// Best built-in layout for a POSIX locale name like `de_DE.UTF-8` or
 /// `en_GB` - an exact territory match first (en_GB -> gb), then the
-/// language alone (de_AT -> de, fi_FI -> sv since Finnish uses the same
-/// keys). `None` for a language with no layout here.
+/// language alone (de_AT -> de). `None` for a language with no layout
+/// here.
 pub fn for_locale(locale: &str) -> Option<&'static Layout> {
     let locale = locale.split(['.', '@']).next().unwrap_or("");
     let mut parts = locale.split('_');
@@ -619,7 +631,6 @@ pub fn for_locale(locale: &str) -> Option<&'static Layout> {
     if lang == "en" && territory == "gb" {
         return by_id("gb");
     }
-    let lang = if lang == "fi" { "sv".to_string() } else { lang };
     all().iter().find(|layout| layout.lang == lang)
 }
 
@@ -815,7 +826,8 @@ mod tests {
         assert_eq!(for_locale("de_AT").map(|l| l.id), Some("de"));
         assert_eq!(for_locale("en_GB.UTF-8").map(|l| l.id), Some("gb"));
         assert_eq!(for_locale("en_US.UTF-8").map(|l| l.id), Some("us"));
-        assert_eq!(for_locale("fi_FI.UTF-8").map(|l| l.id), Some("sv"));
+        assert_eq!(for_locale("fi_FI.UTF-8").map(|l| l.id), Some("fi"), "Finnish must not get Swedish predictions");
+        assert_eq!(for_locale("sv_SE.UTF-8").map(|l| l.id), Some("sv"));
         assert_eq!(for_locale("pt_BR.UTF-8").map(|l| l.id), Some("pt"));
         assert_eq!(for_locale("ja_JP.UTF-8"), None);
         assert_eq!(for_locale("C"), None);

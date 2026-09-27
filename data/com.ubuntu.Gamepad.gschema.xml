@@ -99,7 +99,7 @@
       <description>
         Layout ids the on-screen keyboard's layout button cycles through,
         in order (see shell/src/osk/layout.rs: us, gb, de, fr, es, it, pt,
-        sv). Empty means automatic: the session language's layout, then
+        sv, fi). Empty means automatic: the session language's layout, then
         US English. Changeable from Settings &gt; Keyboard.
       </description>
     </key>

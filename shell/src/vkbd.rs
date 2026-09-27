@@ -311,7 +311,7 @@ fn current_time_ms() -> u32 {
 }
 
 /// Hands `keymap` to the compositor over a memfd.
-fn upload_keymap(keyboard: &ZwpVirtualKeyboardV1, keymap: &VirtualKeymap) -> Option<()> {
+fn upload_keymap(connection: &Connection, keyboard: &ZwpVirtualKeyboardV1, keymap: &VirtualKeymap) -> Option<()> {
     let bytes = keymap.text.as_bytes();
     // The keymap must be NUL-terminated in the shared memory.
     let size = bytes.len() + 1;
@@ -327,6 +327,10 @@ fn upload_keymap(keyboard: &ZwpVirtualKeyboardV1, keymap: &VirtualKeymap) -> Opt
     }
 
     keyboard.keymap(1 /* WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 */, fd.as_fd(), size as u32);
+    // Flushed while `fd` is still open. libwayland (the backend in use -
+    // we share GDK's connection) dups it at marshal time anyway, but a
+    // backend that only dups on flush would otherwise send a closed fd.
+    let _ = connection.flush();
     Some(())
 }
 
@@ -363,10 +367,7 @@ impl VkbdClient {
         let keyboard = manager.create_virtual_keyboard(&seat, &qh, ());
 
         let keymap = VirtualKeymap::build(&crate::osk::layout::all_typable_chars())?;
-        upload_keymap(&keyboard, &keymap)?;
-        // The fd is queued for sending over the socket; flush it out
-        // before our end (and the temporary mmap) goes away.
-        let _ = connection.flush();
+        upload_keymap(&connection, &keyboard, &keymap)?;
 
         Some(Self { connection, keyboard, keymap })
     }
@@ -512,6 +513,22 @@ mod tests {
             }
         }
         assert_eq!(keymap.mask(Mods { shift: true, ctrl: true, alt: false }), keymap.shift_mask | keymap.ctrl_mask);
+    }
+
+    #[test]
+    fn menu_key_is_the_pc_context_menu_key() {
+        // KEY_COMPOSE, not KEY_MENU: xkb names evdev 127 <COMP>/<MENU>
+        // and gives it the Menu keysym, while KEY_MENU (139) is
+        // XF86MenuKB - and is in the scratch pool, so it carries an
+        // accented character here anyway.
+        let Some(vk) = keymap() else { return };
+        let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        let compiled = xkb::Keymap::new_from_string(&context, vk.text.clone(), xkb::KEYMAP_FORMAT_TEXT_V1, xkb::KEYMAP_COMPILE_NO_FLAGS)
+            .expect("uploaded keymap text recompiles");
+        let state = xkb::State::new(&compiled);
+        let code = special_keycode(Special::Menu);
+        let sym = state.key_get_one_sym(xkb::Keycode::new(code.0 as u32 + EVDEV_OFFSET));
+        assert_eq!(xkb::keysym_get_name(sym), "Menu");
     }
 
     #[test]

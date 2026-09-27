@@ -347,7 +347,7 @@ mod tests {
 
     #[test]
     fn shipped_dictionaries_load() {
-        for lang in ["en", "de", "fr", "es", "it", "pt", "sv"] {
+        for lang in ["en", "de", "fr", "es", "it", "pt", "sv", "fi"] {
             let dict = dictionary(lang).unwrap_or_else(|| panic!("no dictionary for {lang}"));
             assert!(dict.len() > 10_000, "{lang} has only {} words", dict.len());
         }

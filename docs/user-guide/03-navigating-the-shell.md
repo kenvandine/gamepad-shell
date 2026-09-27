@@ -227,7 +227,7 @@ put it).
 
 **Settings > Keyboard** is where you choose which languages the keyboard
 offers — US and UK English, Deutsch, Français, Español, Italiano,
-Português, and Svenska / Suomi — and turn **Word suggestions** (on by
+Português, Svenska, and Suomi — and turn **Word suggestions** (on by
 default) and **Swipe typing** (off by default) on or off. With more than
 one language enabled, the language button at the left of the bar above
 the keys (or a press of the right stick) switches between them. The page
