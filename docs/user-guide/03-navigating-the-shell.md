@@ -145,16 +145,40 @@ changed from the Quick Access Menu's Performance tab or from
 ## The on-screen keyboard
 
 Whenever you need to type — a Wi-Fi password, a Steam login, a search box
-— press **Start** while an app is running to summon the on-screen
-keyboard.
+— press **Start** while an app is running (or swipe up from the bottom
+edge) to summon the on-screen keyboard. It's a full PC keyboard: Esc, Tab,
+Ctrl, Alt, the arrow keys and F1–F12 are all there, so it works for games
+that expect a real keyboard, not just for typing text.
+
+The buttons that do the most common things are printed on the keys
+themselves, so you don't need to memorize this table:
 
 | Button | Action (on-screen keyboard) |
 | --- | --- |
-| **D-pad / Left Stick** | Move between keys |
-| **A** | Type the highlighted key |
-| **X** | Backspace |
-| **Y** | Toggle Shift |
+| **D-pad / Left Stick** | Move between keys (hold to keep moving) |
+| **A** | Type the highlighted key — **hold** it on a letter for accents (é, ñ, ü…) |
 | **B** | Close the keyboard |
+| **X** | Backspace (hold to keep deleting) |
+| **Y** | Space |
+| **LB / RB** | Move the text cursor left / right |
+| **LT** | Shift — press twice quickly for Caps Lock |
+| **RT** | Enter |
+| **View** | Switch between letters, symbols (**&123**) and F-keys (**Fn**) |
+| **Right stick press** | Switch keyboard language (when more than one is enabled) |
+
+Push **Up** from the top row to reach the bar above the keys: word
+suggestions as you type, the language switcher, and the hide button.
+
+On a touchscreen, just tap the keys. Hold a letter for its accents, drag
+along the space bar to move the text cursor, and — if you turn on **Swipe
+typing** in **Settings > Keyboard** — slide across the letters to type a
+whole word at once. **Ctrl** and **Alt** stay latched for the next key
+after one tap (tap again to lock them on), so shortcuts like Ctrl+V work
+from the controller too; the **Fn** page also has one-press Copy, Paste,
+Undo and friends.
+
+If the keyboard covers the text box you're typing into, the **⇅** button
+in that top bar moves it to the top of the screen.
 
 ## Settings
 
@@ -169,6 +193,7 @@ as tiles rather than a menu list:
 | **Bluetooth** | Pairing and managing Bluetooth controllers |
 | **Display** | Resolution, refresh rate, and scale |
 | **Time** | Timezone and clock |
+| **Keyboard** | On-screen keyboard languages, word suggestions, and swipe typing |
 | **Performance** | Power limit, GPU mode, and the Performance HUD |
 
 ![the Settings > Bluetooth page, showing "Saved & Paired Devices" and "Discovered Devices" sections (used again in (Chapter 6)(06-bluetooth-controllers.md)).](screenshots/20-settings-bluetooth.png)

@@ -47,9 +47,13 @@ list: **About**, **Network**, **Bluetooth**, **Display**, **Time**, and
    - There's a small eye icon next to the password field — select it to
      reveal the characters you've typed, so you can double-check them
      before connecting.
-   - Press **Y** on the on-screen keyboard to toggle Shift for capital
-     letters and symbols.
-   - Press **X** on the on-screen keyboard to backspace.
+   - Press **LT** (L2) for Shift - capital letters and the symbols above
+     the number keys. Press it twice quickly for Caps Lock.
+   - Press **X** to backspace, and **Y** for a space.
+   - Press **View** to switch to the symbols page, where every symbol is
+     one press away - handy for passwords.
+   - Hold **A** on a letter for accented versions of it (é, ñ, ü...).
+   - Or just tap the keys on the touchscreen.
 6. Once the password looks right, highlight **Connect** and press **A**.
 
 7. Once connected, the network will show a **Connected** label in the

@@ -26,6 +26,12 @@ install_data('native-gamepad.list', install_dir: pkgdatadir)
 # generating a tone at runtime.
 install_data('test-tone.wav', install_dir: pkgdatadir)
 
+# Per-language word lists for the on-screen keyboard's suggestions and
+# swipe typing (shell/src/osk/predict.rs) - see osk/dict/README.md for
+# their source and license. Installed as a directory so adding a
+# language is just dropping in another <lang>.txt.
+install_subdir('osk/dict', install_dir: pkgdatadir / 'osk', exclude_files: ['README.md'])
+
 # Loaded at runtime by shell/src/main.rs's load_style() - see that
 # function's comment for the installed-vs-source-tree fallback.
 install_data('../shell/style.css', install_dir: pkgdatadir)

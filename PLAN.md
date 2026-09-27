@@ -184,14 +184,15 @@ Three windows:
    `vkbd.rs` instead. Mutually exclusive with the overlay — showing one hides
    the other — and shares the same gamepad grab bookkeeping.
 
-   The Settings pages that need text entry (Network, Time) do **not** use
-   this window: it can never be shown at the same time as the overlay, but
-   their fields live inside the overlay itself. Each embeds its own private
-   on-screen keyboard grid directly in its layout (hidden until a field is
-   activated) and types straight into the focused `GtkEditable` rather than
-   injecting via `vkbd.rs` — see settings_ui.rs's `NetworkOskHandle`/
-   `TimeOskHandle` for how the shared gamepad router finds and drives
-   whichever one is active.
+   The Settings pages that need text entry (Network, Bluetooth, Time,
+   Keyboard) and the Store do **not** use this window: it can never be
+   shown at the same time as the overlay, but their fields live inside the
+   overlay itself. Each embeds its own `osk::EmbeddedOsk` (the same
+   `osk::Keyboard` component, hidden until a field is activated) that types
+   straight into the focused `GtkEditable` rather than injecting via
+   `vkbd.rs` — see settings_ui.rs's `page_osks` for how the shared gamepad
+   router finds and drives whichever one is active, and `shell/src/osk/`
+   for the keyboard itself.
 
 #### Launcher behaviour
 

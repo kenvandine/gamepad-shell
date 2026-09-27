@@ -6,24 +6,19 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
-use gio::prelude::*;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
 use gp_shell::bluetooth_manager::{BluetoothManagerClient, DeviceInfo};
-use gp_shell::osk::{self, build_osk_grid};
+use gp_shell::osk::EmbeddedOsk;
 use gp_shell::CHANNEL_POLL;
 
 struct BluetoothPageState {
     bt: BluetoothManagerClient,
     status_label: gtk::Label,
-    /// The page's scrollable content - not its outer root. Needed by
-    /// osk::set_overlay_visible() to reserve room for the OSK popover;
-    /// see that function's doc comment.
-    content: gtk::Widget,
     power_button: gtk::Button,
     filter_entry: gtk::Entry,
     device_list: gtk::Box,
@@ -32,141 +27,7 @@ struct BluetoothPageState {
     /// throwaway-and-rebuild approach as the Time/Network pages' filters.
     latest_rows: RefCell<Vec<DeviceInfo>>,
 
-    osk_widget: gtk::Widget,
-    osk_first_key: gtk::Widget,
-    osk_shift_button: gtk::Button,
-    /// Letter/digit/punctuation key buttons only - what `set_osk_shift()`
-    /// redraws (lower/upper case) on every shift toggle.
-    osk_char_buttons: Vec<(gtk::Button, char)>,
-    osk_shift_active: Cell<bool>,
-    osk_local_entry: RefCell<Option<gtk::Editable>>,
-}
-
-/// Handle for the shared settings gamepad router (settings_ui.rs) to drive
-/// this page's embedded OSK - see settings_network_ui.rs's identical
-/// `NetworkOskHandle` for the full reasoning. This page's OSK only ever
-/// targets `filter_entry`, unlike Network/Time's multi-field pages, but
-/// the shape is kept the same for the router to treat all three
-/// uniformly.
-#[derive(Clone)]
-pub struct BluetoothOskHandle(Rc<BluetoothPageState>);
-
-impl BluetoothOskHandle {
-    pub fn widget(&self) -> gtk::Widget {
-        self.0.osk_widget.clone()
-    }
-
-    pub fn is_visible(&self) -> bool {
-        self.0.osk_widget.is_visible()
-    }
-
-    pub fn reset(&self) {
-        set_osk_shift(&self.0, false);
-        self.0.osk_first_key.grab_focus();
-    }
-
-    pub fn hide(&self) {
-        hide_osk(&self.0);
-    }
-
-    pub fn backspace(&self) {
-        osk_backspace(&self.0);
-    }
-
-    pub fn toggle_shift(&self) {
-        set_osk_shift(&self.0, !self.0.osk_shift_active.get());
-    }
-
-    /// Visible before reset()'s grab_focus(), not after - see
-    /// settings_network_ui.rs's identical `show_for_editable()` for why.
-    pub fn show_for_editable(&self, entry: gtk::Editable) {
-        set_osk_entry(&self.0, Some(entry));
-        osk::set_overlay_visible(&self.0.osk_widget, &self.0.content, true);
-        self.reset();
-    }
-}
-
-// --------------------------------------------------------------- osk
-
-fn hide_osk(state: &Rc<BluetoothPageState>) {
-    osk::set_overlay_visible(&state.osk_widget, &state.content, false);
-    set_osk_entry(state, None);
-}
-
-fn set_osk_entry(state: &Rc<BluetoothPageState>, entry: Option<gtk::Editable>) {
-    *state.osk_local_entry.borrow_mut() = entry;
-}
-
-/// See `settings_network_ui.rs`'s `attach_osk_on_tap()` for the full
-/// reasoning - same fix, same shape, this page's own OSK state instead.
-fn attach_osk_on_tap(state: &Rc<BluetoothPageState>, entry: &gtk::Entry) {
-    let gesture = gtk::GestureClick::new();
-    let state = state.clone();
-    let entry_for_closure = entry.clone();
-    gesture.connect_pressed(move |_, _, _, _| {
-        set_osk_entry(&state, Some(entry_for_closure.clone().upcast()));
-        // Visible before grab_focus() - see settings_network_ui.rs's
-        // identical fix for why the other order silently drops the focus
-        // grab.
-        osk::set_overlay_visible(&state.osk_widget, &state.content, true);
-        set_osk_shift(&state, false);
-        state.osk_first_key.grab_focus();
-    });
-    entry.add_controller(gesture);
-}
-
-fn set_osk_shift(state: &Rc<BluetoothPageState>, active: bool) {
-    state.osk_shift_active.set(active);
-    if active {
-        state.osk_shift_button.add_css_class("active");
-    } else {
-        state.osk_shift_button.remove_css_class("active");
-    }
-    osk::set_char_button_labels(&state.osk_char_buttons, active);
-}
-
-fn osk_backspace(state: &Rc<BluetoothPageState>) {
-    let borrowed = state.osk_local_entry.borrow();
-    let Some(entry) = borrowed.as_ref() else { return };
-    let pos = entry.position();
-    if pos > 0 {
-        entry.delete_text(pos - 1, pos);
-    }
-}
-
-fn osk_insert(state: &Rc<BluetoothPageState>, text: &str) {
-    let borrowed = state.osk_local_entry.borrow();
-    let Some(entry) = borrowed.as_ref() else { return };
-    let mut pos = entry.position();
-    entry.insert_text(text, &mut pos);
-    entry.set_position(pos);
-}
-
-/// This page's OSK never has a vkbd of its own, same as
-/// settings_network_ui.rs's.
-fn press_osk_key(state: &Rc<BluetoothPageState>, kind: osk::KeyKind, ch: char) {
-    match kind {
-        osk::KeyKind::Shift => set_osk_shift(state, !state.osk_shift_active.get()),
-        osk::KeyKind::Backspace => osk_backspace(state),
-        osk::KeyKind::Enter => {
-            if let Some(entry) = state.osk_local_entry.borrow().as_ref() {
-                // Not entry.activate() - see settings_network_ui.rs's
-                // identical Enter handling for why gtk_widget_activate()
-                // is a no-op for GtkEntry in this GTK version.
-                entry.emit_by_name::<()>("activate", &[]);
-            }
-        }
-        osk::KeyKind::Space => osk_insert(state, " "),
-        osk::KeyKind::Close => hide_osk(state),
-        osk::KeyKind::Char => {
-            let typed = if state.osk_shift_active.get() { ch.to_ascii_uppercase() } else { ch };
-            osk_insert(state, &typed.to_string());
-
-            if state.osk_shift_active.get() {
-                set_osk_shift(state, false);
-            }
-        }
-    }
+    osk: EmbeddedOsk,
 }
 
 /// Connected-and-paired first, then paired, then everything discovery
@@ -364,7 +225,7 @@ fn refresh_power_button(state: &Rc<BluetoothPageState>) {
     }
 }
 
-pub fn build_bluetooth_settings_page() -> (gtk::Widget, BluetoothOskHandle) {
+pub fn build_bluetooth_settings_page() -> (gtk::Widget, EmbeddedOsk) {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.add_css_class("bluetooth-page");
 
@@ -388,9 +249,8 @@ pub fn build_bluetooth_settings_page() -> (gtk::Widget, BluetoothOskHandle) {
     let device_list = gtk::Box::new(gtk::Orientation::Vertical, 8);
     content.append(&device_list);
 
-    let (osk_root, osk_first_key, osk_shift_button, osk_key_buttons) = build_osk_grid();
-    osk_root.set_visible(false);
-    let osk_char_buttons = osk::char_buttons(&osk_key_buttons);
+    let osk = EmbeddedOsk::new(false);
+    osk.set_content(&content);
 
     let scroller = gtk::ScrolledWindow::new();
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -405,32 +265,23 @@ pub fn build_bluetooth_settings_page() -> (gtk::Widget, BluetoothOskHandle) {
     scroller.set_min_content_height(0);
     root.append(&scroller);
 
-    // `osk_root` is deliberately left unparented here - see
+    // The OSK's widget is deliberately left unparented here - see
     // settings_network_ui.rs's identical `build_network_settings_page()`
     // for why settings_ui.rs's `build_settings_page()` adopts it into an
     // overlay of the whole settings page instead.
     let state = Rc::new(BluetoothPageState {
         bt,
         status_label,
-        content: content.into(),
         power_button,
         filter_entry,
         device_list,
         latest_rows: RefCell::new(Vec::new()),
-        osk_widget: osk_root,
-        osk_first_key,
-        osk_shift_button,
-        osk_char_buttons,
-        osk_shift_active: Cell::new(false),
-        osk_local_entry: RefCell::new(None),
+        osk,
     });
 
-    for (button, kind, ch) in osk_key_buttons {
-        let state = state.clone();
-        button.connect_clicked(move |_| press_osk_key(&state, kind, ch));
-    }
-
-    attach_osk_on_tap(&state, &state.filter_entry.clone());
+    // A live filter: dictionary suggestions would only get in the way.
+    state.filter_entry.set_input_hints(gtk::InputHints::NO_SPELLCHECK);
+    state.osk.attach(&state.filter_entry);
 
     {
         let power_button = state.power_button.clone();
@@ -503,6 +354,6 @@ pub fn build_bluetooth_settings_page() -> (gtk::Widget, BluetoothOskHandle) {
 
     refresh_availability(&state);
 
-    let osk_handle = BluetoothOskHandle(state);
-    (root.into(), osk_handle)
+    let osk = state.osk.clone();
+    (root.into(), osk)
 }

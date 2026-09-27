@@ -87,5 +87,57 @@
       </description>
     </key>
 
+    <key name="osk-layouts" type="as">
+      <default>[]</default>
+      <summary>On-screen keyboard layouts</summary>
+      <description>
+        Layout ids the on-screen keyboard's layout button cycles through,
+        in order (see shell/src/osk/layout.rs: us, gb, de, fr, es, it, pt,
+        sv). Empty means automatic: the session language's layout, then
+        US English. Changeable from Settings &gt; Keyboard.
+      </description>
+    </key>
+
+    <key name="osk-layout" type="s">
+      <default>''</default>
+      <summary>Current on-screen keyboard layout</summary>
+      <description>
+        The layout id in use. Falls back to the first of osk-layouts when
+        empty or not enabled.
+      </description>
+    </key>
+
+    <key name="osk-suggestions" type="b">
+      <default>true</default>
+      <summary>On-screen keyboard word suggestions</summary>
+      <description>
+        Show word completions and corrections above the on-screen keyboard.
+        Nothing typed is ever learned or stored. Never shown for password
+        fields the shell itself owns.
+      </description>
+    </key>
+
+    <key name="osk-swipe" type="b">
+      <default>false</default>
+      <summary>On-screen keyboard swipe typing</summary>
+      <description>
+        Type whole words by sliding a finger across the letters on the
+        touchscreen. Tapping keeps working either way.
+      </description>
+    </key>
+
+    <key name="osk-position" type="s">
+      <choices>
+        <choice value="bottom"/>
+        <choice value="top"/>
+      </choices>
+      <default>'bottom'</default>
+      <summary>Where the system-wide on-screen keyboard docks</summary>
+      <description>
+        'top' keeps it clear of text fields at the bottom of a game's
+        screen. Toggled from the keyboard's own dock button.
+      </description>
+    </key>
+
   </schema>
 </schemalist>

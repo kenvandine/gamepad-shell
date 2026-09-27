@@ -31,6 +31,15 @@ License: MIT-style
  ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
  THIS SOFTWARE.
 
+Files: data/osk/dict/*.txt
+Copyright: 2016-2018 Hermit Dave (FrequencyWords), derived from the OpenSubtitles2018 corpus
+License: CC-BY-SA-4.0
+ Word frequency lists derived from https://github.com/hermitdave/FrequencyWords
+ (content licensed CC-BY-SA-4.0). See data/osk/dict/README.md.
+ .
+ The full text of the license is available at
+ https://creativecommons.org/licenses/by-sa/4.0/legalcode
+
 License: GPL-3.0-or-later
  This program is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
