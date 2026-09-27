@@ -21,15 +21,23 @@ need a mouse, keyboard, or touchscreen at any point in this guide.
 
 ![a close-up of the top status bar with the Settings gear icon highlighted/focused, so the reader can spot exactly what to aim for.](screenshots/03-top-bar-gear-icon.png)
 
-This opens **Settings**, laid out as a row of tiles rather than a sidebar
-list: **About**, **Network**, **Bluetooth**, **Display**, **Time**, and
-**Performance**.
+This opens **Settings**. Its categories run down the left side of the
+screen: **About**, **Network**, **Bluetooth**, **Display**, **Audio**,
+**Time**, **Keyboard**, and **Performance**. Move up and down the list,
+press **A** to open a category, then press **Right** to move into its
+page (**B** takes you back out to the list). **LB** / **RB** jump straight
+to the previous / next category from anywhere in Settings.
 
-![the full Settings screen showing all six category tiles.](screenshots/04-settings-home.png)
+![the full Settings screen, with all eight categories in the list down the left side and the About page open beside it.](screenshots/04-settings-home.png)
+
+> 🖼️ **Screenshot needed:** `screenshots/04-settings-home.png` — re-shoot
+> so the category list includes the new **Keyboard** entry (between Time
+> and Performance); the current image predates it.
 
 ## Connecting to Wi-Fi
 
-1. From Settings, highlight the **Network** tile and press **A**.
+1. From Settings, highlight **Network** in the list and press **A**, then
+   press **Right** to move into the page.
 2. On the Network page, make sure you're on the **Wi-Fi** section (it's
    the default). You'll see a list of nearby networks.
 
@@ -41,20 +49,28 @@ list: **About**, **Network**, **Bluetooth**, **Display**, **Time**, and
 
 ![the "Password for (network name)" screen, with the on-screen keyboard visible and the password field focused.](screenshots/06-wifi-password-entry.png)
 
-5. Press **A** (or **Start**) to bring up the **on-screen keyboard** if it
-   doesn't appear automatically. Use the D-pad or left stick to move
-   between keys and press **A** to "type" each one.
+> 🖼️ **Screenshot needed:** `screenshots/06-wifi-password-entry.png` — the
+> on-screen keyboard has been redesigned (full keyboard with Esc/Tab/Ctrl,
+> controller-button badges on the keys); the current image shows the old
+> one.
+
+5. Press **A** on the password field (or tap it) to bring up the
+   **on-screen keyboard**. Use the D-pad or left stick to move between
+   keys and press **A** to "type" each one. The buttons for the most
+   common keys are printed right on those keys:
+   - **LT** (L2) is Shift — capital letters and the symbols above the
+     number keys. Press it twice quickly for Caps Lock.
+   - **X** is Backspace (hold it to keep deleting), and **Y** is Space.
+   - **View** switches to the symbols page (**&123**), where every symbol
+     is one press away — handy for passwords.
+   - Hold **A** on a letter for accented versions of it (é, ñ, ü…).
+   - Or just tap the keys on the touchscreen.
    - There's a small eye icon next to the password field — select it to
      reveal the characters you've typed, so you can double-check them
      before connecting.
-   - Press **LT** (L2) for Shift - capital letters and the symbols above
-     the number keys. Press it twice quickly for Caps Lock.
-   - Press **X** to backspace, and **Y** for a space.
-   - Press **View** to switch to the symbols page, where every symbol is
-     one press away - handy for passwords.
-   - Hold **A** on a letter for accented versions of it (é, ñ, ü...).
-   - Or just tap the keys on the touchscreen.
-6. Once the password looks right, highlight **Connect** and press **A**.
+6. Once the password looks right, press **RT** (Enter) to connect — or
+   press **B** to close the keyboard, highlight **Connect**, and press
+   **A**.
 
 7. Once connected, the network will show a **Connected** label in the
    list, and a Wi-Fi signal icon appears in the top status bar.

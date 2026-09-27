@@ -36,11 +36,11 @@ total in that top row:
 | **Y** | Y | Switch library view (tap) / pin app (hold) |
 | **LB** | L1 | Step through rows or switcher entries |
 | **RB** | R1 | Step through rows or switcher entries |
-| **LT / RT** | L2 / R2 | Analog triggers — used in-game |
-| **≡ (bottom-right, "3 lines" icon)** | Start | Summon the on-screen keyboard while playing |
-| **⧉ (bottom-left, overlapping-squares icon)** | Select | Step the switcher from the Home screen |
+| **LT / RT** | L2 / R2 | Analog triggers — used in-game; Shift / Enter on the on-screen keyboard |
+| **≡ (bottom-right, "3 lines" icon)** | Start | Left to the game (usually its own pause menu). To open the on-screen keyboard, **swipe up from the bottom edge** of the screen instead |
+| **⧉ (bottom-left, overlapping-squares icon)** | Select | Step the switcher from the Home screen; switch pages on the on-screen keyboard |
 | **Legion-logo button (top-left)** | Guide | Opens the **Ubuntu Store** directly (tap) — see [Installing Games](08-installing-games.md). Home, the Task Switcher, and the Quick Access Menu are reached with touchscreen edge-swipes on this device instead — see [Touchscreen edge swipes](03-navigating-the-shell.md#touchscreen-edge-swipes) |
-| **Unlabeled button (top-right, above ≡)** | Share | Opens the Quick Access Menu directly - same destination as Guide + A |
+| **Unlabeled button (top-right, above ≡)** | Share | Not currently used by the shell on this device — open the Quick Access Menu by **swiping in from the right edge** of the screen |
 | **Y1 (rear paddle, left grip)** | Y1 | Not yet assigned an action - visible in [Controller Test](07-troubleshooting.md#testing-your-buttons-sticks-and-triggers) |
 | **Y2 (rear paddle, right grip)** | Y2 | Not yet assigned an action - visible in [Controller Test](07-troubleshooting.md#testing-your-buttons-sticks-and-triggers) |
 
@@ -48,7 +48,9 @@ total in that top row:
 > **reboots it**. This is a hardware quirk in the controller's own
 > firmware, not something Ubuntu Gamepad causes or can fix in software -
 > see [Troubleshooting](07-troubleshooting.md#guide--a-reboots-my-legion-go-s).
-> Use **Share** instead to open the Quick Access Menu without this risk.
+> Open the Quick Access Menu by **swiping in from the right edge** of
+> the screen instead - Ubuntu Gamepad itself doesn't use Guide + A on
+> this device, so there's never a reason to press it.
 
 ![a close-up of the Legion Go S's top button row - the Legion-logo Guide button on the left, the unlabeled Share button on the right - so a new user can find both at a glance.](screenshots/26-legion-gos-guide-button.png)
 

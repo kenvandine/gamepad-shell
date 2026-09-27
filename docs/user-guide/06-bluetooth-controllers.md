@@ -83,9 +83,9 @@ shell's menus.
 | **Y** | Y | Switch library view (tap) / pin app (hold) |
 | **LB** | L1 | Step through rows or switcher entries |
 | **RB** | R1 | Step through rows or switcher entries |
-| **LT / RT** | L2 / R2 | Analog triggers — used in-game |
+| **LT / RT** | L2 / R2 | Analog triggers — used in-game; Shift / Enter on the on-screen keyboard |
 | **≡ (Menu, right of right stick)** | Start | Summon the on-screen keyboard while playing |
-| **⧉ (View, left of left stick)** | Select | Step the switcher from the Home screen |
+| **⧉ (View, left of left stick)** | Select | Step the switcher from the Home screen; switch pages on the on-screen keyboard |
 | **Xbox button** (center) | Guide | Tap: toggle Home. Hold: Task Switcher. See [Chapter 3](03-navigating-the-shell.md#the-guide-button) for the Guide + A / Guide + Y combos |
 
 ![a full photo of the Xbox controller with A/B/X/Y, LB/RB, LT/RT, View, Menu, and the Xbox button all labeled.](screenshots/32-xbox-controller-labeled.png)
@@ -110,9 +110,9 @@ guide:
 | **△ (Triangle)** | Y | Switch library view (tap) / pin app (hold) |
 | **L1** | L1 | Step through rows or switcher entries |
 | **R1** | R1 | Step through rows or switcher entries |
-| **L2 / R2** | L2 / R2 | Analog triggers — used in-game |
+| **L2 / R2** | L2 / R2 | Analog triggers — used in-game; Shift / Enter on the on-screen keyboard |
 | **OPTIONS** | Start | Summon the on-screen keyboard while playing |
-| **SHARE** | Select | Step the switcher from the Home screen |
+| **SHARE** | Select | Step the switcher from the Home screen; switch pages on the on-screen keyboard |
 | **PS button** (center) | Guide | Tap: toggle Home. Hold: Task Switcher. See [Chapter 3](03-navigating-the-shell.md#the-guide-button) for the Guide + A / Guide + Y combos |
 
 The touchpad and light bar are DS4-specific extras that Ubuntu Gamepad

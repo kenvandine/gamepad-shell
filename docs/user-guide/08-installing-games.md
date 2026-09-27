@@ -25,12 +25,18 @@ library.
 
 ![the Ubuntu Store's browse view — an alphabetical grid of game cards with a search box above it, styled like the Home library.](screenshots/42-store-browse-grid.png)
 
-A search box sits above the grid. Highlight it and press **A** to bring up
-the on-screen keyboard, then type to filter. Search checks the game's
+A search box sits above the grid. Highlight it and press **A** (or tap
+it) to bring up the on-screen keyboard, then type to filter — the grid
+updates as you type, so press **RT** (Enter) or **B** to put the keyboard
+away when you've found it. Search checks the game's
 name first, then its short summary, then its full description — so
 typing part of a game's title always finds it fastest.
 
 ![the Store's search box filled in with a partial game name, with the grid below narrowed down to matching cards.](screenshots/43-store-search-filtered.png)
+
+> 🖼️ **Screenshot needed:** `screenshots/43-store-search-filtered.png` —
+> re-shoot with the redesigned on-screen keyboard; the current image shows
+> the old one.
 
 | Button | Action |
 | --- | --- |

@@ -26,13 +26,20 @@ device.
    type your Steam account name, then repeat for your password.
    - Steam's Big Picture mode normally shows its own built-in on-screen
      keyboard for this.
-   - If a text field doesn't bring up a keyboard on its own, press
-     **Start** to summon the shell's on-screen keyboard instead, then type
-     the same way you did for your Wi-Fi password (D-pad/left stick to
-     move, **A** to press a key, **Y** for Shift, **X** for Backspace,
-     **B** to close it).
+   - If a text field doesn't bring up a keyboard on its own, summon the
+     shell's on-screen keyboard instead: **swipe up from the bottom edge
+     of the screen**, or press **Start** if you're using a Bluetooth
+     controller. (On the MSI Claw and Legion Go S, the built-in **Start**
+     button is left for games' own menus, so use the swipe.) Then type
+     the same way you did for your Wi-Fi password: D-pad/left stick to
+     move, **A** to press a key, **LT** for Shift, **X** for Backspace,
+     **Y** for Space, **RT** for Enter, **B** to close it.
 
-![the on-screen keyboard open over a Steam text field, typing in progress.](screenshots/12-steam-onscreen-keyboard.png)
+![Steam's own on-screen keyboard open over its search field.](screenshots/12-steam-onscreen-keyboard.png)
+
+*Above: Steam's own built-in keyboard. The shell's keyboard (see
+[Chapter 3](03-navigating-the-shell.md#the-on-screen-keyboard)) looks
+different, but types the same way.*
 
 3. Highlight **Sign In** and press **A**.
 
@@ -43,7 +50,10 @@ code next — either from the Steam Mobile app or your email.
 
 ![the Steam Guard code entry screen in Big Picture mode.](screenshots/13-steam-guard-code.png)
 
-Type the code the same way as your password, then press **A** to confirm.
+Type the code the same way as your password — if it's all digits, press
+**View** to switch to the **&123** page, which has a number pad on its
+right-hand side. Then press **RT** (Enter) or **A** on Steam's own button
+to confirm.
 
 ## You're in
 
