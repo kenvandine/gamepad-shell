@@ -7,15 +7,8 @@
 // market with a schema override, and changed from Settings > Keyboard or
 // the keyboard's own layout button.
 //
-// Read and written through a keyfile backend in the shell's own state
-// directory (~/.local/state/gamepad-shell/keyboard.ini), not the default
-// dconf one: under the snap's strict confinement dconf writes go over the
-// session bus to dconf-service and are denied, and dconf applies a write
-// optimistically and then quietly reverts it - a toggle in Settings >
-// Keyboard would flip and immediately flip back. The same reason
-// settings_display.rs persists the UI scale to a plain file there. The
-// schema still supplies every default (and an OEM's vendor override of
-// it); only the user's changes live in the keyfile.
+// Stored through crate::gamepad_settings like every other shell setting
+// (a keyfile, not dconf - see that module for why).
 //
 // Guarded the same way hud.rs guards its schema lookup:
 // gio::Settings::new() aborts the process if the schema is missing, so
@@ -32,8 +25,6 @@ use std::rc::Rc;
 use gio::prelude::*;
 
 use super::layout::{self, Layout};
-
-const SCHEMA: &str = "com.ubuntu.Gamepad";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dock {
@@ -55,15 +46,6 @@ pub struct Prefs {
     listeners: RefCell<Vec<Box<dyn Fn()>>>,
 }
 
-/// A GSettings write that is refused (key not writable, backend
-/// failure) must not vanish silently - see this module's doc comment for
-/// the one that did.
-fn logged(result: Result<(), glib::BoolError>) {
-    if let Err(error) = result {
-        tracing::warn!(%error, "failed to save on-screen keyboard setting");
-    }
-}
-
 thread_local! {
     static PREFS: Rc<Prefs> = Prefs::load();
 }
@@ -83,18 +65,9 @@ fn locale_layout() -> Option<&'static Layout> {
 
 impl Prefs {
     fn load() -> Rc<Prefs> {
-        let settings = gio::SettingsSchemaSource::default()
-            .and_then(|source| source.lookup(SCHEMA, true))
-            .filter(|schema| schema.has_key("osk-layouts"))
-            .map(|_| {
-                let dir = glib::user_state_dir().join("gamepad-shell");
-                if let Err(error) = std::fs::create_dir_all(&dir) {
-                    tracing::warn!(%error, dir = %dir.display(), "cannot create on-screen keyboard settings directory");
-                }
-                let file = dir.join("keyboard.ini");
-                let backend = gio::keyfile_settings_backend_new(&file.to_string_lossy(), "/com/ubuntu/Gamepad/", Some("gamepad"));
-                gio::Settings::with_backend(SCHEMA, &backend)
-            });
+        // An older installed schema without these keys falls back to
+        // in-memory values rather than failing every lookup.
+        let settings = crate::gamepad_settings::settings().filter(|s| s.settings_schema().is_some_and(|schema| schema.has_key("osk-layouts")));
         Prefs::with_settings(settings)
     }
 
@@ -174,7 +147,7 @@ impl Prefs {
         match &self.settings {
             Some(settings) => {
                 let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-                logged(settings.set_strv("osk-layouts", refs.as_slice()));
+                crate::gamepad_settings::logged(settings.set_strv("osk-layouts", refs.as_slice()));
             }
             None => {
                 self.memory.borrow_mut().layouts = ids;
@@ -195,7 +168,7 @@ impl Prefs {
     pub fn set_current_layout(&self, id: &str) {
         match &self.settings {
             Some(settings) => {
-                logged(settings.set_string("osk-layout", id));
+                crate::gamepad_settings::logged(settings.set_string("osk-layout", id));
             }
             None => {
                 self.memory.borrow_mut().current = id.to_string();
@@ -222,7 +195,7 @@ impl Prefs {
     fn set_bool_pref(&self, key: &str, value: bool, memory: impl Fn(&mut Memory)) {
         match &self.settings {
             Some(settings) => {
-                logged(settings.set_boolean(key, value));
+                crate::gamepad_settings::logged(settings.set_boolean(key, value));
             }
             None => {
                 memory(&mut self.memory.borrow_mut());
@@ -262,7 +235,7 @@ impl Prefs {
     pub fn set_dock(&self, dock: Dock) {
         match &self.settings {
             Some(settings) => {
-                logged(settings.set_string("osk-position", if dock == Dock::Top { "top" } else { "bottom" }));
+                crate::gamepad_settings::logged(settings.set_string("osk-position", if dock == Dock::Top { "top" } else { "bottom" }));
             }
             None => {
                 self.memory.borrow_mut().dock = dock;

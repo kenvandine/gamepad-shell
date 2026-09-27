@@ -29,6 +29,7 @@ pub mod backlight_manager;
 pub mod bluetooth_manager;
 pub mod device_profile;
 pub mod gamepad;
+pub mod gamepad_settings;
 pub mod geoip_manager;
 pub mod ipc;
 pub mod native_gamepad;

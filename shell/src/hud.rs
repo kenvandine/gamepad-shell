@@ -217,7 +217,7 @@ pub fn cycle_level(hud: &Rc<Hud>) {
 pub fn set_level(hud: &Rc<Hud>, level: HudLevel) {
     hud.level.set(level);
     if let Some(settings) = &hud.settings {
-        let _ = settings.set_string("hud-level", level.nick());
+        gp_shell::gamepad_settings::logged(settings.set_string("hud-level", level.nick()));
     }
 
     hud.detail_box.set_visible(level == HudLevel::Detailed);
@@ -259,9 +259,7 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
     // schema is not installed, which building the HUD unconditionally at
     // startup cannot risk. None means "always top-left, no live updates",
     // not a crash.
-    let settings = gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup("com.ubuntu.Gamepad", true))
-        .map(|_| gio::Settings::new("com.ubuntu.Gamepad"));
+    let settings = gp_shell::gamepad_settings::settings();
     let corner = settings.as_ref().map(|s| Corner::from_nick(&s.string("hud-corner"))).unwrap_or(Corner::TopLeft);
     apply_corner(&window, corner);
 

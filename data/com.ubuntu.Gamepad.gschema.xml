@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist>
 
+  <!-- The shell reads and writes these keys through a keyfile backend,
+       ~/.local/state/gamepad-shell/settings.ini (group [gamepad]), not
+       dconf: dconf writes are refused under the snap's confinement and
+       silently reverted. Defaults and vendor overrides of this schema
+       still apply. See shell/src/gamepad_settings.rs. -->
+
   <enum id="com.ubuntu.Gamepad.SortOrder">
     <value nick="curated" value="0"/>
     <value nick="alphabetical" value="1"/>

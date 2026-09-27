@@ -278,9 +278,7 @@ pub fn build_time_settings_page() -> (gtk::Widget, EmbeddedOsk) {
         .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
         .map(|_| gio::Settings::new("org.gnome.desktop.interface"));
 
-    let gamepad_settings = gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup("com.ubuntu.Gamepad", true))
-        .map(|_| gio::Settings::new("com.ubuntu.Gamepad"));
+    let gamepad_settings = gp_shell::gamepad_settings::settings();
 
     let state = Rc::new(TimePageState {
         timedate,
@@ -331,7 +329,7 @@ pub fn build_time_settings_page() -> (gtk::Widget, EmbeddedOsk) {
         clock_format_button.connect_clicked(move |_| {
             if let Some(settings) = &state.gamepad_settings {
                 let next = if twelve_hour_now(&state) { "24h" } else { "12h" };
-                let _ = settings.set_string("clock-format", next);
+                gp_shell::gamepad_settings::logged(settings.set_string("clock-format", next));
             }
             refresh_clock_format_button(&state);
         });

@@ -3263,8 +3263,7 @@ fn schema_exists(schema_id: &str) -> bool {
 }
 
 fn resolve_wallpaper_path() -> Option<std::path::PathBuf> {
-    if schema_exists("com.ubuntu.Gamepad") {
-        let settings = gio::Settings::new("com.ubuntu.Gamepad");
+    if let Some(settings) = gp_shell::gamepad_settings::settings() {
         let uri = settings.string("wallpaper-uri");
         if let Some(path) = path_from_uri(&uri) {
             return Some(path);
