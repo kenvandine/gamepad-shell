@@ -179,21 +179,40 @@ pub fn build_keyboard_settings_page() -> (gtk::Widget, EmbeddedOsk) {
 
     let state = Rc::new(KeyboardPageState { layout_rows, suggestions_button, swipe_button });
 
+    // Each handler re-reads what was actually stored afterwards rather
+    // than trusting the change notification alone, so the page always
+    // shows the real state - even if a write was refused.
     for (id, button, _) in &state.layout_rows {
         let id = *id;
+        let weak = Rc::downgrade(&state);
         button.connect_clicked(move |_| {
             let prefs = prefs::prefs();
             prefs.set_enabled(id, !prefs.is_enabled(id));
+            if let Some(state) = weak.upgrade() {
+                refresh(&state);
+            }
         });
     }
-    state.suggestions_button.connect_clicked(|_| {
-        let prefs = prefs::prefs();
-        prefs.set_suggestions(!prefs.suggestions());
-    });
-    state.swipe_button.connect_clicked(|_| {
-        let prefs = prefs::prefs();
-        prefs.set_swipe(!prefs.swipe());
-    });
+    {
+        let weak = Rc::downgrade(&state);
+        state.suggestions_button.connect_clicked(move |_| {
+            let prefs = prefs::prefs();
+            prefs.set_suggestions(!prefs.suggestions());
+            if let Some(state) = weak.upgrade() {
+                refresh(&state);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(&state);
+        state.swipe_button.connect_clicked(move |_| {
+            let prefs = prefs::prefs();
+            prefs.set_swipe(!prefs.swipe());
+            if let Some(state) = weak.upgrade() {
+                refresh(&state);
+            }
+        });
+    }
 
     {
         let weak = Rc::downgrade(&state);
