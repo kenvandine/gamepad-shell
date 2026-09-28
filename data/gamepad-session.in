@@ -341,6 +341,29 @@ if [ -f "$display_config" ] && [ ! -s "$display_config" ]; then
     rm -f "$display_config"
 fi
 
+# Launched apps get DISPLAY=:0 from the user manager's environment,
+# hardcoded by pc-gamepad-gadget's install-device hook / gamepad-model's
+# gamepad-connect.service (same reason as WAYLAND_DISPLAY above: this
+# confined script cannot set-environment itself). Mir's Xwayland takes
+# the lowest display number with no /tmp/.X<n>-lock, so every compositor
+# crash that skips its own cleanup leaves one behind and bumps the next
+# session to :1, :2, ... - confirmed live: four crashes in a row put
+# Xwayland on :5 and every X11 app (Steam, Minecraft) failed "cannot open
+# display :0". Drop locks whose owning process is gone (plus that
+# display's socket) so Xwayland always lands back on :0. A lock held by a
+# live process - a real X server - is left alone.
+for lock in /tmp/.X[0-9]*-lock; do
+    [ -f "$lock" ] || continue
+    pid="$(tr -d ' \n' < "$lock" 2>/dev/null)"
+    case "$pid" in
+        ''|*[!0-9]*) continue ;;
+    esac
+    [ -d "/proc/$pid" ] && continue
+    display="${lock#/tmp/.X}"
+    display="${display%-lock}"
+    rm -f "$lock" "/tmp/.X11-unix/X${display}"
+done
+
 # Backstop: pc-gamepad-gadget's gamepad-pulse-bridge.path/.service is
 # what's actually supposed to create Steam's (and every other snap's)
 # pulse socket symlink - see that repo's install-device hook (and
