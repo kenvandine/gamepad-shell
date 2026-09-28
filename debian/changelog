@@ -1,3 +1,19 @@
+gamepad-shell (0.3.0) resolute; urgency=medium
+
+  * On-screen keyboard: rebuild as one shared component used by the shell,
+    Settings and the Store - PC-style layouts with Letters, Symbols and Fn
+    layers; US, UK, German, French, Spanish, Italian, Portuguese and
+    Swedish/Finnish layouts; long-press accents; sticky Shift/Ctrl/Alt and
+    Caps Lock; key repeat; controller button badges on the keys; word
+    suggestions and corrections; opt-in swipe typing; new Settings >
+    Keyboard page. Controller mapping: Y is now Space and LT is Shift.
+  * On-screen keyboard: keep its proportions at every UI scale.
+  * Settings: store all shell settings in a keyfile instead of dconf so
+    changes stick under the snap.
+  * Docs: bring the README and user guide up to date.
+
+ -- Ken VanDine <ken.vandine@canonical.com>  Sun, 27 Sep 2026 20:52:04 -0400
+
 gamepad-shell (0.2.3) resolute; urgency=medium
 
   * Top bar: enlarge the emblems in the circular volume/settings/power
