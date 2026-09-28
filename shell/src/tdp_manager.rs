@@ -141,6 +141,14 @@ impl TdpManagerClient {
         self.last_set_watts.set(Some(watts));
         let borrowed = self.proxy.borrow();
         let Some(proxy) = borrowed.as_ref() else { return };
+        // gamepadd's lenovo-wmi backend can only apply a TDP in the
+        // firmware's "custom" platform profile and switches to it itself -
+        // mirror that locally so the Power Profile row doesn't keep
+        // showing the preset the write just left (no PropertiesChanged
+        // comes back, see state()).
+        if proxy.cached_property("TdpBackend").and_then(|v| v.get::<String>()).as_deref() == Some("lenovo-wmi") {
+            *self.last_set_platform_profile.borrow_mut() = Some("custom".to_string());
+        }
         proxy.call(
             "SetTdpWatts",
             Some(&(watts,).to_variant()),

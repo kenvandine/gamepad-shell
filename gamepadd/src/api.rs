@@ -99,6 +99,12 @@ impl PowerApi {
         self.vendor.as_str().to_string()
     }
 
+    /// "lenovo-wmi", "rapl", "ryzenadj" or "none" - see Backend::name().
+    #[zbus(property)]
+    fn tdp_backend(&self) -> String {
+        self.backend.name().to_string()
+    }
+
     #[zbus(property)]
     fn available(&self) -> bool {
         !matches!(*self.backend, Backend::Unavailable)
@@ -462,7 +468,7 @@ async fn register(conn: &zbus::Connection, api: PowerApi) -> zbus::Result<()> {
 /// doc comment for why a one-shot attempt is not enough on a fresh boot.
 pub async fn run(conn: zbus::Connection) {
     let (vendor, backend) = Backend::detect();
-    tracing::info!(vendor = vendor.as_str(), available = !matches!(backend, Backend::Unavailable), "TDP backend detected");
+    tracing::info!(vendor = vendor.as_str(), backend = backend.name(), available = !matches!(backend, Backend::Unavailable), "TDP backend detected");
 
     let backend = Arc::new(backend);
     let last_set = Arc::new(Mutex::new(None));

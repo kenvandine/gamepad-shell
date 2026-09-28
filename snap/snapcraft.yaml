@@ -249,6 +249,19 @@ plugs:
       - /sys/firmware/acpi/platform_profile_choices
     write:
       - /sys/firmware/acpi/platform_profile
+  # gamepadd's Lenovo TDP backend (gamepadd/src/lenovo_wmi.rs): the
+  # lenovo-wmi-other driver's ppt_* firmware-attributes. /sys/class/
+  # firmware-attributes is only a symlink farm - AppArmor checks the
+  # resolved /sys/devices/virtual/firmware-attributes path, so that is
+  # what write has to name; the class dir itself only needs read, for
+  # detect()'s directory listing. Confirmed paths on a Legion Go S.
+  firmware-attributes-control:
+    interface: system-files
+    read:
+      - /sys/class/firmware-attributes
+      - /sys/devices/virtual/firmware-attributes
+    write:
+      - /sys/devices/virtual/firmware-attributes
   # gamepadd's TDP control (gamepadd/src/rapl.rs) - same
   # system-files escape hatch and same "not yet confirmed on a real
   # boot" caveat as backlight-control just above. Granted to the
@@ -703,6 +716,7 @@ apps:
       - msr-control
       - battery-charge-control
       - platform-profile-control
+      - firmware-attributes-control
       # See the hidraw-msi-claw plug's own comment above - granted here,
       # not to the gamepad-shell app, because /dev/hidraw* nodes are
       # root:root 0600 with no uaccess-style udev rule the way joystick

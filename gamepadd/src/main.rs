@@ -23,6 +23,7 @@ mod api;
 mod backend;
 mod battery;
 mod gpu;
+mod lenovo_wmi;
 mod platform_profile;
 mod rapl;
 mod ryzenadj;
