@@ -267,6 +267,15 @@ void gp::WindowManager::handle_modify_window(
         {
             spec.state() = mir_window_state_fullscreen;
         }
+        // Nor move/resize themselves: fullscreen state owns the geometry.
+        // Only guarding state above let a bare move straight through -
+        // observed with Steam Big Picture on exiting a game: SDL re-applies
+        // its SDL_WINDOWPOS_CENTERED position for its original 1280x800
+        // size, i.e. an X11 ConfigureRequest to (320,200) on a 1920x1200
+        // screen, which left the still-1920x1200 window shoved down and
+        // right with the wallpaper showing above and to its left.
+        spec.top_left().consume();
+        spec.size().consume();
         spec.server_side_decorated() = false;
     }
     else if (is_dialog_window(window_info) && spec.size().is_set())
