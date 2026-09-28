@@ -64,6 +64,9 @@ fn apply_corner(window: &gtk::Window, corner: Corner) {
 
 pub struct Hud {
     window: gtk::Window,
+    /// The whole panel - faded to 0 opacity rather than unmapped while no
+    /// game owns the screen, see update_visibility().
+    root: gtk::Box,
     ipc: IpcHandle,
     fps_label: gtk::Label,
     histogram_area: gtk::DrawingArea,
@@ -158,17 +161,33 @@ pub fn cycle_level(hud: &Rc<Hud>) {
     set_level(hud, hud.level.get().next());
 }
 
+/// The layer-shell surface stays mapped for as long as the level is not
+/// Off, and gameplay only toggles the panel's opacity - never
+/// set_visible(). Unmapping/remapping here on every game <-> overlay
+/// transition (as this briefly did) creates a brand-new layer surface at
+/// exactly the moment the shell is also pushing synthetic pointer motion
+/// (main.rs's wake_display()), and that pairing deadlocked Mir on a real
+/// device: the Wayland thread held the window-manager lock inside
+/// create_surface() -> BasicSurface::resize() while a workqueue thread
+/// delivering the virtual-pointer event held the input lock and waited on
+/// the window-manager one. Opacity is a pure repaint - no surface
+/// creation, no geometry change - so it never enters that path.
 fn update_visibility(hud: &Rc<Hud>) {
     let level = hud.level.get();
-    let should_show = level != HudLevel::Off && hud.game_active.get();
+    let mapped = level != HudLevel::Off;
+    let should_show = mapped && hud.game_active.get();
 
     hud.detail_box.set_visible(level == HudLevel::Detailed);
     hud.histogram_area.set_visible(level == HudLevel::Detailed);
+    hud.root.set_opacity(if should_show { 1.0 } else { 0.0 });
+
+    if mapped && !hud.window.is_visible() {
+        hud.window.set_visible(true);
+    } else if !mapped && hud.window.is_visible() {
+        hud.window.set_visible(false);
+    }
 
     if should_show {
-        hud.window.set_visible(true);
-        hud.window.present();
-
         if hud.poll_source.borrow().is_none() {
             request_refresh(hud);
             let poll_hud = hud.clone();
@@ -178,11 +197,8 @@ fn update_visibility(hud: &Rc<Hud>) {
             });
             *hud.poll_source.borrow_mut() = Some(source);
         }
-    } else {
-        if let Some(source) = hud.poll_source.borrow_mut().take() {
-            source.remove();
-        }
-        hud.window.set_visible(false);
+    } else if let Some(source) = hud.poll_source.borrow_mut().take() {
+        source.remove();
     }
 }
 
@@ -256,12 +272,24 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
 
     window.set_child(Some(&root));
     window.set_visible(false);
+
+    // Purely informational, never interactive - and since the surface now
+    // stays mapped (transparent) over the shell's own overlay between
+    // games (see update_visibility()), it must not swallow taps meant for
+    // whatever sits under its corner. An empty input region passes every
+    // pointer/touch event straight through to the surface below.
+    window.connect_map(|window| {
+        if let Some(surface) = window.surface() {
+            surface.set_input_region(Some(&gtk::cairo::Region::create()));
+        }
+    });
     app.add_window(&window);
 
     let level = settings.as_ref().map(|s| HudLevel::from_nick(&s.string("hud-level"))).unwrap_or(HudLevel::Off);
 
     let hud = Rc::new(Hud {
         window,
+        root,
         ipc,
         fps_label,
         histogram_area,
@@ -314,8 +342,8 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
         });
     }
 
-    // Initial state: window stays hidden until a game actually takes the screen
-    // (see set_game_active()).
+    // Initial state: mapped (if the level is not Off) but transparent until
+    // a game actually takes the screen (see set_game_active()).
     update_visibility(&hud);
 
     hud
