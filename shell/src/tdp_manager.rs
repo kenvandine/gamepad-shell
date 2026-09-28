@@ -70,11 +70,22 @@ pub struct TdpManagerClient {
     /// exists to recover from.
     proxy: RefCell<Option<gio::DBusProxy>>,
     last_reconnect_attempt: Cell<Option<Instant>>,
+    last_set_watts: Cell<Option<u32>>,
+    last_set_gpu_profile: RefCell<Option<String>>,
+    last_set_platform_profile: RefCell<Option<String>>,
+    last_set_charge_limit: Cell<Option<u8>>,
 }
 
 impl TdpManagerClient {
     pub fn new() -> Self {
-        Self { proxy: RefCell::new(connect_proxy()), last_reconnect_attempt: Cell::new(None) }
+        Self {
+            proxy: RefCell::new(connect_proxy()),
+            last_reconnect_attempt: Cell::new(None),
+            last_set_watts: Cell::new(None),
+            last_set_gpu_profile: RefCell::new(None),
+            last_set_platform_profile: RefCell::new(None),
+            last_set_charge_limit: Cell::new(None),
+        }
     }
 
     fn available_property(&self) -> bool {
@@ -108,13 +119,26 @@ impl TdpManagerClient {
         }
         let borrowed = self.proxy.borrow();
         let proxy = borrowed.as_ref()?;
-        let watts = proxy.cached_property("TdpWatts")?.get::<u32>()?;
         let min_watts = proxy.cached_property("MinWatts")?.get::<u32>()?;
         let max_watts = proxy.cached_property("MaxWatts")?.get::<u32>()?;
+        let dbus_watts = proxy.cached_property("TdpWatts")?.get::<u32>()?;
+
+        // If we have locally set a value this session, prefer it (since gamepadd's D-Bus
+        // interface does not emit PropertiesChanged signals on writes).
+        // If D-Bus reports 0 (which AMD ryzenadj returns prior to the first write),
+        // initialize to a sensible baseline (15W clamped within bounds) rather than 0W.
+        let watts = if let Some(local) = self.last_set_watts.get() {
+            local.clamp(min_watts, max_watts)
+        } else if dbus_watts > 0 {
+            dbus_watts.clamp(min_watts, max_watts)
+        } else {
+            15u32.clamp(min_watts, max_watts)
+        };
         Some(TdpState { watts, min_watts, max_watts })
     }
 
     pub fn set_watts(&self, watts: u32) {
+        self.last_set_watts.set(Some(watts));
         let borrowed = self.proxy.borrow();
         let Some(proxy) = borrowed.as_ref() else { return };
         proxy.call(
@@ -141,6 +165,9 @@ impl TdpManagerClient {
     /// One of "battery-saver"/"balanced"/"performance"/"unknown" - see
     /// gamepadd's GpuProfile::as_str()/XeGpu::current_profile().
     pub fn gpu_profile(&self) -> String {
+        if let Some(local) = self.last_set_gpu_profile.borrow().as_ref() {
+            return local.clone();
+        }
         self.proxy
             .borrow()
             .as_ref()
@@ -150,6 +177,7 @@ impl TdpManagerClient {
     }
 
     pub fn set_gpu_profile(&self, profile: &str) {
+        *self.last_set_gpu_profile.borrow_mut() = Some(profile.to_string());
         let borrowed = self.proxy.borrow();
         let Some(proxy) = borrowed.as_ref() else { return };
         proxy.call(
@@ -180,10 +208,14 @@ impl TdpManagerClient {
         if !self.battery_charge_limit_available() {
             return None;
         }
+        if let Some(local) = self.last_set_charge_limit.get() {
+            return Some(local);
+        }
         self.proxy.borrow().as_ref()?.cached_property("BatteryChargeLimitPercent")?.get::<u8>()
     }
 
     pub fn set_battery_charge_limit_percent(&self, percent: u8) {
+        self.last_set_charge_limit.set(Some(percent));
         let borrowed = self.proxy.borrow();
         let Some(proxy) = borrowed.as_ref() else { return };
         proxy.call(
@@ -224,6 +256,9 @@ impl TdpManagerClient {
     /// One of `platform_profile_choices()`'s values, or "unknown" - same
     /// convention `gpu_profile()` uses.
     pub fn platform_profile(&self) -> String {
+        if let Some(local) = self.last_set_platform_profile.borrow().as_ref() {
+            return local.clone();
+        }
         self.proxy
             .borrow()
             .as_ref()
@@ -233,6 +268,7 @@ impl TdpManagerClient {
     }
 
     pub fn set_platform_profile(&self, profile: &str) {
+        *self.last_set_platform_profile.borrow_mut() = Some(profile.to_string());
         let borrowed = self.proxy.borrow();
         let Some(proxy) = borrowed.as_ref() else { return };
         proxy.call(
