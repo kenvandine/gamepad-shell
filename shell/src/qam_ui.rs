@@ -32,6 +32,7 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gio::prelude::*;
@@ -63,7 +64,9 @@ pub struct QamPageState {
 
     hud: Rc<Hud>,
     hud_settings: Option<gio::Settings>,
+    hud_quick_button: gtk::Button,
     hud_toggle_button: gtk::Button,
+    last_active_hud_level: Cell<hud::HudLevel>,
     tdp: TdpManagerClient,
     tdp_level_label: gtk::Label,
     tdp_down_button: gtk::Button,
@@ -292,6 +295,18 @@ fn refresh_bluetooth(state: &Rc<QamPageState>) {
 
 fn refresh_hud(state: &Rc<QamPageState>) {
     let level = hud::current_level(&state.hud);
+    let quick_label = match level {
+        hud::HudLevel::Off => "Performance HUD: Off",
+        hud::HudLevel::Simple => "Performance HUD: On (Simple)",
+        hud::HudLevel::Detailed => "Performance HUD: On (Detailed)",
+    };
+    state.hud_quick_button.set_label(quick_label);
+    if level == hud::HudLevel::Off {
+        state.hud_quick_button.remove_css_class("current");
+    } else {
+        state.hud_quick_button.add_css_class("current");
+    }
+
     state.hud_toggle_button.set_label(&format!("HUD Level: {}", level.label()));
     if level == hud::HudLevel::Off {
         state.hud_toggle_button.remove_css_class("current");
@@ -580,6 +595,9 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     output_button.add_css_class("settings-option-row");
     quick_page.append(&output_button);
 
+    let hud_quick_button = build_toggle_row("Performance HUD");
+    quick_page.append(&hud_quick_button);
+
     let wifi_button = build_toggle_row("Wi-Fi");
     quick_page.append(&wifi_button);
 
@@ -690,6 +708,12 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     let (bt, _bt_events) = BluetoothManagerClient::new();
 
     let hud_settings = gp_shell::gamepad_settings::settings();
+    let initial_level = hud::current_level(&hud);
+    let last_active_hud_level = Cell::new(if initial_level != hud::HudLevel::Off {
+        initial_level
+    } else {
+        hud::HudLevel::Simple
+    });
 
     let state = Rc::new(QamPageState {
         root: root.into(),
@@ -698,7 +722,9 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
         hint_glyphs: hint_bar.glyphs,
         hud,
         hud_settings,
+        hud_quick_button,
         hud_toggle_button,
+        last_active_hud_level,
         tdp: TdpManagerClient::new(),
         tdp_level_label,
         tdp_down_button: tdp_down,
@@ -788,10 +814,34 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
         });
     }
     {
+        let hud_quick_button = state.hud_quick_button.clone();
+        let state = state.clone();
+        hud_quick_button.connect_clicked(move |_| {
+            let current = hud::current_level(&state.hud);
+            let target = if current == hud::HudLevel::Off {
+                let last = state.last_active_hud_level.get();
+                if last == hud::HudLevel::Off {
+                    hud::HudLevel::Simple
+                } else {
+                    last
+                }
+            } else {
+                state.last_active_hud_level.set(current);
+                hud::HudLevel::Off
+            };
+            hud::set_level(&state.hud, target);
+            refresh_hud(&state);
+        });
+    }
+    {
         let hud_toggle_button = state.hud_toggle_button.clone();
         let state = state.clone();
         hud_toggle_button.connect_clicked(move |_| {
             hud::cycle_level(&state.hud);
+            let new_level = hud::current_level(&state.hud);
+            if new_level != hud::HudLevel::Off {
+                state.last_active_hud_level.set(new_level);
+            }
             refresh_hud(&state);
         });
     }
@@ -802,6 +852,21 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
                 gp_shell::gamepad_settings::logged(settings.set_string("hud-corner", corner.nick()));
             }
             refresh_hud(&state);
+        });
+    }
+    if let Some(settings) = &state.hud_settings {
+        let state_for_level = state.clone();
+        settings.connect_changed(Some("hud-level"), move |settings, _key| {
+            let level = hud::HudLevel::from_nick(&settings.string("hud-level"));
+            if level != hud::HudLevel::Off {
+                state_for_level.last_active_hud_level.set(level);
+            }
+            refresh_hud(&state_for_level);
+        });
+
+        let state_for_corner = state.clone();
+        settings.connect_changed(Some("hud-corner"), move |_settings, _key| {
+            refresh_hud(&state_for_corner);
         });
     }
     {

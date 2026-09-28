@@ -307,14 +307,30 @@ int main(int argc, char const* argv[])
         // cost either. Polled periodically by the Settings > Performance
         // page and the corner HUD while either is visible; also usable
         // ad hoc, e.g. `nc -U $GAMEPAD_SOCKET`.
-        if (command == "perf-report")
+        if (command == "perf-report" || command.rfind("perf-report ", 0) == 0)
         {
-            ipc.send(format_stats(gp::compute_stats(frame_timing.snapshot())));
+            std::size_t window = 0;
+            if (command.size() > 12)
+            {
+                try {
+                    window = std::stoul(command.substr(12));
+                } catch (...) {}
+            }
+            auto const samples = (window > 0) ? frame_timing.snapshot_recent(window) : frame_timing.snapshot();
+            ipc.send(format_stats(gp::compute_stats(samples)));
             return;
         }
-        if (command == "perf-histogram")
+        if (command == "perf-histogram" || command.rfind("perf-histogram ", 0) == 0)
         {
-            ipc.send(format_histogram(gp::compute_histogram(frame_timing.snapshot(), 1.0, 50)));
+            std::size_t window = 0;
+            if (command.size() > 15)
+            {
+                try {
+                    window = std::stoul(command.substr(15));
+                } catch (...) {}
+            }
+            auto const samples = (window > 0) ? frame_timing.snapshot_recent(window) : frame_timing.snapshot();
+            ipc.send(format_histogram(gp::compute_histogram(samples, 1.0, 50)));
             return;
         }
         if (command == "perf-capture-status")

@@ -68,6 +68,10 @@ public:
     /// milliseconds. Safe to call from any thread.
     auto snapshot() const -> std::vector<double>;
 
+    /// A copy of at most `max_samples` most recent frame-time samples held,
+    /// oldest first, in milliseconds. Safe to call from any thread.
+    auto snapshot_recent(std::size_t max_samples) const -> std::vector<double>;
+
 private:
     std::atomic<bool> enabled{true};
     mutable std::mutex mutex;

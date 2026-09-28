@@ -34,60 +34,7 @@ use gp_shell::ipc::IpcHandle;
 use gp_shell::settings_perf_ui::{self, Corner, Histogram};
 use gp_shell::system_info::{self, CpuTicks};
 use gp_shell::status_client;
-
-/// Off hides the HUD entirely. Simple shows FPS only (the original,
-/// pre-tiering behavior). Detailed adds the frame-time histogram, CPU/GPU
-/// load, and battery discharge rate - see UI_UX_POLISH_PLAN.md §3's
-/// "OSD HUD Level" line. Persisted as `hud-level` in the same
-/// com.ubuntu.Gamepad schema hud-corner already uses, and the single
-/// source of truth for both "is the HUD visible" and "how much does it
-/// show" - no separate on/off flag to drift out of sync with it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HudLevel {
-    Off,
-    Simple,
-    Detailed,
-}
-
-impl HudLevel {
-    /// Matches the gschema's <choice> values, same fallback convention as
-    /// Corner::from_nick() just above (a corrupted/unknown dconf value
-    /// falls back to the documented default rather than failing to
-    /// build).
-    pub fn from_nick(nick: &str) -> HudLevel {
-        match nick {
-            "simple" => HudLevel::Simple,
-            "detailed" => HudLevel::Detailed,
-            _ => HudLevel::Off,
-        }
-    }
-
-    pub fn nick(self) -> &'static str {
-        match self {
-            HudLevel::Off => "off",
-            HudLevel::Simple => "simple",
-            HudLevel::Detailed => "detailed",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            HudLevel::Off => "Off",
-            HudLevel::Simple => "Simple",
-            HudLevel::Detailed => "Detailed",
-        }
-    }
-
-    /// Off -> Simple -> Detailed -> Off - what both Guide+Y and the QAM's
-    /// tap-to-cycle "HUD Level" row call.
-    pub fn next(self) -> HudLevel {
-        match self {
-            HudLevel::Off => HudLevel::Simple,
-            HudLevel::Simple => HudLevel::Detailed,
-            HudLevel::Detailed => HudLevel::Off,
-        }
-    }
-}
+pub use gp_shell::settings_perf_ui::HudLevel;
 
 const HUD_POLL: Duration = Duration::from_millis(500);
 const HUD_MARGIN: i32 = 24;
@@ -133,6 +80,7 @@ pub struct Hud {
     /// rather than a misleading 0%/100% first reading.
     prev_cpu_ticks: Cell<Option<CpuTicks>>,
     level: Cell<HudLevel>,
+    game_active: Cell<bool>,
     poll_source: RefCell<Option<glib::SourceId>>,
     /// `None` when com.ubuntu.Gamepad's schema is not installed - see
     /// build()'s doc comment. Level cycling still works in that case
@@ -210,35 +158,52 @@ pub fn cycle_level(hud: &Rc<Hud>) {
     set_level(hud, hud.level.get().next());
 }
 
-/// Applies a level: persists it (when the schema is installed), shows or
-/// hides the window and the Detailed-only metrics row, and starts/stops
-/// the poll timer to match - nothing needs polling the compositor (or
-/// reading sysfs) for data while nobody can see it.
+fn update_visibility(hud: &Rc<Hud>) {
+    let level = hud.level.get();
+    let should_show = level != HudLevel::Off && hud.game_active.get();
+
+    hud.detail_box.set_visible(level == HudLevel::Detailed);
+    hud.histogram_area.set_visible(level == HudLevel::Detailed);
+
+    if should_show {
+        hud.window.set_visible(true);
+        hud.window.present();
+
+        if hud.poll_source.borrow().is_none() {
+            request_refresh(hud);
+            let poll_hud = hud.clone();
+            let source = glib::source::timeout_add_local(HUD_POLL, move || {
+                request_refresh(&poll_hud);
+                glib::ControlFlow::Continue
+            });
+            *hud.poll_source.borrow_mut() = Some(source);
+        }
+    } else {
+        if let Some(source) = hud.poll_source.borrow_mut().take() {
+            source.remove();
+        }
+        hud.window.set_visible(false);
+    }
+}
+
+/// Applies a level: persists it (when the schema is installed) and updates
+/// window visibility and poll timers to match. The HUD is only ever rendered
+/// while a game is actively playing, never over the shell itself.
 pub fn set_level(hud: &Rc<Hud>, level: HudLevel) {
     hud.level.set(level);
     if let Some(settings) = &hud.settings {
         gp_shell::gamepad_settings::logged(settings.set_string("hud-level", level.nick()));
     }
+    update_visibility(hud);
+}
 
-    hud.detail_box.set_visible(level == HudLevel::Detailed);
-
-    if let Some(source) = hud.poll_source.borrow_mut().take() {
-        source.remove();
+/// Shows or hides the HUD depending on whether a game is actively owning the screen.
+/// The HUD is only ever rendered during gameplay, never over the shell itself.
+pub fn set_game_active(hud: &Rc<Hud>, active: bool) {
+    if hud.game_active.get() != active {
+        hud.game_active.set(active);
+        update_visibility(hud);
     }
-
-    let visible = level != HudLevel::Off;
-    hud.window.set_visible(visible);
-    if !visible {
-        return;
-    }
-
-    request_refresh(hud);
-    let poll_hud = hud.clone();
-    let source = glib::source::timeout_add_local(HUD_POLL, move || {
-        request_refresh(&poll_hud);
-        glib::ControlFlow::Continue
-    });
-    *hud.poll_source.borrow_mut() = Some(source);
 }
 
 pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
@@ -274,6 +239,7 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
     let histogram_area = gtk::DrawingArea::new();
     histogram_area.set_content_width(220);
     histogram_area.set_content_height(48);
+    histogram_area.set_visible(false);
     root.append(&histogram_area);
 
     let detail_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -305,6 +271,7 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
         battery_label,
         prev_cpu_ticks: Cell::new(None),
         level: Cell::new(level),
+        game_active: Cell::new(false),
         poll_source: RefCell::new(None),
         settings,
     });
@@ -347,11 +314,9 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
         });
     }
 
-    // Restores whatever level was last persisted (a game left running at
-    // Detailed should still show Detailed after a shell restart) - a
-    // fresh install's 'off' default leaves the window hidden exactly like
-    // before this level existed.
-    set_level(&hud, hud.level.get());
+    // Initial state: window stays hidden until a game actually takes the screen
+    // (see set_game_active()).
+    update_visibility(&hud);
 
     hud
 }

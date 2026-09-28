@@ -72,7 +72,7 @@ pub struct Histogram {
 /// Lives here, not in hud.rs, because both this page's corner picker and
 /// hud.rs's own window need it, and hud.rs is bin-private - a lib module
 /// cannot reach back into it, the same reason Histogram lives here too.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Corner {
     TopLeft,
     TopRight,
@@ -115,10 +115,55 @@ impl Corner {
     }
 }
 
+/// Off hides the HUD entirely. Simple shows FPS only. Detailed adds the
+/// frame-time histogram, CPU/GPU load, and battery discharge rate.
+/// Persisted as `hud-level` in com.ubuntu.Gamepad schema.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HudLevel {
+    Off,
+    Simple,
+    Detailed,
+}
+
+impl HudLevel {
+    pub fn from_nick(nick: &str) -> HudLevel {
+        match nick {
+            "simple" => HudLevel::Simple,
+            "detailed" => HudLevel::Detailed,
+            _ => HudLevel::Off,
+        }
+    }
+
+    pub fn nick(self) -> &'static str {
+        match self {
+            HudLevel::Off => "off",
+            HudLevel::Simple => "simple",
+            HudLevel::Detailed => "detailed",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            HudLevel::Off => "Off",
+            HudLevel::Simple => "Simple",
+            HudLevel::Detailed => "Detailed",
+        }
+    }
+
+    pub fn next(self) -> HudLevel {
+        match self {
+            HudLevel::Off => HudLevel::Simple,
+            HudLevel::Simple => HudLevel::Detailed,
+            HudLevel::Detailed => HudLevel::Off,
+        }
+    }
+}
+
 pub struct PerfPageState {
     ipc: IpcHandle,
 
     capture_button: gtk::Button,
+    hud_level_button: gtk::Button,
     summary_label: gtk::Label,
     histogram_area: gtk::DrawingArea,
     /// One button per Corner::ALL, same order.
@@ -257,6 +302,20 @@ fn refresh_corner_buttons(state: &Rc<PerfPageState>, selected: Corner) {
         }
     }
     position_preview_marker(&state.preview_marker, selected);
+}
+
+fn refresh_hud_level_button(button: &gtk::Button, level: HudLevel) {
+    let label = match level {
+        HudLevel::Off => "HUD Level: Off",
+        HudLevel::Simple => "HUD Level: Simple (FPS only)",
+        HudLevel::Detailed => "HUD Level: Detailed (FPS, frame times, CPU/GPU, battery)",
+    };
+    button.set_label(label);
+    if level == HudLevel::Off {
+        button.remove_css_class("current");
+    } else {
+        button.add_css_class("current");
+    }
 }
 
 /// UI_UX_POLISH_PLAN.md §3.2 "Performance & Power Tuning": TDP wattage
@@ -444,6 +503,15 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     histogram_area.add_css_class("performance-histogram");
     content.append(&histogram_area);
 
+    let hud_title = gtk::Label::new(Some("Performance HUD"));
+    hud_title.add_css_class("settings-section-title");
+    hud_title.set_halign(gtk::Align::Start);
+    content.append(&hud_title);
+
+    let hud_level_button = gtk::Button::with_label("HUD Level: Off");
+    hud_level_button.add_css_class("settings-option-row");
+    content.append(&hud_level_button);
+
     let corner_title = gtk::Label::new(Some("HUD Position"));
     corner_title.add_css_class("settings-section-title");
     corner_title.set_halign(gtk::Align::Start);
@@ -575,6 +643,7 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     let state = Rc::new(PerfPageState {
         ipc,
         capture_button,
+        hud_level_button,
         summary_label,
         histogram_area,
         corner_buttons,
@@ -593,6 +662,34 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
         refresh_source: RefCell::new(None),
         settings,
     });
+
+    let initial_level = state
+        .settings
+        .as_ref()
+        .map(|s| HudLevel::from_nick(&s.string("hud-level")))
+        .unwrap_or(HudLevel::Off);
+    refresh_hud_level_button(&state.hud_level_button, initial_level);
+
+    {
+        let button = state.hud_level_button.clone();
+        let perf_settings = state.settings.clone();
+        state.hud_level_button.connect_clicked(move |_| {
+            if let Some(settings) = &perf_settings {
+                let current = HudLevel::from_nick(&settings.string("hud-level"));
+                let next = current.next();
+                crate::gamepad_settings::logged(settings.set_string("hud-level", next.nick()));
+                refresh_hud_level_button(&button, next);
+            }
+        });
+    }
+
+    if let Some(settings) = &state.settings {
+        let button = state.hud_level_button.clone();
+        settings.connect_changed(Some("hud-level"), move |settings, _key| {
+            let level = HudLevel::from_nick(&settings.string("hud-level"));
+            refresh_hud_level_button(&button, level);
+        });
+    }
 
     refresh_corner_buttons(&state, current_corner(&state));
 
@@ -685,3 +782,40 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
 
     (root.into(), state)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hud_level_cycles_off_simple_detailed_off() {
+        assert_eq!(HudLevel::Off.next(), HudLevel::Simple);
+        assert_eq!(HudLevel::Simple.next(), HudLevel::Detailed);
+        assert_eq!(HudLevel::Detailed.next(), HudLevel::Off);
+    }
+
+    #[test]
+    fn hud_level_nick_round_trips() {
+        for level in [HudLevel::Off, HudLevel::Simple, HudLevel::Detailed] {
+            assert_eq!(HudLevel::from_nick(level.nick()), level);
+        }
+    }
+
+    #[test]
+    fn hud_level_unrecognized_nick_falls_back_to_off() {
+        assert_eq!(HudLevel::from_nick("bogus"), HudLevel::Off);
+    }
+
+    #[test]
+    fn corner_nick_round_trips() {
+        for corner in Corner::ALL {
+            assert_eq!(Corner::from_nick(corner.nick()), corner);
+        }
+    }
+
+    #[test]
+    fn corner_unrecognized_nick_falls_back_to_top_left() {
+        assert_eq!(Corner::from_nick("bogus"), Corner::TopLeft);
+    }
+}
+

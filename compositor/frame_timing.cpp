@@ -81,6 +81,25 @@ auto gp::FrameTimingRecorder::snapshot() const -> std::vector<double>
     return result;
 }
 
+auto gp::FrameTimingRecorder::snapshot_recent(std::size_t max_samples) const -> std::vector<double>
+{
+    std::lock_guard<std::mutex> const lock{mutex};
+
+    auto const available = full ? capacity : next_index;
+    auto const count = std::min(available, max_samples);
+    std::vector<double> result;
+    result.reserve(count);
+
+    if (count > 0)
+    {
+        auto const start = (next_index + capacity - count) % capacity;
+        for (std::size_t i = 0; i < count; i++)
+            result.push_back(samples_ms[(start + i) % capacity]);
+    }
+
+    return result;
+}
+
 auto gp::compute_stats(std::vector<double> samples_ms) -> FrameTimingStats
 {
     FrameTimingStats stats;

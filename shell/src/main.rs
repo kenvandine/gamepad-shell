@@ -785,6 +785,14 @@ fn activate_main_ui(app: &adw::Application) {
 
 // -------------------------------------------------------------- interaction
 
+/// Syncs the HUD visibility with the current game state: only visible
+/// while an application/game actually owns the screen (apps_running is true)
+/// and the shell overlay is hidden. Never renders over the shell itself.
+fn sync_hud_visibility(state: &Rc<ShellState>) {
+    let game_active = state.apps_running.get() && !state.overlay_visible.get();
+    hud::set_game_active(&state.hud, game_active);
+}
+
 /// Updates apps_running, and - if the last app just closed on its own
 /// rather than via an explicit hide_overlay()/button-press call (see
 /// that function's own `!apps_running` guard for the other half of this
@@ -802,6 +810,7 @@ fn set_apps_running(state: &Rc<ShellState>, running: bool) {
     // changes - see `reset_auto_suspend_timer()`'s own doc comment.
     if was_running != running {
         reset_auto_suspend_timer(state);
+        sync_hud_visibility(state);
     }
 }
 
@@ -907,9 +916,12 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
         // "-show", not "-toggle" - sent by the bottom-edge swipe gesture
         // (compositor/window_manager.cpp's handle_edge_gesture_touch()),
         // same reasoning as "qam-show"/"home-show" above: a repeated swipe
-        // must reliably land on "showing" the OSK, not alternate
-        // open/closed the way a second toggle would.
         "osk-show" => show_osk(state),
+        "hud-cycle" => hud::cycle_level(&state.hud),
+        cmd if cmd.starts_with("hud-level ") => {
+            let level_str = cmd.strip_prefix("hud-level ").unwrap_or("").trim();
+            hud::set_level(&state.hud, gp_shell::settings_perf_ui::HudLevel::from_nick(level_str));
+        }
         cmd if cmd.starts_with("display-layouts ") || cmd.starts_with("display-current ") => {
             settings_ui::handle_ipc_command(&state.settings, cmd);
         }
@@ -2117,6 +2129,7 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
         state.overlay_window.set_visible(true);
         state.overlay_window.present();
         state.overlay_visible.set(true);
+        sync_hud_visibility(state);
         sync_gamepad_grab(state);
         // wake_display()'s own doc comment: pointer motion is the *only*
         // path gamepad input has into Mir at all - D-pad/face buttons are
@@ -2231,17 +2244,17 @@ fn hide_overlay_unconditional(state: &Rc<ShellState>) {
     }
 
     sync_gamepad_grab(state);
+    sync_hud_visibility(state);
 }
 
-/// Guide+A's target - see on_pad_button()'s chord handling. Only
-/// meaningful while a game actually owns the screen (the QAM is a "peek
-/// back at your game" panel; with nothing running, Home already is that
-/// screen) and only when nothing else is already showing, so this never
-/// stomps on Home/Switcher/Settings state a user reached some other way.
+/// Guide+A's target - see on_pad_button()'s chord handling.
+/// Toggles the QAM overlay: if the QAM is already visible, closes it
+/// (returning to Home if no game is running, or back to the game);
+/// otherwise opens the QAM.
 fn toggle_qam(state: &Rc<ShellState>) {
     if state.overlay_visible.get() && state.view.get() == View::Qam {
-        hide_overlay_unconditional(state);
-    } else if state.apps_running.get() && !state.overlay_visible.get() {
+        hide_overlay(state);
+    } else {
         show_overlay(state, View::Qam);
     }
 }
@@ -2250,12 +2263,9 @@ fn toggle_qam(state: &Rc<ShellState>) {
 /// is home-toggle()'s: repeated right-edge swipes (see
 /// compositor/window_manager.cpp's handle_edge_gesture_touch()) should
 /// reliably land on "QAM showing", not alternate open/closed the way a
-/// second toggle would - unlike a deliberate Guide+A press, a swipe gives
-/// no feedback for "which state am I about to land on", so a miss reads as
-/// the gesture having failed rather than as it having closed what a
-/// moment ago it opened.
+/// second toggle would.
 fn show_qam(state: &Rc<ShellState>) {
-    if state.apps_running.get() && !state.overlay_visible.get() {
+    if !state.overlay_visible.get() || state.view.get() != View::Qam {
         show_overlay(state, View::Qam);
     }
 }
