@@ -64,9 +64,6 @@ fn apply_corner(window: &gtk::Window, corner: Corner) {
 
 pub struct Hud {
     window: gtk::Window,
-    /// The whole panel - faded to 0 opacity rather than unmapped while no
-    /// game owns the screen, see update_visibility().
-    root: gtk::Box,
     ipc: IpcHandle,
     fps_label: gtk::Label,
     histogram_area: gtk::DrawingArea,
@@ -85,6 +82,8 @@ pub struct Hud {
     level: Cell<HudLevel>,
     game_active: Cell<bool>,
     poll_source: RefCell<Option<glib::SourceId>>,
+    /// Pending deferred map - see update_visibility().
+    map_source: RefCell<Option<glib::SourceId>>,
     /// `None` when com.ubuntu.Gamepad's schema is not installed - see
     /// build()'s doc comment. Level cycling still works in that case
     /// (the `level` Cell above is the real source of truth), it just
@@ -161,44 +160,67 @@ pub fn cycle_level(hud: &Rc<Hud>) {
     set_level(hud, hud.level.get().next());
 }
 
-/// The layer-shell surface stays mapped for as long as the level is not
-/// Off, and gameplay only toggles the panel's opacity - never
-/// set_visible(). Unmapping/remapping here on every game <-> overlay
-/// transition (as this briefly did) creates a brand-new layer surface at
-/// exactly the moment the shell is also pushing synthetic pointer motion
-/// (main.rs's wake_display()), and that pairing deadlocked Mir on a real
+/// How long after a game takes the screen before the HUD surface is
+/// mapped - see update_visibility().
+const HUD_MAP_DELAY: Duration = Duration::from_millis(750);
+
+/// Hidden means unmapped, and shown means mapped - but the map is
+/// deferred by HUD_MAP_DELAY rather than done in the same instant the
+/// game takes the screen. Mapping creates a brand-new layer surface, and
+/// the moment a game takes over is exactly when the shell also pushes a
+/// synthetic pointer motion (main.rs's hide_overlay_unconditional() ->
+/// park_pointer_offscreen()). That pairing deadlocked Mir on a real
 /// device: the Wayland thread held the window-manager lock inside
 /// create_surface() -> BasicSurface::resize() while a workqueue thread
 /// delivering the virtual-pointer event held the input lock and waited on
-/// the window-manager one. Opacity is a pure repaint - no surface
-/// creation, no geometry change - so it never enters that path.
+/// the window-manager one. By the time the delay fires that motion has
+/// long been dispatched, and nothing else sends synthetic pointer events
+/// during native-gamepad gameplay.
+///
+/// (Keeping the surface permanently mapped and fading it to 0 opacity
+/// instead - tried first - avoided the map entirely, but left the HUD's
+/// last opaque frame stuck on screen under the re-mapped shell overlay:
+/// the transparent repaint never landed there. Unmapping on hide is
+/// immediate and never creates a surface, so it has neither problem.)
 fn update_visibility(hud: &Rc<Hud>) {
     let level = hud.level.get();
-    let mapped = level != HudLevel::Off;
-    let should_show = mapped && hud.game_active.get();
+    let should_show = level != HudLevel::Off && hud.game_active.get();
 
     hud.detail_box.set_visible(level == HudLevel::Detailed);
     hud.histogram_area.set_visible(level == HudLevel::Detailed);
-    hud.root.set_opacity(if should_show { 1.0 } else { 0.0 });
 
-    if mapped && !hud.window.is_visible() {
-        hud.window.set_visible(true);
-    } else if !mapped && hud.window.is_visible() {
+    if !should_show {
+        if let Some(source) = hud.map_source.borrow_mut().take() {
+            source.remove();
+        }
+        if let Some(source) = hud.poll_source.borrow_mut().take() {
+            source.remove();
+        }
         hud.window.set_visible(false);
+        return;
     }
 
-    if should_show {
-        if hud.poll_source.borrow().is_none() {
-            request_refresh(hud);
-            let poll_hud = hud.clone();
-            let source = glib::source::timeout_add_local(HUD_POLL, move || {
-                request_refresh(&poll_hud);
-                glib::ControlFlow::Continue
-            });
-            *hud.poll_source.borrow_mut() = Some(source);
-        }
-    } else if let Some(source) = hud.poll_source.borrow_mut().take() {
-        source.remove();
+    if hud.window.is_visible() || hud.map_source.borrow().is_some() {
+        return;
+    }
+    let map_hud = hud.clone();
+    let source = glib::source::timeout_add_local_once(HUD_MAP_DELAY, move || {
+        map_hud.map_source.borrow_mut().take();
+        show_now(&map_hud);
+    });
+    *hud.map_source.borrow_mut() = Some(source);
+}
+
+fn show_now(hud: &Rc<Hud>) {
+    hud.window.set_visible(true);
+    if hud.poll_source.borrow().is_none() {
+        request_refresh(hud);
+        let poll_hud = hud.clone();
+        let source = glib::source::timeout_add_local(HUD_POLL, move || {
+            request_refresh(&poll_hud);
+            glib::ControlFlow::Continue
+        });
+        *hud.poll_source.borrow_mut() = Some(source);
     }
 }
 
@@ -273,11 +295,9 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
     window.set_child(Some(&root));
     window.set_visible(false);
 
-    // Purely informational, never interactive - and since the surface now
-    // stays mapped (transparent) over the shell's own overlay between
-    // games (see update_visibility()), it must not swallow taps meant for
-    // whatever sits under its corner. An empty input region passes every
-    // pointer/touch event straight through to the surface below.
+    // Purely informational, never interactive - an empty input region
+    // passes every pointer/touch event straight through to the game (or
+    // whatever else) sits under its corner.
     window.connect_map(|window| {
         if let Some(surface) = window.surface() {
             surface.set_input_region(Some(&gtk::cairo::Region::create()));
@@ -289,7 +309,6 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
 
     let hud = Rc::new(Hud {
         window,
-        root,
         ipc,
         fps_label,
         histogram_area,
@@ -301,6 +320,7 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
         level: Cell::new(level),
         game_active: Cell::new(false),
         poll_source: RefCell::new(None),
+        map_source: RefCell::new(None),
         settings,
     });
 
@@ -342,8 +362,8 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
         });
     }
 
-    // Initial state: mapped (if the level is not Off) but transparent until
-    // a game actually takes the screen (see set_game_active()).
+    // Initial state: window stays hidden until a game actually takes the
+    // screen (see set_game_active()).
     update_visibility(&hud);
 
     hud
