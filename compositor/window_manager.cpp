@@ -274,8 +274,11 @@ void gp::WindowManager::handle_modify_window(
         // size, i.e. an X11 ConfigureRequest to (320,200) on a 1920x1200
         // screen, which left the still-1920x1200 window shoved down and
         // right with the wallpaper showing above and to its left.
-        spec.top_left().consume();
-        spec.size().consume();
+        // (Reset to unset rather than consume(): mir::optional_value's
+        // consume() is a fatal error on an already-unset value, which
+        // most modify requests - title changes and the like - are.)
+        spec.top_left() = mir::optional_value<mir::geometry::Point>{};
+        spec.size() = mir::optional_value<mir::geometry::Size>{};
         spec.server_side_decorated() = false;
     }
     else if (is_dialog_window(window_info) && spec.size().is_set())
