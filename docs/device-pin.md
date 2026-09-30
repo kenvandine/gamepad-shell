@@ -27,7 +27,15 @@ This lives in `shell/src/device_pin.rs`.
 | KDF | PBKDF2-HMAC-SHA256 at 400,000 iterations. This takes about 0.25 s on a desktop and runs off the main thread. |
 | Comparison | Constant time |
 
-The PIN is never stored in plain text or in GSettings.
+The PIN is never stored in plain text or in GSettings. While a new PIN is
+being chosen it is held in memory only until the hash has been written; the
+setup flow drops its copy as soon as the PIN is confirmed.
+
+A stored record is only accepted if it has the expected salt and hash
+lengths and an iteration count between 1 and 10,000,000. If the file exists
+but can't be read or doesn't parse, the device fails closed: it still counts
+as having a PIN, the lock screen stays up and says the saved PIN is damaged,
+and nothing unlocks it. The fix is the same as for a forgotten PIN (below).
 
 No crypto crate is vendored, so HMAC (RFC 2104) and PBKDF2 (RFC 8018) are
 implemented over GLib's SHA-256 (`glib::Checksum`). The unit tests check them
@@ -49,7 +57,13 @@ each time, and is capped at 1 hour.
 The failure count and the time of the last failure are kept in a second
 `0600` file, `device-pin-lockout`, so restarting the shell or the device
 doesn't reset them. A correct PIN resets them, and so does removing the PIN.
-If the clock is set backwards, the wait is capped rather than stretched.
+If the clock is set backwards, the wait is re-anchored to the current time
+(never longer than the backoff for the current failure count) and saved, so it
+keeps counting down instead of stretching.
+
+The shell also keeps the counters in memory. If the lockout file can't be
+written, the backoff still applies until the shell restarts, and the error is
+logged.
 
 ## Input while locked
 

@@ -52,6 +52,9 @@ const MAX_BACKOFF_SECS: u64 = 60 * 60;
 
 const PIN_FILE: &str = "device-pin";
 const LOCKOUT_FILE: &str = "device-pin-lockout";
+/// Upper bound accepted when reading a record back, so a tampered file
+/// can't make every check take minutes.
+const MAX_ITERATIONS: u32 = 10_000_000;
 const SALT_LEN: usize = 16;
 const HASH_LEN: usize = 32;
 const FORMAT_VERSION: &str = "1";
@@ -218,8 +221,12 @@ impl PinRecord {
         if version.as_deref() != Some(FORMAT_VERSION) || algorithm.as_deref() != Some(ALGORITHM) {
             return None;
         }
-        let record = Self { iterations: iterations.filter(|&n| n > 0)?, salt: salt?, hash: hash? };
-        (!record.salt.is_empty() && !record.hash.is_empty()).then_some(record)
+        let record = Self {
+            iterations: iterations.filter(|n| (1..=MAX_ITERATIONS).contains(n))?,
+            salt: salt?,
+            hash: hash?,
+        };
+        (record.salt.len() == SALT_LEN && record.hash.len() == HASH_LEN).then_some(record)
     }
 }
 
@@ -258,6 +265,25 @@ impl Lockout {
         self.locked_until.saturating_sub(now).min(backoff_secs(self.failures))
     }
 
+    /// After the clock jumped backwards the deadline is further away than
+    /// the backoff allows; move it to `now` plus that backoff so the wait
+    /// counts down again instead of sitting at its cap until the clock
+    /// catches up. `true` if it changed.
+    pub fn rebase(&mut self, now: u64) -> bool {
+        let cap = backoff_secs(self.failures);
+        if self.locked_until > now.saturating_add(cap) {
+            self.locked_until = if cap > 0 { now + cap } else { 0 };
+            return true;
+        }
+        false
+    }
+
+    /// The stricter of two views of the same count: more failures wins,
+    /// then the later deadline.
+    fn stricter(self, other: Self) -> Self {
+        if (other.failures, other.locked_until) > (self.failures, self.locked_until) { other } else { self }
+    }
+
     pub fn serialize(&self) -> String {
         format!("failures={}\nlocked_until={}\n", self.failures, self.locked_until)
     }
@@ -291,6 +317,27 @@ pub enum Attempt {
     TooSoon { wait_secs: u64 },
     /// No PIN is set (any more) - treat as unlocked.
     NoPin,
+    /// The PIN file exists but can't be read or makes no sense. Nothing
+    /// unlocks the device; see the forgotten-PIN recovery in the docs.
+    Damaged,
+}
+
+/// What the PIN file holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PinState {
+    NotSet,
+    Set(PinRecord),
+    /// Present but unreadable or invalid - treated as set (fail closed).
+    Damaged,
+}
+
+/// The in-process copy of each store's wrong-attempt count, so a lockout
+/// file that can't be written (full or read-only disk) doesn't turn into
+/// unlimited guesses.
+fn lockout_memory() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, Lockout>> {
+    static MEMORY: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Lockout>>> =
+        std::sync::OnceLock::new();
+    MEMORY.get_or_init(Default::default)
 }
 
 /// The two files, in one directory. `PinStore::default()` is the real
@@ -319,17 +366,27 @@ impl PinStore {
         self.dir.join(LOCKOUT_FILE)
     }
 
-    pub fn load(&self) -> Option<PinRecord> {
-        let text = fs::read_to_string(self.pin_path()).ok()?;
-        let record = PinRecord::parse(&text);
-        if record.is_none() {
-            tracing::warn!(path = %self.pin_path().display(), "device PIN file is unreadable; ignoring it");
+    pub fn state(&self) -> PinState {
+        let text = match fs::read_to_string(self.pin_path()) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return PinState::NotSet,
+            Err(error) => {
+                tracing::error!(%error, path = %self.pin_path().display(), "cannot read the device PIN file");
+                return PinState::Damaged;
+            }
+        };
+        match PinRecord::parse(&text) {
+            Some(record) => PinState::Set(record),
+            None => {
+                tracing::error!(path = %self.pin_path().display(), "device PIN file is invalid");
+                PinState::Damaged
+            }
         }
-        record
     }
 
+    /// True for a damaged PIN file too: the device stays locked.
     pub fn is_set(&self) -> bool {
-        self.load().is_some()
+        self.state() != PinState::NotSet
     }
 
     /// Hashes and stores `pin`, replacing any earlier one, and clears the
@@ -359,26 +416,53 @@ impl PinStore {
         }
     }
 
+    /// The wrong-attempt count: the stricter of the file and this
+    /// process's own copy.
     pub fn lockout(&self) -> Lockout {
-        fs::read_to_string(self.lockout_path()).map(|text| Lockout::parse(&text)).unwrap_or_default()
+        let file = fs::read_to_string(self.lockout_path()).map(|text| Lockout::parse(&text)).unwrap_or_default();
+        let memory = lockout_memory().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).copied();
+        memory.map_or(file, |memory| file.stricter(memory))
+    }
+
+    /// Seconds before another attempt is accepted, first moving a
+    /// deadline a backwards clock jump left in the future (see
+    /// `Lockout::rebase`).
+    pub fn wait_secs(&self, now: u64) -> u64 {
+        let mut lockout = self.lockout();
+        if lockout.rebase(now) {
+            self.save_lockout(&lockout);
+        }
+        lockout.remaining(now)
     }
 
     fn save_lockout(&self, lockout: &Lockout) {
+        lockout_memory().lock().unwrap_or_else(|e| e.into_inner()).insert(self.dir.clone(), *lockout);
         if let Err(error) = write_private(&self.lockout_path(), &lockout.serialize()) {
-            tracing::warn!(%error, "cannot record failed PIN attempt");
+            // The in-memory copy keeps the backoff for this run.
+            tracing::error!(%error, "cannot persist the failed PIN attempt count");
         }
     }
 
     fn clear_lockout(&self) {
+        lockout_memory().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.dir);
         let _ = fs::remove_file(self.lockout_path());
+    }
+
+    #[cfg(test)]
+    fn forget_memory(&self) {
+        lockout_memory().lock().unwrap().remove(&self.dir);
     }
 
     /// Checks `pin`, honouring and updating the persisted backoff. Slow
     /// on a real check - call it off the main thread.
     pub fn attempt(&self, pin: &str, now: u64) -> Attempt {
-        let Some(record) = self.load() else { return Attempt::NoPin };
+        let record = match self.state() {
+            PinState::Set(record) => record,
+            PinState::NotSet => return Attempt::NoPin,
+            PinState::Damaged => return Attempt::Damaged,
+        };
+        let wait_secs = self.wait_secs(now);
         let mut lockout = self.lockout();
-        let wait_secs = lockout.remaining(now);
         if wait_secs > 0 {
             return Attempt::TooSoon { wait_secs };
         }
@@ -398,7 +482,7 @@ impl PinStore {
     /// where the device is already unlocked and the current PIN is only
     /// confirming intent. Still slow.
     pub fn verify(&self, pin: &str) -> bool {
-        self.load().is_some_and(|record| record.verify(pin))
+        matches!(self.state(), PinState::Set(record) if record.verify(pin))
     }
 }
 
@@ -581,6 +665,13 @@ mod tests {
         assert!(PinRecord::parse("version=1\nalgorithm=md5\niterations=1\nsalt=00\nhash=00\n").is_none());
         assert!(PinRecord::parse("version=1\nalgorithm=pbkdf2-sha256\niterations=0\nsalt=00\nhash=00\n").is_none());
         assert!(PinRecord::parse("version=1\nalgorithm=pbkdf2-sha256\niterations=1\nsalt=zz\nhash=00\n").is_none());
+        let good = PinRecord::new("2468", b"0123456789abcdef", 10).serialize();
+        assert!(PinRecord::parse(&good).is_some());
+        // One-byte salt/hash, a truncated hash, an absurd iteration count.
+        assert!(PinRecord::parse("version=1\nalgorithm=pbkdf2-sha256\niterations=1\nsalt=00\nhash=00\n").is_none());
+        let short_hash = good.lines().map(|l| if l.starts_with("hash=") { &l[..l.len() - 2] } else { l }).collect::<Vec<_>>().join("\n");
+        assert!(PinRecord::parse(&short_hash).is_none());
+        assert!(PinRecord::parse(&good.replace("iterations=10", "iterations=4000000000")).is_none());
     }
 
     #[test]
@@ -647,11 +738,60 @@ mod tests {
         // Even the right PIN is refused until the wait is over - and a
         // fresh PinStore (a restarted shell) sees the same.
         let restarted = PinStore::in_dir(store.dir.clone());
+        restarted.forget_memory();
         assert_eq!(restarted.attempt("1234", 110), Attempt::TooSoon { wait_secs: 20 });
         assert_eq!(restarted.attempt("1234", 130), Attempt::Correct);
         assert_eq!(restarted.lockout(), Lockout::default());
         let mode = fs::metadata(store.pin_path()).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+        let _ = fs::remove_dir_all(store.dir);
+    }
+
+    #[test]
+    fn store_fails_closed_on_damaged_pin_file() {
+        let store = temp_store("damaged");
+        store.set_with_iterations("1234", 5).unwrap();
+        fs::write(store.pin_path(), "version=1\nalgorithm=pbkdf2-sha256\niterations=5\nsalt=00\nhash=00\n").unwrap();
+        assert_eq!(store.state(), PinState::Damaged);
+        assert!(store.is_set());
+        assert_eq!(store.attempt("1234", 100), Attempt::Damaged);
+        assert!(!store.verify("1234"));
+        // Unreadable (here: a directory in its place) is damaged too, not "no PIN".
+        fs::remove_file(store.pin_path()).unwrap();
+        fs::create_dir(store.pin_path()).unwrap();
+        assert_eq!(store.state(), PinState::Damaged);
+        assert_eq!(store.attempt("1234", 100), Attempt::Damaged);
+        let _ = fs::remove_dir_all(store.dir);
+    }
+
+    #[test]
+    fn store_keeps_backoff_when_lockout_file_cannot_be_written() {
+        let store = temp_store("unwritable");
+        store.set_with_iterations("1234", 5).unwrap();
+        // A directory where the lockout file goes: every write fails.
+        fs::create_dir_all(store.lockout_path()).unwrap();
+        for n in 1..=FREE_ATTEMPTS {
+            assert_eq!(store.attempt("0000", 100), Attempt::Wrong { failures: n, wait_secs: 0 });
+        }
+        assert_eq!(store.attempt("0000", 100), Attempt::Wrong { failures: FREE_ATTEMPTS + 1, wait_secs: 30 });
+        assert_eq!(store.attempt("1234", 110), Attempt::TooSoon { wait_secs: 20 });
+        store.forget_memory();
+        let _ = fs::remove_dir_all(store.dir);
+    }
+
+    #[test]
+    fn store_wait_counts_down_after_clock_jumps_back() {
+        let store = temp_store("clock");
+        store.set_with_iterations("1234", 5).unwrap();
+        for _ in 0..=FREE_ATTEMPTS {
+            store.attempt("0000", 100_000);
+        }
+        assert_eq!(store.wait_secs(100_000), 30);
+        // The clock jumps back about a day: the wait restarts from there
+        // and then counts down, rather than sitting at 30 s.
+        assert_eq!(store.wait_secs(13_600), 30);
+        assert_eq!(store.wait_secs(13_620), 10);
+        assert_eq!(store.attempt("1234", 13_630), Attempt::Correct);
         let _ = fs::remove_dir_all(store.dir);
     }
 

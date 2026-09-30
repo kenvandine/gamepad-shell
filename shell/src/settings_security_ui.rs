@@ -83,6 +83,10 @@ fn refresh(state: &SecurityPageState) {
 }
 
 fn show_overview(state: &Rc<SecurityPageState>) {
+    // A confirmed new PIN is being written; its completion comes back here.
+    if state.pad.is_saving() {
+        return;
+    }
     next_generation(state);
     state.pad.set_busy(false);
     state.pad.clear();
@@ -202,6 +206,14 @@ pub fn build_security_settings_page() -> (gtk::Widget, Rc<SecurityPageState>) {
     connect(&state.change_button, |state| confirm_current(state, start_set));
     connect(&state.remove_button, |state| confirm_current(state, remove_pin));
     connect(&state.cancel_button, show_overview);
+    {
+        let weak = Rc::downgrade(&state);
+        state.pad.connect_saving_changed(move |saving| {
+            if let Some(state) = weak.upgrade() {
+                state.cancel_button.set_sensitive(!saving);
+            }
+        });
+    }
 
     {
         let weak = Rc::downgrade(&state);
@@ -218,6 +230,10 @@ pub fn build_security_settings_page() -> (gtk::Widget, Rc<SecurityPageState>) {
         let weak = Rc::downgrade(&state);
         root.connect_unmap(move |_| {
             if let Some(state) = weak.upgrade() {
+                // Let a save in flight finish; it shows the overview.
+                if state.pad.is_saving() {
+                    return;
+                }
                 next_generation(&state);
                 state.stack.set_visible_child_name("overview");
                 state.pad.set_busy(false);
@@ -235,6 +251,9 @@ pub fn build_security_settings_page() -> (gtk::Widget, Rc<SecurityPageState>) {
 pub fn handle_button(state: &Rc<SecurityPageState>, button: PadButton) -> bool {
     if state.stack.visible_child_name().as_deref() != Some("pad") {
         return false;
+    }
+    if state.pad.is_saving() {
+        return true;
     }
     let on_pad = state.pad.contains_focus();
     match button {

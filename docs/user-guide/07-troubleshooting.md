@@ -144,6 +144,8 @@ from wrong guesses. Then enter any four digits on the lock screen and
 select **OK** — with no PIN set, it unlocks. Set a new PIN in
 **Settings > Security** if you want one.
 
+The same steps fix a lock screen that says the saved PIN is damaged.
+
 If you can't reach the device over SSH, the only other way back in is
 reinstalling it.
 

@@ -515,8 +515,8 @@ msgstr "Sprache auswählen."
 msgid "Welcome"
 msgstr "Willkommen"
 
-#: shell/src/oobe_ui.rs:187 shell/src/oobe_ui.rs:690 shell/src/oobe_ui.rs:706
-#: shell/src/oobe_ui.rs:739
+#: shell/src/oobe_ui.rs:187 shell/src/oobe_ui.rs:712 shell/src/oobe_ui.rs:728
+#: shell/src/oobe_ui.rs:762
 msgid "Continue"
 msgstr "Weiter"
 
@@ -528,8 +528,8 @@ msgstr "Tastatur"
 msgid "The on-screen keyboard starts with the layout for your language. Turn on any others you also type in - the keyboard can switch between them."
 msgstr "Die Bildschirmtastatur startet mit der Belegung für die gewählte Sprache. Weitere benötigte Belegungen einschalten – die Tastatur kann zwischen ihnen wechseln."
 
-#: shell/src/oobe_ui.rs:226 shell/src/oobe_ui.rs:249 shell/src/oobe_ui.rs:690
-#: shell/src/oobe_ui.rs:709
+#: shell/src/oobe_ui.rs:226 shell/src/oobe_ui.rs:249 shell/src/oobe_ui.rs:712
+#: shell/src/oobe_ui.rs:731
 msgid "Skip"
 msgstr "Überspringen"
 
@@ -553,7 +553,7 @@ msgstr "Eine PIN wählen, um das Gerät beim Aufwachen aus der Bereitschaft oder
 msgid "Previous"
 msgstr "Zurück"
 
-#: shell/src/oobe_ui.rs:272 shell/src/oobe_ui.rs:739
+#: shell/src/oobe_ui.rs:272 shell/src/oobe_ui.rs:762
 msgid "Next"
 msgstr "Weiter"
 
@@ -586,160 +586,164 @@ msgctxt "hint bar"
 msgid "Back"
 msgstr "Zurück"
 
-#: shell/src/oobe_ui.rs:431
+#: shell/src/oobe_ui.rs:442
 msgid "Getting Around"
 msgstr "Navigation"
 
-#: shell/src/oobe_ui.rs:432
+#: shell/src/oobe_ui.rs:443
 msgid "On the Home screen, and throughout the shell:"
 msgstr "Auf dem Startbildschirm und überall in der Shell:"
 
-#: shell/src/oobe_ui.rs:434
+#: shell/src/oobe_ui.rs:445
 msgctxt "controller button"
 msgid "D-pad"
 msgstr "Steuerkreuz"
 
-#: shell/src/oobe_ui.rs:434
+#: shell/src/oobe_ui.rs:445
 msgid "Move the highlight (the left stick works too)"
 msgstr "Markierung bewegen (linker Stick funktioniert auch)"
 
-#: shell/src/oobe_ui.rs:435
+#: shell/src/oobe_ui.rs:446
 msgid "Select, or launch the highlighted game"
 msgstr "Auswählen oder markiertes Spiel starten"
 
-#: shell/src/oobe_ui.rs:436
+#: shell/src/oobe_ui.rs:447
 msgid "Go back"
 msgstr "Zurückgehen"
 
-#: shell/src/oobe_ui.rs:437
+#: shell/src/oobe_ui.rs:448
 msgid "Close the highlighted app"
 msgstr "Markierte App schließen"
 
-#: shell/src/oobe_ui.rs:438
+#: shell/src/oobe_ui.rs:449
 msgid "Switch between your library and all apps - hold to pin an app to your library"
 msgstr "Zwischen Bibliothek und allen Apps wechseln – halten, um eine App in der Bibliothek anzuheften"
 
-#: shell/src/oobe_ui.rs:439
+#: shell/src/oobe_ui.rs:450
 msgid "Jump between rows"
 msgstr "Zwischen Zeilen springen"
 
-#: shell/src/oobe_ui.rs:444
+#: shell/src/oobe_ui.rs:455
 #, rust-format
 msgid "On this device the {guide} button is left free for your games - swipes on the touchscreen get you around instead."
 msgstr "Auf diesem Gerät bleibt die Taste {guide} für Spiele frei – stattdessen dienen Wischgesten auf dem Touchscreen zur Navigation."
 
-#: shell/src/oobe_ui.rs:448 shell/src/oobe_ui.rs:457
+#: shell/src/oobe_ui.rs:459 shell/src/oobe_ui.rs:468
 msgid "The Guide Button"
 msgstr "Guide-Taste"
 
-#: shell/src/oobe_ui.rs:451 shell/src/oobe_ui.rs:463 shell/src/oobe_ui.rs:485
+#: shell/src/oobe_ui.rs:462 shell/src/oobe_ui.rs:474 shell/src/oobe_ui.rs:496
 msgid "Open the Ubuntu Store"
 msgstr "Ubuntu Store öffnen"
 
-#: shell/src/oobe_ui.rs:452 shell/src/oobe_ui.rs:464
+#: shell/src/oobe_ui.rs:463 shell/src/oobe_ui.rs:475
 msgid "Show or hide the performance overlay"
 msgstr "Leistungs-Overlay anzeigen oder ausblenden"
 
-#: shell/src/oobe_ui.rs:458
+#: shell/src/oobe_ui.rs:469
 msgid "The button in the middle of the controller works everywhere, even in a game."
 msgstr "Die Taste in der Mitte des Controllers funktioniert überall, auch in einem Spiel."
 
-#: shell/src/oobe_ui.rs:460
+#: shell/src/oobe_ui.rs:471
 msgid "Tap to show or hide the Home screen"
 msgstr "Antippen, um den Startbildschirm anzuzeigen oder auszublenden"
 
-#: shell/src/oobe_ui.rs:461
+#: shell/src/oobe_ui.rs:472
 msgid "Hold to switch between running apps"
 msgstr "Halten, um zwischen laufenden Apps zu wechseln"
 
-#: shell/src/oobe_ui.rs:462
+#: shell/src/oobe_ui.rs:473
 msgid "Quick settings: brightness, volume, Wi-Fi and performance"
 msgstr "Schnelleinstellungen: Helligkeit, Lautstärke, Wi-Fi und Leistung"
 
-#: shell/src/oobe_ui.rs:468
+#: shell/src/oobe_ui.rs:479
 msgid "Touchscreen Swipes"
 msgstr "Touchscreen-Wischgesten"
 
-#: shell/src/oobe_ui.rs:470
+#: shell/src/oobe_ui.rs:481
 msgid "Swipe in from an edge of the screen - even while a game is running:"
 msgstr "Vom Bildschirmrand nach innen wischen – auch während ein Spiel läuft:"
 
-#: shell/src/oobe_ui.rs:472
+#: shell/src/oobe_ui.rs:483
 msgid "If your device has a touchscreen, you can also swipe in from its edges:"
 msgstr "Wenn das Gerät einen Touchscreen hat, kann auch von seinen Rändern nach innen gewischt werden:"
 
-#: shell/src/oobe_ui.rs:475
+#: shell/src/oobe_ui.rs:486
 msgid "From the left edge: switch between running apps"
 msgstr "Vom linken Rand: zwischen laufenden Apps wechseln"
 
-#: shell/src/oobe_ui.rs:476
+#: shell/src/oobe_ui.rs:487
 msgid "From the right edge: quick settings"
 msgstr "Vom rechten Rand: Schnelleinstellungen"
 
-#: shell/src/oobe_ui.rs:477
+#: shell/src/oobe_ui.rs:488
 msgid "From the top edge: the Home screen"
 msgstr "Vom oberen Rand: Startbildschirm"
 
-#: shell/src/oobe_ui.rs:478
+#: shell/src/oobe_ui.rs:489
 msgid "From the bottom edge: the on-screen keyboard"
 msgstr "Vom unteren Rand: Bildschirmtastatur"
 
-#: shell/src/oobe_ui.rs:482
+#: shell/src/oobe_ui.rs:493
 msgid "Getting Games"
 msgstr "Spiele holen"
 
-#: shell/src/oobe_ui.rs:483
+#: shell/src/oobe_ui.rs:494
 msgid "The Ubuntu Store has games from the Snap Store that have been tested on this device. Installing needs an internet connection."
 msgstr "Der Ubuntu Store bietet Spiele aus dem Snap Store, die auf diesem Gerät getestet wurden. Zum Installieren ist eine Internetverbindung erforderlich."
 
-#: shell/src/oobe_ui.rs:486
+#: shell/src/oobe_ui.rs:497
 msgid "On the search box, type to find a game; on a game, see its details"
 msgstr "Im Suchfeld tippen, um ein Spiel zu finden; bei einem Spiel die Details ansehen"
 
-#: shell/src/oobe_ui.rs:487
+#: shell/src/oobe_ui.rs:498
 msgid "On Install, download and install the game - no password needed"
 msgstr "Mit Installieren das Spiel herunterladen und installieren – kein Passwort erforderlich"
 
-#: shell/src/oobe_ui.rs:488
+#: shell/src/oobe_ui.rs:499
 msgid "Installed games appear on the Home screen - hold Y on one to pin it to your library"
 msgstr "Installierte Spiele erscheinen auf dem Startbildschirm – bei einem Spiel Y halten, um es in der Bibliothek anzuheften"
 
-#: shell/src/oobe_ui.rs:489
+#: shell/src/oobe_ui.rs:500
 msgid "Close the Store"
 msgstr "Store schließen"
 
-#: shell/src/oobe_ui.rs:547
+#: shell/src/oobe_ui.rs:558
 #, rust-format
 msgid "Step {number} of {total}"
 msgstr "Schritt {number} von {total}"
 
-#: shell/src/oobe_ui.rs:654 shell/src/settings_language_ui.rs:105
+#: shell/src/oobe_ui.rs:656 shell/src/oobe_ui.rs:671
+msgid "Couldn't save the language. Try again."
+msgstr "Die Sprache konnte nicht gespeichert werden. Versuche es noch einmal."
+
+#: shell/src/oobe_ui.rs:676 shell/src/settings_language_ui.rs:108
 msgid "Restarting…"
 msgstr "Neustart läuft …"
 
-#: shell/src/oobe_ui.rs:682 shell/src/settings_keyboard_ui.rs:66
+#: shell/src/oobe_ui.rs:704 shell/src/settings_keyboard_ui.rs:66
 msgid "Enabled (in use now)"
 msgstr "Aktiviert (derzeit verwendet)"
 
-#: shell/src/oobe_ui.rs:683 shell/src/settings_keyboard_ui.rs:67
+#: shell/src/oobe_ui.rs:705 shell/src/settings_keyboard_ui.rs:67
 msgctxt "layout state"
 msgid "Enabled"
 msgstr "Aktiviert"
 
-#: shell/src/oobe_ui.rs:684 shell/src/settings_keyboard_ui.rs:68
+#: shell/src/oobe_ui.rs:706 shell/src/settings_keyboard_ui.rs:68
 msgctxt "layout state"
 msgid "Disabled"
 msgstr "Deaktiviert"
 
-#: shell/src/oobe_ui.rs:704
+#: shell/src/oobe_ui.rs:726
 msgid "A PIN is already set"
 msgstr "Eine PIN ist bereits festgelegt"
 
-#: shell/src/oobe_ui.rs:705
+#: shell/src/oobe_ui.rs:727
 msgid "Change or remove it in Settings > Security."
 msgstr "Unter Einstellungen > Sicherheit ändern oder entfernen."
 
-#: shell/src/oobe_ui.rs:737
+#: shell/src/oobe_ui.rs:759
 #, rust-format
 msgid "{page} / {pages}"
 msgstr "{page} / {pages}"
@@ -1062,72 +1066,76 @@ msgstr "Schwedisch"
 msgid "Suomi"
 msgstr "Finnisch"
 
-#: shell/src/pin_pad_ui.rs:95 shell/src/pin_pad_ui.rs:96
+#: shell/src/pin_pad_ui.rs:99 shell/src/pin_pad_ui.rs:100
 msgctxt "PIN pad key"
 msgid "Delete"
 msgstr "Löschen"
 
-#: shell/src/pin_pad_ui.rs:99
+#: shell/src/pin_pad_ui.rs:103
 msgctxt "PIN pad key"
 msgid "OK"
 msgstr "OK"
 
-#: shell/src/pin_pad_ui.rs:326
+#: shell/src/pin_pad_ui.rs:348
 #, rust-format
 msgid "A PIN has at least {count} digits"
 msgstr "Eine PIN hat mindestens {count} Ziffern"
 
-#: shell/src/pin_pad_ui.rs:337
+#: shell/src/pin_pad_ui.rs:359
 #, rust-format
 msgid "{min} to {max} digits"
 msgstr "{min} bis {max} Ziffern"
 
-#: shell/src/pin_pad_ui.rs:350
+#: shell/src/pin_pad_ui.rs:372
 msgid "The PINs didn't match. Try again."
 msgstr "Die PINs stimmen nicht überein. Erneut versuchen."
 
-#: shell/src/pin_pad_ui.rs:358
+#: shell/src/pin_pad_ui.rs:382
 msgid "Saving…"
 msgstr "Speichern …"
 
-#: shell/src/pin_pad_ui.rs:372
+#: shell/src/pin_pad_ui.rs:401
 msgid "Couldn't save the PIN"
 msgstr "PIN konnte nicht gespeichert werden"
 
-#: shell/src/pin_pad_ui.rs:400
+#: shell/src/pin_pad_ui.rs:429
 msgid "Choose a PIN"
 msgstr "PIN wählen"
 
-#: shell/src/pin_pad_ui.rs:401
+#: shell/src/pin_pad_ui.rs:430
 msgid "Enter the PIN again"
 msgstr "PIN erneut eingeben"
 
-#: shell/src/pin_pad_ui.rs:410
+#: shell/src/pin_pad_ui.rs:439
 #, rust-format
 msgid "Too many wrong PINs. Try again in {n} minute."
 msgid_plural "Too many wrong PINs. Try again in {n} minutes."
 msgstr[0] "Zu viele falsche PIN-Eingaben. In {n} Minute erneut versuchen."
 msgstr[1] "Zu viele falsche PIN-Eingaben. In {n} Minuten erneut versuchen."
 
-#: shell/src/pin_pad_ui.rs:412
+#: shell/src/pin_pad_ui.rs:441
 #, rust-format
 msgid "Too many wrong PINs. Try again in {n} second."
 msgid_plural "Too many wrong PINs. Try again in {n} seconds."
 msgstr[0] "Zu viele falsche PIN-Eingaben. In {n} Sekunde erneut versuchen."
 msgstr[1] "Zu viele falsche PIN-Eingaben. In {n} Sekunden erneut versuchen."
 
-#: shell/src/pin_pad_ui.rs:423
+#: shell/src/pin_pad_ui.rs:452
 #, rust-format
 msgid "Wrong PIN. {n} try left before a wait."
 msgid_plural "Wrong PIN. {n} tries left before a wait."
 msgstr[0] "Falsche PIN. Noch {n} Versuch bis zu einer Wartezeit."
 msgstr[1] "Falsche PIN. Noch {n} Versuche bis zu einer Wartezeit."
 
-#: shell/src/pin_pad_ui.rs:425
+#: shell/src/pin_pad_ui.rs:454
 msgid "Wrong PIN"
 msgstr "Falsche PIN"
 
-#: shell/src/pin_pad_ui.rs:449
+#: shell/src/pin_pad_ui.rs:459
+msgid "The saved PIN is damaged, so it can't be checked. See \"I forgot my device PIN\" in the user guide."
+msgstr "Die gespeicherte PIN ist beschädigt und kann nicht geprüft werden. Siehe „I forgot my device PIN“ im Benutzerhandbuch."
+
+#: shell/src/pin_pad_ui.rs:481
 msgid "Checking…"
 msgstr "Prüfung läuft …"
 
@@ -1712,35 +1720,35 @@ msgstr "Belegungen"
 msgid "The keyboard's layout button (or pressing the right stick) switches between the layouts enabled here."
 msgstr "Die Belegungstaste der Tastatur (oder das Drücken des rechten Sticks) wechselt zwischen den hier aktivierten Belegungen."
 
-#: shell/src/settings_language_ui.rs:117
+#: shell/src/settings_language_ui.rs:120
 msgid "Could not switch to the system default language. Try again in a moment."
 msgstr "Wechsel zur Systemsprache nicht möglich. Gleich erneut versuchen."
 
-#: shell/src/settings_language_ui.rs:127
+#: shell/src/settings_language_ui.rs:130
 msgid "Could not restart. The new language will be used next time the device starts."
 msgstr "Neustart nicht möglich. Die neue Sprache wird beim nächsten Gerätestart verwendet."
 
-#: shell/src/settings_language_ui.rs:136 shell/src/settings_ui.rs:60
+#: shell/src/settings_language_ui.rs:139 shell/src/settings_ui.rs:60
 msgid "Language"
 msgstr "Sprache"
 
-#: shell/src/settings_language_ui.rs:138
+#: shell/src/settings_language_ui.rs:141
 msgid "The language used by the shell and by games and apps started from it. The on-screen keyboard switches to a matching layout."
 msgstr "Die Sprache der Shell sowie der daraus gestarteten Spiele und Apps. Die Bildschirmtastatur wechselt zu einer passenden Belegung."
 
-#: shell/src/settings_language_ui.rs:144
+#: shell/src/settings_language_ui.rs:147
 msgid "Restart Now"
 msgstr "Jetzt neu starten"
 
-#: shell/src/settings_language_ui.rs:148
+#: shell/src/settings_language_ui.rs:151
 msgid "The new language is used once the shell restarts. Open games are not closed, but keep their current language until they are started again."
 msgstr "Die neue Sprache wird nach dem Neustart der Shell verwendet. Geöffnete Spiele werden nicht geschlossen, behalten aber ihre aktuelle Sprache, bis sie erneut gestartet werden."
 
-#: shell/src/settings_language_ui.rs:155
+#: shell/src/settings_language_ui.rs:158
 msgid "System Default"
 msgstr "Systemvorgabe"
 
-#: shell/src/settings_language_ui.rs:165
+#: shell/src/settings_language_ui.rs:168
 msgid "Translations are machine-generated drafts and may contain mistakes."
 msgstr "Übersetzungen sind maschinell erstellte Entwürfe und können Fehler enthalten."
 
@@ -1803,7 +1811,7 @@ msgstr "Passwort verbergen"
 msgid "Connect"
 msgstr "Verbinden"
 
-#: shell/src/settings_network_ui.rs:363 shell/src/settings_security_ui.rs:171
+#: shell/src/settings_network_ui.rs:363 shell/src/settings_security_ui.rs:175
 msgid "Cancel"
 msgstr "Abbrechen"
 
@@ -1937,31 +1945,31 @@ msgstr "Eine PIN ist festgelegt. Sie wird abgefragt, wenn das Gerät aus der Ber
 msgid "No PIN is set. Anyone holding the device can use it."
 msgstr "Es ist keine PIN festgelegt. Jede Person mit Zugriff auf das Gerät kann es verwenden."
 
-#: shell/src/settings_security_ui.rs:116
+#: shell/src/settings_security_ui.rs:120
 msgid "Enter your current PIN"
 msgstr "Aktuelle PIN eingeben"
 
-#: shell/src/settings_security_ui.rs:146
+#: shell/src/settings_security_ui.rs:150
 msgid "Couldn't remove the PIN"
 msgstr "PIN konnte nicht entfernt werden"
 
-#: shell/src/settings_security_ui.rs:154
+#: shell/src/settings_security_ui.rs:158
 msgid "Device PIN"
 msgstr "Geräte-PIN"
 
-#: shell/src/settings_security_ui.rs:157
+#: shell/src/settings_security_ui.rs:161
 msgid "Set a PIN"
 msgstr "PIN festlegen"
 
-#: shell/src/settings_security_ui.rs:158
+#: shell/src/settings_security_ui.rs:162
 msgid "Change PIN"
 msgstr "PIN ändern"
 
-#: shell/src/settings_security_ui.rs:159
+#: shell/src/settings_security_ui.rs:163
 msgid "Remove PIN"
 msgstr "PIN entfernen"
 
-#: shell/src/settings_security_ui.rs:164
+#: shell/src/settings_security_ui.rs:168
 msgid "The lock screen covers games too, but a game keeps running underneath it. Forgot the PIN? See the troubleshooting chapter of the user guide."
 msgstr "Der Sperrbildschirm deckt auch Spiele ab, ein Spiel läuft darunter jedoch weiter. PIN vergessen? Siehe Kapitel zur Fehlerbehebung im Benutzerhandbuch."
 

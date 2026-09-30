@@ -373,7 +373,18 @@ fn wire(oobe: &Rc<Oobe>) {
     }
     connect(&oobe.keyboard_next, Box::new(|oobe| oobe.advance()));
     connect(&oobe.network_next, Box::new(|oobe| oobe.advance()));
-    connect(&oobe.pin_skip, Box::new(|oobe| oobe.advance()));
+    connect(
+        &oobe.pin_skip,
+        Box::new(|oobe| {
+            if !oobe.pin_pad.is_saving() {
+                oobe.advance();
+            }
+        }),
+    );
+    {
+        let skip = oobe.pin_skip.clone();
+        oobe.pin_pad.connect_saving_changed(move |saving| skip.set_sensitive(!saving));
+    }
     connect(&oobe.tutorial_previous, Box::new(|oobe| oobe.turn_page(false)));
     connect(&oobe.tutorial_next, Box::new(|oobe| oobe.turn_page(true)));
     connect(&oobe.tutorial_skip, Box::new(|oobe| oobe.advance()));
@@ -641,7 +652,12 @@ impl Oobe {
         if self.restarting.get() {
             return;
         }
-        gp_shell::settings_language_ui::choose(tag);
+        if !gp_shell::settings_language_ui::choose(tag) {
+            self.language_status.set_text(&gettext("Couldn't save the language. Try again."));
+            self.language_status.set_visible(true);
+            return;
+        }
+        self.language_status.set_visible(false);
         self.refresh_languages();
         let Some(chosen) = language::by_tag(tag) else { return };
         if running_in(chosen) {
@@ -649,8 +665,14 @@ impl Oobe {
             return;
         }
 
+        // The restarted shell resumes at the saved step; if it can't be
+        // saved it would start setup over, so stay put instead.
+        if !oobe::save_step(Step::Keyboard) {
+            self.language_status.set_text(&gettext("Couldn't save the language. Try again."));
+            self.language_status.set_visible(true);
+            return;
+        }
         self.restarting.set(true);
-        oobe::save_step(Step::Keyboard);
         self.language_status.set_text(&gettext("Restarting\u{2026}"));
         self.language_status.set_visible(true);
         let weak = Rc::downgrade(self);
@@ -735,21 +757,14 @@ impl Oobe {
         self.tutorial_page.set(page);
         self.tutorial_cards.set_visible_child_name(&page.to_string());
         self.tutorial_count.set_text(&fmt(&gettext("{page} / {pages}"), &[("page", &(page + 1)), ("pages", &pages)]));
-        self.tutorial_previous.set_sensitive(page > 0);
+        // Page 0's Previous goes back to the PIN step (turn_page() gives
+        // PreviousStep), so it stays usable - touch has no B button.
         self.tutorial_next.set_label(&if page + 1 == pages { gettext("Continue") } else { gettext("Next") });
     }
 
     fn turn_page(self: &Rc<Self>, forward: bool) {
         match oobe::turn_page(self.tutorial_page.get(), Lesson::ALL.len(), forward) {
-            PageTurn::Page(page) => {
-                // Previous goes insensitive on the first page; keep focus
-                // on something that can take it.
-                let refocus = self.tutorial_previous.has_focus();
-                self.show_tutorial_page(page);
-                if refocus && !self.tutorial_previous.is_sensitive() {
-                    self.tutorial_next.grab_focus();
-                }
-            }
+            PageTurn::Page(page) => self.show_tutorial_page(page),
             PageTurn::NextStep => self.advance(),
             PageTurn::PreviousStep => self.back(),
         }
@@ -775,6 +790,10 @@ impl Oobe {
         }
 
         if self.step.get() == Step::Pin {
+            // A confirmed PIN is being saved; its completion moves on.
+            if self.pin_pad.is_saving() {
+                return;
+            }
             if self.pin_pad.contains_focus() {
                 match button {
                     PadButton::B => {

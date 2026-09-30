@@ -169,9 +169,16 @@ pub fn saved_step() -> Option<Step> {
     settings().and_then(|settings| Step::from_nick(&settings.string(STEP_KEY)))
 }
 
-pub fn save_step(step: Step) {
-    if let Some(settings) = settings() {
-        crate::gamepad_settings::logged(settings.set_string(STEP_KEY, step.nick()));
+/// Remembers `step` for a restarted shell; `false` if it can't be kept
+/// (no settings schema, or the write failed).
+pub fn save_step(step: Step) -> bool {
+    let Some(settings) = settings() else { return false };
+    match settings.set_string(STEP_KEY, step.nick()) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(%error, "cannot save the setup step");
+            false
+        }
     }
 }
 

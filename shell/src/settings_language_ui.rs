@@ -86,16 +86,19 @@ fn refresh(state: &LanguagePageState) {
     state.restart_button.set_sensitive(!state.restarting.get());
 }
 
-pub fn choose(tag: &str) {
+/// Stores `tag` as the interface language and makes its keyboard layout
+/// current; `false` if the language could not be stored.
+pub fn choose(tag: &str) -> bool {
     if !language::set(tag) {
         tracing::warn!(tag, "could not store the interface language");
-        return;
+        return false;
     }
     if let Some(chosen) = language::by_tag(tag) {
         let prefs = prefs::prefs();
         prefs.set_enabled(chosen.layout, true);
         prefs.set_current_layout(chosen.layout);
     }
+    true
 }
 
 fn restart(state: &Rc<LanguagePageState>) {

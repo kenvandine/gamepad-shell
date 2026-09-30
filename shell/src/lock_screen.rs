@@ -198,7 +198,7 @@ impl LockScreen {
     /// Blocks the pad for as long as the persisted backoff says, with a
     /// live countdown; a no-op when there is no wait.
     fn start_wait(self: &Rc<Self>) {
-        let remaining = PinStore::default().lockout().remaining(device_pin::now_secs());
+        let remaining = PinStore::default().wait_secs(device_pin::now_secs());
         if remaining == 0 {
             return;
         }
@@ -207,7 +207,7 @@ impl LockScreen {
         let weak = Rc::downgrade(self);
         let source = glib::timeout_add_seconds_local(1, move || {
             let Some(lock) = weak.upgrade() else { return glib::ControlFlow::Break };
-            let remaining = PinStore::default().lockout().remaining(device_pin::now_secs());
+            let remaining = PinStore::default().wait_secs(device_pin::now_secs());
             if remaining == 0 || !lock.locked.get() {
                 lock.wait_source.take();
                 lock.pad.set_busy(false);

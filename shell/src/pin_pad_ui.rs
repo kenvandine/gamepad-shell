@@ -45,6 +45,10 @@ pub struct PinPad {
     grid: gtk::Grid,
     entry: RefCell<String>,
     busy: Cell<bool>,
+    /// A new PIN is being written; hosts keep their way out (Skip,
+    /// Cancel, B) shut until it's done.
+    saving: Cell<bool>,
+    on_saving_changed: RefCell<Vec<Box<dyn Fn(bool)>>>,
     on_submit: RefCell<Option<SubmitHandler>>,
     /// Set while `start_set_pin()` drives this pad.
     setup_flow: RefCell<Option<Rc<RefCell<PinSetupFlow>>>>,
@@ -118,6 +122,8 @@ impl PinPad {
             grid,
             entry: RefCell::new(String::new()),
             busy: Cell::new(false),
+            saving: Cell::new(false),
+            on_saving_changed: RefCell::new(Vec::new()),
             on_submit: RefCell::new(None),
             setup_flow: RefCell::new(None),
         });
@@ -193,6 +199,22 @@ impl PinPad {
 
     pub fn is_busy(&self) -> bool {
         self.busy.get()
+    }
+
+    pub fn is_saving(&self) -> bool {
+        self.saving.get()
+    }
+
+    pub fn connect_saving_changed(&self, handler: impl Fn(bool) + 'static) {
+        self.on_saving_changed.borrow_mut().push(Box::new(handler));
+    }
+
+    fn set_saving(&self, saving: bool) {
+        self.saving.set(saving);
+        self.set_busy(saving);
+        for handler in self.on_saving_changed.borrow().iter() {
+            handler(saving);
+        }
     }
 
     /// Replaces whatever handled OK before.
@@ -354,20 +376,27 @@ pub fn start_set_pin(pad: &Rc<PinPad>, done: impl Fn(bool) + 'static) {
                 pad.set_message("", false);
             }
             Ok(SetupStage::Done { pin }) => {
-                pad.set_busy(true);
+                // The worker gets the only copy of the plaintext PIN.
+                flow.borrow_mut().reset();
+                pad.set_saving(true);
                 pad.set_message(&gettext("Saving\u{2026}"), false);
                 let done = done.clone();
                 let pad = pad.clone();
                 device_pin::run_in_background(
                     move || PinStore::default().set(&pin),
                     move |result| {
-                        pad.set_busy(false);
+                        pad.set_saving(false);
                         match result {
                             Ok(()) => {
                                 pad.set_message("", false);
+                                // Finished: nothing left to submit to.
+                                pad.setup_flow.borrow_mut().take();
+                                pad.on_submit.borrow_mut().take();
                                 done(true);
                             }
                             Err(error) => {
+                                // Back to Enter (the flow was reset) to try again.
+                                show_setup_stage(&pad, &PinSetupFlow::default());
                                 tracing::warn!(%error, "could not save the device PIN");
                                 pad.set_message(&gettext("Couldn't save the PIN"), true);
                                 done(false);
@@ -426,6 +455,9 @@ pub fn attempt_message(attempt: device_pin::Attempt) -> Option<String> {
             })
         }
         device_pin::Attempt::Wrong { wait_secs, .. } | device_pin::Attempt::TooSoon { wait_secs } => Some(wait_message(wait_secs)),
+        device_pin::Attempt::Damaged => Some(gettext(
+            "The saved PIN is damaged, so it can't be checked. See \"I forgot my device PIN\" in the user guide.",
+        )),
         device_pin::Attempt::Correct | device_pin::Attempt::NoPin => None,
     }
 }
