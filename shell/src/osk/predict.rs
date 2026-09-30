@@ -63,7 +63,17 @@ pub fn fold(c: char) -> char {
 }
 
 pub fn fold_str(s: &str) -> String {
-    s.chars().map(fold).collect()
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        let lower = c.to_lowercase().next().unwrap_or(c);
+        match lower {
+            'ß' => out.push_str("ss"),
+            'œ' => out.push_str("oe"),
+            'æ' => out.push_str("ae"),
+            _ => out.push(fold(lower)),
+        }
+    }
+    out
 }
 
 /// Applies the capitalisation someone started typing to a suggestion:
@@ -319,6 +329,13 @@ mod tests {
     }
 
     #[test]
+    fn folds_ligatures_and_eszett() {
+        assert_eq!(fold_str("Straße"), "strasse");
+        assert_eq!(fold_str("cœur"), "coeur");
+        assert_eq!(fold_str("æther"), "aether");
+    }
+
+    #[test]
     fn corrects_single_typos() {
         let dict = tiny();
         assert_eq!(dict.suggest("teh", 1), vec!["the"], "transposition");
@@ -350,6 +367,9 @@ mod tests {
         for lang in ["en", "de", "fr", "es", "it", "pt", "sv", "fi"] {
             let dict = dictionary(lang).unwrap_or_else(|| panic!("no dictionary for {lang}"));
             assert!(dict.len() > 10_000, "{lang} has only {} words", dict.len());
+        }
+        for layout in crate::osk::layout::all() {
+            assert!(dictionary(layout.lang).is_some(), "no dictionary for {} ({})", layout.id, layout.lang);
         }
         assert!(dictionary("xx").is_none());
         let en = dictionary("en").unwrap();
