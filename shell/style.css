@@ -54,6 +54,153 @@ window.setting-up-window {
   color: @shell_fg;
 }
 
+/* ------------------------------------------- first-boot setup and lock
+ * oobe_ui.rs, lock_screen.rs and pin_pad_ui.rs. Both windows are
+ * full-screen layer-shell surfaces over everything, so they paint the
+ * same opaque gradient as the setting-up window above. */
+
+window.oobe-window,
+window.lock-window {
+  background-image: linear-gradient(160deg, #2C001E 0%, #46102F 55%, #772140 100%);
+  color: @shell_fg;
+}
+
+.oobe-progress {
+  font-size: 14px;
+  color: @shell_fg_dim;
+  margin: 18px 0 0 0;
+}
+
+.oobe-page {
+  padding: 24px 48px 12px 48px;
+}
+
+.oobe-title {
+  font-size: 34px;
+  font-weight: 700;
+  color: @shell_fg;
+}
+
+.oobe-description {
+  font-size: 17px;
+  color: @shell_fg_dim;
+}
+
+.oobe-list {
+  margin: 8px 0;
+}
+
+button.oobe-action {
+  font-size: 17px;
+  font-weight: 600;
+  min-width: 200px;
+  min-height: 48px;
+  padding: 0 24px;
+  border-radius: 12px;
+  color: @shell_fg;
+  background-color: alpha(#FFFFFF, 0.10);
+  border: 2px solid transparent;
+}
+
+button.oobe-action.suggested-action {
+  background-color: @ubuntu_orange;
+}
+
+button.oobe-action:focus-visible,
+button.oobe-action:focus {
+  border-color: @shell_fg;
+  outline: none;
+}
+
+button.oobe-action:disabled {
+  opacity: 0.4;
+}
+
+.oobe-tutorial-card {
+  padding: 24px;
+  border-radius: 18px;
+  background-color: alpha(#000000, 0.22);
+}
+
+.oobe-tutorial-heading {
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.oobe-tutorial-glyph {
+  font-size: 15px;
+  min-width: 32px;
+  min-height: 30px;
+}
+
+.oobe-tutorial-text {
+  font-size: 17px;
+}
+
+.lock-clock {
+  font-size: 88px;
+  font-weight: 300;
+  color: @shell_fg;
+}
+
+.lock-date {
+  font-size: 20px;
+  color: @shell_fg_dim;
+}
+
+.pin-pad-title {
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.pin-pad-dots {
+  margin: 12px 0;
+}
+
+.pin-pad-dot {
+  min-width: 18px;
+  min-height: 18px;
+  border-radius: 999px;
+  border: 2px solid @shell_fg_dim;
+}
+
+.pin-pad-dot.filled {
+  background-color: @shell_fg;
+  border-color: @shell_fg;
+}
+
+.pin-pad-message {
+  font-size: 15px;
+  color: @shell_fg_dim;
+  min-height: 22px;
+}
+
+.pin-pad-message.error {
+  color: @ubuntu_orange_bright;
+}
+
+button.pin-pad-key {
+  font-size: 26px;
+  font-weight: 600;
+  min-width: 84px;
+  min-height: 64px;
+  border-radius: 14px;
+  color: @shell_fg;
+  background-color: alpha(#FFFFFF, 0.10);
+  border: 2px solid transparent;
+}
+
+button.pin-pad-key:focus,
+button.pin-pad-key:focus-visible {
+  border-color: @ubuntu_orange_bright;
+  background-color: alpha(@ubuntu_orange, 0.35);
+  outline: none;
+}
+
+button.pin-pad-key:disabled {
+  opacity: 0.4;
+}
+
 /* -------------------------------------------------------------- overlay */
 
 window.shell-overlay {

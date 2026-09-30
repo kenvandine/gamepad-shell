@@ -4,12 +4,14 @@
 // binary crate's oobe_ui.rs): which step comes after which, and the two
 // com.ubuntu.Gamepad keys that record progress.
 //
-//   Language -> Keyboard -> Network -> Pin -> Done
+//   Language -> Keyboard -> Network -> Pin -> Tutorial -> Done
 //
 // Network is passed over, in both directions, while the device is already
 // online (Ethernet, or Wi-Fi that was set up before). Network and Pin can
 // both be skipped by the player; Language and Keyboard always have a
 // sensible default already selected, so "Continue" is all they need.
+// Tutorial is a short tour of the controls, touchscreen swipes and the
+// Ubuntu Store, one `Lesson` per page; it too can be skipped.
 //
 // Choosing a language other than the one running restarts the shell (see
 // language::restart_shell()) - every string, including those already
@@ -39,11 +41,12 @@ pub enum Step {
     Keyboard,
     Network,
     Pin,
+    Tutorial,
     Done,
 }
 
 impl Step {
-    pub const ALL: [Step; 5] = [Step::Language, Step::Keyboard, Step::Network, Step::Pin, Step::Done];
+    pub const ALL: [Step; 6] = [Step::Language, Step::Keyboard, Step::Network, Step::Pin, Step::Tutorial, Step::Done];
 
     /// The `setup-step` value.
     pub fn nick(self) -> &'static str {
@@ -52,6 +55,7 @@ impl Step {
             Step::Keyboard => "keyboard",
             Step::Network => "network",
             Step::Pin => "pin",
+            Step::Tutorial => "tutorial",
             Step::Done => "done",
         }
     }
@@ -178,6 +182,49 @@ pub fn mark_complete() {
     }
 }
 
+/// One page of the Tutorial step, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lesson {
+    /// D-pad, A, B, X, Y, LB/RB on the Home screen.
+    Buttons,
+    /// The Guide button and its chords (or, on a handheld whose
+    /// touchscreen replaces them, what is left of it).
+    Guide,
+    /// Touchscreen edge swipes.
+    Gestures,
+    /// Installing games from the Ubuntu Store.
+    Store,
+}
+
+impl Lesson {
+    pub const ALL: [Lesson; 4] = [Lesson::Buttons, Lesson::Guide, Lesson::Gestures, Lesson::Store];
+}
+
+/// Where a Tutorial page turn lands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageTurn {
+    Page(usize),
+    /// Past the last page: on to the next setup step.
+    NextStep,
+    /// Before the first page: back to the previous setup step.
+    PreviousStep,
+}
+
+/// Turning forward or back from `page` of `pages`.
+pub fn turn_page(page: usize, pages: usize, forward: bool) -> PageTurn {
+    if forward {
+        if page + 1 < pages {
+            PageTurn::Page(page + 1)
+        } else {
+            PageTurn::NextStep
+        }
+    } else if page == 0 || pages == 0 {
+        PageTurn::PreviousStep
+    } else {
+        PageTurn::Page(page.min(pages) - 1)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,7 +250,8 @@ mod tests {
     #[test]
     fn forward_online_skips_network() {
         assert_eq!(Step::Keyboard.next(true), Some(Step::Pin));
-        assert_eq!(Step::Pin.next(true), Some(Step::Done));
+        assert_eq!(Step::Pin.next(true), Some(Step::Tutorial));
+        assert_eq!(Step::Tutorial.next(true), Some(Step::Done));
         assert_eq!(Step::Done.next(true), None);
     }
 
@@ -214,7 +262,19 @@ mod tests {
         assert_eq!(Step::Pin.back(false), Some(Step::Network));
         assert_eq!(Step::Pin.back(true), Some(Step::Keyboard));
         assert_eq!(Step::Network.back(true), Some(Step::Keyboard));
+        assert_eq!(Step::Tutorial.back(true), Some(Step::Pin));
         assert_eq!(Step::Done.back(false), None);
+    }
+
+    #[test]
+    fn tutorial_pages() {
+        let pages = Lesson::ALL.len();
+        assert_eq!(turn_page(0, pages, true), PageTurn::Page(1));
+        assert_eq!(turn_page(pages - 1, pages, true), PageTurn::NextStep);
+        assert_eq!(turn_page(0, pages, false), PageTurn::PreviousStep);
+        assert_eq!(turn_page(2, pages, false), PageTurn::Page(1));
+        assert_eq!(turn_page(0, 0, true), PageTurn::NextStep);
+        assert_eq!(turn_page(0, 0, false), PageTurn::PreviousStep);
     }
 
     #[test]

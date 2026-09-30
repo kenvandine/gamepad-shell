@@ -1,4 +1,4 @@
-// Gamepad Shell - system power control (reboot, power off)
+// Gamepad Shell - system power control (reboot, power off, suspend) and sleep watch
 //
 // Fire-and-forget: an `org.freedesktop.login1.Manager` call over the
 // system bus, falling back to a `systemctl` subprocess only if the bus
@@ -57,4 +57,95 @@ pub fn poweroff() {
 /// path) - no snapcraft.yaml change needed.
 pub fn suspend() {
     call_login1("Suspend", "systemctl suspend");
+}
+
+// ------------------------------------------------------------ sleep watch
+
+/// Hears logind's `PrepareForSleep` and holds a "sleep" *delay* inhibitor
+/// in between, so the shell gets a moment to put the lock screen up
+/// before the system actually suspends - otherwise whatever was on screen
+/// shows for a frame or two on resume before the lock covers it.
+///
+/// The inhibitor is released (`release_inhibitor()`) once the caller has
+/// drawn what it needs to - logind waits at most InhibitDelayMaxSec (5 s
+/// by default) regardless - and taken again on resume, ready for the next
+/// suspend.
+pub struct SleepWatcher {
+    connection: gio::DBusConnection,
+    inhibitor: std::cell::RefCell<Option<std::os::fd::OwnedFd>>,
+    _subscription: std::cell::RefCell<Option<gio::SignalSubscription>>,
+}
+
+impl SleepWatcher {
+    /// `on_sleep(true)` just before suspend, `on_sleep(false)` on resume.
+    /// `None` without a system bus.
+    pub fn new(on_sleep: impl Fn(bool) + 'static) -> Option<std::rc::Rc<Self>> {
+        let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
+            .inspect_err(|error| tracing::warn!(%error, "cannot reach the system bus to watch for sleep"))
+            .ok()?;
+        let watcher = std::rc::Rc::new(Self {
+            connection: connection.clone(),
+            inhibitor: std::cell::RefCell::new(None),
+            _subscription: std::cell::RefCell::new(None),
+        });
+        watcher.take_inhibitor();
+
+        let weak = std::rc::Rc::downgrade(&watcher);
+        let subscription = connection.subscribe_to_signal(
+            Some("org.freedesktop.login1"),
+            Some("org.freedesktop.login1.Manager"),
+            Some("PrepareForSleep"),
+            Some("/org/freedesktop/login1"),
+            None,
+            gio::DBusSignalFlags::NONE,
+            move |signal| {
+                let Some((going_down,)) = signal.parameters.get::<(bool,)>() else { return };
+                tracing::info!(going_down, "logind PrepareForSleep");
+                if !going_down {
+                    if let Some(watcher) = weak.upgrade() {
+                        watcher.take_inhibitor();
+                    }
+                }
+                on_sleep(going_down);
+            },
+        );
+        *watcher._subscription.borrow_mut() = Some(subscription);
+        Some(watcher)
+    }
+
+    fn take_inhibitor(&self) {
+        if self.inhibitor.borrow().is_some() {
+            return;
+        }
+        let fd = inhibit(&self.connection, "sleep", "Lock the screen before sleeping", "delay");
+        *self.inhibitor.borrow_mut() = fd;
+    }
+
+    /// Lets a pending suspend go ahead.
+    pub fn release_inhibitor(&self) {
+        self.inhibitor.borrow_mut().take();
+    }
+}
+
+/// logind `Inhibit()`; the lock lasts as long as the returned fd is open.
+fn inhibit(connection: &gio::DBusConnection, what: &str, why: &str, mode: &str) -> Option<std::os::fd::OwnedFd> {
+    let args = glib::Variant::from((what, "gamepad-shell", why, mode));
+    let (reply, fd_list) = connection
+        .call_with_unix_fd_list_sync(
+            Some("org.freedesktop.login1"),
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "Inhibit",
+            Some(&args),
+            Some(glib::VariantTy::new("(h)").expect("valid type")),
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::UnixFDList::NONE,
+            gio::Cancellable::NONE,
+        )
+        .inspect_err(|error| tracing::warn!(%error, what, mode, "logind Inhibit failed"))
+        .ok()?;
+    let (handle,) = reply.get::<(glib::variant::Handle,)>()?;
+    let idx: i32 = handle.into();
+    fd_list?.get(idx).inspect_err(|error| tracing::warn!(%error, "no fd in the logind Inhibit reply")).ok()
 }

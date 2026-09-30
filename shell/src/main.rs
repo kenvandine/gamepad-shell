@@ -18,7 +18,9 @@ mod app_store_ui;
 mod controller_test_ui;
 mod edge_gesture_overlay;
 mod hud;
+mod lock_screen;
 mod network_info_ui;
+mod oobe_ui;
 mod qam_ui;
 mod settings_ui;
 mod status_ui;
@@ -111,6 +113,9 @@ const POINTER_IDLE_HIDE: Duration = Duration::from_millis(3000);
 /// full suspend is not, so this only kicks in once it is very likely the
 /// user actually walked away rather than just paused to read something.
 const AUTO_SUSPEND_IDLE: Duration = Duration::from_secs(15 * 60);
+/// How long the lock screen gets to reach the display before the sleep
+/// inhibitor is released - see `wire_modals()`.
+const LOCK_BEFORE_SLEEP: Duration = Duration::from_millis(250);
 /// How long to wait for a launched app's first window (or dialog - see
 /// compositor/window_manager.cpp's overlay-hide-transient) before giving
 /// up and clearing the "Starting..." banner - see PLAN.md's "Launch
@@ -352,6 +357,16 @@ struct ShellState {
     /// handler skips its normal tap/hold action instead of *also* toggling
     /// Home or opening the switcher immediately after.
     guide_chord_consumed: Cell<bool>,
+    /// The PIN lock screen - see lock_screen.rs. While it is up (like
+    /// first-boot setup below), `modal_active()` keeps the launcher,
+    /// system keyboard and compositor shortcuts out of the way and every
+    /// gamepad press goes to it alone.
+    lock: Rc<lock_screen::LockScreen>,
+    /// `Some` while first-boot setup is running - see oobe_ui.rs.
+    oobe: RefCell<Option<Rc<oobe_ui::Oobe>>>,
+    /// Kept alive so logind's PrepareForSleep keeps reaching us - see
+    /// `watch_sleep()`.
+    sleep_watcher: RefCell<Option<Rc<power::SleepWatcher>>>,
 }
 
 /// gtk4-layer-shell hooks Wayland calls by symbol interposition, which only
@@ -442,6 +457,23 @@ fn init_logging() {
 
 fn main() -> glib::ExitCode {
     init_logging();
+
+    // Forgotten-PIN recovery (see docs/device-pin.md): run as the device
+    // user, e.g. over SSH, or through the snap's `reset-pin` app.
+    if std::env::args().nth(1).as_deref() == Some("--reset-pin") {
+        let store = gp_shell::device_pin::PinStore::default();
+        return match store.remove() {
+            Ok(()) => {
+                println!("Device PIN removed ({}).", store.pin_path().display());
+                glib::ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("Could not remove the device PIN ({}): {error}", store.pin_path().display());
+                glib::ExitCode::FAILURE
+            }
+        };
+    }
+
     ensure_layer_shell_preloaded();
 
     // The chosen language has to be in the environment before GTK (or
@@ -555,6 +587,13 @@ fn build_setting_up_window(app: &adw::Application) -> gtk::Window {
 /// `wait_for_seeding_then_activate()`'s poll clears otherwise - either
 /// way this is the entire app, unconditionally.
 fn activate_main_ui(app: &adw::Application) {
+    // Before anything below gets a chance to write a setting of its own
+    // - see oobe::migrate_existing_install().
+    let run_setup = gp_shell::oobe::migrate_existing_install();
+    if run_setup && gp_shell::oobe::saved_step().is_none() {
+        gp_shell::oobe::save_step(gp_shell::oobe::Step::Language);
+    }
+
     // Deferred to the next idle main-loop tick rather than run in-line
     // here: both do synchronous D-Bus setup (bus connect, proxy
     // construction, possibly systemd-timedated activation) that
@@ -583,6 +622,8 @@ fn activate_main_ui(app: &adw::Application) {
     let hud = hud::build(app, ipc.clone());
     let volume_osd = volume_osd::build(app);
     let edge_gesture_overlay = edge_gesture_overlay::build(app);
+    let lock = lock_screen::build(app);
+    let oobe = run_setup.then(|| oobe_ui::build(app));
 
     // Built after `hud` (the QAM's Performance tab reuses its Rc<Hud>
     // rather than a second HUD instance) and added into the already-built
@@ -623,6 +664,10 @@ fn activate_main_ui(app: &adw::Application) {
 
     let mut hint_glyphs = overlay.hint_glyphs;
     hint_glyphs.extend(qam_ui::hint_glyphs(&qam));
+    hint_glyphs.extend(lock.hint_glyphs());
+    if let Some(oobe) = &oobe {
+        hint_glyphs.extend(oobe.hint_glyphs());
+    }
 
     let state = Rc::new(ShellState {
         overlay_window: overlay.window,
@@ -696,6 +741,9 @@ fn activate_main_ui(app: &adw::Application) {
         edge_gesture_overlay,
         guide_down: Cell::new(false),
         guide_chord_consumed: Cell::new(false),
+        lock,
+        oobe: RefCell::new(oobe),
+        sleep_watcher: RefCell::new(None),
     });
 
     // Wires the Store page's post-install/remove callback now that
@@ -796,6 +844,104 @@ fn activate_main_ui(app: &adw::Application) {
 
     // Same order as C's on_activate(): build everything, then show.
     show_overlay(&state, View::Home);
+
+    wire_modals(&state);
+}
+
+// ------------------------------------------------------ setup and lock
+
+/// Whether the lock screen or first-boot setup owns the screen - see
+/// `ShellState::lock`.
+fn modal_active(state: &Rc<ShellState>) -> bool {
+    state.lock.is_locked() || state.oobe.borrow().is_some()
+}
+
+/// Starts first-boot setup (if due), locks the device at startup if a PIN
+/// is set - a reboot must not be a way around the lock - and starts
+/// watching for sleep.
+fn wire_modals(state: &Rc<ShellState>) {
+    {
+        let weak = Rc::downgrade(state);
+        state.lock.set_on_unlock(move || {
+            let Some(state) = weak.upgrade() else { return };
+            let oobe = state.oobe.borrow().clone();
+            match oobe {
+                Some(oobe) => oobe.set_suspended(false),
+                None => leave_modal(&state),
+            }
+        });
+    }
+
+    let oobe = state.oobe.borrow().clone();
+    if let Some(oobe) = oobe {
+        let weak = Rc::downgrade(state);
+        oobe.set_pad_kind(move || weak.upgrade().map_or_else(PadKind::fallback, |state| state.gamepad.kind()));
+        let weak = Rc::downgrade(state);
+        oobe.set_on_finish(move || {
+            let Some(state) = weak.upgrade() else { return };
+            state.oobe.borrow_mut().take();
+            leave_modal(&state);
+        });
+        enter_modal(state);
+        oobe.start();
+    }
+
+    lock_device(state);
+
+    let weak = Rc::downgrade(state);
+    let watcher = power::SleepWatcher::new(move |going_down| {
+        let Some(state) = weak.upgrade() else { return };
+        if !going_down {
+            // Covers a suspend the lock screen somehow missed going
+            // down (e.g. no inhibitor could be taken).
+            lock_device(&state);
+            return;
+        }
+        lock_device(&state);
+        // Give the compositor a moment to put the lock screen on
+        // screen before letting the suspend go ahead, so the frame
+        // shown on resume is already the lock screen.
+        let weak = Rc::downgrade(&state);
+        glib::source::timeout_add_local_once(LOCK_BEFORE_SLEEP, move || {
+            if let Some(watcher) = weak.upgrade().and_then(|state| state.sleep_watcher.borrow().clone()) {
+                watcher.release_inhibitor();
+            }
+        });
+    });
+    *state.sleep_watcher.borrow_mut() = watcher;
+}
+
+/// Shows the lock screen if a PIN is set; `false` if there is none.
+fn lock_device(state: &Rc<ShellState>) -> bool {
+    if !state.lock.lock() {
+        return false;
+    }
+    if let Some(oobe) = state.oobe.borrow().as_ref() {
+        oobe.set_suspended(true);
+    }
+    enter_modal(state);
+    true
+}
+
+/// Clears the launcher and system keyboard away for a modal window.
+fn enter_modal(state: &Rc<ShellState>) {
+    hide_osk(state);
+    hide_overlay_unconditional(state);
+    sync_gamepad_grab(state);
+    sync_hud_visibility(state);
+}
+
+/// Puts things back once the last modal window is gone.
+fn leave_modal(state: &Rc<ShellState>) {
+    if modal_active(state) {
+        return;
+    }
+    sync_gamepad_grab(state);
+    sync_hud_visibility(state);
+    if !state.apps_running.get() {
+        show_overlay(state, View::Home);
+    }
+    reset_auto_suspend_timer(state);
 }
 
 // -------------------------------------------------------------- interaction
@@ -804,7 +950,7 @@ fn activate_main_ui(app: &adw::Application) {
 /// while an application/game actually owns the screen (apps_running is true)
 /// and the shell overlay is hidden. Never renders over the shell itself.
 fn sync_hud_visibility(state: &Rc<ShellState>) {
-    let game_active = state.apps_running.get() && !state.overlay_visible.get();
+    let game_active = state.apps_running.get() && !state.overlay_visible.get() && !modal_active(state);
     hud::set_game_active(&state.hud, game_active);
 }
 
@@ -850,6 +996,7 @@ fn reset_auto_suspend_timer(state: &Rc<ShellState>) {
     let timer_state = state.clone();
     let source = glib::source::timeout_add_local_once(AUTO_SUSPEND_IDLE, move || {
         timer_state.auto_suspend_source.borrow_mut().take();
+        lock_device(&timer_state);
         power::suspend();
         reset_auto_suspend_timer(&timer_state);
     });
@@ -902,6 +1049,18 @@ fn wire_channels(
 /// Dispatches a command the compositor forwards over the control socket.
 fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
     tracing::debug!(command, "compositor says");
+
+    // Nothing may open over the lock screen or first-boot setup.
+    let navigation = command.starts_with("home-")
+        || command.starts_with("switcher-")
+        || command.starts_with("qam-")
+        || command.starts_with("osk-")
+        || command.starts_with("edge-gesture-")
+        || command == "settings-show";
+    if navigation && modal_active(state) {
+        tracing::debug!(command, "ignored while locked or in setup");
+        return;
+    }
 
     match command {
         "home-toggle" => toggle_home(state),
@@ -1053,7 +1212,12 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
         // stick/trigger position at all, so this is a hard return either
         // way, not just while those views are showing.
         GamepadEvent::StickAxis { left, x, y } => {
-            if state.view.get() == View::ControllerTest {
+            if modal_active(state) {
+                let oobe = state.oobe.borrow().clone();
+                if let (true, false, Some(oobe)) = (left, state.lock.is_locked(), oobe) {
+                    oobe.handle_stick(x, y);
+                }
+            } else if state.view.get() == View::ControllerTest {
                 controller_test_ui::handle_event(&state.controller_test, event);
             } else if left && state.osk_visible.get() {
                 // The left stick navigates the on-screen keyboard, the
@@ -1113,6 +1277,10 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
             }
             return;
         }
+        GamepadEvent::PowerButton if modal_active(state) => {
+            wake_display(state);
+            return;
+        }
         GamepadEvent::PowerButton => {
             // Wake the display first in case it was blanked, then show
             // the overlay (so the popover's parent widget is visible) and
@@ -1134,6 +1302,18 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     }
 
     track_controller_fix_chord(state, button, pressed);
+
+    if state.lock.is_locked() {
+        if pressed {
+            state.lock.handle_button(button);
+        }
+        return;
+    }
+    let oobe = state.oobe.borrow().clone();
+    if let Some(oobe) = oobe {
+        oobe.handle_button(button, pressed);
+        return;
+    }
 
     // Tracked here unconditionally, not just inside handle_guide_button()
     // below, so the Guide+Select chord immediately below can still
@@ -1828,7 +2008,7 @@ fn focus_first_app(state: &Rc<ShellState>) {
 fn sync_gamepad_grab(state: &Rc<ShellState>) {
     state
         .gamepad
-        .set_grabbed(state.overlay_visible.get() || state.osk_visible.get());
+        .set_grabbed(state.overlay_visible.get() || state.osk_visible.get() || modal_active(state));
 }
 
 // --------------------------------------------------------------- pointer
@@ -2026,7 +2206,7 @@ fn forward_pad_as_keyboard_key(state: &Rc<ShellState>, button: PadButton, presse
 // ------------------------------------------------------------------- osk
 
 fn show_osk(state: &Rc<ShellState>) {
-    if state.osk_visible.get() || state.overlay_visible.get() {
+    if state.osk_visible.get() || state.overlay_visible.get() || modal_active(state) {
         return;
     }
 
@@ -2098,6 +2278,9 @@ fn toggle_store(state: &Rc<ShellState>) {
 }
 
 fn show_overlay(state: &Rc<ShellState>, view: View) {
+    if modal_active(state) {
+        return;
+    }
     let was_visible = state.overlay_visible.get();
 
     state.view.set(view);

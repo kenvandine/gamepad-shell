@@ -51,7 +51,7 @@ fn description(text: &str) -> gtk::Label {
     label
 }
 
-fn row(badge: &str, name: &str) -> (gtk::Button, gtk::Image) {
+pub fn row(badge: &str, name: &str) -> (gtk::Button, gtk::Image) {
     let button = gtk::Button::new();
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
     let badge = gtk::Label::new(Some(badge));
@@ -86,7 +86,7 @@ fn refresh(state: &LanguagePageState) {
     state.restart_button.set_sensitive(!state.restarting.get());
 }
 
-fn choose(tag: &str) {
+pub fn choose(tag: &str) {
     if !language::set(tag) {
         tracing::warn!(tag, "could not store the interface language");
         return;
