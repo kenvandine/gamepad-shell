@@ -25,6 +25,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4 as gtk;
+use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
@@ -34,6 +35,7 @@ use gp_shell::device_pin::{self, Attempt, PinStore};
 use gp_shell::gamepad::{PadButton, PadKind};
 use gp_shell::i18n::{gettext, pgettext};
 use gp_shell::pin_pad_ui::{self, PinPad};
+use gp_shell::status::{clock_text, twelve_hour_preference};
 
 use crate::build_hint_bar;
 
@@ -42,6 +44,8 @@ pub struct LockScreen {
     pad: Rc<PinPad>,
     clock: gtk::Label,
     date: gtk::Label,
+    interface_settings: Option<gio::Settings>,
+    gamepad_settings: Option<gio::Settings>,
     locked: Cell<bool>,
     clock_source: RefCell<Option<glib::SourceId>>,
     wait_source: RefCell<Option<glib::SourceId>>,
@@ -92,6 +96,10 @@ pub fn build(app: &adw::Application) -> Rc<LockScreen> {
         pad,
         clock,
         date,
+        interface_settings: gio::SettingsSchemaSource::default()
+            .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
+            .map(|_| gio::Settings::new("org.gnome.desktop.interface")),
+        gamepad_settings: gp_shell::gamepad_settings::settings(),
         locked: Cell::new(false),
         clock_source: RefCell::new(None),
         wait_source: RefCell::new(None),
@@ -176,20 +184,14 @@ impl LockScreen {
     }
 
     fn update_clock(&self) {
+        // Same 12h/24h preference (gamepad schema, falling back to the
+        // desktop's) as the top bar's clock - see status.rs's
+        // twelve_hour_preference() doc comment.
+        let twelve_hour = twelve_hour_preference(self.interface_settings.as_ref(), self.gamepad_settings.as_ref());
+        self.clock.set_text(&clock_text(chrono::Local::now(), twelve_hour));
+
         let Ok(now) = glib::DateTime::now_local() else { return };
         // Localised by the C library's own strftime tables.
-        if let Ok(text) = now.format("%X") {
-            // %X includes seconds; drop them when the locale's form
-            // ends in ":SS" so the clock does not tick every second.
-            let text = text.as_str();
-            let trimmed = match text.rfind(':') {
-                Some(index) if text.get(index + 1..index + 3).is_some_and(|secs| secs.bytes().all(|b| b.is_ascii_digit())) => {
-                    format!("{}{}", &text[..index], &text[index + 3..])
-                }
-                _ => text.to_string(),
-            };
-            self.clock.set_text(&trimmed);
-        }
         if let Ok(text) = now.format("%A %x") {
             self.date.set_text(&text);
         }
