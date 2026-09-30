@@ -170,10 +170,10 @@
       <summary>First-boot setup has been completed</summary>
       <description>
         False until the player finishes (or an upgrade skips) the first-boot
-        setup - language, keyboard, Wi-Fi and device PIN. While false the
-        shell shows that setup on top of everything else. An existing
-        install whose settings already have any other key changed is
-        treated as set up and never shown it.
+        setup - language, keyboard, Wi-Fi, time zone and device PIN. While
+        false the shell shows that setup on top of everything else. An
+        existing install whose settings already have any other key changed
+        is treated as set up and never shown it.
       </description>
     </key>
 
@@ -183,6 +183,7 @@
         <choice value="language"/>
         <choice value="keyboard"/>
         <choice value="network"/>
+        <choice value="timezone"/>
         <choice value="pin"/>
         <choice value="tutorial"/>
         <choice value="done"/>
