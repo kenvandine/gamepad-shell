@@ -63,6 +63,7 @@ tools_cargo_manifest = meson.project_source_root() / 'tools' / 'Cargo.toml'
 
 subdir('compositor')
 subdir('data')
+subdir('po')
 subdir('tools')
 subdir('tests')
 

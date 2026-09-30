@@ -38,7 +38,7 @@ use gp_shell::osk::EmbeddedOsk;
 use gp_shell::settings_display_ui::DisplayPageState;
 use gp_shell::settings_perf_ui::PerfPageState;
 use gp_shell::{
-    settings_about_ui, settings_audio_ui, settings_bluetooth_ui, settings_display_ui, settings_keyboard_ui, settings_network_ui,
+    settings_about_ui, settings_audio_ui, settings_bluetooth_ui, settings_display_ui, settings_keyboard_ui, settings_language_ui, settings_network_ui,
     settings_perf_ui, settings_time_ui,
 };
 
@@ -55,6 +55,7 @@ const CATEGORIES: &[Category] = &[
     Category { name: "display", label: "Display", icon: "video-display-symbolic" },
     Category { name: "audio", label: "Audio", icon: "audio-speakers-symbolic" },
     Category { name: "time", label: "Time", icon: "preferences-system-time-symbolic" },
+    Category { name: "language", label: "Language", icon: "preferences-desktop-locale-symbolic" },
     Category { name: "keyboard", label: "Keyboard", icon: "input-keyboard-symbolic" },
     // Not speedometer-symbolic: that's Yaru/breeze-specific, absent from
     // Adwaita - confirmed broken (missing-image glyph) live on the
@@ -413,6 +414,9 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     let (time_page, time_osk) = settings_time_ui::build_time_settings_page();
     content.add_named(&time_page, Some("time"));
 
+    let language_page = settings_language_ui::build_language_settings_page();
+    content.add_named(&language_page, Some("language"));
+
     let (keyboard_page, keyboard_osk) = settings_keyboard_ui::build_keyboard_settings_page();
     content.add_named(&keyboard_page, Some("keyboard"));
 
@@ -427,6 +431,7 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         None, // display
         None, // audio
         Some(time_osk),
+        None, // language
         Some(keyboard_osk),
         None, // performance
     ];
@@ -438,6 +443,7 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         None,                 // display
         None,                 // audio
         None,                 // time
+        None,                 // language
         None,                 // keyboard
         None,                 // performance
     ];

@@ -443,6 +443,19 @@ fn main() -> glib::ExitCode {
     init_logging();
     ensure_layer_shell_preloaded();
 
+    // The chosen language has to be in the environment before GTK (or
+    // anything else) reads it; GTK is then told not to call setlocale()
+    // itself, so the locale set here is the one in effect.
+    gp_shell::language::apply_to_env();
+    gp_shell::i18n::set_locale_from_env();
+    gp_shell::i18n::init();
+    gtk::disable_setlocale();
+    tracing::info!(
+        lang = ?std::env::var_os("LANG"),
+        language = ?std::env::var_os("LANGUAGE"),
+        "interface language"
+    );
+
     let app = adw::Application::builder()
         .application_id("com.ubuntu.Gamepad")
         .build();
@@ -450,6 +463,7 @@ fn main() -> glib::ExitCode {
     app.connect_activate(|app| {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
         gp_shell::style::load_style();
+        gp_shell::language::sync_session_locale();
 
         let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
             .inspect_err(|error| tracing::debug!(%error, "cannot reach the system bus"))

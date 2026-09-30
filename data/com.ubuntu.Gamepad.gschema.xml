@@ -45,6 +45,26 @@
       </description>
     </key>
 
+    <key name="language" type="s">
+      <choices>
+        <choice value=""/>
+        <choice value="en_US"/>
+        <choice value="en_GB"/>
+        <choice value="de"/>
+        <choice value="es"/>
+        <choice value="fr"/>
+        <choice value="pt_BR"/>
+      </choices>
+      <default>''</default>
+      <summary>Interface language</summary>
+      <description>
+        The shell's language, also applied to games and apps launched from
+        it (see shell/src/language.rs). Empty means the system default.
+        Changeable from Settings &gt; Language; takes effect when the shell
+        restarts.
+      </description>
+    </key>
+
     <key name="clock-format" type="s">
       <choices>
         <choice value=""/>
@@ -98,8 +118,8 @@
       <summary>On-screen keyboard layouts</summary>
       <description>
         Layout ids the on-screen keyboard's layout button cycles through,
-        in order (see shell/src/osk/layout.rs: us, gb, de, fr, es, it, pt,
-        sv, fi). Empty means automatic: the session language's layout, then
+        in order (see shell/src/osk/layout.rs: us, gb, de, ch, fr, ch-fr,
+        be, ca-fr, es, latam, it, pt, br, sv, fi). Empty means automatic: the session language's layout, then
         US English. Changeable from Settings &gt; Keyboard.
       </description>
     </key>

@@ -228,6 +228,11 @@ plugs:
   # charge_control_end_threshold at all (see battery.rs's own module
   # doc comment) - test actually changing the limit on hardware that
   # does expose it before trusting this comment.
+  # See gamepadd's user-systemd-private plug below.
+  user-systemd-private:
+    interface: system-files
+    write:
+      - /run/user
   battery-charge-control:
     interface: system-files
     read:
@@ -753,6 +758,16 @@ apps:
       # /sys/devices/virtual/dmi/id/* any more, so keeping it would only
       # be an unused grant.
       - shutdown
+      # SetSessionLocale (gamepadd/src/locale.rs): systemd-localed's
+      # SetLocale, so the Settings > Language choice persists for every
+      # game and app from the next boot on.
+      - locale-control
+      # SetSessionLocale again: the running user manager's private
+      # socket, so launches in the current session switch language
+      # without a reboot. NOT yet confirmed on a real boot - without it
+      # the call still succeeds and the shell says the change applies
+      # after a restart.
+      - user-systemd-private
     slots:
       - dbus-gamepadd
 
@@ -811,6 +826,8 @@ parts:
       - libglm-dev
       - libwayland-dev
       - libxkbcommon-dev
+      # po/meson.build: msgfmt for the shell's translation catalogs.
+      - gettext
     stage-packages:
       - mir-graphics-drivers-desktop
       - fonts-ubuntu

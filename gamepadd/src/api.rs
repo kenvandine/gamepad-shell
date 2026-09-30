@@ -90,6 +90,7 @@ pub struct PowerApi {
     /// here so `fix_controller_mode()` can call `org.freedesktop.login1`
     /// directly rather than opening a second connection just for that.
     conn: zbus::Connection,
+    last_locale_set: Arc<Mutex<Option<Instant>>>,
 }
 
 #[interface(name = "com.ubuntu.Gamepad.Daemon1")]
@@ -347,6 +348,38 @@ impl PowerApi {
         Ok(gamepadd::msi_claw::send_switch_to_xinput_mode())
     }
 
+    /// Makes `lang`/`language` (`LANG`/`LANGUAGE` values, both empty for
+    /// the system default) the locale for everything the caller's session
+    /// launches from now on - see locale.rs's module doc comment. Only the
+    /// locales the shell offers are accepted. Returns whether the running
+    /// session already uses it (false: from the next boot).
+    async fn set_session_locale(
+        &self,
+        lang: String,
+        language: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> zbus::fdo::Result<bool> {
+        let requested = crate::locale::assignments(&lang, &language)
+            .map_err(|_| zbus::fdo::Error::InvalidArgs(format!("unsupported locale {lang:?} / {language:?}")))?;
+        let sender = header.sender().ok_or_else(|| zbus::fdo::Error::Failed("no sender".to_string()))?.to_owned();
+        let uid = zbus::fdo::DBusProxy::new(&self.conn)
+            .await
+            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?
+            .get_connection_unix_user(sender.into())
+            .await?;
+        {
+            let mut last = self.last_locale_set.lock().expect("last_locale_set mutex poisoned");
+            if last.is_some_and(|last| last.elapsed() < MIN_SET_INTERVAL) {
+                return Err(zbus::fdo::Error::LimitsExceeded("session locale changes are rate-limited".to_string()));
+            }
+            *last = Some(Instant::now());
+        }
+        tracing::info!(lang = lang.as_str(), language = language.as_str(), uid, "SetSessionLocale requested");
+        crate::locale::apply(&self.conn, uid, requested)
+            .await
+            .map_err(|error| zbus::fdo::Error::Failed(format!("could not set the system locale: {error}")))
+    }
+
     // ------------------------------------------------------------------
     // Ubuntu Store (see snapd_client.rs's own module doc comment for why
     // these calls live here rather than in the shell's own process: only
@@ -485,6 +518,7 @@ pub async fn run(conn: zbus::Connection) {
     let platform_profile = PlatformProfile::detect().map(Arc::new);
     tracing::info!(platform_profile_available = platform_profile.is_some(), "platform_profile backend detected");
     let last_platform_profile_set = Arc::new(Mutex::new(None));
+    let last_locale_set = Arc::new(Mutex::new(None));
 
     loop {
         let api = PowerApi {
@@ -499,6 +533,7 @@ pub async fn run(conn: zbus::Connection) {
             last_platform_profile_set: last_platform_profile_set.clone(),
             last_auto_fix: last_auto_fix.clone(),
             conn: conn.clone(),
+            last_locale_set: last_locale_set.clone(),
         };
         match register(&conn, api).await {
             Ok(()) => break,
