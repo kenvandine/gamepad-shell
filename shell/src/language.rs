@@ -225,13 +225,31 @@ pub fn restart_shell() -> std::io::Error {
     command.exec()
 }
 
+/// What became of a SetSessionLocale request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionLocaleOutcome {
+    /// Persisted, and running sessions already pick it up.
+    Live,
+    /// Persisted; takes full effect from the next boot.
+    NextBoot,
+    /// Nothing was applied (gamepadd unreachable or refused). For the
+    /// system default this also means the locale to restore is unknown.
+    Failed,
+}
+
 /// Makes `language` the session-wide locale for games and apps launched
 /// from now on, through gamepadd (see the module doc comment).
 /// `done(applied_now)` is called on the main loop: true if running
 /// sessions already pick it up, false if it only takes full effect
-/// after the next restart (or gamepadd could not be reached). The system
-/// default gamepadd reports is remembered for restart_shell().
+/// after the next restart or nothing was applied. See
+/// apply_session_locale() to tell those apart.
 pub fn set_session_locale(language: Option<&Language>, done: impl FnOnce(bool) + 'static) {
+    apply_session_locale(language, move |outcome| done(outcome == SessionLocaleOutcome::Live));
+}
+
+/// set_session_locale() with the full outcome. The system default
+/// gamepadd reports is remembered for restart_shell().
+pub fn apply_session_locale(language: Option<&Language>, done: impl FnOnce(SessionLocaleOutcome) + 'static) {
     let requested_default = language.is_none();
     let (lang, language) = language.map_or(("", ""), |l| (l.lang, l.language));
     let args = (lang, language).to_variant();
@@ -240,7 +258,7 @@ pub fn set_session_locale(language: Option<&Language>, done: impl FnOnce(bool) +
             Ok(connection) => connection,
             Err(error) => {
                 tracing::warn!(%error, "cannot reach the system bus to set the session locale");
-                done(false);
+                done(SessionLocaleOutcome::Failed);
                 return;
             }
         };
@@ -255,16 +273,21 @@ pub fn set_session_locale(language: Option<&Language>, done: impl FnOnce(bool) +
             30_000,
             gio::Cancellable::NONE,
             move |result| match result {
-                Ok(reply) => {
-                    let (live, assignments) = reply.get::<(bool, Vec<String>)>().unwrap_or_default();
-                    if requested_default {
-                        SYSTEM_DEFAULT.with(|default| *default.borrow_mut() = Some(assignments));
+                Ok(reply) => match reply.get::<(bool, Vec<String>)>() {
+                    Some((live, assignments)) => {
+                        if requested_default {
+                            SYSTEM_DEFAULT.with(|default| *default.borrow_mut() = Some(assignments));
+                        }
+                        done(if live { SessionLocaleOutcome::Live } else { SessionLocaleOutcome::NextBoot })
                     }
-                    done(live)
-                }
+                    None => {
+                        tracing::warn!(reply = %reply.print(true), "unexpected SetSessionLocale reply");
+                        done(SessionLocaleOutcome::Failed);
+                    }
+                },
                 Err(error) => {
                     tracing::warn!(%error, "gamepadd SetSessionLocale failed");
-                    done(false);
+                    done(SessionLocaleOutcome::Failed);
                 }
             },
         );

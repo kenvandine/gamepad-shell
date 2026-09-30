@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: gamepad-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/kenvandine/gamepad-shell/issues\n"
-"POT-Creation-Date: 2026-09-30 18:17-0400\n"
+"POT-Creation-Date: 2026-09-30 18:47-0400\n"
 "PO-Revision-Date: 2026-09-30 17:21-0400\n"
 "Last-Translator: AI draft (unreviewed)\n"
 "Language-Team: none\n"
@@ -1412,31 +1412,35 @@ msgstr "The keyboard's layout button (or pressing the right stick) switches betw
 msgid "Restarting…"
 msgstr "Restarting…"
 
-#: shell/src/settings_language_ui.rs:114
+#: shell/src/settings_language_ui.rs:117
+msgid "Could not switch to the system default language. Try again in a moment."
+msgstr "Could not switch to the system default language. Try again in a moment."
+
+#: shell/src/settings_language_ui.rs:127
 msgid "Could not restart. The new language will be used next time the device starts."
 msgstr "Could not restart. The new language will be used next time the device starts."
 
-#: shell/src/settings_language_ui.rs:123 shell/src/settings_ui.rs:59
+#: shell/src/settings_language_ui.rs:136 shell/src/settings_ui.rs:59
 msgid "Language"
 msgstr "Language"
 
-#: shell/src/settings_language_ui.rs:125
+#: shell/src/settings_language_ui.rs:138
 msgid "The language used by the shell and by games and apps started from it. The on-screen keyboard switches to a matching layout."
 msgstr "The language used by the shell and by games and apps started from it. The on-screen keyboard switches to a matching layout."
 
-#: shell/src/settings_language_ui.rs:131
+#: shell/src/settings_language_ui.rs:144
 msgid "Restart Now"
 msgstr "Restart Now"
 
-#: shell/src/settings_language_ui.rs:135
+#: shell/src/settings_language_ui.rs:148
 msgid "The new language is used once the shell restarts. Open games are not closed, but keep their current language until they are started again."
 msgstr "The new language is used once the shell restarts. Open games are not closed, but keep their current language until they are started again."
 
-#: shell/src/settings_language_ui.rs:142
+#: shell/src/settings_language_ui.rs:155
 msgid "System Default"
 msgstr "System Default"
 
-#: shell/src/settings_language_ui.rs:152
+#: shell/src/settings_language_ui.rs:165
 msgid "Translations are machine-generated drafts and may contain mistakes."
 msgstr "Translations are machine-generated drafts and may contain mistakes."
 

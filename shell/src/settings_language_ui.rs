@@ -105,8 +105,21 @@ fn restart(state: &Rc<LanguagePageState>) {
     state.restart_status.set_text(&gettext("Restarting\u{2026}"));
     refresh(state);
     let weak = Rc::downgrade(state);
-    language::set_session_locale(language::current(), move |live| {
-        tracing::info!(live, "session locale updated; restarting the shell");
+    let requested = language::current();
+    language::apply_session_locale(requested, move |outcome| {
+        if requested.is_none() && outcome == language::SessionLocaleOutcome::Failed {
+            // Without gamepadd's answer the shell only knows the locale
+            // it was started in - after a reboot, possibly the explicit
+            // one being undone - so restarting could not change anything.
+            tracing::warn!("system default not applied; not restarting the shell");
+            if let Some(state) = weak.upgrade() {
+                state.restarting.set(false);
+                state.restart_status.set_text(&gettext("Could not switch to the system default language. Try again in a moment."));
+                refresh(&state);
+            }
+            return;
+        }
+        tracing::info!(?outcome, "session locale updated; restarting the shell");
         let error = language::restart_shell();
         tracing::error!(%error, "could not restart the shell");
         if let Some(state) = weak.upgrade() {

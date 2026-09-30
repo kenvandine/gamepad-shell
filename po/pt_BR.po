@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: gamepad-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/kenvandine/gamepad-shell/issues\n"
-"POT-Creation-Date: 2026-09-30 18:17-0400\n"
+"POT-Creation-Date: 2026-09-30 18:47-0400\n"
 "PO-Revision-Date: 2026-09-30 17:24-0400\n"
 "Last-Translator: AI draft (unreviewed)\n"
 "Language-Team: none\n"
@@ -1411,31 +1411,35 @@ msgstr "O botão de layout do teclado (ou pressionar o analógico direito) alter
 msgid "Restarting…"
 msgstr "Reiniciando…"
 
-#: shell/src/settings_language_ui.rs:114
+#: shell/src/settings_language_ui.rs:117
+msgid "Could not switch to the system default language. Try again in a moment."
+msgstr "Não foi possível mudar para o idioma padrão do sistema. Tente novamente em instantes."
+
+#: shell/src/settings_language_ui.rs:127
 msgid "Could not restart. The new language will be used next time the device starts."
 msgstr "Não foi possível reiniciar. O novo idioma será usado na próxima vez que o dispositivo iniciar."
 
-#: shell/src/settings_language_ui.rs:123 shell/src/settings_ui.rs:59
+#: shell/src/settings_language_ui.rs:136 shell/src/settings_ui.rs:59
 msgid "Language"
 msgstr "Idioma"
 
-#: shell/src/settings_language_ui.rs:125
+#: shell/src/settings_language_ui.rs:138
 msgid "The language used by the shell and by games and apps started from it. The on-screen keyboard switches to a matching layout."
 msgstr "O idioma usado pelo shell e pelos jogos e apps iniciados a partir dele. O teclado na tela muda para um layout correspondente."
 
-#: shell/src/settings_language_ui.rs:131
+#: shell/src/settings_language_ui.rs:144
 msgid "Restart Now"
 msgstr "Reiniciar agora"
 
-#: shell/src/settings_language_ui.rs:135
+#: shell/src/settings_language_ui.rs:148
 msgid "The new language is used once the shell restarts. Open games are not closed, but keep their current language until they are started again."
 msgstr "O novo idioma será usado quando o shell reiniciar. Jogos abertos não são fechados, mas mantêm o idioma atual até serem iniciados novamente."
 
-#: shell/src/settings_language_ui.rs:142
+#: shell/src/settings_language_ui.rs:155
 msgid "System Default"
 msgstr "Padrão do sistema"
 
-#: shell/src/settings_language_ui.rs:152
+#: shell/src/settings_language_ui.rs:165
 msgid "Translations are machine-generated drafts and may contain mistakes."
 msgstr "As traduções são rascunhos gerados por máquina e podem conter erros."
 
