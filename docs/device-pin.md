@@ -1,0 +1,102 @@
+# Device PIN and lock screen
+
+The player can set an optional 4–8 digit PIN, either during first-boot setup
+(`shell/src/oobe_ui.rs`) or in **Settings > Security**
+(`shell/src/settings_security_ui.rs`). If a PIN is set, the lock screen
+(`shell/src/lock_screen.rs`) asks for it:
+
+- when the device is about to sleep, so the screen that comes back on resume
+  is already the lock screen;
+- when the device resumes, in case the lock was somehow missed going down;
+- when the shell starts. Rebooting must not get around the lock, and the
+  shell only restarts on its own after a crash or a language change.
+
+The user guide covers the player-facing side in
+[01-first-boot-and-wifi.md](user-guide/01-first-boot-and-wifi.md#your-device-pin)
+and [07-troubleshooting.md](user-guide/07-troubleshooting.md#i-forgot-my-device-pin).
+
+## Storage
+
+This lives in `shell/src/device_pin.rs`.
+
+| | |
+| --- | --- |
+| File | `$XDG_STATE_HOME/gamepad-shell/device-pin`. Under the snap that is `~/snap/gamepad-shell/common/.local/state/gamepad-shell/device-pin`. |
+| Permissions | `0600`, written atomically (temp file, then rename) |
+| Contents | Format version, `pbkdf2-sha256`, iteration count, salt (16 random bytes) and hash (32 bytes), all hex encoded |
+| KDF | PBKDF2-HMAC-SHA256 at 400,000 iterations. This takes about 0.25 s on a desktop and runs off the main thread. |
+| Comparison | Constant time |
+
+The PIN is never stored in plain text or in GSettings.
+
+No crypto crate is vendored, so HMAC (RFC 2104) and PBKDF2 (RFC 8018) are
+implemented over GLib's SHA-256 (`glib::Checksum`). The unit tests check them
+against the published PBKDF2-HMAC-SHA256 test vectors. The iteration count is
+stored with each hash, so raising `DEFAULT_ITERATIONS` only affects PINs set
+from then on.
+
+A 4–8 digit PIN has at most 10⁸ possible values. Offline, the hash only slows
+down someone who already has a copy of the file. The file therefore sits in
+the user's private state directory, not in the settings keyfile. The real
+protection against guessing on the device is the backoff below.
+
+## Wrong guesses
+
+After `FREE_ATTEMPTS` (5) consecutive wrong PINs, each further wrong PIN makes
+the lock screen refuse attempts for a while. The wait starts at 30 s, doubles
+each time, and is capped at 1 hour.
+
+The failure count and the time of the last failure are kept in a second
+`0600` file, `device-pin-lockout`, so restarting the shell or the device
+doesn't reset them. A correct PIN resets them, and so does removing the PIN.
+If the clock is set backwards, the wait is capped rather than stretched.
+
+## Input while locked
+
+The lock screen is a full-screen layer-shell surface on the Overlay layer,
+anchored to every edge, with exclusive keyboard focus. It sits above games,
+the launcher and every other shell surface, and it takes all touch input. While
+it is up, `main.rs` does four things:
+
+- sends every gamepad press to the lock screen and nothing else;
+- keeps the controller grabbed with `EVIOCGRAB`, so games reading evdev don't
+  see the presses;
+- ignores the compositor's navigation shortcuts: the Home, switcher, Quick
+  Access Menu and on-screen keyboard shortcuts, plus edge swipes;
+- makes the power button only wake the display.
+
+**Limitation:** a game that reads the controller through **hidraw** (such as
+Steam Input) bypasses `EVIOCGRAB`. It still receives input while the device
+is locked, although nothing it draws can be seen. Closing that gap needs
+compositor or udev-level input blocking and is left for later. The volume
+OSD may also still appear above the lock screen.
+
+## Sleep
+
+`power::SleepWatcher` does three things:
+
+- subscribes to logind's `PrepareForSleep`;
+- holds a logind **delay** inhibitor (`what=sleep`, `mode=delay`);
+- on `PrepareForSleep(true)`, raises the lock screen and waits about 250 ms
+  for the compositor to present it before releasing the inhibitor. The
+  inhibitor is taken again after resume.
+
+The shell's own idle auto-suspend raises the lock before it asks logind to
+suspend. The snap's `login-session-control` plug covers the inhibitor.
+
+## Forgotten PIN
+
+As the device's own user, for example over SSH, **not** with `sudo`, which
+would look in root's snap data:
+
+```sh
+gamepad-shell.reset-pin          # snap
+gamepad-shell --reset-pin        # .deb / non-snap
+```
+
+Both commands delete the PIN and the lockout file. The next OK on the lock
+screen then unlocks (with no PIN set there is nothing to check), and the lock
+screen no longer appears. Deleting the two files by hand does the same.
+
+There is deliberately no on-device recovery. Anything reachable from the lock
+screen itself would be a way around it.

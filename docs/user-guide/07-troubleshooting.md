@@ -127,6 +127,26 @@ it again — or restart the device. Some games have their own language
 setting (or, for Steam games, a per-game **Properties > Language** option)
 that overrides the system language.
 
+## I forgot my device PIN
+
+The PIN can be removed from a terminal on the device — over SSH from
+another computer, logged in as the device's own user (not with `sudo`):
+
+```sh
+gamepad-shell.reset-pin
+```
+
+(Or delete the file directly:
+`rm ~/snap/gamepad-shell/common/.local/state/gamepad-shell/device-pin`;
+on a non-snap install run `gamepad-shell --reset-pin`, or delete
+`~/.local/state/gamepad-shell/device-pin`.) This also clears any wait
+from wrong guesses. Then enter any four digits on the lock screen and
+select **OK** — with no PIN set, it unlocks. Set a new PIN in
+**Settings > Security** if you want one.
+
+If you can't reach the device over SSH, the only other way back in is
+reinstalling it.
+
 ## A setting won't stay changed
 
 Settings are saved the moment you change them and kept across restarts.
@@ -139,8 +159,8 @@ rm ~/snap/gamepad-shell/common/.local/state/gamepad-shell/settings.ini
 
 (On a non-snap install the file is `~/.local/state/gamepad-shell/settings.ini`.)
 This resets things like the HUD position, clock format, language, and keyboard
-layouts; your Wi-Fi networks, paired controllers, and installed games
-are stored elsewhere and aren't affected.
+layouts; your Wi-Fi networks, paired controllers, installed games and
+device PIN are stored elsewhere and aren't affected.
 
 ## Nothing here fixed it
 

@@ -320,6 +320,7 @@ across restarts:
 | **Time** | Timezone and clock |
 | **Language** | The language of the shell, and of games and apps started from it |
 | **Keyboard** | On-screen keyboard layouts, word suggestions, and swipe typing |
+| **Security** | Set, change, or remove the device PIN asked for on waking from sleep and at start-up — see [Your device PIN](01-first-boot-and-wifi.md#your-device-pin) |
 | **Performance** | Power limit, GPU mode, and the Performance HUD |
 
 ![the Settings > Bluetooth page, showing "Saved & Paired Devices" and "Discovered Devices" sections (used again in (Chapter 6)(06-bluetooth-controllers.md)).](screenshots/20-settings-bluetooth.png)

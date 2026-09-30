@@ -16,13 +16,15 @@ installed.
 ## What's in this guide
 
 1. **[First Boot & Connecting to Wi-Fi](01-first-boot-and-wifi.md)** —
-   power on your device for the first time and get it online.
+   power on your device for the first time, walk through first-time
+   setup (language, keyboard, Wi-Fi, a device PIN and a quick tour of the
+   controls), and get it online.
 2. **[Signing into Steam](02-signing-into-steam.md)** — log into your Steam
    account and land in Big Picture mode, ready to play.
 3. **[Finding Your Way Around](03-navigating-the-shell.md)** — the Home
    screen, the App Library, the Task Switcher, the Quick Access Menu, the
    on-screen keyboard and its layouts, changing the language, and
-   Settings.
+   Settings (including the device PIN, under **Security**).
 4. **[MSI Claw Controls](04-msi-claw-controls.md)** — button layout for the
    MSI Claw's built-in controller.
 5. **[Legion Go S Controls](05-legion-go-s-controls.md)** — button layout
@@ -31,8 +33,9 @@ installed.
    pairing an Xbox Wireless Controller or a PS4 DualShock 4 over
    Bluetooth, and how their buttons map to the shell.
 7. **[Troubleshooting](07-troubleshooting.md)** — quick fixes for the most
-   common first-day hiccups, plus **Controller Test** for verifying every
-   button, stick, and trigger works as expected.
+   common first-day hiccups (including a forgotten PIN), plus
+   **Controller Test** for verifying every button, stick, and trigger
+   works as expected.
 8. **[Installing Games](08-installing-games.md)** — browsing, searching,
    and installing games from the curated **Ubuntu Store**, and pinning
    them to your library.

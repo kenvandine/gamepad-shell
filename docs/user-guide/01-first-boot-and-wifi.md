@@ -3,14 +3,72 @@
 ## Powering on your device
 
 Press and hold the **Power button** for about a second until the screen
-lights up. The first time your device starts, it will boot straight into
-the Ubuntu Gamepad Home screen — there's no separate desktop to click
+lights up. The very first time, you may see **"Setting up your device…"**
+for a minute or two while it finishes installing; then a short
+**first-time setup** starts. There's no separate desktop to click
 through.
 
-![the Home screen exactly as it appears right after first boot, before any apps or Wi-Fi have been set up.](screenshots/02-home-screen-first-boot.png)
+Everything from here on can be done with the controller — you won't
+need a mouse, keyboard, or touchscreen at any point in this guide. Use
+the **D-pad** to move, **A** to select and **B** to go back a step. (A
+touchscreen works too, if your device has one.)
 
-Everything on this screen can be reached with the controller — you won't
-need a mouse, keyboard, or touchscreen at any point in this guide.
+## First-time setup
+
+Setup runs only once. It walks you through these screens, in order:
+
+1. **Welcome — choose your language.** Every language is listed in its
+   own name. Pick yours and press **A**. If it isn't the language already
+   on screen, the shell restarts in it (this takes a few seconds) and
+   carries on from the next screen. Games and apps you start later use
+   it too.
+2. **Keyboard.** The on-screen keyboard starts with the layout for your
+   language, already turned on. Turn on any other layouts you also type
+   in, then select **Continue**. You can change these later in
+   **Settings > Keyboard**.
+3. **Connect to Wi-Fi.** The same Wi-Fi list as in Settings: pick your
+   network, type its password with the on-screen keyboard, and select
+   **Continue** once you're connected. Select **Skip** to do it later
+   (see [Connecting to Wi-Fi](#connecting-to-wi-fi) below). This screen
+   is left out entirely if the device is already online — for example
+   over a network cable.
+4. **Protect this device.** Choose a 4–8 digit **PIN** using the number
+   pad on screen, then enter it again to confirm. From then on the PIN
+   is asked for whenever the device wakes from sleep or starts up — see
+   [Your device PIN](#your-device-pin) below. Select **Skip** if you'd
+   rather not use one.
+5. **Quick Tour.** A few pages on the controls: moving around Home, the
+   Guide button, touchscreen swipes, and installing games from the
+   **Ubuntu Store**. Turn pages with **Next** (or **LB** / **RB**), or
+   select **Skip Tour**. [Chapter 3](03-navigating-the-shell.md) and
+   [Chapter 8](08-installing-games.md) cover the same ground in more
+   detail.
+6. **You're All Set.** Select **Start Playing** to reach the Home screen.
+
+If the device restarts or runs out of battery partway through, setup
+picks up where it left off.
+
+> 🖼️ **Screenshot needed:** `screenshots/54-setup-language.png` — the
+> first setup screen, with the language list; and
+> `screenshots/55-setup-pin.png` — the PIN screen with its number pad.
+
+![the Home screen exactly as it appears right after first-time setup, before any apps have been installed.](screenshots/02-home-screen-first-boot.png)
+
+## Your device PIN
+
+If you set a PIN, a lock screen showing the time and a number pad appears
+whenever the device goes to sleep, and when it starts up. Enter your PIN
+with the **D-pad** and **A** (or by tapping the numbers), then select
+**OK** — press **X** to delete a digit. Nothing else, including the Guide button and touchscreen
+swipes, works until the PIN is entered.
+
+After five wrong PINs in a row the lock screen makes you wait before
+trying again — 30 seconds at first, doubling with each further wrong PIN
+up to an hour. Restarting the device doesn't reset the wait.
+
+To set, change or remove your PIN later, open **Settings > Security**
+(changing or removing it asks for the current PIN first). Forgotten your
+PIN? See [Troubleshooting](07-troubleshooting.md#i-forgot-my-device-pin).
 
 ## Opening Settings
 
@@ -23,24 +81,28 @@ need a mouse, keyboard, or touchscreen at any point in this guide.
 
 This opens **Settings**. Its categories run down the left side of the
 screen: **About**, **Network**, **Bluetooth**, **Display**, **Audio**,
-**Time**, **Language**, **Keyboard**, and **Performance**. Move up and down the list,
+**Time**, **Language**, **Keyboard**, **Security**, and **Performance**. Move up and down the list,
 press **A** to open a category, then press **Right** to move into its
 page (**B** takes you back out to the list). **LB** / **RB** jump straight
 to the previous / next category from anywhere in Settings.
 
-![the full Settings screen, with all nine categories in the list down the left side and the About page open beside it.](screenshots/04-settings-home.png)
+![the full Settings screen, with all ten categories in the list down the left side and the About page open beside it.](screenshots/04-settings-home.png)
 
 > 🖼️ **Screenshot needed:** `screenshots/04-settings-home.png` — re-shoot
-> so the category list includes the new **Language** and **Keyboard**
-> entries (between Time and Performance); the current image predates them.
+> so the category list includes the new **Language**, **Keyboard** and
+> **Security** entries (between Time and Performance); the current image
+> predates them.
 
-> 💡 **Prefer another language?** The shell is available in English (US
-> and UK), Deutsch, Español, Français, and Português (Brasil). See
+> 💡 **Want another language?** You chose one during first-time setup;
+> to change it, see
 > [Changing the language](03-navigating-the-shell.md#changing-the-language)
-> to switch — it's a good idea to do it now, before signing into Steam, so
-> Steam starts in your language too.
+> — it's a good idea to do it before signing into Steam, so Steam starts
+> in your language too.
 
 ## Connecting to Wi-Fi
+
+If you skipped Wi-Fi during first-time setup, or want to join another
+network later, it's in Settings:
 
 1. From Settings, highlight **Network** in the list and press **A**, then
    press **Right** to move into the page.
