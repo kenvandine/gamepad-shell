@@ -925,6 +925,9 @@ fn lock_device(state: &Rc<ShellState>) -> bool {
 
 /// Clears the launcher and system keyboard away for a modal window.
 fn enter_modal(state: &Rc<ShellState>) {
+    if let Some(source) = state.controller_fix_hold_source.borrow_mut().take() {
+        source.remove();
+    }
     hide_osk(state);
     hide_overlay_unconditional(state);
     sync_gamepad_grab(state);
@@ -1059,6 +1062,12 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
         || command == "settings-show";
     if navigation && modal_active(state) {
         tracing::debug!(command, "ignored while locked or in setup");
+        return;
+    }
+    // Ctrl+Alt+Backspace: quitting would take the lock screen (or setup)
+    // with it and expose whatever is underneath.
+    if command == "quit-request" && modal_active(state) {
+        tracing::info!("quit request ignored while locked or in setup");
         return;
     }
 
@@ -1742,7 +1751,9 @@ fn track_controller_fix_chord(state: &Rc<ShellState>, button: PadButton, pressed
     // 20s do anything at all on a controller this fix does not apply to.
     let is_msi_claw = state.gamepad.kind().quirks().controller_fix_chord;
 
-    if all_held && is_msi_claw && !state.apps_running.get() {
+    // Not while locked or in setup either: the lock screen and setup
+    // get every button, and nothing else may act on them.
+    if all_held && is_msi_claw && !state.apps_running.get() && !modal_active(state) {
         if state.controller_fix_hold_source.borrow().is_none() {
             let held_state = state.clone();
             let source = glib::source::timeout_add_local_once(CONTROLLER_FIX_HOLD, move || {
@@ -1757,7 +1768,11 @@ fn track_controller_fix_chord(state: &Rc<ShellState>, button: PadButton, pressed
                     && held_state.controller_fix_r1_down.get()
                     && held_state.controller_fix_l2_down.get()
                     && held_state.controller_fix_r2_down.get();
-                if still_held && held_state.gamepad.kind().quirks().controller_fix_chord && !held_state.apps_running.get() {
+                if still_held
+                    && held_state.gamepad.kind().quirks().controller_fix_chord
+                    && !held_state.apps_running.get()
+                    && !modal_active(&held_state)
+                {
                     trigger_controller_fix(&held_state);
                 }
             });

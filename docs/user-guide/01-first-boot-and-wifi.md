@@ -62,9 +62,9 @@ with the **D-pad** and **A** (or by tapping the numbers), then select
 **OK** — press **X** to delete a digit. Nothing else, including the Guide button and touchscreen
 swipes, works until the PIN is entered.
 
-After five wrong PINs in a row the lock screen makes you wait before
-trying again — 30 seconds at first, doubling with each further wrong PIN
-up to an hour. Restarting the device doesn't reset the wait.
+You get five tries. After that, each wrong PIN in a row makes the lock
+screen wait before you can try again — 30 seconds at first, doubling each
+time, up to an hour. Restarting the device doesn't reset the wait.
 
 To set, change or remove your PIN later, open **Settings > Security**
 (changing or removing it asks for the current PIN first). Forgotten your

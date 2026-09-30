@@ -20,7 +20,7 @@
 // (glib::Checksum) - a few dozen lines of RFC 2104/RFC 8018, checked
 // against the published PBKDF2-HMAC-SHA256 test vectors below.
 //
-// Wrong attempts are counted and, from the fifth one on, answered with an
+// Wrong attempts are counted and, after the first five, answered with an
 // exponentially growing wait (see `backoff_secs`). That count lives in a
 // second 0600 file (`device-pin-lockout`), so restarting the shell does
 // not reset it.
@@ -226,13 +226,13 @@ impl PinRecord {
 // ---------------------------------------------------------------- backoff
 
 /// Seconds to wait after the `failures`-th consecutive wrong PIN: none
-/// for the first FREE_ATTEMPTS - 1, then 30 s, doubling for each further
+/// for the first FREE_ATTEMPTS, then 30 s, doubling for each further
 /// failure, capped at an hour.
 pub fn backoff_secs(failures: u32) -> u64 {
-    if failures < FREE_ATTEMPTS {
+    if failures <= FREE_ATTEMPTS {
         return 0;
     }
-    let doublings = (failures - FREE_ATTEMPTS).min(16);
+    let doublings = (failures - FREE_ATTEMPTS - 1).min(16);
     (BASE_BACKOFF_SECS << doublings).min(MAX_BACKOFF_SECS)
 }
 
@@ -587,17 +587,19 @@ mod tests {
     fn backoff_schedule() {
         assert_eq!(backoff_secs(0), 0);
         assert_eq!(backoff_secs(4), 0);
-        assert_eq!(backoff_secs(5), 30);
-        assert_eq!(backoff_secs(6), 60);
-        assert_eq!(backoff_secs(7), 120);
-        assert_eq!(backoff_secs(12), 3600);
+        assert_eq!(backoff_secs(FREE_ATTEMPTS), 0);
+        assert_eq!(backoff_secs(6), 30);
+        assert_eq!(backoff_secs(7), 60);
+        assert_eq!(backoff_secs(8), 120);
+        assert_eq!(backoff_secs(12), 1920);
+        assert_eq!(backoff_secs(13), 3600);
         assert_eq!(backoff_secs(u32::MAX), 3600);
     }
 
     #[test]
     fn lockout_counts_and_caps_clock_skew() {
         let mut lockout = Lockout::default();
-        for _ in 0..4 {
+        for _ in 0..FREE_ATTEMPTS {
             lockout.record_failure(100_000);
         }
         assert_eq!(lockout.remaining(100_000), 0);
@@ -638,10 +640,10 @@ mod tests {
     fn store_backoff_persists_and_resets_on_success() {
         let store = temp_store("backoff");
         store.set_with_iterations("1234", 5).unwrap();
-        for n in 1..FREE_ATTEMPTS {
+        for n in 1..=FREE_ATTEMPTS {
             assert_eq!(store.attempt("0000", 100), Attempt::Wrong { failures: n, wait_secs: 0 });
         }
-        assert_eq!(store.attempt("0000", 100), Attempt::Wrong { failures: FREE_ATTEMPTS, wait_secs: 30 });
+        assert_eq!(store.attempt("0000", 100), Attempt::Wrong { failures: FREE_ATTEMPTS + 1, wait_secs: 30 });
         // Even the right PIN is refused until the wait is over - and a
         // fresh PinStore (a restarted shell) sees the same.
         let restarted = PinStore::in_dir(store.dir.clone());

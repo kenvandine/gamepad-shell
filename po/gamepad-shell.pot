@@ -209,7 +209,7 @@ msgstr ""
 msgid "R2 Full Pull"
 msgstr ""
 
-#: shell/src/controller_test_ui.rs:208 shell/src/main.rs:2322
+#: shell/src/controller_test_ui.rs:208 shell/src/main.rs:2337
 msgid "Controller Test"
 msgstr ""
 
@@ -323,175 +323,175 @@ msgstr ""
 msgid "Setting up your device…"
 msgstr ""
 
-#: shell/src/main.rs:1782 shell/src/main.rs:1789
+#: shell/src/main.rs:1797 shell/src/main.rs:1804
 msgid "Fixing controller, rebooting…"
 msgstr ""
 
-#: shell/src/main.rs:2313 shell/src/main.rs:3892
+#: shell/src/main.rs:2328 shell/src/main.rs:3907
 msgid "Settings"
 msgstr ""
 
-#: shell/src/main.rs:2317
+#: shell/src/main.rs:2332
 msgid "Quick Access"
 msgstr ""
 
-#: shell/src/main.rs:2327
+#: shell/src/main.rs:2342
 msgid "Store"
 msgstr ""
 
-#: shell/src/main.rs:2499
+#: shell/src/main.rs:2514
 #, rust-format
 msgid "Starting {name}…"
 msgstr ""
 
-#: shell/src/main.rs:2987 shell/src/main.rs:3857
+#: shell/src/main.rs:3002 shell/src/main.rs:3872
 msgid "All games"
 msgstr ""
 
-#: shell/src/main.rs:2989 shell/src/main.rs:3859
+#: shell/src/main.rs:3004 shell/src/main.rs:3874
 msgid "Library"
 msgstr ""
 
-#: shell/src/main.rs:3048
+#: shell/src/main.rs:3063
 msgctxt "hint bar"
 msgid "Library · hold: pin"
 msgstr ""
 
-#: shell/src/main.rs:3050 shell/src/main.rs:4131
+#: shell/src/main.rs:3065 shell/src/main.rs:4146
 msgctxt "hint bar"
 msgid "All apps"
 msgstr ""
 
-#: shell/src/main.rs:3622
+#: shell/src/main.rs:3637
 msgctxt "controller button"
 msgid "Create"
 msgstr ""
 
-#: shell/src/main.rs:3647
+#: shell/src/main.rs:3662
 msgctxt "controller button"
 msgid "View"
 msgstr ""
 
-#: shell/src/main.rs:3650
+#: shell/src/main.rs:3665
 msgctxt "controller button"
 msgid "Guide"
 msgstr ""
 
-#: shell/src/main.rs:3741
+#: shell/src/main.rs:3756
 msgid "Running"
 msgstr ""
 
-#: shell/src/main.rs:3746
+#: shell/src/main.rs:3761
 msgid "Pinned"
 msgstr ""
 
-#: shell/src/main.rs:3852
+#: shell/src/main.rs:3867
 msgid "Ubuntu"
 msgstr ""
 
-#: shell/src/main.rs:3898 shell/src/main.rs:3912
+#: shell/src/main.rs:3913 shell/src/main.rs:3927
 msgid "Power Options"
 msgstr ""
 
-#: shell/src/main.rs:3917
+#: shell/src/main.rs:3932
 msgid "Restart"
 msgstr ""
 
-#: shell/src/main.rs:3929
+#: shell/src/main.rs:3944
 msgid "Suspend"
 msgstr ""
 
-#: shell/src/main.rs:3932
+#: shell/src/main.rs:3947
 msgid "Power Off"
 msgstr ""
 
-#: shell/src/main.rs:3967 shell/src/qam_ui.rs:635 shell/src/status_ui.rs:135
+#: shell/src/main.rs:3982 shell/src/qam_ui.rs:635 shell/src/status_ui.rs:135
 msgid "Volume"
 msgstr ""
 
-#: shell/src/main.rs:3979 shell/src/qam_ui.rs:635
+#: shell/src/main.rs:3994 shell/src/qam_ui.rs:635
 msgid "Volume Down"
 msgstr ""
 
-#: shell/src/main.rs:3980
+#: shell/src/main.rs:3995
 msgctxt "volume action"
 msgid "Mute"
 msgstr ""
 
-#: shell/src/main.rs:3981 shell/src/qam_ui.rs:635
+#: shell/src/main.rs:3996 shell/src/qam_ui.rs:635
 msgid "Volume Up"
 msgstr ""
 
-#: shell/src/main.rs:4000 shell/src/qam_ui.rs:176 shell/src/qam_ui.rs:184
+#: shell/src/main.rs:4015 shell/src/qam_ui.rs:176 shell/src/qam_ui.rs:184
 #: shell/src/qam_ui.rs:204 shell/src/qam_ui.rs:393 shell/src/qam_ui.rs:431
 msgid "Unavailable"
 msgstr ""
 
-#: shell/src/main.rs:4007 shell/src/qam_ui.rs:182 shell/src/volume_osd.rs:48
+#: shell/src/main.rs:4022 shell/src/qam_ui.rs:182 shell/src/volume_osd.rs:48
 msgctxt "volume state"
 msgid "Muted"
 msgstr ""
 
-#: shell/src/main.rs:4093
+#: shell/src/main.rs:4108
 msgid "No applications"
 msgstr ""
 
-#: shell/src/main.rs:4096
+#: shell/src/main.rs:4111
 msgid "Add desktop file IDs to ~/.config/gamepad-shell/apps.list, or press Y to show everything that is installed."
 msgstr ""
 
-#: shell/src/main.rs:4130
+#: shell/src/main.rs:4145
 msgctxt "hint bar"
 msgid "Play"
 msgstr ""
 
-#: shell/src/main.rs:4132 shell/src/qam_ui.rs:743
+#: shell/src/main.rs:4147 shell/src/qam_ui.rs:743
 msgctxt "hint bar"
 msgid "Close"
 msgstr ""
 
-#: shell/src/main.rs:4133
+#: shell/src/main.rs:4148
 msgctxt "hint bar"
 msgid "Switch"
 msgstr ""
 
-#: shell/src/main.rs:4381
+#: shell/src/main.rs:4396
 msgid "Switch app"
 msgstr ""
 
-#: shell/src/main.rs:4398
+#: shell/src/main.rs:4413
 msgid "Nothing is running"
 msgstr ""
 
-#: shell/src/main.rs:4399
+#: shell/src/main.rs:4414
 msgid "Press B to go back to your library."
 msgstr ""
 
-#: shell/src/main.rs:4408
+#: shell/src/main.rs:4423
 msgctxt "hint bar"
 msgid "Switch to"
 msgstr ""
 
-#: shell/src/main.rs:4409
+#: shell/src/main.rs:4424
 msgctxt "hint bar"
 msgid "Cancel"
 msgstr ""
 
-#: shell/src/main.rs:4410
+#: shell/src/main.rs:4425
 msgctxt "hint bar"
 msgid "Quit app"
 msgstr ""
 
-#: shell/src/main.rs:4413
+#: shell/src/main.rs:4428
 msgctxt "hint bar"
 msgid "Move"
 msgstr ""
 
-#: shell/src/main.rs:4446
+#: shell/src/main.rs:4461
 msgid "Application"
 msgstr ""
 
-#: shell/src/main.rs:4476
+#: shell/src/main.rs:4491
 msgid "Quit app"
 msgstr ""
 
@@ -1058,72 +1058,72 @@ msgstr ""
 msgid "Suomi"
 msgstr ""
 
-#: shell/src/pin_pad_ui.rs:92 shell/src/pin_pad_ui.rs:93
+#: shell/src/pin_pad_ui.rs:93 shell/src/pin_pad_ui.rs:94
 msgctxt "PIN pad key"
 msgid "Delete"
 msgstr ""
 
-#: shell/src/pin_pad_ui.rs:96
+#: shell/src/pin_pad_ui.rs:97
 msgctxt "PIN pad key"
 msgid "OK"
 msgstr ""
 
-#: shell/src/pin_pad_ui.rs:298
+#: shell/src/pin_pad_ui.rs:299
 #, rust-format
 msgid "A PIN has at least {count} digits"
 msgstr ""
 
-#: shell/src/pin_pad_ui.rs:309
+#: shell/src/pin_pad_ui.rs:310
 #, rust-format
 msgid "{min} to {max} digits"
 msgstr ""
 
-#: shell/src/pin_pad_ui.rs:322
+#: shell/src/pin_pad_ui.rs:323
 msgid "The PINs didn't match. Try again."
 msgstr ""
 
-#: shell/src/pin_pad_ui.rs:330
+#: shell/src/pin_pad_ui.rs:331
 msgid "Saving…"
 msgstr ""
 
-#: shell/src/pin_pad_ui.rs:344
+#: shell/src/pin_pad_ui.rs:345
 msgid "Couldn't save the PIN"
 msgstr ""
 
-#: shell/src/pin_pad_ui.rs:372
+#: shell/src/pin_pad_ui.rs:373
 msgid "Choose a PIN"
 msgstr ""
 
-#: shell/src/pin_pad_ui.rs:373
+#: shell/src/pin_pad_ui.rs:374
 msgid "Enter the PIN again"
 msgstr ""
 
-#: shell/src/pin_pad_ui.rs:382
+#: shell/src/pin_pad_ui.rs:383
 #, rust-format
 msgid "Too many wrong PINs. Try again in {n} minute."
 msgid_plural "Too many wrong PINs. Try again in {n} minutes."
 msgstr[0] ""
 msgstr[1] ""
 
-#: shell/src/pin_pad_ui.rs:384
+#: shell/src/pin_pad_ui.rs:385
 #, rust-format
 msgid "Too many wrong PINs. Try again in {n} second."
 msgid_plural "Too many wrong PINs. Try again in {n} seconds."
 msgstr[0] ""
 msgstr[1] ""
 
-#: shell/src/pin_pad_ui.rs:395
+#: shell/src/pin_pad_ui.rs:396
 #, rust-format
 msgid "Wrong PIN. {n} try left before a wait."
 msgid_plural "Wrong PIN. {n} tries left before a wait."
 msgstr[0] ""
 msgstr[1] ""
 
-#: shell/src/pin_pad_ui.rs:397
+#: shell/src/pin_pad_ui.rs:398
 msgid "Wrong PIN"
 msgstr ""
 
-#: shell/src/pin_pad_ui.rs:409
+#: shell/src/pin_pad_ui.rs:422
 msgid "Checking…"
 msgstr ""
 
@@ -1799,7 +1799,7 @@ msgstr ""
 msgid "Connect"
 msgstr ""
 
-#: shell/src/settings_network_ui.rs:363 shell/src/settings_security_ui.rs:150
+#: shell/src/settings_network_ui.rs:363 shell/src/settings_security_ui.rs:171
 msgid "Cancel"
 msgstr ""
 
@@ -1925,39 +1925,39 @@ msgstr ""
 msgid "Charge Limit Up"
 msgstr ""
 
-#: shell/src/settings_security_ui.rs:66
+#: shell/src/settings_security_ui.rs:76
 msgid "A PIN is set. It is asked for when the device wakes from sleep or starts up."
 msgstr ""
 
-#: shell/src/settings_security_ui.rs:68
+#: shell/src/settings_security_ui.rs:78
 msgid "No PIN is set. Anyone holding the device can use it."
 msgstr ""
 
-#: shell/src/settings_security_ui.rs:104
+#: shell/src/settings_security_ui.rs:116
 msgid "Enter your current PIN"
 msgstr ""
 
-#: shell/src/settings_security_ui.rs:125
+#: shell/src/settings_security_ui.rs:146
 msgid "Couldn't remove the PIN"
 msgstr ""
 
-#: shell/src/settings_security_ui.rs:133
+#: shell/src/settings_security_ui.rs:154
 msgid "Device PIN"
 msgstr ""
 
-#: shell/src/settings_security_ui.rs:136
+#: shell/src/settings_security_ui.rs:157
 msgid "Set a PIN"
 msgstr ""
 
-#: shell/src/settings_security_ui.rs:137
+#: shell/src/settings_security_ui.rs:158
 msgid "Change PIN"
 msgstr ""
 
-#: shell/src/settings_security_ui.rs:138
+#: shell/src/settings_security_ui.rs:159
 msgid "Remove PIN"
 msgstr ""
 
-#: shell/src/settings_security_ui.rs:143
+#: shell/src/settings_security_ui.rs:164
 msgid "The lock screen covers games too, but a game keeps running underneath it. Forgot the PIN? See the troubleshooting chapter of the user guide."
 msgstr ""
 

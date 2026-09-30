@@ -65,7 +65,8 @@ impl PinPad {
         dots_row.add_css_class("pin-pad-dots");
         let dots: Vec<gtk::Label> = (0..MAX_DIGITS)
             .map(|_| {
-                let dot = gtk::Label::new(Some("\u{25CF}"));
+                // Empty: the CSS draws the hollow and filled circles.
+                let dot = gtk::Label::new(None);
                 dot.add_css_class("pin-pad-dot");
                 dots_row.append(&dot);
                 dot
@@ -405,12 +406,27 @@ pub fn attempt_message(attempt: device_pin::Attempt) -> Option<String> {
 /// Checks `pin` off the main thread (with the persisted backoff) and
 /// hands the outcome to `done`, keeping `pad` busy meanwhile.
 pub fn check_pin(pad: &Rc<PinPad>, pin: String, done: impl FnOnce(device_pin::Attempt) + 'static) {
+    check_pin_if(pad, pin, || true, done);
+}
+
+/// `check_pin()` for callers whose flow can be abandoned while the check
+/// runs: if `still_current()` is false by the time it finishes, the pad
+/// is left alone and `done` is not called.
+pub fn check_pin_if(
+    pad: &Rc<PinPad>,
+    pin: String,
+    still_current: impl FnOnce() -> bool + 'static,
+    done: impl FnOnce(device_pin::Attempt) + 'static,
+) {
     pad.set_busy(true);
     pad.set_message(&gettext("Checking\u{2026}"), false);
     let pad = pad.clone();
     device_pin::run_in_background(
         move || PinStore::default().attempt(&pin, device_pin::now_secs()),
         move |attempt| {
+            if !still_current() {
+                return;
+            }
             pad.set_busy(false);
             pad.clear();
             pad.set_message(&attempt_message(attempt).unwrap_or_default(), attempt_message(attempt).is_some());

@@ -14,6 +14,7 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gtk4 as gtk;
@@ -32,6 +33,15 @@ pub struct SecurityPageState {
     remove_button: gtk::Button,
     cancel_button: gtk::Button,
     pad: Rc<PinPad>,
+    /// Bumped whenever a flow starts or is abandoned, so a PIN check still
+    /// running in the background can tell it no longer applies.
+    generation: Cell<u64>,
+}
+
+fn next_generation(state: &SecurityPageState) -> u64 {
+    let generation = state.generation.get().wrapping_add(1);
+    state.generation.set(generation);
+    generation
 }
 
 fn section_title(text: &str) -> gtk::Label {
@@ -73,6 +83,7 @@ fn refresh(state: &SecurityPageState) {
 }
 
 fn show_overview(state: &Rc<SecurityPageState>) {
+    next_generation(state);
     state.pad.set_busy(false);
     state.pad.clear();
     refresh(state);
@@ -87,6 +98,7 @@ fn show_pad(state: &Rc<SecurityPageState>) {
 }
 
 fn start_set(state: &Rc<SecurityPageState>) {
+    next_generation(state);
     let weak = Rc::downgrade(state);
     pin_pad_ui::start_set_pin(&state.pad, move |saved| {
         if let Some(state) = weak.upgrade() {
@@ -103,13 +115,22 @@ fn confirm_current(state: &Rc<SecurityPageState>, then: impl Fn(&Rc<SecurityPage
     state.pad.clear();
     state.pad.set_title(&gettext("Enter your current PIN"));
     state.pad.set_message("", false);
+    let flow = next_generation(state);
     let then = Rc::new(then);
     let weak = Rc::downgrade(state);
     state.pad.connect_submit(move |pin| {
         let Some(state) = weak.upgrade() else { return };
         let then = then.clone();
         let weak = Rc::downgrade(&state);
-        pin_pad_ui::check_pin(&state.pad, pin, move |attempt| {
+        let check_weak = weak.clone();
+        // Cancelled, left the page or started something else while the
+        // (slow) check ran: leave the pad alone and don't carry on.
+        let still_current = move || {
+            check_weak.upgrade().is_some_and(|state| {
+                state.generation.get() == flow && state.stack.visible_child_name().as_deref() == Some("pad")
+            })
+        };
+        pin_pad_ui::check_pin_if(&state.pad, pin, still_current, move |attempt| {
             let Some(state) = weak.upgrade() else { return };
             if matches!(attempt, Attempt::Correct | Attempt::NoPin) {
                 then(&state);
@@ -167,7 +188,7 @@ pub fn build_security_settings_page() -> (gtk::Widget, Rc<SecurityPageState>) {
     root.add_css_class("security-page");
     root.append(&scroller);
 
-    let state = Rc::new(SecurityPageState { stack, status, set_button, change_button, remove_button, cancel_button, pad });
+    let state = Rc::new(SecurityPageState { stack, status, set_button, change_button, remove_button, cancel_button, pad, generation: Cell::new(0) });
 
     let connect = |button: &gtk::Button, action: fn(&Rc<SecurityPageState>)| {
         let weak = Rc::downgrade(&state);
@@ -197,7 +218,9 @@ pub fn build_security_settings_page() -> (gtk::Widget, Rc<SecurityPageState>) {
         let weak = Rc::downgrade(&state);
         root.connect_unmap(move |_| {
             if let Some(state) = weak.upgrade() {
+                next_generation(&state);
                 state.stack.set_visible_child_name("overview");
+                state.pad.set_busy(false);
                 state.pad.clear();
             }
         });
