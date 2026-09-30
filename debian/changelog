@@ -1,3 +1,22 @@
+gamepad-shell (0.3.1) resolute; urgency=medium
+
+  * First-time setup: new first-boot flow with a quick tour.
+  * Security: optional device PIN with a gamepad PIN pad, lock screen,
+    Settings > Security page and Lock Device in the power menu.
+  * Internationalization: interface language setting with a session-wide
+    locale; translations for de, es, fr, pt_BR and en_GB; new on-screen
+    keyboard layouts (br, latam, ch, ch-fr, be, ca-fr).
+  * Performance HUD: fix overlay controls, rendering and gameplay gating;
+    fix TDP stepper and profile caching; add a Lenovo WMI TDP backend for
+    the Legion Go S.
+  * Compositor: fix an abort on app window modify requests, keep fullscreen
+    app windows from moving or resizing themselves, and clear stale X lock
+    files at startup.
+  * Docs: first-time setup, device PIN recovery, language and keyboard
+    layout settings.
+
+ -- Ken VanDine <ken.vandine@canonical.com>  Wed, 30 Sep 2026 18:56:05 -0400
+
 gamepad-shell (0.3.0) resolute; urgency=medium
 
   * On-screen keyboard: rebuild as one shared component used by the shell,

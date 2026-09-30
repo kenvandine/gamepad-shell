@@ -1,7 +1,7 @@
 name: gamepad-shell
 title: Gamepad Shell
 base: core26
-version: '0.3.0'
+version: '0.3.1'
 summary: Controller-driven gaming shell for handheld devices
 description: |
   A Wayland desktop shell built on the Mir compositor, driven entirely by
