@@ -990,15 +990,15 @@ msgctxt "keycap"
 msgid "Alt+Tab"
 msgstr "Alt+Tab"
 
-#: shell/src/osk/keyboard.rs:438
+#: shell/src/osk/keyboard.rs:442
 msgid "Switch keyboard layout"
 msgstr "Cambiar distribución del teclado"
 
-#: shell/src/osk/keyboard.rs:452
+#: shell/src/osk/keyboard.rs:456
 msgid "Move keyboard to the other edge"
 msgstr "Mover el teclado al otro borde"
 
-#: shell/src/osk/keyboard.rs:460
+#: shell/src/osk/keyboard.rs:464
 msgid "Hide keyboard"
 msgstr "Ocultar teclado"
 

@@ -404,6 +404,10 @@ pub struct Keyboard {
     strip_buttons: RefCell<Vec<gtk::Button>>,
     hint: Cell<InputHint>,
     touch_mode: Cell<bool>,
+    /// Freshly shown: the cursor is on a middle key but not drawn, so it
+    /// doesn't look as if that key were already chosen. The first D-pad,
+    /// stick or A press only reveals it.
+    cursor_hidden: Cell<bool>,
 
     target: Rc<dyn Target>,
     on_hide: RefCell<Option<Box<dyn Fn()>>>,
@@ -517,6 +521,7 @@ impl Keyboard {
             strip_buttons: RefCell::new(Vec::new()),
             hint: Cell::new(InputHint::Text),
             touch_mode: Cell::new(false),
+            cursor_hidden: Cell::new(true),
             target,
             on_hide: RefCell::new(None),
             on_dock: RefCell::new(None),
@@ -638,6 +643,7 @@ impl Keyboard {
         self.word.borrow_mut().clear();
         self.auto_space.set(false);
         self.touch_mode.set(false);
+        self.cursor_hidden.set(true);
         self.hint.set(self.target.hint());
         self.layout.set(prefs().current_layout());
         self.layer.set(if self.hint.get() == InputHint::Number { LayerId::Symbols } else { LayerId::Letters });
@@ -804,6 +810,7 @@ impl Keyboard {
 
     fn refresh_selection(&self) {
         set_class(&self.panel, "touch", self.touch_mode.get());
+        set_class(&self.panel, "cursor-hidden", self.cursor_hidden.get());
         let focus = self.focus.get();
         for (r, row) in self.keys.borrow().iter().enumerate() {
             for (c, kw) in row.iter().enumerate() {
@@ -1279,6 +1286,12 @@ impl Keyboard {
             self.touch_mode.set(false);
             self.refresh_selection();
         }
+        if self.reveal_cursor(matches!(
+            button,
+            PadButton::Up | PadButton::Down | PadButton::Left | PadButton::Right | PadButton::A
+        )) {
+            return true;
+        }
 
         match button {
             PadButton::Up | PadButton::Down | PadButton::Left | PadButton::Right => {
@@ -1348,6 +1361,17 @@ impl Keyboard {
                 | PadButton::StickClickLeft
                 | PadButton::StickClickRight
         )
+    }
+
+    /// Shows a hidden cursor; `true` if `navigation` (a move or A) was
+    /// used up doing so.
+    fn reveal_cursor(&self, navigation: bool) -> bool {
+        if !self.cursor_hidden.get() {
+            return false;
+        }
+        self.cursor_hidden.set(false);
+        self.refresh_selection();
+        navigation && matches!(self.focus.get(), Focus::Key(_))
     }
 
     fn press_a(self: &Rc<Self>) {
@@ -1442,6 +1466,9 @@ impl Keyboard {
         if let Some(dir) = dir {
             if self.touch_mode.get() {
                 self.touch_mode.set(false);
+            }
+            if self.reveal_cursor(true) {
+                return;
             }
             self.move_focus(dir);
             self.start_repeat(RepeatOwner::Stick, REPEAT_NAV_INTERVAL, move |kb| kb.move_focus(dir));

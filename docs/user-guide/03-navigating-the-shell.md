@@ -164,6 +164,10 @@ just for typing text.
 > on-screen keyboard open over a running game (letters page), with a few
 > letters typed and word suggestions showing in the bar above the keys.
 
+When the keyboard opens, no key is highlighted. Your first D-pad (or
+Left Stick) or **A** press shows the highlight in the middle of the
+keys without typing anything.
+
 The buttons that do the most common things are printed on the keys
 themselves, so you don't need to memorize this table:
 
