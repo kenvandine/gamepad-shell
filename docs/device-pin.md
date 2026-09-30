@@ -71,6 +71,14 @@ is locked, although nothing it draws can be seen. Closing that gap needs
 compositor or udev-level input blocking and is left for later. The volume
 OSD may also still appear above the lock screen.
 
+## Locking on demand
+
+The power popover (top-bar power button or a power-key press) has a
+**Lock Device** item at the top. `open_power_popover()` shows it only when
+`PinStore::is_set()` is true and focuses it. Otherwise it hides the item
+and focuses Restart. Choosing it closes the popover and calls
+`lock_device()`, the same path sleep uses.
+
 ## Sleep
 
 `power::SleepWatcher` does three things:

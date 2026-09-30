@@ -203,6 +203,7 @@ struct ShellState {
     volume_popover: gtk::Popover,
     power_button: gtk::Button,
     power_popover: gtk::Popover,
+    lock_button: gtk::Button,
     reboot_button: gtk::Button,
     switcher_strip: gtk::Box,
     switcher_scroller: gtk::Widget,
@@ -687,6 +688,7 @@ fn activate_main_ui(app: &adw::Application) {
         volume_popover: overlay.volume_popover,
         power_button: overlay.power_button,
         power_popover: overlay.power_popover,
+        lock_button: overlay.lock_button,
         reboot_button: overlay.reboot_button,
         switcher_strip: overlay.switcher_strip,
         switcher_scroller: overlay.switcher_scroller,
@@ -783,9 +785,16 @@ fn activate_main_ui(app: &adw::Application) {
             if state.power_popover.is_visible() {
                 state.power_popover.popdown();
             } else {
-                state.power_popover.popup();
-                state.reboot_button.grab_focus();
+                open_power_popover(&state);
             }
+        });
+    }
+
+    {
+        let lock_state = state.clone();
+        state.lock_button.connect_clicked(move |_| {
+            lock_state.power_popover.popdown();
+            lock_device(&lock_state);
         });
     }
 
@@ -921,6 +930,19 @@ fn lock_device(state: &Rc<ShellState>) -> bool {
     }
     enter_modal(state);
     true
+}
+
+/// Pops up the power menu, offering "Lock Device" only while a PIN is set
+/// (without one there is nothing to unlock with).
+fn open_power_popover(state: &Rc<ShellState>) {
+    let can_lock = gp_shell::device_pin::PinStore::default().is_set();
+    state.lock_button.set_visible(can_lock);
+    state.power_popover.popup();
+    if can_lock {
+        state.lock_button.grab_focus();
+    } else {
+        state.reboot_button.grab_focus();
+    }
 }
 
 /// Clears the launcher and system keyboard away for a modal window.
@@ -1300,8 +1322,7 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
             if !state.overlay_visible.get() {
                 show_overlay(state, View::Home);
             }
-            state.power_popover.popup();
-            state.reboot_button.grab_focus();
+            open_power_popover(state);
             return;
         }
     };
@@ -3827,6 +3848,7 @@ struct TopBar {
     volume_popover: gtk::Popover,
     power_button: gtk::Button,
     power_popover: gtk::Popover,
+    lock_button: gtk::Button,
     reboot_button: gtk::Button,
 }
 
@@ -3928,6 +3950,12 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     popover_title.add_css_class("power-popover-title");
     popover_title.set_halign(gtk::Align::Start);
     popover_box.append(&popover_title);
+
+    // Only shown while a device PIN is set (see open_power_popover());
+    // wired up in activate_main_ui(), since locking needs ShellState.
+    let lock_button = build_power_option_button("system-lock-screen-symbolic", &gettext("Lock Device"));
+    lock_button.set_visible(false);
+    popover_box.append(&lock_button);
 
     let reboot_button = build_power_option_button("system-reboot-symbolic", &gettext("Restart"));
     popover_box.append(&reboot_button);
@@ -4086,6 +4114,7 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
         volume_popover,
         power_button,
         power_popover,
+        lock_button,
         reboot_button,
     }
 }
@@ -4180,6 +4209,7 @@ struct OverlayWindow {
     volume_popover: gtk::Popover,
     power_button: gtk::Button,
     power_popover: gtk::Popover,
+    lock_button: gtk::Button,
     reboot_button: gtk::Button,
     app_buttons: Vec<(gtk::Button, String, gtk::Label)>,
     switcher_strip: gtk::Box,
@@ -4345,6 +4375,7 @@ fn build_overlay_window(
         volume_popover: top_bar.volume_popover,
         power_button: top_bar.power_button,
         power_popover: top_bar.power_popover,
+        lock_button: top_bar.lock_button,
         reboot_button: top_bar.reboot_button,
         app_buttons: home.app_buttons,
         switcher_strip: switcher.strip,

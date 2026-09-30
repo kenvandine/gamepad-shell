@@ -209,7 +209,7 @@ msgstr "L2 ganz durchgedrückt"
 msgid "R2 Full Pull"
 msgstr "R2 ganz durchgedrückt"
 
-#: shell/src/controller_test_ui.rs:208 shell/src/main.rs:2337
+#: shell/src/controller_test_ui.rs:208 shell/src/main.rs:2358
 msgid "Controller Test"
 msgstr "Controller-Test"
 
@@ -319,179 +319,183 @@ msgctxt "hint bar"
 msgid "Select"
 msgstr "Auswählen"
 
-#: shell/src/main.rs:573
+#: shell/src/main.rs:574
 msgid "Setting up your device…"
 msgstr "Gerät wird eingerichtet …"
 
-#: shell/src/main.rs:1797 shell/src/main.rs:1804
+#: shell/src/main.rs:1818 shell/src/main.rs:1825
 msgid "Fixing controller, rebooting…"
 msgstr "Controller wird repariert, Neustart läuft …"
 
-#: shell/src/main.rs:2328 shell/src/main.rs:3907
+#: shell/src/main.rs:2349 shell/src/main.rs:3929
 msgid "Settings"
 msgstr "Einstellungen"
 
-#: shell/src/main.rs:2332
+#: shell/src/main.rs:2353
 msgid "Quick Access"
 msgstr "Schnellzugriff"
 
-#: shell/src/main.rs:2342
+#: shell/src/main.rs:2363
 msgid "Store"
 msgstr "Store"
 
-#: shell/src/main.rs:2514
+#: shell/src/main.rs:2535
 #, rust-format
 msgid "Starting {name}…"
 msgstr "{name} wird gestartet …"
 
-#: shell/src/main.rs:3002 shell/src/main.rs:3872
+#: shell/src/main.rs:3023 shell/src/main.rs:3894
 msgid "All games"
 msgstr "Alle Spiele"
 
-#: shell/src/main.rs:3004 shell/src/main.rs:3874
+#: shell/src/main.rs:3025 shell/src/main.rs:3896
 msgid "Library"
 msgstr "Bibliothek"
 
-#: shell/src/main.rs:3063
+#: shell/src/main.rs:3084
 msgctxt "hint bar"
 msgid "Library · hold: pin"
 msgstr "Bibliothek · halten: anheften"
 
-#: shell/src/main.rs:3065 shell/src/main.rs:4146
+#: shell/src/main.rs:3086 shell/src/main.rs:4175
 msgctxt "hint bar"
 msgid "All apps"
 msgstr "Alle Apps"
 
-#: shell/src/main.rs:3637
+#: shell/src/main.rs:3658
 msgctxt "controller button"
 msgid "Create"
 msgstr "Create"
 
-#: shell/src/main.rs:3662
+#: shell/src/main.rs:3683
 msgctxt "controller button"
 msgid "View"
 msgstr "View"
 
-#: shell/src/main.rs:3665
+#: shell/src/main.rs:3686
 msgctxt "controller button"
 msgid "Guide"
 msgstr "Guide"
 
-#: shell/src/main.rs:3756
+#: shell/src/main.rs:3777
 msgid "Running"
 msgstr "Läuft"
 
-#: shell/src/main.rs:3761
+#: shell/src/main.rs:3782
 msgid "Pinned"
 msgstr "Angeheftet"
 
-#: shell/src/main.rs:3867
+#: shell/src/main.rs:3889
 msgid "Ubuntu"
 msgstr "Ubuntu"
 
-#: shell/src/main.rs:3913 shell/src/main.rs:3927
+#: shell/src/main.rs:3935 shell/src/main.rs:3949
 msgid "Power Options"
 msgstr "Energieoptionen"
 
-#: shell/src/main.rs:3932
+#: shell/src/main.rs:3956
+msgid "Lock Device"
+msgstr "Gerät sperren"
+
+#: shell/src/main.rs:3960
 msgid "Restart"
 msgstr "Neustarten"
 
-#: shell/src/main.rs:3944
+#: shell/src/main.rs:3972
 msgid "Suspend"
 msgstr "Bereitschaft"
 
-#: shell/src/main.rs:3947
+#: shell/src/main.rs:3975
 msgid "Power Off"
 msgstr "Ausschalten"
 
-#: shell/src/main.rs:3982 shell/src/qam_ui.rs:635 shell/src/status_ui.rs:135
+#: shell/src/main.rs:4010 shell/src/qam_ui.rs:635 shell/src/status_ui.rs:135
 msgid "Volume"
 msgstr "Lautstärke"
 
-#: shell/src/main.rs:3994 shell/src/qam_ui.rs:635
+#: shell/src/main.rs:4022 shell/src/qam_ui.rs:635
 msgid "Volume Down"
 msgstr "Leiser"
 
-#: shell/src/main.rs:3995
+#: shell/src/main.rs:4023
 msgctxt "volume action"
 msgid "Mute"
 msgstr "Stummschalten"
 
-#: shell/src/main.rs:3996 shell/src/qam_ui.rs:635
+#: shell/src/main.rs:4024 shell/src/qam_ui.rs:635
 msgid "Volume Up"
 msgstr "Lauter"
 
-#: shell/src/main.rs:4015 shell/src/qam_ui.rs:176 shell/src/qam_ui.rs:184
+#: shell/src/main.rs:4043 shell/src/qam_ui.rs:176 shell/src/qam_ui.rs:184
 #: shell/src/qam_ui.rs:204 shell/src/qam_ui.rs:393 shell/src/qam_ui.rs:431
 msgid "Unavailable"
 msgstr "Nicht verfügbar"
 
-#: shell/src/main.rs:4022 shell/src/qam_ui.rs:182 shell/src/volume_osd.rs:48
+#: shell/src/main.rs:4050 shell/src/qam_ui.rs:182 shell/src/volume_osd.rs:48
 msgctxt "volume state"
 msgid "Muted"
 msgstr "Stumm"
 
-#: shell/src/main.rs:4108
+#: shell/src/main.rs:4137
 msgid "No applications"
 msgstr "Keine Anwendungen"
 
-#: shell/src/main.rs:4111
+#: shell/src/main.rs:4140
 msgid "Add desktop file IDs to ~/.config/gamepad-shell/apps.list, or press Y to show everything that is installed."
 msgstr "Desktop-Datei-IDs zu ~/.config/gamepad-shell/apps.list hinzufügen oder Y drücken, um alles Installierte anzuzeigen."
 
-#: shell/src/main.rs:4145
+#: shell/src/main.rs:4174
 msgctxt "hint bar"
 msgid "Play"
 msgstr "Spielen"
 
-#: shell/src/main.rs:4147 shell/src/qam_ui.rs:743
+#: shell/src/main.rs:4176 shell/src/qam_ui.rs:743
 msgctxt "hint bar"
 msgid "Close"
 msgstr "Schließen"
 
-#: shell/src/main.rs:4148
+#: shell/src/main.rs:4177
 msgctxt "hint bar"
 msgid "Switch"
 msgstr "Wechseln"
 
-#: shell/src/main.rs:4396
+#: shell/src/main.rs:4427
 msgid "Switch app"
 msgstr "App wechseln"
 
-#: shell/src/main.rs:4413
+#: shell/src/main.rs:4444
 msgid "Nothing is running"
 msgstr "Nichts läuft"
 
-#: shell/src/main.rs:4414
+#: shell/src/main.rs:4445
 msgid "Press B to go back to your library."
 msgstr "B drücken, um zur Bibliothek zurückzukehren."
 
-#: shell/src/main.rs:4423
+#: shell/src/main.rs:4454
 msgctxt "hint bar"
 msgid "Switch to"
 msgstr "Wechseln zu"
 
-#: shell/src/main.rs:4424
+#: shell/src/main.rs:4455
 msgctxt "hint bar"
 msgid "Cancel"
 msgstr "Abbrechen"
 
-#: shell/src/main.rs:4425
+#: shell/src/main.rs:4456
 msgctxt "hint bar"
 msgid "Quit app"
 msgstr "App beenden"
 
-#: shell/src/main.rs:4428
+#: shell/src/main.rs:4459
 msgctxt "hint bar"
 msgid "Move"
 msgstr "Bewegen"
 
-#: shell/src/main.rs:4461
+#: shell/src/main.rs:4492
 msgid "Application"
 msgstr "Anwendung"
 
-#: shell/src/main.rs:4491
+#: shell/src/main.rs:4522
 msgid "Quit app"
 msgstr "App beenden"
 

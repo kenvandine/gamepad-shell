@@ -66,6 +66,10 @@ You get five tries. After that, each wrong PIN in a row makes the lock
 screen wait before you can try again — 30 seconds at first, doubling each
 time, up to an hour. Restarting the device doesn't reset the wait.
 
+To lock the device yourself, for example before handing it to someone
+else, open the power menu (the power icon in the status bar, or hold the
+power button) and choose **Lock Device**. It only appears once a PIN is set.
+
 To set, change or remove your PIN later, open **Settings > Security**
 (changing or removing it asks for the current PIN first). Forgotten your
 PIN? See [Troubleshooting](07-troubleshooting.md#i-forgot-my-device-pin).

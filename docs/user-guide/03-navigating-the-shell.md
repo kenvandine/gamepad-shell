@@ -331,7 +331,9 @@ A couple of buttons live on the device itself rather than as part of the
 controller layout:
 
 - **Power button**: press once to sleep/wake, or press and hold to bring
-  up a **Restart / Suspend / Power Off** menu.
+  up a **Restart / Suspend / Power Off** menu. Once you've set a device
+  PIN, the menu also has **Lock Device** at the top, which shows the lock
+  screen right away.
 - **Volume rocker**: raises/lowers the volume, with an on-screen level
   indicator.
 
