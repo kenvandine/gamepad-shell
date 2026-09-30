@@ -225,14 +225,32 @@ put it).
 
 ### Keyboard languages and options
 
-**Settings > Keyboard** is where you choose which languages the keyboard
-offers — US and UK English, Deutsch, Français, Español, Italiano,
-Português, Svenska, and Suomi — and turn **Word suggestions** (on by
+**Settings > Keyboard** is where you choose which keyboard layouts the
+on-screen keyboard offers, and turn **Word suggestions** (on by
 default) and **Swipe typing** (off by default) on or off. With more than
 one language enabled, the language button at the left of the bar above
 the keys (or a press of the right stick) switches between them. The page
 also has a **Try It** box for testing everything out, and a list of every
 controller button's job.
+
+The layouts available are:
+
+| Layout | Notes |
+| --- | --- |
+| **English (US)**, **English (UK)** | |
+| **Deutsch**, **Deutsch (Schweiz)** | QWERTZ; the Swiss layout has no ß |
+| **Français**, **Français (Belgique)** | AZERTY |
+| **Français (Suisse)**, **Français (Canada)** | QWERTZ and QWERTY with French accents |
+| **Español**, **Español (Latinoamérica)** | Both have Ñ; the Latin American layout moves ¿ ¡ and the accent keys |
+| **Português (Brasil)**, **Português (Portugal)** | Brazilian ABNT2 with Ç, and the Portuguese layout |
+| **Italiano**, **Svenska**, **Suomi** | |
+
+Every layout has its own word-suggestion dictionary, so predictions match
+the language you're typing in. Hold **A** on a letter to pick an accented
+version of it on any layout. Changing the shell's language in
+**Settings > Language** (see [below](#changing-the-language)) turns on and
+switches to the matching layout for you; any other layouts you've enabled
+stay enabled.
 
 Nothing you type is ever learned or saved, and the shell's own password
 fields never show suggestions.
@@ -241,6 +259,48 @@ fields never show suggestions.
 
 > 🖼️ **Screenshot needed:** `screenshots/52-settings-keyboard.png` — the
 > Settings > Keyboard page (Try It box, Typing toggles, Layouts list).
+
+## Changing the language
+
+**Settings > Language** sets the language of the whole shell — menus,
+Settings, the Quick Access Menu, the Store, and the on-screen keyboard's
+key labels. It is also passed on to Steam, games, and apps started from
+the shell, so games that support your language will pick it up.
+
+The languages available are:
+
+- **English (United States)**
+- **English (United Kingdom)**
+- **Deutsch** (German)
+- **Español** (Spanish)
+- **Français** (French)
+- **Português (Brasil)** (Brazilian Portuguese)
+
+Each is listed in its own language so you can always find yours, even if
+the screen is currently in a language you don't read. **System Default**
+at the top of the list goes back to whatever language the device was
+installed with.
+
+1. Open **Settings**, highlight **Language**, press **A**, then press
+   **Right** to move into the page.
+2. Highlight your language and press **A**. A check mark moves to it, and
+   the on-screen keyboard switches to the matching layout.
+3. Press **A** on **Restart Now**. The shell restarts in a second or two
+   in the new language. Anything you had open keeps running, but open
+   games and Steam stay in the old language until you quit and start them
+   again (or restart the device).
+
+If you'd rather not restart yet, just leave the page — the new language
+is used the next time the device starts.
+
+> ℹ️ Translations other than English are machine-generated drafts for now
+> and may contain mistakes; they'll be reviewed by native speakers.
+
+![Settings > Language, with Français checked and the Restart Now button highlighted.](screenshots/53-settings-language.png)
+
+> 🖼️ **Screenshot needed:** `screenshots/53-settings-language.png` — the
+> Settings > Language page with a non-default language checked and the
+> **Restart Now** button visible.
 
 ## Settings
 
@@ -258,7 +318,8 @@ across restarts:
 | **Display** | Resolution, refresh rate, and scale |
 | **Audio** | Which output device sound plays through, plus a test tone |
 | **Time** | Timezone and clock |
-| **Keyboard** | On-screen keyboard languages, word suggestions, and swipe typing |
+| **Language** | The language of the shell, and of games and apps started from it |
+| **Keyboard** | On-screen keyboard layouts, word suggestions, and swipe typing |
 | **Performance** | Power limit, GPU mode, and the Performance HUD |
 
 ![the Settings > Bluetooth page, showing "Saved & Paired Devices" and "Discovered Devices" sections (used again in (Chapter 6)(06-bluetooth-controllers.md)).](screenshots/20-settings-bluetooth.png)

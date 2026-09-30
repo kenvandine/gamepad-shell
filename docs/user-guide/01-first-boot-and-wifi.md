@@ -23,16 +23,22 @@ need a mouse, keyboard, or touchscreen at any point in this guide.
 
 This opens **Settings**. Its categories run down the left side of the
 screen: **About**, **Network**, **Bluetooth**, **Display**, **Audio**,
-**Time**, **Keyboard**, and **Performance**. Move up and down the list,
+**Time**, **Language**, **Keyboard**, and **Performance**. Move up and down the list,
 press **A** to open a category, then press **Right** to move into its
 page (**B** takes you back out to the list). **LB** / **RB** jump straight
 to the previous / next category from anywhere in Settings.
 
-![the full Settings screen, with all eight categories in the list down the left side and the About page open beside it.](screenshots/04-settings-home.png)
+![the full Settings screen, with all nine categories in the list down the left side and the About page open beside it.](screenshots/04-settings-home.png)
 
 > 🖼️ **Screenshot needed:** `screenshots/04-settings-home.png` — re-shoot
-> so the category list includes the new **Keyboard** entry (between Time
-> and Performance); the current image predates it.
+> so the category list includes the new **Language** and **Keyboard**
+> entries (between Time and Performance); the current image predates them.
+
+> 💡 **Prefer another language?** The shell is available in English (US
+> and UK), Deutsch, Español, Français, and Português (Brasil). See
+> [Changing the language](03-navigating-the-shell.md#changing-the-language)
+> to switch — it's a good idea to do it now, before signing into Steam, so
+> Steam starts in your language too.
 
 ## Connecting to Wi-Fi
 

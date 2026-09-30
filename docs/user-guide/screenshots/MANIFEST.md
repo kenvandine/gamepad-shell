@@ -63,6 +63,7 @@ regular photos are fine for the hardware/button close-ups.
 | 50 | `50-osk-accents.png` | Ch. 3 | Accent choices for a letter (e.g. é è ê ë ē ė ę after holding **A** on **E**) in the bar above the keys, first one highlighted |
 | 51 | `51-osk-swipe.png` | Ch. 3 | Swipe typing mid-gesture: the orange trail across the letters, previous word's alternatives in the bar above (turn on Settings > Keyboard > Swipe typing first) |
 | 52 | `52-settings-keyboard.png` | Ch. 3 | Settings > Keyboard page: Try It box, Word suggestions / Swipe typing toggles, Layouts list |
+| 53 | `53-settings-language.png` | Ch. 3 | Settings > Language page with a non-default language (e.g. Français) checked and the Restart Now button visible |
 
 ## Tips for consistent-looking shots
 

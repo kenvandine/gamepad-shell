@@ -20,7 +20,8 @@ installed.
 2. **[Signing into Steam](02-signing-into-steam.md)** — log into your Steam
    account and land in Big Picture mode, ready to play.
 3. **[Finding Your Way Around](03-navigating-the-shell.md)** — the Home
-   screen, the App Library, the Task Switcher, the Quick Access Menu, and
+   screen, the App Library, the Task Switcher, the Quick Access Menu, the
+   on-screen keyboard and its layouts, changing the language, and
    Settings.
 4. **[MSI Claw Controls](04-msi-claw-controls.md)** — button layout for the
    MSI Claw's built-in controller.
