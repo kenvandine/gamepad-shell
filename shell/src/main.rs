@@ -1303,6 +1303,15 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
 
     track_controller_fix_chord(state, button, pressed);
 
+    if modal_active(state) && button == PadButton::Guide {
+        // Keep Guide's state true while a modal owns the buttons, and
+        // make sure a hold or tap that straddles it opens nothing.
+        state.guide_down.set(pressed);
+        state.guide_chord_consumed.set(true);
+        if let Some(source) = state.guide_hold_source.borrow_mut().take() {
+            source.remove();
+        }
+    }
     if state.lock.is_locked() {
         if pressed {
             state.lock.handle_button(button);
