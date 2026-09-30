@@ -215,13 +215,14 @@ change is rare, so this is acceptable.
   launchers). We can't fix that, but the spike records how Steam, an SDL
   game and a GTK game actually behave with `LANG=es_ES.UTF-8` on Core.
 
-**Steam.** Steam and Proton games mostly take their language from Steam's
-own client language setting, not from `LANG`. Include a v1 stretch goal: on
-language change, also launch Steam with `-language <name>` (spanish,
-french, german, brazilian, english) through the existing gamepadui launch
-override. If that isn't enough, set Steam's `Language` registry value
-through the existing `steam-shortcuts` access. Confirm which works in the
-spike.
+**Steam.** Working assumption: Steam honours `LANG` when it starts, so the
+session-wide locale above covers it with no Steam-specific code (to be
+verified later by the maintainer). Steam only reads it at startup, so
+after a language change it follows the new language on its next launch.
+If the check shows Steam keeps its own client language instead, fall
+back to launching it with `-language <name>` (spanish, french, german,
+brazilian, english) through the gamepadui launch override, or to setting
+its `Language` registry value through the `steam-shortcuts` access.
 
 ---
 
@@ -423,7 +424,7 @@ enabling on language change is done in §4.3.
    * (b) shell self re-exec with the compositor;
    * (c) `gamepadd` → localed (`locale-control`) and → the user manager's
      `SetEnvironment`, and how Steam, an SDL game and a GTK game behave
-     with the new `LANG` on Core, including Steam's `-language`.
+     with the new `LANG` on Core (Steam's check is deferred, §3.4).
 1. **Plumbing**: `i18n.rs` (glib-sys and libc externs), `po/` and meson,
    `.deb`/snap install of the `.mo` files and staged locales, and an empty
    `.pot`. There is no visible change yet.
@@ -463,6 +464,7 @@ enabling on language change is done in §4.3.
 * Whether `gamepadd` can update the running user manager's environment
   under strict confinement, or whether a language change needs a full
   session restart.
-* Whether Steam's language should follow the shell automatically
-  (`-language` or its registry value), or stay a Steam-side setting.
+* Whether Steam honours `LANG` at startup, as assumed (§3.4). The
+  maintainer will check; the `-language`/registry fallback is only
+  needed if it doesn't.
 
