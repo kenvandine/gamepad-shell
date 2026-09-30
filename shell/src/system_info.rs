@@ -6,7 +6,11 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-const UNKNOWN: &str = "Unknown";
+use crate::i18n::{fmt, gettext};
+
+fn unknown() -> String {
+    gettext("Unknown")
+}
 
 fn read_trimmed(path: &str) -> Option<String> {
     std::fs::read_to_string(path).ok().map(|s| s.trim().to_string())
@@ -20,7 +24,7 @@ pub fn device_model() -> String {
         (Some(vendor), Some(product)) => format!("{vendor} {product}"),
         (Some(vendor), None) => vendor,
         (None, Some(product)) => product,
-        (None, None) => UNKNOWN.to_string(),
+        (None, None) => unknown(),
     }
 }
 
@@ -32,7 +36,7 @@ pub fn kernel_version() -> String {
         Ok(output) if output.status.success() => {
             String::from_utf8_lossy(&output.stdout).trim().to_string()
         }
-        _ => UNKNOWN.to_string(),
+        _ => unknown(),
     }
 }
 
@@ -52,7 +56,7 @@ pub fn os_pretty_name() -> String {
             return contents;
         }
     }
-    UNKNOWN.to_string()
+    unknown()
 }
 
 /// /proc/cpuinfo has no fixed schema across architectures; "model name"
@@ -72,7 +76,7 @@ pub fn parse_cpu_model(cpuinfo: &str) -> Option<String> {
 }
 
 pub fn cpu_model() -> String {
-    std::fs::read_to_string("/proc/cpuinfo").ok().and_then(|c| parse_cpu_model(&c)).unwrap_or_else(|| UNKNOWN.to_string())
+    std::fs::read_to_string("/proc/cpuinfo").ok().and_then(|c| parse_cpu_model(&c)).unwrap_or_else(unknown)
 }
 
 /// "Used" is MemTotal - MemAvailable, the same estimate `free -h` and
@@ -101,7 +105,7 @@ pub fn parse_meminfo_kib(meminfo: &str) -> Option<(u64, u64)> {
 pub fn format_memory_summary(total_kib: u64, available_kib: u64) -> String {
     let total_gib = total_kib as f64 / (1024.0 * 1024.0);
     let used_gib = (total_kib - available_kib) as f64 / (1024.0 * 1024.0);
-    format!("{used_gib:.1} GiB used of {total_gib:.1} GiB")
+    fmt(&gettext("{used_gib} GiB used of {total_gib} GiB"), &[("used_gib", &format!("{used_gib:.1}")), ("total_gib", &format!("{total_gib:.1}"))])
 }
 
 pub fn memory_summary() -> String {
@@ -109,7 +113,7 @@ pub fn memory_summary() -> String {
         .ok()
         .and_then(|c| parse_meminfo_kib(&c))
         .map(|(total, available)| format_memory_summary(total, available))
-        .unwrap_or_else(|| UNKNOWN.to_string())
+        .unwrap_or_else(unknown)
 }
 
 /// Via `nix::sys::statvfs` rather than a raw libc `statvfs` binding.
@@ -125,12 +129,12 @@ pub fn memory_summary() -> String {
 pub fn storage_summary() -> String {
     let path = std::env::var("SNAP_COMMON").unwrap_or_else(|_| "/".to_string());
     let Ok(info) = nix::sys::statvfs::statvfs(path.as_str()) else {
-        return UNKNOWN.to_string();
+        return unknown();
     };
 
     let total_gib = info.blocks() as f64 * info.fragment_size() as f64 / (1024.0 * 1024.0 * 1024.0);
     let free_gib = info.blocks_available() as f64 * info.fragment_size() as f64 / (1024.0 * 1024.0 * 1024.0);
-    format!("{free_gib:.0} GiB free of {total_gib:.0} GiB")
+    fmt(&gettext("{free_gib} GiB free of {total_gib} GiB"), &[("free_gib", &format!("{free_gib:.0}")), ("total_gib", &format!("{total_gib:.0}"))])
 }
 
 /// Best-effort: the kernel driver bound to the primary GPU, read straight
@@ -163,7 +167,7 @@ pub fn gpu_driver() -> String {
     primary_gpu_device_dir()
         .and_then(|dir| std::fs::read_to_string(dir.join("uevent")).ok())
         .and_then(|c| parse_gpu_driver(&c))
-        .unwrap_or_else(|| UNKNOWN.to_string())
+        .unwrap_or_else(unknown)
 }
 
 // ------------------------------------------------------- live usage (About)

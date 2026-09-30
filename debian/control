@@ -4,6 +4,7 @@ Priority: optional
 Maintainer: Ken VanDine <ken.vandine@canonical.com>
 Build-Depends: cargo,
                debhelper-compat (= 13),
+               gettext (>= 0.24),
                libadwaita-1-dev (>= 1.4),
                libglib2.0-dev (>= 2.76),
                libglm-dev,

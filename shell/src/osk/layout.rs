@@ -25,6 +25,8 @@
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
+use crate::i18n::N_;
+
 /// One key-width unit, in the quarter-units `Key::width` is measured in.
 pub const U: u8 = 4;
 
@@ -480,7 +482,7 @@ const US_NUMBER_ROW: &str = "`~ 1! 2@ 3# 4$ 5% 6^ 7& 8* 9( 0) -_ =+";
 const LAYOUTS: &[LayoutSpec] = &[
     LayoutSpec {
         id: "us",
-        name: "English (US)",
+        name: N_("English (US)"),
         short: "EN",
         lang: "en",
         letters: LettersSpec {
@@ -492,7 +494,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "gb",
-        name: "English (UK)",
+        name: N_("English (UK)"),
         short: "GB",
         lang: "en",
         letters: LettersSpec {
@@ -504,7 +506,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "de",
-        name: "Deutsch",
+        name: N_("Deutsch"),
         short: "DE",
         lang: "de",
         letters: LettersSpec {
@@ -518,8 +520,20 @@ const LAYOUTS: &[LayoutSpec] = &[
         },
     },
     LayoutSpec {
+        id: "ch",
+        name: N_("Deutsch (Schweiz)"),
+        short: "CH",
+        lang: "de",
+        letters: LettersSpec {
+            row0: "§° 1+ 2\" 3* 4ç 5% 6& 7/ 8( 9) 0= '? ^`",
+            row1: "q w e r t z u i o p ü ¨!",
+            row2: "a s d f g h j k l ö ä $£",
+            row3: "<> y x c v b n m ,; .: -_",
+        },
+    },
+    LayoutSpec {
         id: "fr",
-        name: "Fran\u{e7}ais",
+        name: N_("Fran\u{e7}ais"),
         short: "FR",
         lang: "fr",
         letters: LettersSpec {
@@ -532,20 +546,68 @@ const LAYOUTS: &[LayoutSpec] = &[
         },
     },
     LayoutSpec {
+        id: "ch-fr",
+        name: N_("Français (Suisse)"),
+        short: "CF",
+        lang: "fr",
+        letters: LettersSpec {
+            row0: "§° 1+ 2\" 3* 4ç 5% 6& 7/ 8( 9) 0= '? ^`",
+            row1: "q w e r t z u i o p è ¨!",
+            row2: "a s d f g h j k l é à $£",
+            row3: "<> y x c v b n m ,; .: -_",
+        },
+    },
+    LayoutSpec {
+        id: "be",
+        name: N_("Français (Belgique)"),
+        short: "BE",
+        lang: "fr",
+        letters: LettersSpec {
+            row0: "²³ 1& 2é 3\" 4' 5( 6§ 7è 8! 9ç 0à )° -_",
+            row1: "a z e r t y u i o p ^¨ $*",
+            row2: "q s d f g h j k l m ù µ£",
+            row3: "<> w x c v b n ,? .; :/ =+",
+        },
+    },
+    LayoutSpec {
+        id: "ca-fr",
+        name: N_("Français (Canada)"),
+        short: "CA",
+        lang: "fr",
+        letters: LettersSpec {
+            row0: "`~ 1! 2@ 3# 4$ 5% 6? 7& 8* 9( 0) -_ =+",
+            row1: "q w e r t y u i o p ^¨ çÇ",
+            row2: "a s d f g h j k l ;: èÈ àÀ",
+            row3: "ùÙ z x c v b n m ,' .\" éÉ",
+        },
+    },
+    LayoutSpec {
         id: "es",
-        name: "Espa\u{f1}ol",
+        name: N_("Espa\u{f1}ol"),
         short: "ES",
         lang: "es",
         letters: LettersSpec {
-            row0: US_NUMBER_ROW,
-            row1: "q w e r t y u i o p ¡¿ ºª ç",
-            row2: "a s d f g h j k l ñ '\"",
-            row3: "z x c v b n m ,; .: /?",
+            row0: "ºª 1! 2\" 3· 4$ 5% 6& 7/ 8( 9) 0= '? ¡¿",
+            row1: "q w e r t y u i o p `^ +*",
+            row2: "a s d f g h j k l ñ ´¨ çÇ",
+            row3: "<> z x c v b n m ,; .: -_",
+        },
+    },
+    LayoutSpec {
+        id: "latam",
+        name: N_("Español (Latinoamérica)"),
+        short: "LA",
+        lang: "es",
+        letters: LettersSpec {
+            row0: "|° 1! 2\" 3# 4$ 5% 6& 7/ 8( 9) 0= '? ¿¡",
+            row1: "q w e r t y u i o p ´¨ +*",
+            row2: "a s d f g h j k l ñ [{ ]}",
+            row3: "<> z x c v b n m ,; .: -_",
         },
     },
     LayoutSpec {
         id: "it",
-        name: "Italiano",
+        name: N_("Italiano"),
         short: "IT",
         lang: "it",
         letters: LettersSpec {
@@ -557,19 +619,33 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "pt",
-        name: "Portugu\u{ea}s",
+        name: N_("Português (Portugal)"),
         short: "PT",
         lang: "pt",
         letters: LettersSpec {
-            row0: US_NUMBER_ROW,
-            row1: "q w e r t y u i o p [{ ]} \\|",
-            row2: "a s d f g h j k l ç '\"",
-            row3: "z x c v b n m ,< .> /?",
+            row0: "\\| 1! 2\" 3# 4$ 5% 6& 7/ 8( 9) 0= '? «»",
+            row1: "q w e r t y u i o p +* ´`",
+            row2: "a s d f g h j k l ç ºª ~^",
+            row3: "<> z x c v b n m ,; .: -_",
+        },
+    },
+    LayoutSpec {
+        id: "br",
+        name: N_("Português (Brasil)"),
+        short: "BR",
+        lang: "pt",
+        letters: LettersSpec {
+            row0: "'\" 1! 2@ 3# 4$ 5% 6¨ 7& 8* 9( 0) -_ =+",
+            row1: "q w e r t y u i o p ´` [{",
+            row2: "a s d f g h j k l ç ~^ ]}",
+            // ABNT2's extra `/?` key kept; its `\|` key (left of z) does
+            // not fit a letters row, and both are one tap on Symbols.
+            row3: "z x c v b n m ,< .> ;: /?",
         },
     },
     LayoutSpec {
         id: "sv",
-        name: "Svenska",
+        name: N_("Svenska"),
         short: "SV",
         lang: "sv",
         letters: SWEDISH_FINNISH_LETTERS,
@@ -579,7 +655,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     // word list, not Swedish.
     LayoutSpec {
         id: "fi",
-        name: "Suomi",
+        name: N_("Suomi"),
         short: "FI",
         lang: "fi",
         letters: SWEDISH_FINNISH_LETTERS,
@@ -628,10 +704,18 @@ pub fn for_locale(locale: &str) -> Option<&'static Layout> {
     let lang = parts.next().unwrap_or("").to_ascii_lowercase();
     let territory = parts.next().unwrap_or("").to_ascii_lowercase();
 
-    if lang == "en" && territory == "gb" {
-        return by_id("gb");
+    match (lang.as_str(), territory.as_str()) {
+        ("en", "gb") => by_id("gb"),
+        ("de", "ch") => by_id("ch"),
+        ("fr", "ch") => by_id("ch-fr"),
+        ("fr", "be") => by_id("be"),
+        ("fr", "ca") => by_id("ca-fr"),
+        ("es", "es") | ("es", "") => by_id("es"),
+        ("es", _) => by_id("latam"),
+        ("pt", "br") => by_id("br"),
+        ("pt", "pt") | ("pt", "") => by_id("pt"),
+        _ => all().iter().find(|layout| layout.lang == lang),
     }
-    all().iter().find(|layout| layout.lang == lang)
 }
 
 /// Every character any layer of any layout can type, in any shift state,
@@ -821,14 +905,33 @@ mod tests {
     }
 
     #[test]
+    fn layout_badges_are_unique() {
+        let badges: HashSet<_> = all().iter().map(|l| l.short).collect();
+        assert_eq!(badges.len(), all().len());
+    }
+
+    #[test]
     fn locale_matching() {
         assert_eq!(for_locale("de_DE.UTF-8").map(|l| l.id), Some("de"));
         assert_eq!(for_locale("de_AT").map(|l| l.id), Some("de"));
+        assert_eq!(for_locale("de_CH.UTF-8").map(|l| l.id), Some("ch"));
         assert_eq!(for_locale("en_GB.UTF-8").map(|l| l.id), Some("gb"));
         assert_eq!(for_locale("en_US.UTF-8").map(|l| l.id), Some("us"));
+        assert_eq!(for_locale("es_ES.UTF-8").map(|l| l.id), Some("es"));
+        assert_eq!(for_locale("es_MX.UTF-8").map(|l| l.id), Some("latam"));
+        assert_eq!(for_locale("es_AR").map(|l| l.id), Some("latam"));
+        assert_eq!(for_locale("es_CO").map(|l| l.id), Some("latam"));
+        assert_eq!(for_locale("es_CL").map(|l| l.id), Some("latam"));
+        assert_eq!(for_locale("es_419").map(|l| l.id), Some("latam"));
+        assert_eq!(for_locale("fr_FR.UTF-8").map(|l| l.id), Some("fr"));
+        assert_eq!(for_locale("fr_CH.UTF-8").map(|l| l.id), Some("ch-fr"));
+        assert_eq!(for_locale("fr_BE.UTF-8").map(|l| l.id), Some("be"));
+        assert_eq!(for_locale("fr_CA.UTF-8").map(|l| l.id), Some("ca-fr"));
         assert_eq!(for_locale("fi_FI.UTF-8").map(|l| l.id), Some("fi"), "Finnish must not get Swedish predictions");
         assert_eq!(for_locale("sv_SE.UTF-8").map(|l| l.id), Some("sv"));
-        assert_eq!(for_locale("pt_BR.UTF-8").map(|l| l.id), Some("pt"));
+        assert_eq!(for_locale("pt_BR.UTF-8").map(|l| l.id), Some("br"));
+        assert_eq!(for_locale("pt_PT.UTF-8").map(|l| l.id), Some("pt"));
+        assert_eq!(for_locale("pt.UTF-8").map(|l| l.id), Some("pt"));
         assert_eq!(for_locale("ja_JP.UTF-8"), None);
         assert_eq!(for_locale("C"), None);
     }

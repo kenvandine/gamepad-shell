@@ -19,6 +19,7 @@ use gio::prelude::*;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
+use gp_shell::i18n::gettext;
 use gp_shell::osk::EmbeddedOsk;
 use gp_shell::timedate_manager::{self, TimedateEvent, TimedateManagerClient};
 use gp_shell::CHANNEL_POLL;
@@ -83,8 +84,8 @@ fn twelve_hour_now(state: &Rc<TimePageState>) -> bool {
 }
 
 fn refresh_clock_format_button(state: &Rc<TimePageState>) {
-    let label = if twelve_hour_now(state) { "Clock: 12-hour" } else { "Clock: 24-hour" };
-    state.clock_format_button.set_label(label);
+    let label = if twelve_hour_now(state) { gettext("Clock: 12-hour") } else { gettext("Clock: 24-hour") };
+    state.clock_format_button.set_label(&label);
     state.clock_format_button.set_sensitive(state.gamepad_settings.is_some());
 }
 
@@ -101,7 +102,7 @@ fn refresh_state(state: &Rc<TimePageState>) {
 
     mark_timezone_selected(state, tz.as_deref());
 
-    state.ntp_button.set_label(timedate_manager::ntp_button_label(ntp));
+    state.ntp_button.set_label(&timedate_manager::ntp_button_label(ntp));
     if ntp {
         state.ntp_button.add_css_class("current");
     } else {
@@ -118,7 +119,7 @@ fn apply_tz_filter(state: &Rc<TimePageState>) {
 
     let all_zones = state.all_timezones.borrow();
     if all_zones.is_empty() {
-        let label = gtk::Label::new(Some("Could not list timezones."));
+        let label = gtk::Label::new(Some(&gettext("Could not list timezones.")));
         label.add_css_class("settings-status-label");
         state.tz_list.append(&label);
         return;
@@ -128,7 +129,7 @@ fn apply_tz_filter(state: &Rc<TimePageState>) {
     let matches: Vec<&String> = all_zones.iter().filter(|name| filter.is_empty() || name.to_lowercase().contains(&filter)).collect();
 
     if matches.is_empty() {
-        let label = gtk::Label::new(Some("No timezones match."));
+        let label = gtk::Label::new(Some(&gettext("No timezones match.")));
         label.add_css_class("settings-status-label");
         state.tz_list.append(&label);
         return;
@@ -191,7 +192,7 @@ pub fn build_time_settings_page() -> (gtk::Widget, EmbeddedOsk) {
     status_label.add_css_class("settings-status-label");
     status_label.set_visible(!timedate.is_available());
     if !timedate.is_available() {
-        status_label.set_text("timedated is not available.");
+        status_label.set_text(&gettext("timedated is not available."));
     }
     root.append(&status_label);
 
@@ -202,29 +203,31 @@ pub fn build_time_settings_page() -> (gtk::Widget, EmbeddedOsk) {
     current_label.set_halign(gtk::Align::Start);
     content.append(&current_label);
 
-    let ntp_button = gtk::Button::with_label("Network Time");
+    let ntp_button = gtk::Button::with_label(&gettext("Network Time"));
     ntp_button.add_css_class("settings-option-row");
     content.append(&ntp_button);
 
-    let clock_format_button = gtk::Button::with_label("Clock: 24-hour");
+    let clock_format_button = gtk::Button::with_label(&gettext("Clock: 24-hour"));
     clock_format_button.add_css_class("settings-option-row");
     content.append(&clock_format_button);
 
     let manual_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    let date_entry = build_manual_entry("Date, e.g. 2026-07-31");
-    let time_entry = build_manual_entry("Time (24h), e.g. 14:30");
+    let date_entry_placeholder = gettext("Date, e.g. 2026-07-31");
+    let time_entry_placeholder = gettext("Time (24h), e.g. 14:30");
+    let date_entry = build_manual_entry(&date_entry_placeholder);
+    let time_entry = build_manual_entry(&time_entry_placeholder);
     manual_box.append(&date_entry);
     manual_box.append(&time_entry);
 
     let manual_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    let set_button = gtk::Button::with_label("Set");
+    let set_button = gtk::Button::with_label(&gettext("Set"));
     set_button.add_css_class("settings-option-row");
     manual_buttons.append(&set_button);
     manual_box.append(&manual_buttons);
 
     content.append(&manual_box);
 
-    let change_tz_button = gtk::Button::with_label("Change Timezone");
+    let change_tz_button = gtk::Button::with_label(&gettext("Change Timezone"));
     change_tz_button.add_css_class("settings-option-row");
     content.append(&change_tz_button);
 
@@ -234,18 +237,18 @@ pub fn build_time_settings_page() -> (gtk::Widget, EmbeddedOsk) {
     let tz_section = gtk::Box::new(gtk::Orientation::Vertical, 10);
     tz_section.set_visible(false);
 
-    let tz_heading = gtk::Label::new(Some("Choose a Timezone"));
+    let tz_heading = gtk::Label::new(Some(&gettext("Choose a Timezone")));
     tz_heading.add_css_class("settings-section-title");
     tz_heading.set_halign(gtk::Align::Start);
     tz_section.append(&tz_heading);
 
-    let tz_hint = gtk::Label::new(Some("Selecting a timezone applies it immediately."));
+    let tz_hint = gtk::Label::new(Some(&gettext("Selecting a timezone applies it immediately.")));
     tz_hint.add_css_class("settings-option-description");
     tz_hint.set_halign(gtk::Align::Start);
     tz_section.append(&tz_hint);
 
     let tz_filter_entry = gtk::Entry::new();
-    tz_filter_entry.set_placeholder_text(Some("Type to filter, e.g. \u{201c}denver\u{201d} or \u{201c}europe\u{201d}\u{2026}"));
+    tz_filter_entry.set_placeholder_text(Some(&gettext("Type to filter, e.g. \u{201c}denver\u{201d} or \u{201c}europe\u{201d}\u{2026}")));
     tz_filter_entry.add_css_class("settings-entry");
     tz_section.append(&tz_filter_entry);
 
@@ -350,7 +353,7 @@ pub fn build_time_settings_page() -> (gtk::Widget, EmbeddedOsk) {
 
             let Some(local) = parse_local_datetime(&date_text, &time_text) else {
                 state.status_label.set_visible(true);
-                state.status_label.set_text("Enter the date as YYYY-MM-DD and time as HH:MM.");
+                state.status_label.set_text(&gettext("Enter the date as YYYY-MM-DD and time as HH:MM."));
                 return;
             };
 

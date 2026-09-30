@@ -45,6 +45,7 @@ use gtk::prelude::*;
 
 use gp_shell::app_store::{self, CatalogGame, FetchResult, InstallEvent};
 use gp_shell::gamepad::PadButton;
+use gp_shell::i18n::{fmt, gettext, pgettext};
 use gp_shell::osk::EmbeddedOsk;
 use gp_shell::snapd_client::{self, InstalledSnap};
 use gp_shell::CHANNEL_POLL;
@@ -341,7 +342,7 @@ fn refresh_catalog(state: &Rc<StorePageState>) {
         return;
     }
 
-    state.browse_status.set_text("Refreshing catalog\u{2026}");
+    state.browse_status.set_text(&gettext("Refreshing catalog\u{2026}"));
     state.browse_status.set_visible(state.catalog.borrow().is_empty());
 
     let rx = app_store::fetch_async();
@@ -357,7 +358,7 @@ fn refresh_catalog(state: &Rc<StorePageState>) {
         Ok(FetchResult::Err(error)) => {
             *store_state.fetch_poll_source.borrow_mut() = None;
             if store_state.catalog.borrow().is_empty() {
-                store_state.browse_status.set_text(&format!("Could not load the store catalog: {error}"));
+                store_state.browse_status.set_text(&fmt(&gettext("Could not load the store catalog: {error}"), &[("error", &error)]));
                 store_state.browse_status.set_visible(true);
             } else {
                 // Stale-but-present cache is still useful; log rather
@@ -423,7 +424,7 @@ fn build_game_card(state: &Rc<StorePageState>, game: &CatalogGame, installed: &[
     card_box.append(&label);
 
     if app_store::is_installed(installed, game) {
-        let badge = gtk::Label::new(Some("Installed"));
+        let badge = gtk::Label::new(Some(&gettext("Installed")));
         badge.add_css_class("pinned-badge");
         badge.set_halign(gtk::Align::Center);
         card_box.append(&badge);
@@ -451,11 +452,12 @@ fn apply_search_filter(state: &Rc<StorePageState>) {
 fn show_detail(state: &Rc<StorePageState>, game: CatalogGame) {
     close_screenshot_popover(state);
     state.detail_title.set_text(&game.title);
-    state.detail_publisher.set_text(if game.publisher.is_empty() {
-        "Ubuntu Store"
+    let publisher = if game.publisher.is_empty() {
+        gettext("Ubuntu Store")
     } else {
-        &game.publisher
-    });
+        game.publisher.clone()
+    };
+    state.detail_publisher.set_text(&publisher);
     state.detail_summary.set_text(&game.summary);
     state.detail_description.set_text(&game.description);
 
@@ -628,11 +630,12 @@ fn update_detail_buttons(state: &Rc<StorePageState>) {
 
     state.detail_install_button.set_visible(!installed && !busy);
     state.detail_install_button.set_sensitive(snapd_ok);
-    state.detail_install_button.set_label(if snapd_ok {
-        "Install"
+    let install_label = if snapd_ok {
+        pgettext("button", "Install")
     } else {
-        "Store unavailable"
-    });
+        gettext("Store unavailable")
+    };
+    state.detail_install_button.set_label(&install_label);
 
     let removable = app_store::is_removable(&state.model_snaps.borrow(), &game);
     state.detail_remove_button.set_visible(installed && removable && !busy);
@@ -648,7 +651,7 @@ fn update_detail_buttons(state: &Rc<StorePageState>) {
 
 fn start_install_ui(state: &Rc<StorePageState>) {
     let Some(game) = state.current_game.borrow().clone() else { return };
-    begin_install_or_remove(state, app_store::start_install(game), "Installing\u{2026}");
+    begin_install_or_remove(state, app_store::start_install(game), &gettext("Installing\u{2026}"));
 }
 
 fn start_remove_ui(state: &Rc<StorePageState>) {
@@ -656,7 +659,7 @@ fn start_remove_ui(state: &Rc<StorePageState>) {
     if !app_store::is_removable(&state.model_snaps.borrow(), &game) {
         return;
     }
-    begin_install_or_remove(state, app_store::start_remove(game), "Removing\u{2026}");
+    begin_install_or_remove(state, app_store::start_remove(game), &gettext("Removing\u{2026}"));
 }
 
 fn begin_install_or_remove(state: &Rc<StorePageState>, rx: Receiver<InstallEvent>, initial_label: &str) {
@@ -695,7 +698,7 @@ fn begin_install_or_remove(state: &Rc<StorePageState>, rx: Receiver<InstallEvent
         }
         Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
         Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-            finish_install_or_remove(&store_state, Some("lost contact with snapd".to_string()));
+            finish_install_or_remove(&store_state, Some(gettext("lost contact with snapd")));
             glib::ControlFlow::Break
         }
     });
@@ -713,7 +716,7 @@ fn finish_install_or_remove(state: &Rc<StorePageState>, error: Option<String>) {
     update_detail_buttons(state);
 
     if let Some(error) = error {
-        state.detail_status.set_text(&format!("Failed: {error}"));
+        state.detail_status.set_text(&fmt(&gettext("Failed: {error}"), &[("error", &error)]));
         state.detail_status.set_visible(true);
     } else if let Some(callback) = state.on_changed.borrow().as_ref() {
         callback();
@@ -948,12 +951,12 @@ fn build_detail_page() -> (
     root.append(&description);
 
     let action_row = gtk::Box::new(gtk::Orientation::Horizontal, 16);
-    let install_button = gtk::Button::with_label("Install");
+    let install_button = gtk::Button::with_label(&pgettext("button", "Install"));
     install_button.add_css_class("settings-tile");
-    let remove_button = gtk::Button::with_label("Remove");
+    let remove_button = gtk::Button::with_label(&pgettext("button", "Remove"));
     remove_button.add_css_class("settings-tile");
     remove_button.add_css_class("destructive-action");
-    let not_removable_note = gtk::Label::new(Some("Part of the base system \u{2014} cannot be removed."));
+    let not_removable_note = gtk::Label::new(Some(&gettext("Part of the base system \u{2014} cannot be removed.")));
     not_removable_note.add_css_class("settings-status-label");
     action_row.append(&install_button);
     action_row.append(&remove_button);
@@ -1008,13 +1011,13 @@ pub fn build_store_page() -> Rc<StorePageState> {
     let search_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     search_row.add_css_class("store-search-row");
     let search_entry = gtk::Entry::new();
-    search_entry.set_placeholder_text(Some("Search games\u{2026}"));
+    search_entry.set_placeholder_text(Some(&gettext("Search games\u{2026}")));
     search_entry.add_css_class("settings-entry");
     search_entry.set_hexpand(true);
     search_row.append(&search_entry);
     browse_root.append(&search_row);
 
-    let empty_label = gtk::Label::new(Some("No games match your search."));
+    let empty_label = gtk::Label::new(Some(&gettext("No games match your search.")));
     empty_label.add_css_class("settings-status-label");
     empty_label.set_visible(false);
     browse_root.append(&empty_label);
@@ -1096,7 +1099,7 @@ pub fn build_store_page() -> Rc<StorePageState> {
     // and would otherwise anchor near wherever the screenshot happens to
     // sit on the (scrollable) detail page rather than the middle of the
     // actual display.
-    let screenshot_popover_hint = gtk::Label::new(Some("B to close \u{2022} \u{2039}/\u{203A}, LB/RB, or left stick to browse"));
+    let screenshot_popover_hint = gtk::Label::new(Some(&gettext("B to close \u{2022} \u{2039}/\u{203A}, LB/RB, or left stick to browse")));
     screenshot_popover_hint.add_css_class("store-screenshot-popover-hint");
 
     let screenshot_popover_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -1202,5 +1205,3 @@ pub fn build_store_page() -> Rc<StorePageState> {
     }
     state
 }
-
-

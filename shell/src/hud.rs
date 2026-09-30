@@ -31,6 +31,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
 
 use gp_shell::ipc::IpcHandle;
+use gp_shell::i18n::{fmt, gettext};
 use gp_shell::settings_perf_ui::{self, Corner, Histogram};
 use gp_shell::system_info::{self, CpuTicks};
 use gp_shell::status_client;
@@ -117,11 +118,13 @@ fn refresh_detail_metrics(hud: &Rc<Hud>) {
     // amdgpu only - see gpu_usage_percent()'s own doc comment. "--%" on
     // this Claw's own i915/xe hardware is the honest answer, not a bug.
     let gpu_text = system_info::gpu_usage_percent().map(|percent| format!("{percent:.0}%")).unwrap_or_else(|| "--%".to_string());
-    hud.cpu_gpu_label.set_text(&format!("CPU {cpu_text}  ·  GPU {gpu_text}"));
+    hud.cpu_gpu_label
+        .set_text(&fmt(&gettext("CPU {cpu}  \u{b7}  GPU {gpu}"), &[("cpu", &cpu_text), ("gpu", &gpu_text)]));
 
     let battery_text =
         status_client::battery_discharge_watts().map(|watts| format!("{watts:.1} W")).unwrap_or_else(|| "--".to_string());
-    hud.battery_label.set_text(&format!("Battery: {battery_text}"));
+    hud.battery_label
+        .set_text(&fmt(&gettext("Battery: {watts}"), &[("watts", &battery_text)]));
 }
 
 /// Direct fan-out target for main.rs's IPC dispatch, alongside
@@ -132,9 +135,10 @@ pub fn handle_ipc_command(hud: &Rc<Hud>, command: &str) {
     if let Some(rest) = command.strip_prefix("perf-report ") {
         if let Some(fields) = settings_perf_ui::parse_report_fields(rest) {
             let text = if fields.count == 0 || fields.mean_ms <= 0.0 {
-                "-- FPS".to_string()
+                gettext("-- FPS")
             } else {
-                format!("{:.0} FPS", 1000.0 / fields.mean_ms)
+                let fps = format!("{:.0}", 1000.0 / fields.mean_ms);
+                fmt(&gettext("{fps} FPS"), &[("fps", &fps)])
             };
             hud.fps_label.set_text(&text);
         }
@@ -269,7 +273,7 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
     root.add_css_class("perf-hud-panel");
 
-    let fps_label = gtk::Label::new(Some("-- FPS"));
+    let fps_label = gtk::Label::new(Some(&gettext("-- FPS")));
     fps_label.add_css_class("perf-hud-fps");
     fps_label.set_halign(gtk::Align::Start);
     root.append(&fps_label);
@@ -281,11 +285,11 @@ pub fn build(app: &adw::Application, ipc: IpcHandle) -> Rc<Hud> {
     root.append(&histogram_area);
 
     let detail_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    let cpu_gpu_label = gtk::Label::new(Some("CPU --%  ·  GPU --%"));
+    let cpu_gpu_label = gtk::Label::new(Some(&gettext("CPU --%  \u{b7}  GPU --%")));
     cpu_gpu_label.add_css_class("perf-hud-detail");
     cpu_gpu_label.set_halign(gtk::Align::Start);
     detail_box.append(&cpu_gpu_label);
-    let battery_label = gtk::Label::new(Some("Battery: --"));
+    let battery_label = gtk::Label::new(Some(&gettext("Battery: --")));
     battery_label.add_css_class("perf-hud-detail");
     battery_label.set_halign(gtk::Align::Start);
     detail_box.append(&battery_label);

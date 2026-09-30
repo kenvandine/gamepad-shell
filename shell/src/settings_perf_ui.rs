@@ -24,6 +24,7 @@ use gio::prelude::*;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
+use gp_shell::i18n::{fmt, gettext, ngettext, pgettext};
 use gp_shell::ipc::IpcHandle;
 use gp_shell::tdp_manager::TdpManagerClient;
 
@@ -105,12 +106,12 @@ impl Corner {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Corner::TopLeft => "Top Left",
-            Corner::TopRight => "Top Right",
-            Corner::BottomLeft => "Bottom Left",
-            Corner::BottomRight => "Bottom Right",
+            Corner::TopLeft => gettext("Top Left"),
+            Corner::TopRight => gettext("Top Right"),
+            Corner::BottomLeft => gettext("Bottom Left"),
+            Corner::BottomRight => gettext("Bottom Right"),
         }
     }
 }
@@ -142,11 +143,11 @@ impl HudLevel {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            HudLevel::Off => "Off",
-            HudLevel::Simple => "Simple",
-            HudLevel::Detailed => "Detailed",
+            HudLevel::Off => pgettext("hud level", "Off"),
+            HudLevel::Simple => gettext("Simple"),
+            HudLevel::Detailed => gettext("Detailed"),
         }
     }
 
@@ -235,14 +236,15 @@ pub fn parse_report_fields(rest: &str) -> Option<ReportFields> {
 fn parse_report_summary(rest: &str) -> Option<String> {
     let fields = parse_report_fields(rest)?;
     if fields.count == 0 || fields.mean_ms <= 0.0 {
-        return Some("No frames captured yet.".to_string());
+        return Some(gettext("No frames captured yet."));
     }
 
-    Some(format!(
-        "{} frames \u{b7} {:.1} fps average \u{b7} 1% low {:.1} fps",
-        fields.count,
-        1000.0 / fields.mean_ms,
-        1000.0 / fields.p99_ms.max(0.001),
+    let fps_average = format!("{:.1}", 1000.0 / fields.mean_ms);
+    let one_percent_low = format!("{:.1}", 1000.0 / fields.p99_ms.max(0.001));
+    // TRANSLATORS: {n} is a frame count, {fps_average} and {one_percent_low} are frame rates.
+    Some(fmt(
+        &ngettext("{n} frame \u{b7} {fps_average} fps average \u{b7} 1% low {one_percent_low} fps", "{n} frames \u{b7} {fps_average} fps average \u{b7} 1% low {one_percent_low} fps", fields.count),
+        &[("n", &fields.count), ("fps_average", &fps_average), ("one_percent_low", &one_percent_low)],
     ))
 }
 
@@ -277,7 +279,10 @@ pub fn handle_ipc_command(state: &Rc<PerfPageState>, command: &str) {
 
 fn refresh_capture_button(state: &Rc<PerfPageState>) {
     let enabled = state.capture_enabled.get();
-    state.capture_button.set_label(if enabled { "Capture: On" } else { "Capture: Off" });
+    state.capture_button.set_label(&fmt(
+        &gettext("Capture: {state}"),
+        &[("state", &if enabled { pgettext("switch state", "On") } else { pgettext("switch state", "Off") })],
+    ));
     if enabled {
         state.capture_button.add_css_class("current");
     } else {
@@ -306,11 +311,11 @@ fn refresh_corner_buttons(state: &Rc<PerfPageState>, selected: Corner) {
 
 fn refresh_hud_level_button(button: &gtk::Button, level: HudLevel) {
     let label = match level {
-        HudLevel::Off => "HUD Level: Off",
-        HudLevel::Simple => "HUD Level: Simple (FPS only)",
-        HudLevel::Detailed => "HUD Level: Detailed (FPS, frame times, CPU/GPU, battery)",
+        HudLevel::Off => gettext("HUD Level: Off"),
+        HudLevel::Simple => gettext("HUD Level: Simple (FPS only)"),
+        HudLevel::Detailed => gettext("HUD Level: Detailed (FPS, frame times, CPU/GPU, battery)"),
     };
-    button.set_label(label);
+    button.set_label(&label);
     if level == HudLevel::Off {
         button.remove_css_class("current");
     } else {
@@ -331,14 +336,17 @@ fn refresh_tdp(state: &Rc<PerfPageState>) {
     match state.tdp.state() {
         Some(tdp) => {
             let vendor = state.tdp.vendor().unwrap_or_else(|| "unknown".to_string());
-            state.tdp_status_label.set_text(&format!("{vendor} \u{b7} {}\u{2013}{}W range", tdp.min_watts, tdp.max_watts));
+            state.tdp_status_label.set_text(&fmt(
+                &gettext("{vendor} \u{b7} {min}\u{2013}{max}W range"),
+                &[("vendor", &vendor), ("min", &tdp.min_watts), ("max", &tdp.max_watts)],
+            ));
             state.tdp_status_label.set_visible(true);
-            state.tdp_level_label.set_text(&format!("{}W", tdp.watts));
+            state.tdp_level_label.set_text(&fmt(&gettext("{watts}W"), &[("watts", &tdp.watts)]));
             state.tdp_down_button.set_sensitive(tdp.watts > tdp.min_watts);
             state.tdp_up_button.set_sensitive(tdp.watts < tdp.max_watts);
         }
         None => {
-            state.tdp_status_label.set_text("TDP control is not available on this hardware.");
+            state.tdp_status_label.set_text(&gettext("TDP control is not available on this hardware."));
             state.tdp_status_label.set_visible(true);
             state.tdp_level_label.set_text("\u{2014}");
             state.tdp_down_button.set_sensitive(false);
@@ -355,7 +363,7 @@ fn adjust_tdp(state: &Rc<PerfPageState>, delta: i32) {
     // waiting a full REFRESH_INTERVAL tick, the same "assume it landed,
     // let the next poll correct it if not" tradeoff request_refresh()'s
     // own perf-report/perf-histogram round trip already makes.
-    state.tdp_level_label.set_text(&format!("{requested}W"));
+    state.tdp_level_label.set_text(&fmt(&gettext("{watts}W"), &[("watts", &requested)]));
     state.tdp_down_button.set_sensitive(requested > tdp.min_watts);
     state.tdp_up_button.set_sensitive(requested < tdp.max_watts);
 }
@@ -366,14 +374,17 @@ fn adjust_tdp(state: &Rc<PerfPageState>, delta: i32) {
 fn refresh_battery(state: &Rc<PerfPageState>) {
     match state.tdp.battery_charge_limit_percent() {
         Some(percent) => {
-            state.battery_status_label.set_text(&format!("{BATTERY_CHARGE_LIMIT_MIN_PERCENT}\u{2013}{BATTERY_CHARGE_LIMIT_MAX_PERCENT}% range \u{b7} 100% disables the limit"));
+            state.battery_status_label.set_text(&fmt(
+                &gettext("{min}\u{2013}{max}% range \u{b7} 100% disables the limit"),
+                &[("min", &BATTERY_CHARGE_LIMIT_MIN_PERCENT), ("max", &BATTERY_CHARGE_LIMIT_MAX_PERCENT)],
+            ));
             state.battery_status_label.set_visible(true);
-            state.battery_level_label.set_text(&format!("{percent}%"));
+            state.battery_level_label.set_text(&fmt(&gettext("{percent}%"), &[("percent", &percent)]));
             state.battery_down_button.set_sensitive(percent > BATTERY_CHARGE_LIMIT_MIN_PERCENT);
             state.battery_up_button.set_sensitive(percent < BATTERY_CHARGE_LIMIT_MAX_PERCENT);
         }
         None => {
-            state.battery_status_label.set_text("Battery charge-limit control is not available on this hardware.");
+            state.battery_status_label.set_text(&gettext("Battery charge-limit control is not available on this hardware."));
             state.battery_status_label.set_visible(true);
             state.battery_level_label.set_text("\u{2014}");
             state.battery_down_button.set_sensitive(false);
@@ -388,7 +399,7 @@ fn adjust_battery_charge_limit(state: &Rc<PerfPageState>, delta: i32) {
         (current as i32 + delta).clamp(BATTERY_CHARGE_LIMIT_MIN_PERCENT as i32, BATTERY_CHARGE_LIMIT_MAX_PERCENT as i32) as u8;
     state.tdp.set_battery_charge_limit_percent(requested);
     // Optimistic, same tradeoff adjust_tdp() makes.
-    state.battery_level_label.set_text(&format!("{requested}%"));
+    state.battery_level_label.set_text(&fmt(&gettext("{percent}%"), &[("percent", &requested)]));
     state.battery_down_button.set_sensitive(requested > BATTERY_CHARGE_LIMIT_MIN_PERCENT);
     state.battery_up_button.set_sensitive(requested < BATTERY_CHARGE_LIMIT_MAX_PERCENT);
 }
@@ -479,19 +490,19 @@ pub fn draw_histogram(ctx: &gtk::cairo::Context, width: i32, height: i32, histog
 pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfPageState>) {
     let content = gtk::Box::new(gtk::Orientation::Vertical, 14);
 
-    let capture_button = gtk::Button::with_label("Capture: On");
+    let capture_button = gtk::Button::with_label(&gettext("Capture: On"));
     capture_button.add_css_class("settings-option-row");
     capture_button.add_css_class("current");
     content.append(&capture_button);
 
-    let summary_label = gtk::Label::new(Some("Waiting for the compositor\u{2026}"));
+    let summary_label = gtk::Label::new(Some(&gettext("Waiting for the compositor\u{2026}")));
     summary_label.add_css_class("settings-status-label");
     summary_label.set_halign(gtk::Align::Start);
     content.append(&summary_label);
 
-    let axis_label = gtk::Label::new(Some(
+    let axis_label = gtk::Label::new(Some(&gettext(
         "Frame-time distribution over the last ~60 seconds, 1ms buckets (rightmost bar: 49ms or slower)",
-    ));
+    )));
     axis_label.add_css_class("settings-option-description");
     axis_label.set_halign(gtk::Align::Start);
     content.append(&axis_label);
@@ -503,16 +514,16 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     histogram_area.add_css_class("performance-histogram");
     content.append(&histogram_area);
 
-    let hud_title = gtk::Label::new(Some("Performance HUD"));
+    let hud_title = gtk::Label::new(Some(&gettext("Performance HUD")));
     hud_title.add_css_class("settings-section-title");
     hud_title.set_halign(gtk::Align::Start);
     content.append(&hud_title);
 
-    let hud_level_button = gtk::Button::with_label("HUD Level: Off");
+    let hud_level_button = gtk::Button::with_label(&gettext("HUD Level: Off"));
     hud_level_button.add_css_class("settings-option-row");
     content.append(&hud_level_button);
 
-    let corner_title = gtk::Label::new(Some("HUD Position"));
+    let corner_title = gtk::Label::new(Some(&gettext("HUD Position")));
     corner_title.add_css_class("settings-section-title");
     corner_title.set_halign(gtk::Align::Start);
     content.append(&corner_title);
@@ -532,7 +543,8 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
         let button = gtk::Button::new();
         let tile = gtk::Box::new(gtk::Orientation::Vertical, 6);
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let label = gtk::Label::new(Some(corner.label()));
+        let label_text = corner.label();
+        let label = gtk::Label::new(Some(&label_text));
         label.set_hexpand(true);
         label.set_halign(gtk::Align::Start);
         header.append(&label);
@@ -576,7 +588,7 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     // ryzenadj on this hardware, or the daemon is not reachable yet),
     // the same "show, don't hide, an unavailable control" idiom
     // Settings > Bluetooth already uses.
-    let tdp_title = gtk::Label::new(Some("TDP Limit"));
+    let tdp_title = gtk::Label::new(Some(&gettext("TDP Limit")));
     tdp_title.add_css_class("settings-section-title");
     tdp_title.set_halign(gtk::Align::Start);
     content.append(&tdp_title);
@@ -587,12 +599,14 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     content.append(&tdp_status_label);
 
     let tdp_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    let tdp_down_button = build_step_button("value-decrease-symbolic", "TDP Down");
+    let tdp_down_tooltip = gettext("TDP Down");
+    let tdp_down_button = build_step_button("value-decrease-symbolic", &tdp_down_tooltip);
     let tdp_level_label = gtk::Label::new(Some(""));
     tdp_level_label.add_css_class("volume-popover-level");
     tdp_level_label.set_hexpand(true);
     tdp_level_label.set_halign(gtk::Align::Center);
-    let tdp_up_button = build_step_button("value-increase-symbolic", "TDP Up");
+    let tdp_up_tooltip = gettext("TDP Up");
+    let tdp_up_button = build_step_button("value-increase-symbolic", &tdp_up_tooltip);
     tdp_row.append(&tdp_down_button);
     tdp_row.append(&tdp_level_label);
     tdp_row.append(&tdp_up_button);
@@ -600,7 +614,7 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
 
     // Battery charge limit - same "gamepadd reports itself unavailable,
     // status label explains why" idiom as TDP just above.
-    let battery_title = gtk::Label::new(Some("Battery Charge Limit"));
+    let battery_title = gtk::Label::new(Some(&gettext("Battery Charge Limit")));
     battery_title.add_css_class("settings-section-title");
     battery_title.set_halign(gtk::Align::Start);
     content.append(&battery_title);
@@ -611,12 +625,14 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     content.append(&battery_status_label);
 
     let battery_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    let battery_down_button = build_step_button("value-decrease-symbolic", "Charge Limit Down");
+    let battery_down_tooltip = gettext("Charge Limit Down");
+    let battery_down_button = build_step_button("value-decrease-symbolic", &battery_down_tooltip);
     let battery_level_label = gtk::Label::new(Some(""));
     battery_level_label.add_css_class("volume-popover-level");
     battery_level_label.set_hexpand(true);
     battery_level_label.set_halign(gtk::Align::Center);
-    let battery_up_button = build_step_button("value-increase-symbolic", "Charge Limit Up");
+    let battery_up_tooltip = gettext("Charge Limit Up");
+    let battery_up_button = build_step_button("value-increase-symbolic", &battery_up_tooltip);
     battery_row.append(&battery_down_button);
     battery_row.append(&battery_level_label);
     battery_row.append(&battery_up_button);
@@ -818,4 +834,3 @@ mod tests {
         assert_eq!(Corner::from_nick("bogus"), Corner::TopLeft);
     }
 }
-

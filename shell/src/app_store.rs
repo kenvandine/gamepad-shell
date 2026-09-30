@@ -22,6 +22,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::time::Duration;
 
+use crate::i18n::{fmt, gettext};
 use crate::snapd_client;
 
 /// Raw github-hosted catalog - override-able via
@@ -198,7 +199,7 @@ fn fetch_blocking() -> FetchResult {
                 let _ = std::fs::write(cache_path(), &body);
                 FetchResult::Ok(catalog.games)
             }
-            Err(e) => FetchResult::Err(format!("could not parse catalog: {e}")),
+            Err(e) => FetchResult::Err(fmt(&gettext("could not parse catalog: {error}"), &[("error", &e)])),
         },
         Err(e) => FetchResult::Err(e),
     }
@@ -254,20 +255,29 @@ pub enum InstallEvent {
 ///   been connected. Still worth calling out by name since the fix is
 ///   the same one-line `snap connect` command as before.
 pub fn explain_snapd_error(raw: &str) -> String {
-    if raw.contains("could not reach gamepadd") {
-        format!(
-            "{raw} — the gamepadd service isn't responding. Check that it's \
-             running (`systemctl status snap.gamepad-shell.gamepadd`) and try \
-             again."
-        )
-    } else if raw.to_ascii_lowercase().contains("access denied") {
-        format!(
-            "{raw} — the snapd-control interface is not connected yet. \
-             Run `snap connect gamepad-shell:snapd-control` once during \
-             device setup, then try again."
+    if raw.to_ascii_lowercase().contains("access denied") {
+        fmt(
+            &gettext(
+                "{error} — the snapd-control interface is not connected yet. Run `snap connect gamepad-shell:snapd-control` once during device setup, then try again.",
+            ),
+            &[("error", &raw)],
         )
     } else {
         raw.to_string()
+    }
+}
+
+/// `explain_snapd_error()` for a client-side failure. "gamepadd is
+/// unreachable" is recognized by its variant, not its (translated) text.
+pub fn explain_snapd_failure(error: &snapd_client::SnapdError) -> String {
+    match error {
+        snapd_client::SnapdError::Connect(_) => fmt(
+            &gettext(
+                "{error} — the gamepadd service isn't responding. Check that it's running (`systemctl status snap.gamepad-shell.gamepadd`) and try again.",
+            ),
+            &[("error", error)],
+        ),
+        snapd_client::SnapdError::Call(raw) => explain_snapd_error(raw),
     }
 }
 
@@ -287,7 +297,7 @@ fn run_install(game: &CatalogGame, tx: &SyncSender<InstallEvent>) {
     let change_id = match snapd_client::start_install(&game.name, &game.channel, game.classic()) {
         Ok(id) => id,
         Err(e) => {
-            let _ = tx.send(InstallEvent::Error(explain_snapd_error(&e.to_string())));
+            let _ = tx.send(InstallEvent::Error(explain_snapd_failure(&e)));
             return;
         }
     };
@@ -309,7 +319,7 @@ fn run_install(game: &CatalogGame, tx: &SyncSender<InstallEvent>) {
                 }
             }
             Err(e) => {
-                let _ = tx.send(InstallEvent::Error(explain_snapd_error(&e.to_string())));
+                let _ = tx.send(InstallEvent::Error(explain_snapd_failure(&e)));
                 return;
             }
         }
@@ -365,7 +375,7 @@ pub fn start_remove(game: CatalogGame) -> Receiver<InstallEvent> {
         let change_id = match snapd_client::start_remove(&game.name) {
             Ok(id) => id,
             Err(e) => {
-                let _ = tx.send(InstallEvent::Error(explain_snapd_error(&e.to_string())));
+                let _ = tx.send(InstallEvent::Error(explain_snapd_failure(&e)));
                 return;
             }
         };
@@ -386,7 +396,7 @@ pub fn start_remove(game: CatalogGame) -> Receiver<InstallEvent> {
                     }
                 }
                 Err(e) => {
-                    let _ = tx.send(InstallEvent::Error(explain_snapd_error(&e.to_string())));
+                    let _ = tx.send(InstallEvent::Error(explain_snapd_failure(&e)));
                     return;
                 }
             }
@@ -567,9 +577,17 @@ mod tests {
     }
 
     #[test]
-    fn explain_snapd_error_adds_gamepadd_hint_when_daemon_unreachable() {
-        let explained = explain_snapd_error("could not reach gamepadd: timed out");
-        assert!(explained.contains("could not reach gamepadd"));
+    fn explain_snapd_failure_adds_gamepadd_hint_when_daemon_unreachable() {
+        let explained = explain_snapd_failure(&snapd_client::SnapdError::Connect("timed out".into()));
+        assert!(explained.contains("timed out"));
         assert!(explained.contains("systemctl status snap.gamepad-shell.gamepadd"));
+        // Only the variant counts - a snapd message quoting the phrase is not a connect failure.
+        assert_eq!(explain_snapd_error("could not reach gamepadd"), "could not reach gamepadd");
+    }
+
+    #[test]
+    fn explain_snapd_failure_passes_call_errors_through_the_raw_explainer() {
+        let explained = explain_snapd_failure(&snapd_client::SnapdError::Call("access denied".into()));
+        assert!(explained.contains("snap connect gamepad-shell:snapd-control"));
     }
 }

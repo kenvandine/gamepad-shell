@@ -25,6 +25,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 
 use crate::gamepad::PadButton;
+use crate::i18n::gettext;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -194,7 +195,7 @@ impl DeviceProfile {
     pub fn fallback_xbox() -> Arc<DeviceProfile> {
         Arc::new(DeviceProfile {
             id: "xbox-generic".to_string(),
-            display_name: "Generic Xbox-compatible controller".to_string(),
+            display_name: gettext("Generic Xbox-compatible controller"),
             layout_family: LayoutFamily::Xbox,
             guide_glyph: None,
             m1_glyph: None,

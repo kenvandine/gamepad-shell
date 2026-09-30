@@ -228,6 +228,11 @@ plugs:
   # charge_control_end_threshold at all (see battery.rs's own module
   # doc comment) - test actually changing the limit on hardware that
   # does expose it before trusting this comment.
+  # See gamepadd's user-systemd-private plug below.
+  user-systemd-private:
+    interface: system-files
+    write:
+      - /run/user
   battery-charge-control:
     interface: system-files
     read:
@@ -636,6 +641,17 @@ apps:
   # plain "gamepad-shell-wayland-0.sock" WAYLAND_DISPLAY here used to
   # resolve to, producing an immediate "Broken pipe"/"Malformed Wayland
   # message" instead of a screenshot.
+  reset-pin:
+    # Forgotten device PIN (see docs/device-pin.md): run as the device's
+    # own user - over SSH, say - never with sudo, which would look in
+    # root's snap data instead. Removes the PIN hash and the wrong-guess
+    # lockout; the lock screen then lets the next attempt through.
+    command: usr/bin/gamepad-shell --reset-pin
+    environment:
+      # Must match the gamepad-shell app's own XDG_STATE_HOME above:
+      # the PIN lives under glib::user_state_dir().
+      XDG_STATE_HOME: $SNAP_USER_COMMON/.local/state
+    plugs: []
   screenshot:
     command: bin/gamepad-wayland-client-launch gp-shot
     plugs:
@@ -753,6 +769,16 @@ apps:
       # /sys/devices/virtual/dmi/id/* any more, so keeping it would only
       # be an unused grant.
       - shutdown
+      # SetSessionLocale (gamepadd/src/locale.rs): systemd-localed's
+      # SetLocale, so the Settings > Language choice persists for every
+      # game and app from the next boot on.
+      - locale-control
+      # SetSessionLocale again: the running user manager's private
+      # socket, so launches in the current session switch language
+      # without a reboot. NOT yet confirmed on a real boot - without it
+      # the call still succeeds and the shell says the change applies
+      # after a restart.
+      - user-systemd-private
     slots:
       - dbus-gamepadd
 
@@ -811,6 +837,8 @@ parts:
       - libglm-dev
       - libwayland-dev
       - libxkbcommon-dev
+      # po/meson.build: msgfmt for the shell's translation catalogs.
+      - gettext
     stage-packages:
       - mir-graphics-drivers-desktop
       - fonts-ubuntu

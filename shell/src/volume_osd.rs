@@ -21,6 +21,7 @@ use gtk::prelude::*;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
 
+use gp_shell::i18n::{pgettext};
 use gp_shell::volume_manager::VolumeState;
 
 /// How long the OSD stays visible after a volume change before it
@@ -44,7 +45,7 @@ pub fn show(osd: &Rc<VolumeOsd>, state: &VolumeState) {
 
     // Update percentage label and progress bar
     if state.muted {
-        osd.level_label.set_text("Muted");
+        osd.level_label.set_text(&pgettext("volume state", "Muted"));
         osd.progress.set_fraction(0.0);
     } else {
         osd.level_label.set_text(&format!("{}%", state.percent));

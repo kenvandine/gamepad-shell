@@ -9,6 +9,8 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::i18n::N_;
+
 /// Layout names are the technical keys from the compositor's own config
 /// file (data/gamepad-compositor.display); this is purely
 /// cosmetic so the picker does not just show raw YAML keys. Anything not
@@ -20,8 +22,8 @@
 /// layout's Mir-level scale, which is no longer a meaningful distinction
 /// between them.
 const KNOWN_LAYOUTS: &[(&str, &str, &str)] = &[
-    ("default", "Recommended", "Native resolution"),
-    ("performance", "Performance", "1280\u{d7}800"),
+    ("default", N_("Recommended"), N_("Native resolution")),
+    ("performance", N_("Performance"), "1280\u{d7}800"),
 ];
 
 pub fn layout_label(name: &str) -> &str {

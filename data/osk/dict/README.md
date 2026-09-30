@@ -7,6 +7,11 @@ matched to a keyboard layout through that layout's `lang` field (see
 `shell/src/osk/layout.rs`). A layout whose language has no file here
 simply shows no suggestions.
 
+The Portuguese `pt.txt` list is Brazilian-dominant (for example, `você` is
+very frequent) and intentionally serves both the `pt` (Portugal) and `br`
+(Brazil) keyboard layouts until a separate European Portuguese list is
+available.
+
 Each file is the top 15,000 purely alphabetic entries of the matching
 2018 list from Hermit Dave's FrequencyWords project, built from the
 OpenSubtitles2018 corpus:

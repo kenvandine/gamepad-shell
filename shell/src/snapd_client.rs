@@ -40,6 +40,8 @@
 
 use gio::prelude::*;
 
+use crate::i18n::{fmt, gettext};
+
 const DAEMON_BUS_NAME: &str = "com.ubuntu.Gamepad.Daemon";
 const DAEMON_PATH: &str = "/com/ubuntu/Gamepad/Daemon";
 const DAEMON_IFACE: &str = "com.ubuntu.Gamepad.Daemon1";
@@ -63,7 +65,7 @@ pub enum SnapdError {
 impl std::fmt::Display for SnapdError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SnapdError::Connect(e) => write!(f, "could not reach gamepadd: {e}"),
+            SnapdError::Connect(e) => write!(f, "{}", fmt(&gettext("could not reach gamepadd: {error}"), &[("error", e)])),
             SnapdError::Call(e) => write!(f, "{e}"),
         }
     }
@@ -145,7 +147,7 @@ pub fn list_installed() -> Result<Vec<InstalledSnap>, SnapdError> {
     let reply = call(&proxy, "ListInstalledSnaps", None)?;
     let (snaps,) = reply
         .get::<(Vec<(String, String, String)>,)>()
-        .ok_or_else(|| SnapdError::Call("unexpected ListInstalledSnaps reply shape".to_string()))?;
+        .ok_or_else(|| SnapdError::Call(gettext("unexpected ListInstalledSnaps reply shape")))?;
     Ok(snaps
         .into_iter()
         .map(|(name, version, revision)| InstalledSnap { name, version, revision })
@@ -164,7 +166,7 @@ pub fn list_model_snaps() -> Result<Vec<String>, SnapdError> {
     let reply = call(&proxy, "ListModelSnaps", None)?;
     let (names,) = reply
         .get::<(Vec<String>,)>()
-        .ok_or_else(|| SnapdError::Call("unexpected ListModelSnaps reply shape".to_string()))?;
+        .ok_or_else(|| SnapdError::Call(gettext("unexpected ListModelSnaps reply shape")))?;
     Ok(names)
 }
 
@@ -178,7 +180,7 @@ pub fn start_install(name: &str, channel: &str, classic: bool) -> Result<String,
     let reply = call(&proxy, "InstallSnap", Some(&args))?;
     let (change_id,) = reply
         .get::<(String,)>()
-        .ok_or_else(|| SnapdError::Call("unexpected InstallSnap reply shape".to_string()))?;
+        .ok_or_else(|| SnapdError::Call(gettext("unexpected InstallSnap reply shape")))?;
     Ok(change_id)
 }
 
@@ -193,7 +195,7 @@ pub fn start_remove(name: &str) -> Result<String, SnapdError> {
     let reply = call(&proxy, "RemoveSnap", Some(&args))?;
     let (change_id,) = reply
         .get::<(String,)>()
-        .ok_or_else(|| SnapdError::Call("unexpected RemoveSnap reply shape".to_string()))?;
+        .ok_or_else(|| SnapdError::Call(gettext("unexpected RemoveSnap reply shape")))?;
     Ok(change_id)
 }
 
@@ -229,6 +231,6 @@ pub fn poll_change(change_id: &str) -> Result<ChangeProgress, SnapdError> {
     let reply = call(&proxy, "PollChange", Some(&args))?;
     let (label, done, total, ready, err) = reply
         .get::<(String, u64, u64, bool, String)>()
-        .ok_or_else(|| SnapdError::Call("unexpected PollChange reply shape".to_string()))?;
+        .ok_or_else(|| SnapdError::Call(gettext("unexpected PollChange reply shape")))?;
     Ok(ChangeProgress { label, done, total, ready, err: (!err.is_empty()).then_some(err) })
 }

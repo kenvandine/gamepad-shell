@@ -109,6 +109,46 @@ again to move it back.
 - Start on the first letter of the word and lift on the last; a short
   slide within one key still counts as a tap.
 
+## The screen is in a language I can't read
+
+Open **Settings** (the gear icon in the top bar), then move down the
+category list to the **Language** category — it's the one directly above
+the keyboard icon, and just below the clock icon. Every language in its list is written in that language
+(**English (United States)**, **Deutsch**, **Español**, …), so pick
+yours, press **A**, and then press **A** on the highlighted button that
+appears at the top of the page to restart. See
+[Changing the language](03-navigating-the-shell.md#changing-the-language).
+
+## A game or Steam is still in the old language
+
+Games and Steam pick up the language when they start. After changing it
+in **Settings > Language**, quit the game (or Steam) completely and start
+it again — or restart the device. Some games have their own language
+setting (or, for Steam games, a per-game **Properties > Language** option)
+that overrides the system language.
+
+## I forgot my device PIN
+
+The PIN can be removed from a terminal on the device — over SSH from
+another computer, logged in as the device's own user (not with `sudo`):
+
+```sh
+gamepad-shell.reset-pin
+```
+
+(Or delete the file directly:
+`rm ~/snap/gamepad-shell/common/.local/state/gamepad-shell/device-pin`;
+on a non-snap install run `gamepad-shell --reset-pin`, or delete
+`~/.local/state/gamepad-shell/device-pin`.) This also clears any wait
+from wrong guesses. Then enter any four digits on the lock screen and
+select **OK** — with no PIN set, it unlocks. Set a new PIN in
+**Settings > Security** if you want one.
+
+The same steps fix a lock screen that says the saved PIN is damaged.
+
+If you can't reach the device over SSH, the only other way back in is
+reinstalling it.
+
 ## A setting won't stay changed
 
 Settings are saved the moment you change them and kept across restarts.
@@ -120,9 +160,9 @@ rm ~/snap/gamepad-shell/common/.local/state/gamepad-shell/settings.ini
 ```
 
 (On a non-snap install the file is `~/.local/state/gamepad-shell/settings.ini`.)
-This resets things like the HUD position, clock format, and keyboard
-languages; your Wi-Fi networks, paired controllers, and installed games
-are stored elsewhere and aren't affected.
+This resets things like the HUD position, clock format, language, and keyboard
+layouts; your Wi-Fi networks, paired controllers, installed games and
+device PIN are stored elsewhere and aren't affected.
 
 ## Nothing here fixed it
 

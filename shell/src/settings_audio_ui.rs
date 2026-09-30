@@ -34,6 +34,7 @@ use std::time::Duration;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
+use crate::i18n::gettext;
 use crate::volume_manager::{self, SinkInfo};
 
 /// A Bluetooth speaker connecting/disconnecting, or a USB headset being
@@ -104,9 +105,9 @@ fn build_sink_row(state: &Rc<AudioPageState>, sink: &SinkInfo, is_default: bool)
     button.set_hexpand(true);
     if is_default {
         button.add_css_class("current");
-        button.set_tooltip_text(Some("Current output device"));
+        button.set_tooltip_text(Some(&gettext("Current output device")));
     } else {
-        button.set_tooltip_text(Some("Set as output device"));
+        button.set_tooltip_text(Some(&gettext("Set as output device")));
     }
 
     let click_state = state.clone();
@@ -131,7 +132,7 @@ fn refresh_devices(state: &Rc<AudioPageState>) {
 
     let sinks = volume_manager::list_sinks();
     if sinks.is_empty() {
-        let label = gtk::Label::new(Some("No audio output devices found."));
+        let label = gtk::Label::new(Some(&gettext("No audio output devices found.")));
         label.add_css_class("settings-status-label");
         state.device_list.append(&label);
         return;
@@ -146,7 +147,7 @@ fn refresh_devices(state: &Rc<AudioPageState>) {
 
 fn test_audio_output(state: &Rc<AudioPageState>) {
     let Some(sink) = volume_manager::default_sink_name() else {
-        state.test_status_label.set_text("No default output device to test.");
+        state.test_status_label.set_text(&gettext("No default output device to test."));
         return;
     };
 
@@ -155,29 +156,29 @@ fn test_audio_output(state: &Rc<AudioPageState>) {
     // was actually audible; there is no feedback channel to confirm the
     // latter, which is the whole reason this control exists.
     if volume_manager::play_test_tone(&sink, &test_tone_path()) {
-        state.test_status_label.set_text("Playing a test tone\u{2026}");
+        state.test_status_label.set_text(&gettext("Playing a test tone\u{2026}"));
     } else {
-        state.test_status_label.set_text("Could not start test tone playback.");
+        state.test_status_label.set_text(&gettext("Could not start test tone playback."));
     }
 }
 
 pub fn build_audio_settings_page() -> gtk::Widget {
     let content = gtk::Box::new(gtk::Orientation::Vertical, 14);
 
-    content.append(&build_section_title("Output Device"));
+    content.append(&build_section_title(&gettext("Output Device")));
 
     let device_list = gtk::Box::new(gtk::Orientation::Vertical, 8);
     content.append(&device_list);
 
-    content.append(&build_section_title("Test Audio Output"));
+    content.append(&build_section_title(&gettext("Test Audio Output")));
 
-    let test_description = gtk::Label::new(Some("Plays a short tone on the current output device."));
+    let test_description = gtk::Label::new(Some(&gettext("Plays a short tone on the current output device.")));
     test_description.add_css_class("settings-option-description");
     test_description.set_halign(gtk::Align::Start);
     content.append(&test_description);
 
     let test_row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
-    let test_button = gtk::Button::with_label("Play Test Tone");
+    let test_button = gtk::Button::with_label(&gettext("Play Test Tone"));
     test_button.add_css_class("settings-option-row");
     let test_status_label = gtk::Label::new(Some(""));
     test_status_label.add_css_class("settings-option-description");

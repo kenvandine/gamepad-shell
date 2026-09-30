@@ -30,6 +30,7 @@ use gtk::prelude::*;
 use libadwaita as adw;
 
 use gp_shell::gamepad::{PadButton, PadKind};
+use gp_shell::i18n::{gettext, pgettext, N_};
 use gp_shell::ipc::IpcHandle;
 
 use crate::build_hint_bar;
@@ -37,9 +38,10 @@ use crate::build_hint_bar;
 use gp_shell::osk::EmbeddedOsk;
 use gp_shell::settings_display_ui::DisplayPageState;
 use gp_shell::settings_perf_ui::PerfPageState;
+use gp_shell::settings_security_ui::SecurityPageState;
 use gp_shell::{
-    settings_about_ui, settings_audio_ui, settings_bluetooth_ui, settings_display_ui, settings_keyboard_ui, settings_network_ui,
-    settings_perf_ui, settings_time_ui,
+    settings_about_ui, settings_audio_ui, settings_bluetooth_ui, settings_display_ui, settings_keyboard_ui, settings_language_ui, settings_network_ui,
+    settings_perf_ui, settings_security_ui, settings_time_ui,
 };
 
 struct Category {
@@ -49,20 +51,22 @@ struct Category {
 }
 
 const CATEGORIES: &[Category] = &[
-    Category { name: "about", label: "About", icon: "dialog-information-symbolic" },
-    Category { name: "network", label: "Network", icon: "network-wireless-symbolic" },
-    Category { name: "bluetooth", label: "Bluetooth", icon: "bluetooth-active-symbolic" },
-    Category { name: "display", label: "Display", icon: "video-display-symbolic" },
-    Category { name: "audio", label: "Audio", icon: "audio-speakers-symbolic" },
-    Category { name: "time", label: "Time", icon: "preferences-system-time-symbolic" },
-    Category { name: "keyboard", label: "Keyboard", icon: "input-keyboard-symbolic" },
+    Category { name: "about", label: N_("About"), icon: "dialog-information-symbolic" },
+    Category { name: "network", label: N_("Network"), icon: "network-wireless-symbolic" },
+    Category { name: "bluetooth", label: N_("Bluetooth"), icon: "bluetooth-active-symbolic" },
+    Category { name: "display", label: N_("Display"), icon: "video-display-symbolic" },
+    Category { name: "audio", label: N_("Audio"), icon: "audio-speakers-symbolic" },
+    Category { name: "time", label: N_("Time"), icon: "preferences-system-time-symbolic" },
+    Category { name: "language", label: N_("Language"), icon: "preferences-desktop-locale-symbolic" },
+    Category { name: "keyboard", label: N_("Keyboard"), icon: "input-keyboard-symbolic" },
+    Category { name: "security", label: N_("Security"), icon: "system-lock-screen-symbolic" },
     // Not speedometer-symbolic: that's Yaru/breeze-specific, absent from
     // Adwaita - confirmed broken (missing-image glyph) live on the
     // actual device, where the active icon theme falls back to Adwaita
     // for anything Yaru doesn't itself provide. power-profile-
     // performance-symbolic is a real freedesktop/GNOME icon name, so it
     // resolves regardless of which theme ends up active.
-    Category { name: "performance", label: "Performance", icon: "power-profile-performance-symbolic" },
+    Category { name: "performance", label: N_("Performance"), icon: "power-profile-performance-symbolic" },
 ];
 
 /// A page's embedded OSK, if it has one - see the module doc comment.
@@ -84,6 +88,7 @@ pub struct SettingsPageState {
     page_scroll_targets: Vec<Option<gtk::ScrolledWindow>>,
     display: Rc<DisplayPageState>,
     perf: Rc<PerfPageState>,
+    security: Rc<SecurityPageState>,
     /// This page's own hint bar glyphs, folded into main.rs's
     /// `ShellState::hint_glyphs` at overlay construction (see
     /// `hint_glyphs()` below) so `refresh_hint_glyphs()` relabels them
@@ -193,7 +198,7 @@ fn refresh_a_hint(state: &Rc<SettingsPageState>, root_window: Option<&gtk::Windo
     let on_editable = root_window
         .and_then(gtk::prelude::GtkWindowExt::focus)
         .is_some_and(|focus| focus.downcast::<gtk::Editable>().is_ok());
-    state.a_hint_label.set_text(if on_editable { "Keyboard" } else { "Select" });
+    state.a_hint_label.set_text(&if on_editable { pgettext("hint bar", "Keyboard") } else { pgettext("hint bar", "Select") });
 }
 
 pub fn handle_button(state: &Rc<SettingsPageState>, root_window: &gtk::Window, button: PadButton) -> SettingsAction {
@@ -224,6 +229,9 @@ fn visible_osk(state: &Rc<SettingsPageState>) -> Option<EmbeddedOsk> {
 fn handle_button_inner(state: &Rc<SettingsPageState>, root_window: &gtk::Window, button: PadButton) -> SettingsAction {
     if let Some(osk) = visible_osk(state) {
         osk.handle_button(button, true);
+        return SettingsAction::Handled;
+    }
+    if CATEGORIES[current_category_index(state)].name == "security" && settings_security_ui::handle_button(&state.security, button) {
         return SettingsAction::Handled;
     }
     let osk = state.page_osks[current_category_index(state)].clone();
@@ -336,7 +344,8 @@ fn build_category_rail(category_buttons: &mut Vec<gtk::Button>) -> gtk::Widget {
         let button = gtk::Button::new();
         let tile = gtk::Box::new(gtk::Orientation::Horizontal, 14);
         let icon = gtk::Image::from_icon_name(category.icon);
-        let label = gtk::Label::new(Some(category.label));
+        let label_text = gettext(category.label);
+        let label = gtk::Label::new(Some(&label_text));
 
         icon.set_pixel_size(22);
         label.set_halign(gtk::Align::Start);
@@ -413,8 +422,14 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     let (time_page, time_osk) = settings_time_ui::build_time_settings_page();
     content.add_named(&time_page, Some("time"));
 
+    let language_page = settings_language_ui::build_language_settings_page();
+    content.add_named(&language_page, Some("language"));
+
     let (keyboard_page, keyboard_osk) = settings_keyboard_ui::build_keyboard_settings_page();
     content.add_named(&keyboard_page, Some("keyboard"));
+
+    let (security_page, security_state) = settings_security_ui::build_security_settings_page();
+    content.add_named(&security_page, Some("security"));
 
     let (perf_page, perf_state) = settings_perf_ui::build_performance_settings_page(ipc);
     content.add_named(&perf_page, Some("performance"));
@@ -427,7 +442,9 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         None, // display
         None, // audio
         Some(time_osk),
+        None, // language
         Some(keyboard_osk),
+        None, // security
         None, // performance
     ];
 
@@ -438,7 +455,9 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         None,                 // display
         None,                 // audio
         None,                 // time
+        None,                 // language
         None,                 // keyboard
+        None,                 // security
         None,                 // performance
     ];
 
@@ -523,12 +542,13 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     // it for the real controller once one is known.
     let kind = PadKind::fallback();
     let hints = [
-        (PadButton::L1, "Prev tab"),
-        (PadButton::R1, "Next tab"),
-        (PadButton::A, "Select"),
-        (PadButton::B, "Back"),
+        (PadButton::L1, pgettext("hint bar", "Prev tab")),
+        (PadButton::R1, pgettext("hint bar", "Next tab")),
+        (PadButton::A, pgettext("hint bar", "Select")),
+        (PadButton::B, pgettext("hint bar", "Back")),
     ];
-    let hint_bar = build_hint_bar(&kind, &hints);
+    let hint_refs: Vec<(PadButton, &str)> = hints.iter().map(|(button, label)| (*button, label.as_str())).collect();
+    let hint_bar = build_hint_bar(&kind, &hint_refs);
     root.append(&hint_bar.widget);
     let a_hint_label = hint_bar
         .text_labels
@@ -544,6 +564,7 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         page_scroll_targets,
         display: display_state,
         perf: perf_state,
+        security: security_state,
         hint_glyphs: hint_bar.glyphs,
         a_hint_label,
     })

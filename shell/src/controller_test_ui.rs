@@ -42,6 +42,7 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 
 use gp_shell::gamepad::{GamepadEvent, GamepadHandle, PadButton};
+use gp_shell::i18n::{fmt, gettext, N_};
 
 /// Every control this view tracks for the coverage checklist - dpad and
 /// buttons are one entry each; each stick direction and each trigger's
@@ -49,13 +50,13 @@ use gp_shell::gamepad::{GamepadEvent, GamepadHandle, PadButton};
 /// stick reaches its full range in every direction" are different
 /// things to have actually verified.
 const CHECKLIST_ITEMS: &[&str] = &[
-    "A", "B", "X", "Y", "L1", "R1", "Start", "Select", "Guide", "Share",
-    "M1", "M2",
-    "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right",
-    "L-Stick Click", "R-Stick Click",
-    "L-Stick Up", "L-Stick Down", "L-Stick Left", "L-Stick Right",
-    "R-Stick Up", "R-Stick Down", "R-Stick Left", "R-Stick Right",
-    "L2 Full Pull", "R2 Full Pull",
+    N_("A"), N_("B"), N_("X"), N_("Y"), N_("L1"), N_("R1"), N_("Start"), N_("Select"), N_("Guide"), N_("Share"),
+    N_("M1"), N_("M2"),
+    N_("D-pad Up"), N_("D-pad Down"), N_("D-pad Left"), N_("D-pad Right"),
+    N_("L-Stick Click"), N_("R-Stick Click"),
+    N_("L-Stick Up"), N_("L-Stick Down"), N_("L-Stick Left"), N_("L-Stick Right"),
+    N_("R-Stick Up"), N_("R-Stick Down"), N_("R-Stick Left"), N_("R-Stick Right"),
+    N_("L2 Full Pull"), N_("R2 Full Pull"),
 ];
 
 /// How far a stick has to move (fraction of its full range) before its
@@ -204,7 +205,7 @@ pub fn build_page() -> Rc<ControllerTestPageState> {
     root.set_margin_start(16);
     root.set_margin_end(16);
 
-    let header = gtk::Label::new(Some("Controller Test"));
+    let header = gtk::Label::new(Some(&gettext("Controller Test")));
     header.add_css_class("ctest-header");
     root.append(&header);
 
@@ -291,7 +292,7 @@ pub fn build_page() -> Rc<ControllerTestPageState> {
     side.set_hexpand(true);
     side.set_vexpand(true);
 
-    let checklist_heading = gtk::Label::new(Some("Coverage checklist"));
+    let checklist_heading = gtk::Label::new(Some(&gettext("Coverage checklist")));
     checklist_heading.add_css_class("ctest-heading");
     checklist_heading.set_halign(gtk::Align::Start);
     side.append(&checklist_heading);
@@ -299,7 +300,7 @@ pub fn build_page() -> Rc<ControllerTestPageState> {
     let checklist_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
     let mut checklist_labels = HashMap::new();
     for item in CHECKLIST_ITEMS {
-        let row = gtk::Label::new(Some(&format!("\u{2610} {item}")));
+        let row = gtk::Label::new(Some(&fmt(&gettext("\u{2610} {item}"), &[("item", &gettext(item))])));
         row.set_halign(gtk::Align::Start);
         row.add_css_class("ctest-checklist-item");
         checklist_box.append(&row);
@@ -311,10 +312,10 @@ pub fn build_page() -> Rc<ControllerTestPageState> {
     checklist_scroller.set_min_content_height(160);
     side.append(&checklist_scroller);
 
-    let reset_button = gtk::Button::with_label("Reset checklist");
+    let reset_button = gtk::Button::with_label(&gettext("Reset checklist"));
     side.append(&reset_button);
 
-    let log_heading = gtk::Label::new(Some("Raw event log"));
+    let log_heading = gtk::Label::new(Some(&gettext("Raw event log")));
     log_heading.add_css_class("ctest-heading");
     log_heading.set_halign(gtk::Align::Start);
     side.append(&log_heading);
@@ -327,7 +328,7 @@ pub fn build_page() -> Rc<ControllerTestPageState> {
 
     columns.append(&side);
 
-    let footer = gtk::Label::new(Some("Hold Guide + Select to exit  \u{2022}  Hold Select alone to reset checklist"));
+    let footer = gtk::Label::new(Some(&gettext("Hold Guide + Select to exit  \u{2022}  Hold Select alone to reset checklist")));
     footer.add_css_class("ctest-footer");
     root.append(&footer);
 
@@ -365,11 +366,9 @@ pub fn widget(state: &Rc<ControllerTestPageState>) -> gtk::Widget {
 /// qam_ui.rs's own `on_show()` already uses.
 pub fn on_show(state: &Rc<ControllerTestPageState>, gamepad: &GamepadHandle) {
     let kind = gamepad.kind();
-    state.header.set_text(&format!(
-        "Controller Test - {} ({})",
-        kind.guide_glyph().unwrap_or("Xbox-compatible"),
-        kind.id()
-    ));
+    let guide = kind.guide_glyph().map(str::to_string).unwrap_or_else(|| gettext("Xbox-compatible"));
+    let id = kind.id();
+    state.header.set_text(&fmt(&gettext("Controller Test - {guide} ({id})"), &[("guide", &guide), ("id", &id)]));
 
     *state.m1_label.borrow_mut() = kind.m1_glyph().to_string();
     *state.m2_label.borrow_mut() = kind.m2_glyph().to_string();
@@ -389,15 +388,15 @@ pub fn on_show(state: &Rc<ControllerTestPageState>, gamepad: &GamepadHandle) {
 fn refresh_checklist_row(state: &Rc<ControllerTestPageState>, item: &'static str) {
     let Some(label) = state.checklist_labels.get(item) else { return };
     let checked = state.exercised.borrow().contains(item);
-    let glyph = if checked { '\u{2611}' } else { '\u{2610}' };
-    label.set_text(&format!("{glyph} {}", checklist_display(state, item)));
+    let template = if checked { gettext("\u{2611} {item}") } else { gettext("\u{2610} {item}") };
+    label.set_text(&fmt(&template, &[("item", &checklist_display(state, item))]));
 }
 
 fn checklist_display(state: &Rc<ControllerTestPageState>, item: &str) -> String {
     match item {
         "M1" => state.m1_label.borrow().clone(),
         "M2" => state.m2_label.borrow().clone(),
-        other => other.to_string(),
+        other => gettext(other),
     }
 }
 
@@ -406,7 +405,7 @@ fn reset_checklist(state: &Rc<ControllerTestPageState>) {
     let items: Vec<&'static str> = state.checklist_labels.keys().copied().collect();
     for item in items {
         if let Some(label) = state.checklist_labels.get(item) {
-            label.set_text(&format!("\u{2610} {}", checklist_display(state, item)));
+            label.set_text(&fmt(&gettext("\u{2610} {item}"), &[("item", &checklist_display(state, item))]));
             label.remove_css_class("done");
         }
     }
@@ -417,7 +416,7 @@ fn mark_exercised(state: &Rc<ControllerTestPageState>, item: &'static str) {
         return;
     }
     if let Some(label) = state.checklist_labels.get(item) {
-        label.set_text(&format!("\u{2611} {}", checklist_display(state, item)));
+        label.set_text(&fmt(&gettext("\u{2611} {item}"), &[("item", &checklist_display(state, item))]));
         label.add_css_class("done");
     }
 }
@@ -491,9 +490,11 @@ pub fn handle_event(state: &Rc<ControllerTestPageState>, event: GamepadEvent) {
                 if let Some(name) = checklist_button_name(button) {
                     mark_exercised(state, name);
                 }
-                append_log(state, format!("{button:?} pressed"));
+                let button_name = format!("{button:?}");
+                append_log(state, fmt(&gettext("{button} pressed"), &[("button", &button_name)]));
             } else {
-                append_log(state, format!("{button:?} released"));
+                let button_name = format!("{button:?}");
+                append_log(state, fmt(&gettext("{button} released"), &[("button", &button_name)]));
             }
 
             if button == PadButton::Select {
@@ -505,7 +506,7 @@ pub fn handle_event(state: &Rc<ControllerTestPageState>, event: GamepadEvent) {
                     let source = glib::source::timeout_add_local_once(RESET_HOLD, move || {
                         hold_state.reset_hold_source.borrow_mut().take();
                         reset_checklist(&hold_state);
-                        append_log(&hold_state, "Checklist reset".to_string());
+                        append_log(&hold_state, gettext("Checklist reset"));
                     });
                     *state.reset_hold_source.borrow_mut() = Some(source);
                 }
@@ -533,13 +534,16 @@ pub fn handle_event(state: &Rc<ControllerTestPageState>, event: GamepadEvent) {
             if x >= STICK_CHECKLIST_THRESHOLD {
                 mark_exercised(state, if left { "L-Stick Right" } else { "R-Stick Right" });
             }
-            append_log(state, format!("{prefix}-Stick ({x:.2}, {y:.2})"));
+            let x = format!("{x:.2}");
+            let y = format!("{y:.2}");
+            append_log(state, fmt(&gettext("{stick}-Stick ({x}, {y})"), &[("stick", &prefix), ("x", &x), ("y", &y)]));
         }
         GamepadEvent::TriggerAxis { left, raw, pressed } => {
             let bar = if left { &state.left_trigger } else { &state.right_trigger };
             bar.set_fraction(raw);
             let name = if left { "L2" } else { "R2" };
-            bar.set_text(Some(&format!("{name} {:.0}%", raw * 100.0)));
+            let percent = format!("{:.0}", raw * 100.0);
+            bar.set_text(Some(&fmt(&gettext("{name} {percent}%"), &[("name", &name), ("percent", &percent)])));
             if raw >= TRIGGER_CHECKLIST_THRESHOLD {
                 mark_exercised(state, if left { "L2 Full Pull" } else { "R2 Full Pull" });
             }

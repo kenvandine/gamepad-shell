@@ -1,0 +1,2134 @@
+# German translations for gamepad-shell package.
+# Copyright (C) 2026 THE gamepad-shell'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the gamepad-shell package.
+# Automatically generated, 2026.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: gamepad-shell\n"
+"Report-Msgid-Bugs-To: https://github.com/kenvandine/gamepad-shell/issues\n"
+"POT-Creation-Date: 2026-09-30 18:48-0400\n"
+"PO-Revision-Date: 2026-09-30 17:21-0400\n"
+"Last-Translator: AI draft (unreviewed)\n"
+"Language-Team: none\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"X-Review-Status: machine\n"
+
+#: shell/src/app_store.rs:202
+#, rust-format
+msgid "could not parse catalog: {error}"
+msgstr "Katalog konnte nicht verarbeitet werden: {error}"
+
+#: shell/src/app_store.rs:261
+#, rust-format
+msgid "{error} — the snapd-control interface is not connected yet. Run `snap connect gamepad-shell:snapd-control` once during device setup, then try again."
+msgstr "{error} — die Schnittstelle snapd-control ist noch nicht verbunden. `snap connect gamepad-shell:snapd-control` einmal bei der Geräteeinrichtung ausführen und dann erneut versuchen."
+
+#: shell/src/app_store.rs:276
+#, rust-format
+msgid "{error} — the gamepadd service isn't responding. Check that it's running (`systemctl status snap.gamepad-shell.gamepadd`) and try again."
+msgstr "{error} — der Dienst gamepadd antwortet nicht. Prüfen, ob er läuft (`systemctl status snap.gamepad-shell.gamepadd`), und erneut versuchen."
+
+#: shell/src/app_store_ui.rs:345
+msgid "Refreshing catalog…"
+msgstr "Katalog wird aktualisiert …"
+
+#: shell/src/app_store_ui.rs:361
+#, rust-format
+msgid "Could not load the store catalog: {error}"
+msgstr "Store-Katalog konnte nicht geladen werden: {error}"
+
+#: shell/src/app_store_ui.rs:427
+msgid "Installed"
+msgstr "Installiert"
+
+#: shell/src/app_store_ui.rs:456
+msgid "Ubuntu Store"
+msgstr "Ubuntu Store"
+
+#: shell/src/app_store_ui.rs:634 shell/src/app_store_ui.rs:954
+msgctxt "button"
+msgid "Install"
+msgstr "Installieren"
+
+#: shell/src/app_store_ui.rs:636
+msgid "Store unavailable"
+msgstr "Store nicht verfügbar"
+
+#: shell/src/app_store_ui.rs:654
+msgid "Installing…"
+msgstr "Installation läuft …"
+
+#: shell/src/app_store_ui.rs:662
+msgid "Removing…"
+msgstr "Entfernen läuft …"
+
+#: shell/src/app_store_ui.rs:701
+msgid "lost contact with snapd"
+msgstr "Verbindung zu snapd verloren"
+
+#: shell/src/app_store_ui.rs:719
+#, rust-format
+msgid "Failed: {error}"
+msgstr "Fehlgeschlagen: {error}"
+
+#: shell/src/app_store_ui.rs:956
+msgctxt "button"
+msgid "Remove"
+msgstr "Entfernen"
+
+#: shell/src/app_store_ui.rs:959
+msgid "Part of the base system — cannot be removed."
+msgstr "Teil des Basissystems — kann nicht entfernt werden."
+
+#: shell/src/app_store_ui.rs:1014
+msgid "Search games…"
+msgstr "Spiele suchen …"
+
+#: shell/src/app_store_ui.rs:1020
+msgid "No games match your search."
+msgstr "Keine passenden Spiele gefunden."
+
+#: shell/src/app_store_ui.rs:1102
+msgid "B to close • ‹/›, LB/RB, or left stick to browse"
+msgstr "B zum Schließen • ‹/›, LB/RB oder linker Stick zum Blättern"
+
+#: shell/src/controller_test_ui.rs:53
+msgid "A"
+msgstr "A"
+
+#: shell/src/controller_test_ui.rs:53
+msgid "B"
+msgstr "B"
+
+#: shell/src/controller_test_ui.rs:53
+msgid "Guide"
+msgstr "Guide"
+
+#: shell/src/controller_test_ui.rs:53
+msgid "L1"
+msgstr "L1"
+
+#: shell/src/controller_test_ui.rs:53
+msgid "R1"
+msgstr "R1"
+
+#: shell/src/controller_test_ui.rs:53
+msgid "Select"
+msgstr "Select"
+
+#: shell/src/controller_test_ui.rs:53
+msgid "Share"
+msgstr "Share"
+
+#: shell/src/controller_test_ui.rs:53
+msgid "Start"
+msgstr "Start"
+
+#: shell/src/controller_test_ui.rs:53
+msgid "X"
+msgstr "X"
+
+#: shell/src/controller_test_ui.rs:53
+msgid "Y"
+msgstr "Y"
+
+#: shell/src/controller_test_ui.rs:54
+msgid "M1"
+msgstr "M1"
+
+#: shell/src/controller_test_ui.rs:54
+msgid "M2"
+msgstr "M2"
+
+#: shell/src/controller_test_ui.rs:55
+msgid "D-pad Down"
+msgstr "Steuerkreuz runter"
+
+#: shell/src/controller_test_ui.rs:55
+msgid "D-pad Left"
+msgstr "Steuerkreuz links"
+
+#: shell/src/controller_test_ui.rs:55
+msgid "D-pad Right"
+msgstr "Steuerkreuz rechts"
+
+#: shell/src/controller_test_ui.rs:55
+msgid "D-pad Up"
+msgstr "Steuerkreuz hoch"
+
+#: shell/src/controller_test_ui.rs:56
+msgid "L-Stick Click"
+msgstr "L-Stick-Klick"
+
+#: shell/src/controller_test_ui.rs:56
+msgid "R-Stick Click"
+msgstr "R-Stick-Klick"
+
+#: shell/src/controller_test_ui.rs:57
+msgid "L-Stick Down"
+msgstr "L-Stick runter"
+
+#: shell/src/controller_test_ui.rs:57
+msgid "L-Stick Left"
+msgstr "L-Stick links"
+
+#: shell/src/controller_test_ui.rs:57
+msgid "L-Stick Right"
+msgstr "L-Stick rechts"
+
+#: shell/src/controller_test_ui.rs:57
+msgid "L-Stick Up"
+msgstr "L-Stick hoch"
+
+#: shell/src/controller_test_ui.rs:58
+msgid "R-Stick Down"
+msgstr "R-Stick runter"
+
+#: shell/src/controller_test_ui.rs:58
+msgid "R-Stick Left"
+msgstr "R-Stick links"
+
+#: shell/src/controller_test_ui.rs:58
+msgid "R-Stick Right"
+msgstr "R-Stick rechts"
+
+#: shell/src/controller_test_ui.rs:58
+msgid "R-Stick Up"
+msgstr "R-Stick hoch"
+
+#: shell/src/controller_test_ui.rs:59
+msgid "L2 Full Pull"
+msgstr "L2 ganz durchgedrückt"
+
+#: shell/src/controller_test_ui.rs:59
+msgid "R2 Full Pull"
+msgstr "R2 ganz durchgedrückt"
+
+#: shell/src/controller_test_ui.rs:208 shell/src/main.rs:2358
+msgid "Controller Test"
+msgstr "Controller-Test"
+
+#: shell/src/controller_test_ui.rs:295
+msgid "Coverage checklist"
+msgstr "Test-Checkliste"
+
+#: shell/src/controller_test_ui.rs:303 shell/src/controller_test_ui.rs:391
+#: shell/src/controller_test_ui.rs:408
+#, rust-format
+msgid "☐ {item}"
+msgstr "☐ {item}"
+
+#: shell/src/controller_test_ui.rs:315
+msgid "Reset checklist"
+msgstr "Checkliste zurücksetzen"
+
+#: shell/src/controller_test_ui.rs:318
+msgid "Raw event log"
+msgstr "Rohes Ereignisprotokoll"
+
+#: shell/src/controller_test_ui.rs:331
+msgid "Hold Guide + Select to exit  •  Hold Select alone to reset checklist"
+msgstr "Guide + Select halten zum Beenden  •  Select allein halten zum Zurücksetzen"
+
+#: shell/src/controller_test_ui.rs:369
+msgid "Xbox-compatible"
+msgstr "Xbox-kompatibel"
+
+#: shell/src/controller_test_ui.rs:371
+#, rust-format
+msgid "Controller Test - {guide} ({id})"
+msgstr "Controller-Test - {guide} ({id})"
+
+#: shell/src/controller_test_ui.rs:391 shell/src/controller_test_ui.rs:419
+#, rust-format
+msgid "☑ {item}"
+msgstr "☑ {item}"
+
+#: shell/src/controller_test_ui.rs:494
+#, rust-format
+msgid "{button} pressed"
+msgstr "{button} gedrückt"
+
+#: shell/src/controller_test_ui.rs:497
+#, rust-format
+msgid "{button} released"
+msgstr "{button} losgelassen"
+
+#: shell/src/controller_test_ui.rs:509
+msgid "Checklist reset"
+msgstr "Checkliste zurückgesetzt"
+
+#: shell/src/controller_test_ui.rs:539
+#, rust-format
+msgid "{stick}-Stick ({x}, {y})"
+msgstr "{stick}-Stick ({x}, {y})"
+
+#: shell/src/controller_test_ui.rs:546
+#, rust-format
+msgid "{name} {percent}%"
+msgstr "{name} {percent}%"
+
+#: shell/src/device_profile.rs:198
+msgid "Generic Xbox-compatible controller"
+msgstr "Allgemeiner Xbox-kompatibler Controller"
+
+#: shell/src/hud.rs:122
+#, rust-format
+msgid "CPU {cpu}  ·  GPU {gpu}"
+msgstr "CPU {cpu}  ·  GPU {gpu}"
+
+#: shell/src/hud.rs:127
+#, rust-format
+msgid "Battery: {watts}"
+msgstr "Akku: {watts}"
+
+#: shell/src/hud.rs:138 shell/src/hud.rs:276
+msgid "-- FPS"
+msgstr "-- FPS"
+
+#: shell/src/hud.rs:141
+#, rust-format
+msgid "{fps} FPS"
+msgstr "{fps} FPS"
+
+#: shell/src/hud.rs:288
+msgid "CPU --%  ·  GPU --%"
+msgstr "CPU --%  ·  GPU --%"
+
+#: shell/src/hud.rs:292
+msgid "Battery: --"
+msgstr "Akku: --"
+
+#: shell/src/lock_screen.rs:78
+msgid "Enter your PIN"
+msgstr "PIN eingeben"
+
+#: shell/src/lock_screen.rs:84
+msgctxt "hint bar"
+msgid "Delete"
+msgstr "Löschen"
+
+#: shell/src/lock_screen.rs:84 shell/src/oobe_ui.rs:306 shell/src/qam_ui.rs:742
+#: shell/src/settings_ui.rs:201 shell/src/settings_ui.rs:547
+msgctxt "hint bar"
+msgid "Select"
+msgstr "Auswählen"
+
+#: shell/src/main.rs:574
+msgid "Setting up your device…"
+msgstr "Gerät wird eingerichtet …"
+
+#: shell/src/main.rs:1818 shell/src/main.rs:1825
+msgid "Fixing controller, rebooting…"
+msgstr "Controller wird repariert, Neustart läuft …"
+
+#: shell/src/main.rs:2349 shell/src/main.rs:3929
+msgid "Settings"
+msgstr "Einstellungen"
+
+#: shell/src/main.rs:2353
+msgid "Quick Access"
+msgstr "Schnellzugriff"
+
+#: shell/src/main.rs:2363
+msgid "Store"
+msgstr "Store"
+
+#: shell/src/main.rs:2535
+#, rust-format
+msgid "Starting {name}…"
+msgstr "{name} wird gestartet …"
+
+#: shell/src/main.rs:3023 shell/src/main.rs:3894
+msgid "All games"
+msgstr "Alle Spiele"
+
+#: shell/src/main.rs:3025 shell/src/main.rs:3896
+msgid "Library"
+msgstr "Bibliothek"
+
+#: shell/src/main.rs:3084
+msgctxt "hint bar"
+msgid "Library · hold: pin"
+msgstr "Bibliothek · halten: anheften"
+
+#: shell/src/main.rs:3086 shell/src/main.rs:4175
+msgctxt "hint bar"
+msgid "All apps"
+msgstr "Alle Apps"
+
+#: shell/src/main.rs:3658
+msgctxt "controller button"
+msgid "Create"
+msgstr "Create"
+
+#: shell/src/main.rs:3683
+msgctxt "controller button"
+msgid "View"
+msgstr "View"
+
+#: shell/src/main.rs:3686
+msgctxt "controller button"
+msgid "Guide"
+msgstr "Guide"
+
+#: shell/src/main.rs:3777
+msgid "Running"
+msgstr "Läuft"
+
+#: shell/src/main.rs:3782
+msgid "Pinned"
+msgstr "Angeheftet"
+
+#: shell/src/main.rs:3889
+msgid "Ubuntu"
+msgstr "Ubuntu"
+
+#: shell/src/main.rs:3935 shell/src/main.rs:3949
+msgid "Power Options"
+msgstr "Energieoptionen"
+
+#: shell/src/main.rs:3956
+msgid "Lock Device"
+msgstr "Gerät sperren"
+
+#: shell/src/main.rs:3960
+msgid "Restart"
+msgstr "Neustarten"
+
+#: shell/src/main.rs:3972
+msgid "Suspend"
+msgstr "Bereitschaft"
+
+#: shell/src/main.rs:3975
+msgid "Power Off"
+msgstr "Ausschalten"
+
+#: shell/src/main.rs:4010 shell/src/qam_ui.rs:635 shell/src/status_ui.rs:135
+msgid "Volume"
+msgstr "Lautstärke"
+
+#: shell/src/main.rs:4022 shell/src/qam_ui.rs:635
+msgid "Volume Down"
+msgstr "Leiser"
+
+#: shell/src/main.rs:4023
+msgctxt "volume action"
+msgid "Mute"
+msgstr "Stummschalten"
+
+#: shell/src/main.rs:4024 shell/src/qam_ui.rs:635
+msgid "Volume Up"
+msgstr "Lauter"
+
+#: shell/src/main.rs:4043 shell/src/qam_ui.rs:176 shell/src/qam_ui.rs:184
+#: shell/src/qam_ui.rs:204 shell/src/qam_ui.rs:393 shell/src/qam_ui.rs:431
+msgid "Unavailable"
+msgstr "Nicht verfügbar"
+
+#: shell/src/main.rs:4050 shell/src/qam_ui.rs:182 shell/src/volume_osd.rs:48
+msgctxt "volume state"
+msgid "Muted"
+msgstr "Stumm"
+
+#: shell/src/main.rs:4137
+msgid "No applications"
+msgstr "Keine Anwendungen"
+
+#: shell/src/main.rs:4140
+msgid "Add desktop file IDs to ~/.config/gamepad-shell/apps.list, or press Y to show everything that is installed."
+msgstr "Desktop-Datei-IDs zu ~/.config/gamepad-shell/apps.list hinzufügen oder Y drücken, um alles Installierte anzuzeigen."
+
+#: shell/src/main.rs:4174
+msgctxt "hint bar"
+msgid "Play"
+msgstr "Spielen"
+
+#: shell/src/main.rs:4176 shell/src/qam_ui.rs:743
+msgctxt "hint bar"
+msgid "Close"
+msgstr "Schließen"
+
+#: shell/src/main.rs:4177
+msgctxt "hint bar"
+msgid "Switch"
+msgstr "Wechseln"
+
+#: shell/src/main.rs:4427
+msgid "Switch app"
+msgstr "App wechseln"
+
+#: shell/src/main.rs:4444
+msgid "Nothing is running"
+msgstr "Nichts läuft"
+
+#: shell/src/main.rs:4445
+msgid "Press B to go back to your library."
+msgstr "B drücken, um zur Bibliothek zurückzukehren."
+
+#: shell/src/main.rs:4454
+msgctxt "hint bar"
+msgid "Switch to"
+msgstr "Wechseln zu"
+
+#: shell/src/main.rs:4455
+msgctxt "hint bar"
+msgid "Cancel"
+msgstr "Abbrechen"
+
+#: shell/src/main.rs:4456
+msgctxt "hint bar"
+msgid "Quit app"
+msgstr "App beenden"
+
+#: shell/src/main.rs:4459
+msgctxt "hint bar"
+msgid "Move"
+msgstr "Bewegen"
+
+#: shell/src/main.rs:4492
+msgid "Application"
+msgstr "Anwendung"
+
+#: shell/src/main.rs:4522
+msgid "Quit app"
+msgstr "App beenden"
+
+#: shell/src/network_info_ui.rs:42
+msgid "no network"
+msgstr "kein Netzwerk"
+
+#: shell/src/network_manager.rs:489
+msgid "Wi-Fi is not available."
+msgstr "Wi-Fi ist nicht verfügbar."
+
+#: shell/src/oobe_ui.rs:181
+msgid "Choose your language."
+msgstr "Sprache auswählen."
+
+#: shell/src/oobe_ui.rs:181
+msgid "Welcome"
+msgstr "Willkommen"
+
+#: shell/src/oobe_ui.rs:187 shell/src/oobe_ui.rs:712 shell/src/oobe_ui.rs:728
+#: shell/src/oobe_ui.rs:762
+msgid "Continue"
+msgstr "Weiter"
+
+#: shell/src/oobe_ui.rs:216 shell/src/settings_ui.rs:61
+msgid "Keyboard"
+msgstr "Tastatur"
+
+#: shell/src/oobe_ui.rs:217
+msgid "The on-screen keyboard starts with the layout for your language. Turn on any others you also type in - the keyboard can switch between them."
+msgstr "Die Bildschirmtastatur startet mit der Belegung für die gewählte Sprache. Weitere benötigte Belegungen einschalten – die Tastatur kann zwischen ihnen wechseln."
+
+#: shell/src/oobe_ui.rs:226 shell/src/oobe_ui.rs:249 shell/src/oobe_ui.rs:712
+#: shell/src/oobe_ui.rs:731
+msgid "Skip"
+msgstr "Überspringen"
+
+#: shell/src/oobe_ui.rs:235
+msgid "Connect to Wi-Fi"
+msgstr "Mit Wi-Fi verbinden"
+
+#: shell/src/oobe_ui.rs:236
+msgid "Needed to download games and updates. You can also do this later in Settings."
+msgstr "Zum Herunterladen von Spielen und Aktualisierungen erforderlich. Dies ist später auch in den Einstellungen möglich."
+
+#: shell/src/oobe_ui.rs:257
+msgid "Protect this device"
+msgstr "Dieses Gerät schützen"
+
+#: shell/src/oobe_ui.rs:258
+msgid "Choose a PIN to unlock the device when it wakes from sleep or starts up. You can change or remove it later in Settings > Security."
+msgstr "Eine PIN wählen, um das Gerät beim Aufwachen aus der Bereitschaft oder beim Start zu entsperren. Sie kann später unter Einstellungen > Sicherheit geändert oder entfernt werden."
+
+#: shell/src/oobe_ui.rs:271
+msgid "Previous"
+msgstr "Zurück"
+
+#: shell/src/oobe_ui.rs:272 shell/src/oobe_ui.rs:762
+msgid "Next"
+msgstr "Weiter"
+
+#: shell/src/oobe_ui.rs:274
+msgid "Skip Tour"
+msgstr "Tour überspringen"
+
+#: shell/src/oobe_ui.rs:285
+msgid "A few things worth knowing before you start."
+msgstr "Ein paar wichtige Hinweise vor dem Start."
+
+#: shell/src/oobe_ui.rs:285
+msgid "Quick Tour"
+msgstr "Kurze Tour"
+
+#: shell/src/oobe_ui.rs:290
+msgid "Start Playing"
+msgstr "Losspielen"
+
+#: shell/src/oobe_ui.rs:297
+msgid "You're All Set"
+msgstr "Alles bereit"
+
+#: shell/src/oobe_ui.rs:297
+msgid "Your games and apps are on the Home screen. Install more from the Ubuntu Store."
+msgstr "Spiele und Apps befinden sich auf dem Startbildschirm. Weitere können aus dem Ubuntu Store installiert werden."
+
+#: shell/src/oobe_ui.rs:306 shell/src/settings_ui.rs:548
+msgctxt "hint bar"
+msgid "Back"
+msgstr "Zurück"
+
+#: shell/src/oobe_ui.rs:442
+msgid "Getting Around"
+msgstr "Navigation"
+
+#: shell/src/oobe_ui.rs:443
+msgid "On the Home screen, and throughout the shell:"
+msgstr "Auf dem Startbildschirm und überall in der Shell:"
+
+#: shell/src/oobe_ui.rs:445
+msgctxt "controller button"
+msgid "D-pad"
+msgstr "Steuerkreuz"
+
+#: shell/src/oobe_ui.rs:445
+msgid "Move the highlight (the left stick works too)"
+msgstr "Markierung bewegen (linker Stick funktioniert auch)"
+
+#: shell/src/oobe_ui.rs:446
+msgid "Select, or launch the highlighted game"
+msgstr "Auswählen oder markiertes Spiel starten"
+
+#: shell/src/oobe_ui.rs:447
+msgid "Go back"
+msgstr "Zurückgehen"
+
+#: shell/src/oobe_ui.rs:448
+msgid "Close the highlighted app"
+msgstr "Markierte App schließen"
+
+#: shell/src/oobe_ui.rs:449
+msgid "Switch between your library and all apps - hold to pin an app to your library"
+msgstr "Zwischen Bibliothek und allen Apps wechseln – halten, um eine App in der Bibliothek anzuheften"
+
+#: shell/src/oobe_ui.rs:450
+msgid "Jump between rows"
+msgstr "Zwischen Zeilen springen"
+
+#: shell/src/oobe_ui.rs:455
+#, rust-format
+msgid "On this device the {guide} button is left free for your games - swipes on the touchscreen get you around instead."
+msgstr "Auf diesem Gerät bleibt die Taste {guide} für Spiele frei – stattdessen dienen Wischgesten auf dem Touchscreen zur Navigation."
+
+#: shell/src/oobe_ui.rs:459 shell/src/oobe_ui.rs:468
+msgid "The Guide Button"
+msgstr "Guide-Taste"
+
+#: shell/src/oobe_ui.rs:462 shell/src/oobe_ui.rs:474 shell/src/oobe_ui.rs:496
+msgid "Open the Ubuntu Store"
+msgstr "Ubuntu Store öffnen"
+
+#: shell/src/oobe_ui.rs:463 shell/src/oobe_ui.rs:475
+msgid "Show or hide the performance overlay"
+msgstr "Leistungs-Overlay anzeigen oder ausblenden"
+
+#: shell/src/oobe_ui.rs:469
+msgid "The button in the middle of the controller works everywhere, even in a game."
+msgstr "Die Taste in der Mitte des Controllers funktioniert überall, auch in einem Spiel."
+
+#: shell/src/oobe_ui.rs:471
+msgid "Tap to show or hide the Home screen"
+msgstr "Antippen, um den Startbildschirm anzuzeigen oder auszublenden"
+
+#: shell/src/oobe_ui.rs:472
+msgid "Hold to switch between running apps"
+msgstr "Halten, um zwischen laufenden Apps zu wechseln"
+
+#: shell/src/oobe_ui.rs:473
+msgid "Quick settings: brightness, volume, Wi-Fi and performance"
+msgstr "Schnelleinstellungen: Helligkeit, Lautstärke, Wi-Fi und Leistung"
+
+#: shell/src/oobe_ui.rs:479
+msgid "Touchscreen Swipes"
+msgstr "Touchscreen-Wischgesten"
+
+#: shell/src/oobe_ui.rs:481
+msgid "Swipe in from an edge of the screen - even while a game is running:"
+msgstr "Vom Bildschirmrand nach innen wischen – auch während ein Spiel läuft:"
+
+#: shell/src/oobe_ui.rs:483
+msgid "If your device has a touchscreen, you can also swipe in from its edges:"
+msgstr "Wenn das Gerät einen Touchscreen hat, kann auch von seinen Rändern nach innen gewischt werden:"
+
+#: shell/src/oobe_ui.rs:486
+msgid "From the left edge: switch between running apps"
+msgstr "Vom linken Rand: zwischen laufenden Apps wechseln"
+
+#: shell/src/oobe_ui.rs:487
+msgid "From the right edge: quick settings"
+msgstr "Vom rechten Rand: Schnelleinstellungen"
+
+#: shell/src/oobe_ui.rs:488
+msgid "From the top edge: the Home screen"
+msgstr "Vom oberen Rand: Startbildschirm"
+
+#: shell/src/oobe_ui.rs:489
+msgid "From the bottom edge: the on-screen keyboard"
+msgstr "Vom unteren Rand: Bildschirmtastatur"
+
+#: shell/src/oobe_ui.rs:493
+msgid "Getting Games"
+msgstr "Spiele holen"
+
+#: shell/src/oobe_ui.rs:494
+msgid "The Ubuntu Store has games from the Snap Store that have been tested on this device. Installing needs an internet connection."
+msgstr "Der Ubuntu Store bietet Spiele aus dem Snap Store, die auf diesem Gerät getestet wurden. Zum Installieren ist eine Internetverbindung erforderlich."
+
+#: shell/src/oobe_ui.rs:497
+msgid "On the search box, type to find a game; on a game, see its details"
+msgstr "Im Suchfeld tippen, um ein Spiel zu finden; bei einem Spiel die Details ansehen"
+
+#: shell/src/oobe_ui.rs:498
+msgid "On Install, download and install the game - no password needed"
+msgstr "Mit Installieren das Spiel herunterladen und installieren – kein Passwort erforderlich"
+
+#: shell/src/oobe_ui.rs:499
+msgid "Installed games appear on the Home screen - hold Y on one to pin it to your library"
+msgstr "Installierte Spiele erscheinen auf dem Startbildschirm – bei einem Spiel Y halten, um es in der Bibliothek anzuheften"
+
+#: shell/src/oobe_ui.rs:500
+msgid "Close the Store"
+msgstr "Store schließen"
+
+#: shell/src/oobe_ui.rs:558
+#, rust-format
+msgid "Step {number} of {total}"
+msgstr "Schritt {number} von {total}"
+
+#: shell/src/oobe_ui.rs:656 shell/src/oobe_ui.rs:671
+msgid "Couldn't save the language. Try again."
+msgstr "Die Sprache konnte nicht gespeichert werden. Versuche es noch einmal."
+
+#: shell/src/oobe_ui.rs:676 shell/src/settings_language_ui.rs:108
+msgid "Restarting…"
+msgstr "Neustart läuft …"
+
+#: shell/src/oobe_ui.rs:704 shell/src/settings_keyboard_ui.rs:66
+msgid "Enabled (in use now)"
+msgstr "Aktiviert (derzeit verwendet)"
+
+#: shell/src/oobe_ui.rs:705 shell/src/settings_keyboard_ui.rs:67
+msgctxt "layout state"
+msgid "Enabled"
+msgstr "Aktiviert"
+
+#: shell/src/oobe_ui.rs:706 shell/src/settings_keyboard_ui.rs:68
+msgctxt "layout state"
+msgid "Disabled"
+msgstr "Deaktiviert"
+
+#: shell/src/oobe_ui.rs:726
+msgid "A PIN is already set"
+msgstr "Eine PIN ist bereits festgelegt"
+
+#: shell/src/oobe_ui.rs:727
+msgid "Change or remove it in Settings > Security."
+msgstr "Unter Einstellungen > Sicherheit ändern oder entfernen."
+
+#: shell/src/oobe_ui.rs:759
+#, rust-format
+msgid "{page} / {pages}"
+msgstr "{page} / {pages}"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:78
+msgctxt "keycap"
+msgid "Space"
+msgstr "Leer"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:80
+msgctxt "keycap"
+msgid "&123"
+msgstr "&123"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:82
+msgctxt "keycap"
+msgid "ABC"
+msgstr "ABC"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:84
+msgctxt "keycap"
+msgid "Esc"
+msgstr "Esc"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:86
+msgctxt "keycap"
+msgid "Ctrl"
+msgstr "Ctrl"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:88
+msgctxt "keycap"
+msgid "Alt"
+msgstr "Alt"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:90
+msgctxt "keycap"
+msgid "Tab"
+msgstr "Tab"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:92
+msgctxt "keycap"
+msgid "Caps"
+msgstr "Fest"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:94
+msgctxt "keycap"
+msgid "Enter"
+msgstr "Eingabe"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:96
+msgctxt "keycap"
+msgid "Fn"
+msgstr "Fn"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:98
+msgctxt "keycap"
+msgid "F1"
+msgstr "F1"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:100
+msgctxt "keycap"
+msgid "F2"
+msgstr "F2"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:102
+msgctxt "keycap"
+msgid "F3"
+msgstr "F3"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:104
+msgctxt "keycap"
+msgid "F4"
+msgstr "F4"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:106
+msgctxt "keycap"
+msgid "F5"
+msgstr "F5"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:108
+msgctxt "keycap"
+msgid "F6"
+msgstr "F6"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:110
+msgctxt "keycap"
+msgid "F7"
+msgstr "F7"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:112
+msgctxt "keycap"
+msgid "F8"
+msgstr "F8"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:114
+msgctxt "keycap"
+msgid "F9"
+msgstr "F9"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:116
+msgctxt "keycap"
+msgid "F10"
+msgstr "F10"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:118
+msgctxt "keycap"
+msgid "F11"
+msgstr "F11"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:120
+msgctxt "keycap"
+msgid "F12"
+msgstr "F12"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:122
+msgctxt "keycap"
+msgid "Del"
+msgstr "Entf"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:124
+msgctxt "keycap"
+msgid "Ins"
+msgstr "Ins"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:126
+msgctxt "keycap"
+msgid "Home"
+msgstr "Home"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:128
+msgctxt "keycap"
+msgid "PgUp"
+msgstr "Bild↑"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:130
+msgctxt "keycap"
+msgid "Undo"
+msgstr "Zurück"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:132
+msgctxt "keycap"
+msgid "Cut"
+msgstr "Aussch."
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:134
+msgctxt "keycap"
+msgid "Copy"
+msgstr "Kopier."
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:136
+msgctxt "keycap"
+msgid "Paste"
+msgstr "Einfüg."
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:138
+msgctxt "keycap"
+msgid "PrtSc"
+msgstr "Druck"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:140
+msgctxt "keycap"
+msgid "End"
+msgstr "Ende"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:142
+msgctxt "keycap"
+msgid "PgDn"
+msgstr "Bild↓"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:144
+msgctxt "keycap"
+msgid "Redo"
+msgstr "Wieder"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:146
+msgctxt "keycap"
+msgid "Select all"
+msgstr "Alle"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:148
+msgctxt "keycap"
+msgid "Find"
+msgstr "Suchen"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:150
+msgctxt "keycap"
+msgid "Save"
+msgstr "Speich."
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:152
+msgctxt "keycap"
+msgid "Menu"
+msgstr "Menu"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:154
+msgctxt "keycap"
+msgid "ScrLk"
+msgstr "Rollen"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:156
+msgctxt "keycap"
+msgid "Pause"
+msgstr "Pause"
+
+#. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+#: shell/src/osk/keyboard.rs:158
+msgctxt "keycap"
+msgid "Alt+Tab"
+msgstr "Alt+Tab"
+
+#: shell/src/osk/keyboard.rs:442
+msgid "Switch keyboard layout"
+msgstr "Tastaturbelegung wechseln"
+
+#: shell/src/osk/keyboard.rs:456
+msgid "Move keyboard to the other edge"
+msgstr "Tastatur an die andere Kante verschieben"
+
+#: shell/src/osk/keyboard.rs:464
+msgid "Hide keyboard"
+msgstr "Tastatur ausblenden"
+
+#: shell/src/osk/layout.rs:485
+msgid "English (US)"
+msgstr "Englisch (USA)"
+
+#: shell/src/osk/layout.rs:497
+msgid "English (UK)"
+msgstr "Englisch (UK)"
+
+#: shell/src/osk/layout.rs:509
+msgid "Deutsch"
+msgstr "Deutsch"
+
+#: shell/src/osk/layout.rs:524
+msgid "Deutsch (Schweiz)"
+msgstr "Deutsch (Schweiz)"
+
+#: shell/src/osk/layout.rs:536
+msgid "Français"
+msgstr "Französisch"
+
+#: shell/src/osk/layout.rs:550
+msgid "Français (Suisse)"
+msgstr "Französisch (Schweiz)"
+
+#: shell/src/osk/layout.rs:562
+msgid "Français (Belgique)"
+msgstr "Französisch (Belgien)"
+
+#: shell/src/osk/layout.rs:574
+msgid "Français (Canada)"
+msgstr "Französisch (Kanada)"
+
+#: shell/src/osk/layout.rs:586
+msgid "Español"
+msgstr "Spanisch"
+
+#: shell/src/osk/layout.rs:598
+msgid "Español (Latinoamérica)"
+msgstr "Spanisch (Lateinamerika)"
+
+#: shell/src/osk/layout.rs:610
+msgid "Italiano"
+msgstr "Italienisch"
+
+#: shell/src/osk/layout.rs:622
+msgid "Português (Portugal)"
+msgstr "Portugiesisch (Portugal)"
+
+#: shell/src/osk/layout.rs:634
+msgid "Português (Brasil)"
+msgstr "Portugiesisch (Brasilien)"
+
+#: shell/src/osk/layout.rs:648
+msgid "Svenska"
+msgstr "Schwedisch"
+
+#: shell/src/osk/layout.rs:658
+msgid "Suomi"
+msgstr "Finnisch"
+
+#: shell/src/pin_pad_ui.rs:99 shell/src/pin_pad_ui.rs:100
+msgctxt "PIN pad key"
+msgid "Delete"
+msgstr "Löschen"
+
+#: shell/src/pin_pad_ui.rs:103
+msgctxt "PIN pad key"
+msgid "OK"
+msgstr "OK"
+
+#: shell/src/pin_pad_ui.rs:348
+#, rust-format
+msgid "A PIN has at least {count} digits"
+msgstr "Eine PIN hat mindestens {count} Ziffern"
+
+#: shell/src/pin_pad_ui.rs:359
+#, rust-format
+msgid "{min} to {max} digits"
+msgstr "{min} bis {max} Ziffern"
+
+#: shell/src/pin_pad_ui.rs:372
+msgid "The PINs didn't match. Try again."
+msgstr "Die PINs stimmen nicht überein. Erneut versuchen."
+
+#: shell/src/pin_pad_ui.rs:382
+msgid "Saving…"
+msgstr "Speichern …"
+
+#: shell/src/pin_pad_ui.rs:401
+msgid "Couldn't save the PIN"
+msgstr "PIN konnte nicht gespeichert werden"
+
+#: shell/src/pin_pad_ui.rs:429
+msgid "Choose a PIN"
+msgstr "PIN wählen"
+
+#: shell/src/pin_pad_ui.rs:430
+msgid "Enter the PIN again"
+msgstr "PIN erneut eingeben"
+
+#: shell/src/pin_pad_ui.rs:439
+#, rust-format
+msgid "Too many wrong PINs. Try again in {n} minute."
+msgid_plural "Too many wrong PINs. Try again in {n} minutes."
+msgstr[0] "Zu viele falsche PIN-Eingaben. In {n} Minute erneut versuchen."
+msgstr[1] "Zu viele falsche PIN-Eingaben. In {n} Minuten erneut versuchen."
+
+#: shell/src/pin_pad_ui.rs:441
+#, rust-format
+msgid "Too many wrong PINs. Try again in {n} second."
+msgid_plural "Too many wrong PINs. Try again in {n} seconds."
+msgstr[0] "Zu viele falsche PIN-Eingaben. In {n} Sekunde erneut versuchen."
+msgstr[1] "Zu viele falsche PIN-Eingaben. In {n} Sekunden erneut versuchen."
+
+#: shell/src/pin_pad_ui.rs:452
+#, rust-format
+msgid "Wrong PIN. {n} try left before a wait."
+msgid_plural "Wrong PIN. {n} tries left before a wait."
+msgstr[0] "Falsche PIN. Noch {n} Versuch bis zu einer Wartezeit."
+msgstr[1] "Falsche PIN. Noch {n} Versuche bis zu einer Wartezeit."
+
+#: shell/src/pin_pad_ui.rs:454
+msgid "Wrong PIN"
+msgstr "Falsche PIN"
+
+#: shell/src/pin_pad_ui.rs:459
+msgid "The saved PIN is damaged, so it can't be checked. See \"I forgot my device PIN\" in the user guide."
+msgstr "Die gespeicherte PIN ist beschädigt und kann nicht geprüft werden. Siehe „I forgot my device PIN“ im Benutzerhandbuch."
+
+#: shell/src/pin_pad_ui.rs:481
+msgid "Checking…"
+msgstr "Prüfung läuft …"
+
+#: shell/src/qam_ui.rs:55 shell/src/qam_ui.rs:440
+#: shell/src/settings_display.rs:26 shell/src/settings_ui.rs:69
+msgid "Performance"
+msgstr "Leistung"
+
+#: shell/src/qam_ui.rs:55
+msgid "Quick Settings"
+msgstr "Schnelleinstellungen"
+
+#: shell/src/qam_ui.rs:55
+msgid "System"
+msgstr "System"
+
+#: shell/src/qam_ui.rs:211 shell/src/qam_ui.rs:443 shell/src/system_info.rs:12
+msgid "Unknown"
+msgstr "Unbekannt"
+
+#: shell/src/qam_ui.rs:246 shell/src/qam_ui.rs:280 shell/src/qam_ui.rs:295
+#: shell/src/settings_bluetooth_ui.rs:222 shell/src/settings_keyboard_ui.rs:47
+#: shell/src/settings_perf_ui.rs:284 shell/src/timedate_manager.rs:333
+msgctxt "switch state"
+msgid "Off"
+msgstr "Aus"
+
+#: shell/src/qam_ui.rs:246 shell/src/qam_ui.rs:280 shell/src/qam_ui.rs:295
+#: shell/src/settings_bluetooth_ui.rs:222 shell/src/settings_keyboard_ui.rs:47
+#: shell/src/settings_perf_ui.rs:284 shell/src/timedate_manager.rs:333
+msgctxt "switch state"
+msgid "On"
+msgstr "Ein"
+
+#: shell/src/qam_ui.rs:249
+#, rust-format
+msgid "Airplane Mode: {state}"
+msgstr "Flugmodus: {state}"
+
+#: shell/src/qam_ui.rs:283
+#, rust-format
+msgid "Wi-Fi: {state}"
+msgstr "Wi-Fi: {state}"
+
+#: shell/src/qam_ui.rs:298 shell/src/settings_bluetooth_ui.rs:222
+#, rust-format
+msgid "Bluetooth: {state}"
+msgstr "Bluetooth: {state}"
+
+#: shell/src/qam_ui.rs:309
+msgid "Performance HUD: Off"
+msgstr "Leistungs-HUD: Aus"
+
+#: shell/src/qam_ui.rs:310
+msgid "Performance HUD: On (Simple)"
+msgstr "Leistungs-HUD: Ein (einfach)"
+
+#: shell/src/qam_ui.rs:311
+msgid "Performance HUD: On (Detailed)"
+msgstr "Leistungs-HUD: Ein (detailliert)"
+
+#: shell/src/qam_ui.rs:323
+#, rust-format
+msgid "HUD Level: {level}"
+msgstr "HUD-Stufe: {level}"
+
+#: shell/src/qam_ui.rs:342 shell/src/settings_perf_ui.rs:148
+msgctxt "hud level"
+msgid "Off"
+msgstr "Aus"
+
+#: shell/src/qam_ui.rs:343
+msgctxt "hud level"
+msgid "Simple"
+msgstr "Einfach"
+
+#: shell/src/qam_ui.rs:344
+msgctxt "hud level"
+msgid "Detailed"
+msgstr "Detailliert"
+
+#: shell/src/qam_ui.rs:350
+msgctxt "screen corner"
+msgid "Top Left"
+msgstr "Oben links"
+
+#: shell/src/qam_ui.rs:351
+msgctxt "screen corner"
+msgid "Top Right"
+msgstr "Oben rechts"
+
+#: shell/src/qam_ui.rs:352
+msgctxt "screen corner"
+msgid "Bottom Left"
+msgstr "Unten links"
+
+#: shell/src/qam_ui.rs:353
+msgctxt "screen corner"
+msgid "Bottom Right"
+msgstr "Unten rechts"
+
+#: shell/src/qam_ui.rs:368 shell/src/qam_ui.rs:516
+#: shell/src/settings_perf_ui.rs:344 shell/src/settings_perf_ui.rs:366
+#, rust-format
+msgid "{watts}W"
+msgstr "{watts} W"
+
+#: shell/src/qam_ui.rs:388
+#, rust-format
+msgid "{percent} (charging)"
+msgstr "{percent} (wird geladen)"
+
+#: shell/src/qam_ui.rs:408
+#, rust-format
+msgid "{name} connected"
+msgstr "{name} verbunden"
+
+#: shell/src/qam_ui.rs:409
+#, rust-format
+msgid "{name} paired, not connected"
+msgstr "{name} gekoppelt, nicht verbunden"
+
+#: shell/src/qam_ui.rs:410
+msgid "No Bluetooth controller paired"
+msgstr "Kein Bluetooth-Controller gekoppelt"
+
+#: shell/src/qam_ui.rs:416
+msgctxt "thermal status"
+msgid "Normal"
+msgstr "Normal"
+
+#: shell/src/qam_ui.rs:417
+msgctxt "thermal status"
+msgid "Warm"
+msgstr "Warm"
+
+#: shell/src/qam_ui.rs:418
+msgctxt "thermal status"
+msgid "Throttling"
+msgstr "Drosselung"
+
+#: shell/src/qam_ui.rs:423
+#, rust-format
+msgid "{status} ({degrees})"
+msgstr "{status} ({degrees})"
+
+#: shell/src/qam_ui.rs:440
+msgid "Balanced"
+msgstr "Ausgeglichen"
+
+#: shell/src/qam_ui.rs:440
+msgid "Battery Saver"
+msgstr "Energiesparen"
+
+#: shell/src/qam_ui.rs:448
+msgid "GPU Clock: Unavailable"
+msgstr "GPU-Takt: Nicht verfügbar"
+
+#: shell/src/qam_ui.rs:456
+#, rust-format
+msgid "GPU Clock: {profile}"
+msgstr "GPU-Takt: {profile}"
+
+#: shell/src/qam_ui.rs:487
+msgid "Power Profile: Unavailable"
+msgstr "Leistungsprofil: Nicht verfügbar"
+
+#: shell/src/qam_ui.rs:495
+#, rust-format
+msgid "Power Profile: {profile}"
+msgstr "Leistungsprofil: {profile}"
+
+#: shell/src/qam_ui.rs:631
+msgid "Brightness"
+msgstr "Helligkeit"
+
+#: shell/src/qam_ui.rs:631
+msgid "Brightness Down"
+msgstr "Dunkler"
+
+#: shell/src/qam_ui.rs:631
+msgid "Brightness Up"
+msgstr "Heller"
+
+#: shell/src/qam_ui.rs:638
+msgid "Output"
+msgstr "Ausgabe"
+
+#: shell/src/qam_ui.rs:648 shell/src/settings_perf_ui.rs:517
+msgid "Performance HUD"
+msgstr "Leistungs-HUD"
+
+#: shell/src/qam_ui.rs:651 shell/src/settings_about_ui.rs:326
+#: shell/src/settings_network_ui.rs:522
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+#: shell/src/qam_ui.rs:654 shell/src/settings_bluetooth_ui.rs:242
+#: shell/src/settings_ui.rs:56
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+#: shell/src/qam_ui.rs:657
+msgid "Airplane Mode"
+msgstr "Flugmodus"
+
+#: shell/src/qam_ui.rs:667 shell/src/settings_perf_ui.rs:602
+msgid "TDP Down"
+msgstr "TDP senken"
+
+#: shell/src/qam_ui.rs:667 shell/src/settings_perf_ui.rs:591
+msgid "TDP Limit"
+msgstr "TDP-Grenze"
+
+#: shell/src/qam_ui.rs:667 shell/src/settings_perf_ui.rs:608
+msgid "TDP Up"
+msgstr "TDP erhöhen"
+
+#: shell/src/qam_ui.rs:670
+msgid "GPU Clock"
+msgstr "GPU-Takt"
+
+#: shell/src/qam_ui.rs:673
+msgid "Power Profile"
+msgstr "Leistungsprofil"
+
+#: shell/src/qam_ui.rs:676
+msgid "HUD Level"
+msgstr "HUD-Stufe"
+
+#: shell/src/qam_ui.rs:679 shell/src/settings_perf_ui.rs:526
+msgid "HUD Position"
+msgstr "HUD-Position"
+
+#: shell/src/qam_ui.rs:707
+msgid "Battery"
+msgstr "Akku"
+
+#: shell/src/qam_ui.rs:716 shell/src/settings_keyboard_ui.rs:154
+msgid "Controller"
+msgstr "Controller"
+
+#: shell/src/qam_ui.rs:725
+msgid "Thermal"
+msgstr "Temperatur"
+
+#: shell/src/qam_ui.rs:740 shell/src/settings_ui.rs:545
+msgctxt "hint bar"
+msgid "Prev tab"
+msgstr "Voriger Reiter"
+
+#: shell/src/qam_ui.rs:741 shell/src/settings_ui.rs:546
+msgctxt "hint bar"
+msgid "Next tab"
+msgstr "Nächster Reiter"
+
+#: shell/src/settings_about_ui.rs:73 shell/src/settings_perf_ui.rs:382
+#: shell/src/settings_perf_ui.rs:402
+#, rust-format
+msgid "{percent}%"
+msgstr "{percent}%"
+
+#: shell/src/settings_about_ui.rs:75
+msgid "N/A"
+msgstr "N/V"
+
+#: shell/src/settings_about_ui.rs:206
+msgid "No Wi-Fi adapter"
+msgstr "Kein Wi-Fi-Adapter"
+
+#: shell/src/settings_about_ui.rs:210 shell/src/settings_about_ui.rs:223
+#: shell/src/settings_bluetooth_ui.rs:82 shell/src/settings_network_ui.rs:141
+#: shell/src/settings_network_ui.rs:238
+msgid "Connected"
+msgstr "Verbunden"
+
+#: shell/src/settings_about_ui.rs:213 shell/src/settings_about_ui.rs:224
+#: shell/src/settings_network_ui.rs:116 shell/src/settings_network_ui.rs:240
+msgid "Connecting…"
+msgstr "Verbindung wird hergestellt …"
+
+#: shell/src/settings_about_ui.rs:214
+msgid "Not connected"
+msgstr "Nicht verbunden"
+
+#: shell/src/settings_about_ui.rs:220
+msgid "No wired adapter"
+msgstr "Kein kabelgebundener Adapter"
+
+#: shell/src/settings_about_ui.rs:225 shell/src/settings_network_ui.rs:239
+msgid "Cable unplugged"
+msgstr "Kabel nicht angeschlossen"
+
+#: shell/src/settings_about_ui.rs:289
+msgid "CPU"
+msgstr "CPU"
+
+#: shell/src/settings_about_ui.rs:290
+msgid "GPU"
+msgstr "GPU"
+
+#: shell/src/settings_about_ui.rs:291
+msgid "Memory"
+msgstr "Speicher"
+
+#: shell/src/settings_about_ui.rs:308
+msgid "Device"
+msgstr "Gerät"
+
+#: shell/src/settings_about_ui.rs:309
+msgid "Operating System"
+msgstr "Betriebssystem"
+
+#: shell/src/settings_about_ui.rs:310
+msgid "Kernel"
+msgstr "Kernel"
+
+#: shell/src/settings_about_ui.rs:311
+msgid "Storage"
+msgstr "Datenträger"
+
+#: shell/src/settings_about_ui.rs:312
+msgid "Shell Version"
+msgstr "Shell-Version"
+
+#: shell/src/settings_about_ui.rs:331
+msgid "Wired Network"
+msgstr "Kabelnetzwerk"
+
+#: shell/src/settings_audio_ui.rs:108
+msgid "Current output device"
+msgstr "Aktuelles Ausgabegerät"
+
+#: shell/src/settings_audio_ui.rs:110
+msgid "Set as output device"
+msgstr "Als Ausgabegerät festlegen"
+
+#: shell/src/settings_audio_ui.rs:135
+msgid "No audio output devices found."
+msgstr "Keine Audio-Ausgabegeräte gefunden."
+
+#: shell/src/settings_audio_ui.rs:150
+msgid "No default output device to test."
+msgstr "Kein Standard-Ausgabegerät zum Testen."
+
+#: shell/src/settings_audio_ui.rs:159
+msgid "Playing a test tone…"
+msgstr "Testton wird abgespielt …"
+
+#: shell/src/settings_audio_ui.rs:161
+msgid "Could not start test tone playback."
+msgstr "Testtonwiedergabe konnte nicht gestartet werden."
+
+#: shell/src/settings_audio_ui.rs:168
+msgid "Output Device"
+msgstr "Ausgabegerät"
+
+#: shell/src/settings_audio_ui.rs:173
+msgid "Test Audio Output"
+msgstr "Audioausgabe testen"
+
+#: shell/src/settings_audio_ui.rs:175
+msgid "Plays a short tone on the current output device."
+msgstr "Spielt einen kurzen Ton auf dem aktuellen Ausgabegerät ab."
+
+#: shell/src/settings_audio_ui.rs:181
+msgid "Play Test Tone"
+msgstr "Testton abspielen"
+
+#: shell/src/settings_bluetooth_ui.rs:82
+msgid "Available"
+msgstr "Verfügbar"
+
+#: shell/src/settings_bluetooth_ui.rs:82
+msgid "Paired"
+msgstr "Gekoppelt"
+
+#: shell/src/settings_bluetooth_ui.rs:92
+msgid "Already connected"
+msgstr "Bereits verbunden"
+
+#: shell/src/settings_bluetooth_ui.rs:94
+msgctxt "button"
+msgid "Connect"
+msgstr "Verbinden"
+
+#: shell/src/settings_bluetooth_ui.rs:96
+msgctxt "button"
+msgid "Pair"
+msgstr "Koppeln"
+
+#: shell/src/settings_bluetooth_ui.rs:121
+msgid "Forget this device"
+msgstr "Dieses Gerät vergessen"
+
+#: shell/src/settings_bluetooth_ui.rs:140
+msgid "No devices found yet."
+msgstr "Noch keine Geräte gefunden."
+
+#: shell/src/settings_bluetooth_ui.rs:150
+msgid "No devices match."
+msgstr "Keine passenden Geräte."
+
+#: shell/src/settings_bluetooth_ui.rs:165
+msgid "Saved & Paired Devices"
+msgstr "Gespeicherte und gekoppelte Geräte"
+
+#: shell/src/settings_bluetooth_ui.rs:172
+msgid "Discovered Devices"
+msgstr "Gefundene Geräte"
+
+#: shell/src/settings_bluetooth_ui.rs:211
+msgid "Bluetooth is not available."
+msgstr "Bluetooth ist nicht verfügbar."
+
+#: shell/src/settings_bluetooth_ui.rs:247
+msgid "Type to filter devices…"
+msgstr "Tippen, um Geräte zu filtern …"
+
+#: shell/src/settings_display.rs:25
+msgid "Native resolution"
+msgstr "Native Auflösung"
+
+#: shell/src/settings_display.rs:25
+msgid "Recommended"
+msgstr "Empfohlen"
+
+#: shell/src/settings_display_ui.rs:255 shell/src/settings_perf_ui.rs:498
+msgid "Waiting for the compositor…"
+msgstr "Auf den Compositor wird gewartet …"
+
+#: shell/src/settings_display_ui.rs:261
+msgid "Display Scale"
+msgstr "Anzeigeskalierung"
+
+#: shell/src/settings_display_ui.rs:266
+msgid "Applies immediately."
+msgstr "Wird sofort angewendet."
+
+#: shell/src/settings_display_ui.rs:286
+msgid "Resolution & Layout"
+msgstr "Auflösung und Anordnung"
+
+#: shell/src/settings_display_ui.rs:297
+msgid "Changes apply after a restart. “Apply Settings” below reboots for you."
+msgstr "Änderungen werden nach einem Neustart wirksam. „Einstellungen anwenden“ unten startet neu."
+
+#: shell/src/settings_display_ui.rs:313
+msgid "Apply Settings"
+msgstr "Einstellungen anwenden"
+
+#: shell/src/settings_display_ui.rs:315
+msgid "Reboots now so the new display setting takes effect"
+msgstr "Startet jetzt neu, damit die neue Anzeigeeinstellung wirksam wird"
+
+#: shell/src/settings_keyboard_ui.rs:47
+#, rust-format
+msgid "{name}: {state}"
+msgstr "{name}: {state}"
+
+#: shell/src/settings_keyboard_ui.rs:65
+msgid "At least one layout must stay enabled"
+msgstr "Mindestens eine Belegung muss aktiviert bleiben"
+
+#: shell/src/settings_keyboard_ui.rs:73 shell/src/settings_keyboard_ui.rs:99
+msgid "Word suggestions"
+msgstr "Wortvorschläge"
+
+#: shell/src/settings_keyboard_ui.rs:76
+msgid "Swipe typing"
+msgstr "Wischgesten-Eingabe"
+
+#: shell/src/settings_keyboard_ui.rs:89
+msgid "D-pad / left stick"
+msgstr "Steuerkreuz / linker Stick"
+
+#: shell/src/settings_keyboard_ui.rs:89
+msgid "Move between keys (hold to repeat)"
+msgstr "Zwischen Tasten wechseln (halten zum Wiederholen)"
+
+#: shell/src/settings_keyboard_ui.rs:90
+msgid "A / ✕"
+msgstr "A / ✕"
+
+#: shell/src/settings_keyboard_ui.rs:90
+msgid "Type the key • hold for accents (é, ñ, ß…)"
+msgstr "Taste eingeben • halten für Akzente (é, ñ, ß …)"
+
+#: shell/src/settings_keyboard_ui.rs:91
+msgid "B / ○"
+msgstr "B / ○"
+
+#: shell/src/settings_keyboard_ui.rs:91
+msgid "Close the keyboard"
+msgstr "Tastatur schließen"
+
+#: shell/src/settings_keyboard_ui.rs:92
+msgid "Backspace"
+msgstr "Rücktaste"
+
+#: shell/src/settings_keyboard_ui.rs:92
+msgid "X / □"
+msgstr "X / □"
+
+#: shell/src/settings_keyboard_ui.rs:93
+msgid "Space"
+msgstr "Leertaste"
+
+#: shell/src/settings_keyboard_ui.rs:93
+msgid "Y / △"
+msgstr "Y / △"
+
+#: shell/src/settings_keyboard_ui.rs:94
+msgid "LB RB / L1 R1"
+msgstr "LB RB / L1 R1"
+
+#: shell/src/settings_keyboard_ui.rs:94
+msgid "Move the text cursor"
+msgstr "Textcursor bewegen"
+
+#: shell/src/settings_keyboard_ui.rs:95
+msgid "LT / L2"
+msgstr "LT / L2"
+
+#: shell/src/settings_keyboard_ui.rs:95
+msgid "Shift • double-press for Caps Lock"
+msgstr "Umschalt • doppelt drücken für Feststelltaste"
+
+#: shell/src/settings_keyboard_ui.rs:96
+msgid "Enter"
+msgstr "Eingabe"
+
+#: shell/src/settings_keyboard_ui.rs:96
+msgid "RT / R2"
+msgstr "RT / R2"
+
+#: shell/src/settings_keyboard_ui.rs:97
+msgid "Switch between letters, symbols and F-keys"
+msgstr "Zwischen Buchstaben, Symbolen und F-Tasten wechseln"
+
+#: shell/src/settings_keyboard_ui.rs:97
+msgid "View / Create"
+msgstr "View / Create"
+
+#: shell/src/settings_keyboard_ui.rs:98
+msgid "Next layout"
+msgstr "Nächste Belegung"
+
+#: shell/src/settings_keyboard_ui.rs:98
+msgid "Right stick press"
+msgstr "Rechten Stick drücken"
+
+#: shell/src/settings_keyboard_ui.rs:99
+msgid "Up from the top row"
+msgstr "Von der obersten Reihe nach oben"
+
+#: shell/src/settings_keyboard_ui.rs:106
+msgid "Try It"
+msgstr "Ausprobieren"
+
+#: shell/src/settings_keyboard_ui.rs:108
+msgid "Press A or tap here to type…"
+msgstr "A drücken oder hier tippen zum Schreiben …"
+
+#: shell/src/settings_keyboard_ui.rs:113
+msgid "Typing"
+msgstr "Eingabe"
+
+#: shell/src/settings_keyboard_ui.rs:118
+msgid "Completes and corrects words above the keys. Nothing you type is learned or saved, and the shell's own password fields never show suggestions."
+msgstr "Vervollständigt und korrigiert Wörter oberhalb der Tasten. Nichts Eingegebenes wird gelernt oder gespeichert, und die Passwortfelder der Shell zeigen nie Vorschläge."
+
+#: shell/src/settings_keyboard_ui.rs:124
+msgid "Slide a finger across the letters to type a whole word; lift to finish. If it guessed wrong, pick the right word above the keys, or press Backspace once to remove it. Tapping keys works as usual either way."
+msgstr "Mit einem Finger über die Buchstaben streichen, um ein ganzes Wort einzugeben; zum Abschließen anheben. Bei falscher Erkennung das richtige Wort oberhalb der Tasten wählen oder einmal Rücktaste drücken, um es zu entfernen. Tippen auf Tasten funktioniert weiterhin wie gewohnt."
+
+#: shell/src/settings_keyboard_ui.rs:128
+msgid "Layouts"
+msgstr "Belegungen"
+
+#: shell/src/settings_keyboard_ui.rs:130
+msgid "The keyboard's layout button (or pressing the right stick) switches between the layouts enabled here."
+msgstr "Die Belegungstaste der Tastatur (oder das Drücken des rechten Sticks) wechselt zwischen den hier aktivierten Belegungen."
+
+#: shell/src/settings_language_ui.rs:120
+msgid "Could not switch to the system default language. Try again in a moment."
+msgstr "Wechsel zur Systemsprache nicht möglich. Gleich erneut versuchen."
+
+#: shell/src/settings_language_ui.rs:130
+msgid "Could not restart. The new language will be used next time the device starts."
+msgstr "Neustart nicht möglich. Die neue Sprache wird beim nächsten Gerätestart verwendet."
+
+#: shell/src/settings_language_ui.rs:139 shell/src/settings_ui.rs:60
+msgid "Language"
+msgstr "Sprache"
+
+#: shell/src/settings_language_ui.rs:141
+msgid "The language used by the shell and by games and apps started from it. The on-screen keyboard switches to a matching layout."
+msgstr "Die Sprache der Shell sowie der daraus gestarteten Spiele und Apps. Die Bildschirmtastatur wechselt zu einer passenden Belegung."
+
+#: shell/src/settings_language_ui.rs:147
+msgid "Restart Now"
+msgstr "Jetzt neu starten"
+
+#: shell/src/settings_language_ui.rs:151
+msgid "The new language is used once the shell restarts. Open games are not closed, but keep their current language until they are started again."
+msgstr "Die neue Sprache wird nach dem Neustart der Shell verwendet. Geöffnete Spiele werden nicht geschlossen, behalten aber ihre aktuelle Sprache, bis sie erneut gestartet werden."
+
+#: shell/src/settings_language_ui.rs:158
+msgid "System Default"
+msgstr "Systemvorgabe"
+
+#: shell/src/settings_language_ui.rs:168
+msgid "Translations are machine-generated drafts and may contain mistakes."
+msgstr "Übersetzungen sind maschinell erstellte Entwürfe und können Fehler enthalten."
+
+#: shell/src/settings_network_ui.rs:89
+msgid "this network"
+msgstr "dieses Netzwerk"
+
+#: shell/src/settings_network_ui.rs:90
+#, rust-format
+msgid "Password for “{ssid}”"
+msgstr "Passwort für „{ssid}“"
+
+#: shell/src/settings_network_ui.rs:95 shell/src/settings_network_ui.rs:335
+#: shell/src/settings_network_ui.rs:343
+msgid "Show password"
+msgstr "Passwort anzeigen"
+
+#: shell/src/settings_network_ui.rs:124
+#, rust-format
+msgid "Could not connect: {message}"
+msgstr "Verbindung fehlgeschlagen: {message}"
+
+#: shell/src/settings_network_ui.rs:134
+msgid "(hidden network)"
+msgstr "(verstecktes Netzwerk)"
+
+#: shell/src/settings_network_ui.rs:156
+msgid "Forget this network"
+msgstr "Dieses Netzwerk vergessen"
+
+#: shell/src/settings_network_ui.rs:186
+msgid "No networks found nearby."
+msgstr "Keine Netzwerke in der Nähe gefunden."
+
+#: shell/src/settings_network_ui.rs:196
+msgid "No networks match."
+msgstr "Keine passenden Netzwerke."
+
+#: shell/src/settings_network_ui.rs:214
+msgid "No Wi-Fi adapter found."
+msgstr "Kein Wi-Fi-Adapter gefunden."
+
+#: shell/src/settings_network_ui.rs:228
+msgid "No wired adapter found."
+msgstr "Kein kabelgebundener Adapter gefunden."
+
+#: shell/src/settings_network_ui.rs:253
+msgid "NetworkManager is not available."
+msgstr "NetworkManager ist nicht verfügbar."
+
+#: shell/src/settings_network_ui.rs:304
+msgid "Type to filter networks…"
+msgstr "Tippen, um Netzwerke zu filtern …"
+
+#: shell/src/settings_network_ui.rs:343
+msgid "Hide password"
+msgstr "Passwort verbergen"
+
+#: shell/src/settings_network_ui.rs:354
+msgid "Connect"
+msgstr "Verbinden"
+
+#: shell/src/settings_network_ui.rs:363 shell/src/settings_security_ui.rs:175
+msgid "Cancel"
+msgstr "Abbrechen"
+
+#: shell/src/settings_network_ui.rs:428
+msgid "Automatic (DHCP)"
+msgstr "Automatisch (DHCP)"
+
+#: shell/src/settings_network_ui.rs:438
+msgid "Static IP"
+msgstr "Statische IP"
+
+#: shell/src/settings_network_ui.rs:455
+msgid "IP address, e.g. 192.168.1.50"
+msgstr "IP-Adresse, z. B. 192.168.1.50"
+
+#: shell/src/settings_network_ui.rs:457
+msgid "Prefix length, e.g. 24"
+msgstr "Präfixlänge, z. B. 24"
+
+#: shell/src/settings_network_ui.rs:459
+msgid "Gateway, e.g. 192.168.1.1"
+msgstr "Gateway, z. B. 192.168.1.1"
+
+#: shell/src/settings_network_ui.rs:461
+msgid "DNS servers, comma separated"
+msgstr "DNS-Server, durch Kommas getrennt"
+
+#: shell/src/settings_network_ui.rs:468
+msgid "Apply"
+msgstr "Anwenden"
+
+#: shell/src/settings_network_ui.rs:525
+msgid "Ethernet"
+msgstr "Ethernet"
+
+#: shell/src/settings_perf_ui.rs:111
+msgid "Top Left"
+msgstr "Oben links"
+
+#: shell/src/settings_perf_ui.rs:112
+msgid "Top Right"
+msgstr "Oben rechts"
+
+#: shell/src/settings_perf_ui.rs:113
+msgid "Bottom Left"
+msgstr "Unten links"
+
+#: shell/src/settings_perf_ui.rs:114
+msgid "Bottom Right"
+msgstr "Unten rechts"
+
+#: shell/src/settings_perf_ui.rs:149
+msgid "Simple"
+msgstr "Einfach"
+
+#: shell/src/settings_perf_ui.rs:150
+msgid "Detailed"
+msgstr "Detailliert"
+
+#: shell/src/settings_perf_ui.rs:239
+msgid "No frames captured yet."
+msgstr "Noch keine Frames erfasst."
+
+#: shell/src/settings_perf_ui.rs:246
+#, rust-format
+msgid "{n} frame · {fps_average} fps average · 1% low {one_percent_low} fps"
+msgid_plural "{n} frames · {fps_average} fps average · 1% low {one_percent_low} fps"
+msgstr[0] "{n} Frame · {fps_average} fps Durchschnitt · 1% Low {one_percent_low} fps"
+msgstr[1] "{n} Frames · {fps_average} fps Durchschnitt · 1% Low {one_percent_low} fps"
+
+#: shell/src/settings_perf_ui.rs:283
+#, rust-format
+msgid "Capture: {state}"
+msgstr "Erfassung: {state}"
+
+#: shell/src/settings_perf_ui.rs:314 shell/src/settings_perf_ui.rs:522
+msgid "HUD Level: Off"
+msgstr "HUD-Stufe: Aus"
+
+#: shell/src/settings_perf_ui.rs:315
+msgid "HUD Level: Simple (FPS only)"
+msgstr "HUD-Stufe: Einfach (nur FPS)"
+
+#: shell/src/settings_perf_ui.rs:316
+msgid "HUD Level: Detailed (FPS, frame times, CPU/GPU, battery)"
+msgstr "HUD-Stufe: Detailliert (FPS, Frame-Zeiten, CPU/GPU, Akku)"
+
+#: shell/src/settings_perf_ui.rs:340
+#, rust-format
+msgid "{vendor} · {min}–{max}W range"
+msgstr "{vendor} · Bereich {min}–{max} W"
+
+#: shell/src/settings_perf_ui.rs:349
+msgid "TDP control is not available on this hardware."
+msgstr "TDP-Steuerung ist auf dieser Hardware nicht verfügbar."
+
+#: shell/src/settings_perf_ui.rs:378
+#, rust-format
+msgid "{min}–{max}% range · 100% disables the limit"
+msgstr "Bereich {min}–{max}% · 100% deaktiviert die Grenze"
+
+#: shell/src/settings_perf_ui.rs:387
+msgid "Battery charge-limit control is not available on this hardware."
+msgstr "Akkuladegrenzen-Steuerung ist auf dieser Hardware nicht verfügbar."
+
+#: shell/src/settings_perf_ui.rs:493
+msgid "Capture: On"
+msgstr "Erfassung: Ein"
+
+#: shell/src/settings_perf_ui.rs:504
+msgid "Frame-time distribution over the last ~60 seconds, 1ms buckets (rightmost bar: 49ms or slower)"
+msgstr "Frame-Zeit-Verteilung der letzten ~60 Sekunden, 1-ms-Buckets (rechter Balken: 49 ms oder langsamer)"
+
+#: shell/src/settings_perf_ui.rs:617
+msgid "Battery Charge Limit"
+msgstr "Akkuladegrenze"
+
+#: shell/src/settings_perf_ui.rs:628
+msgid "Charge Limit Down"
+msgstr "Ladegrenze senken"
+
+#: shell/src/settings_perf_ui.rs:634
+msgid "Charge Limit Up"
+msgstr "Ladegrenze erhöhen"
+
+#: shell/src/settings_security_ui.rs:76
+msgid "A PIN is set. It is asked for when the device wakes from sleep or starts up."
+msgstr "Eine PIN ist festgelegt. Sie wird abgefragt, wenn das Gerät aus der Bereitschaft aufwacht oder startet."
+
+#: shell/src/settings_security_ui.rs:78
+msgid "No PIN is set. Anyone holding the device can use it."
+msgstr "Es ist keine PIN festgelegt. Jede Person mit Zugriff auf das Gerät kann es verwenden."
+
+#: shell/src/settings_security_ui.rs:120
+msgid "Enter your current PIN"
+msgstr "Aktuelle PIN eingeben"
+
+#: shell/src/settings_security_ui.rs:150
+msgid "Couldn't remove the PIN"
+msgstr "PIN konnte nicht entfernt werden"
+
+#: shell/src/settings_security_ui.rs:158
+msgid "Device PIN"
+msgstr "Geräte-PIN"
+
+#: shell/src/settings_security_ui.rs:161
+msgid "Set a PIN"
+msgstr "PIN festlegen"
+
+#: shell/src/settings_security_ui.rs:162
+msgid "Change PIN"
+msgstr "PIN ändern"
+
+#: shell/src/settings_security_ui.rs:163
+msgid "Remove PIN"
+msgstr "PIN entfernen"
+
+#: shell/src/settings_security_ui.rs:168
+msgid "The lock screen covers games too, but a game keeps running underneath it. Forgot the PIN? See the troubleshooting chapter of the user guide."
+msgstr "Der Sperrbildschirm deckt auch Spiele ab, ein Spiel läuft darunter jedoch weiter. PIN vergessen? Siehe Kapitel zur Fehlerbehebung im Benutzerhandbuch."
+
+#: shell/src/settings_time_ui.rs:87
+msgid "Clock: 12-hour"
+msgstr "Uhr: 12 Stunden"
+
+#: shell/src/settings_time_ui.rs:87 shell/src/settings_time_ui.rs:210
+msgid "Clock: 24-hour"
+msgstr "Uhr: 24 Stunden"
+
+#: shell/src/settings_time_ui.rs:122
+msgid "Could not list timezones."
+msgstr "Zeitzonen konnten nicht aufgelistet werden."
+
+#: shell/src/settings_time_ui.rs:132
+msgid "No timezones match."
+msgstr "Keine passenden Zeitzonen."
+
+#: shell/src/settings_time_ui.rs:195
+msgid "timedated is not available."
+msgstr "timedated ist nicht verfügbar."
+
+#: shell/src/settings_time_ui.rs:206
+msgid "Network Time"
+msgstr "Netzwerkzeit"
+
+#: shell/src/settings_time_ui.rs:215
+msgid "Date, e.g. 2026-07-31"
+msgstr "Datum, z. B. 2026-07-31"
+
+#: shell/src/settings_time_ui.rs:216
+msgid "Time (24h), e.g. 14:30"
+msgstr "Zeit (24 h), z. B. 14:30"
+
+#: shell/src/settings_time_ui.rs:223
+msgid "Set"
+msgstr "Festlegen"
+
+#: shell/src/settings_time_ui.rs:230
+msgid "Change Timezone"
+msgstr "Zeitzone ändern"
+
+#: shell/src/settings_time_ui.rs:240
+msgid "Choose a Timezone"
+msgstr "Zeitzone wählen"
+
+#: shell/src/settings_time_ui.rs:245
+msgid "Selecting a timezone applies it immediately."
+msgstr "Auswahl einer Zeitzone wird sofort angewendet."
+
+#: shell/src/settings_time_ui.rs:251
+msgid "Type to filter, e.g. “denver” or “europe”…"
+msgstr "Tippen zum Filtern, z. B. „denver“ oder „europe“ …"
+
+#: shell/src/settings_time_ui.rs:356
+msgid "Enter the date as YYYY-MM-DD and time as HH:MM."
+msgstr "Datum als JJJJ-MM-TT und Zeit als HH:MM eingeben."
+
+#: shell/src/settings_ui.rs:54
+msgid "About"
+msgstr "Info"
+
+#: shell/src/settings_ui.rs:55
+msgid "Network"
+msgstr "Netzwerk"
+
+#: shell/src/settings_ui.rs:57
+msgid "Display"
+msgstr "Anzeige"
+
+#: shell/src/settings_ui.rs:58
+msgid "Audio"
+msgstr "Audio"
+
+#: shell/src/settings_ui.rs:59
+msgid "Time"
+msgstr "Zeit"
+
+#: shell/src/settings_ui.rs:62
+msgid "Security"
+msgstr "Sicherheit"
+
+#: shell/src/settings_ui.rs:201
+msgctxt "hint bar"
+msgid "Keyboard"
+msgstr "Tastatur"
+
+#: shell/src/snapd_client.rs:68
+#, rust-format
+msgid "could not reach gamepadd: {error}"
+msgstr "gamepadd konnte nicht erreicht werden: {error}"
+
+#: shell/src/snapd_client.rs:150
+msgid "unexpected ListInstalledSnaps reply shape"
+msgstr "Unerwartete Antwortform von ListInstalledSnaps"
+
+#: shell/src/snapd_client.rs:169
+msgid "unexpected ListModelSnaps reply shape"
+msgstr "Unerwartete Antwortform von ListModelSnaps"
+
+#: shell/src/snapd_client.rs:183
+msgid "unexpected InstallSnap reply shape"
+msgstr "Unerwartete Antwortform von InstallSnap"
+
+#: shell/src/snapd_client.rs:198
+msgid "unexpected RemoveSnap reply shape"
+msgstr "Unerwartete Antwortform von RemoveSnap"
+
+#: shell/src/snapd_client.rs:234
+msgid "unexpected PollChange reply shape"
+msgstr "Unerwartete Antwortform von PollChange"
+
+#. TRANSLATORS: 12-hour clock in the top bar, before noon; {time} is e.g. "9:05".
+#: shell/src/status.rs:141
+#, rust-format
+msgctxt "clock"
+msgid "{time} AM"
+msgstr "{time} AM"
+
+#. TRANSLATORS: 12-hour clock in the top bar, from noon; {time} is e.g. "9:05".
+#: shell/src/status.rs:144
+#, rust-format
+msgctxt "clock"
+msgid "{time} PM"
+msgstr "{time} PM"
+
+#: shell/src/system_info.rs:108
+#, rust-format
+msgid "{used_gib} GiB used of {total_gib} GiB"
+msgstr "{used_gib} GiB von {total_gib} GiB verwendet"
+
+#: shell/src/system_info.rs:137
+#, rust-format
+msgid "{free_gib} GiB free of {total_gib} GiB"
+msgstr "{free_gib} GiB von {total_gib} GiB frei"
+
+#: shell/src/timedate_manager.rs:271
+msgid "synchronized"
+msgstr "synchronisiert"
+
+#: shell/src/timedate_manager.rs:271
+msgid "syncing…"
+msgstr "Synchronisierung läuft …"
+
+#: shell/src/timedate_manager.rs:273
+msgid "network time off"
+msgstr "Netzwerkzeit aus"
+
+#: shell/src/timedate_manager.rs:275
+msgid "Unknown timezone"
+msgstr "Unbekannte Zeitzone"
+
+#: shell/src/timedate_manager.rs:276
+#, rust-format
+msgid "{timezone} — {state}"
+msgstr "{timezone} — {state}"
+
+#: shell/src/timedate_manager.rs:332
+#, rust-format
+msgid "Network Time: {state}"
+msgstr "Netzwerkzeit: {state}"
