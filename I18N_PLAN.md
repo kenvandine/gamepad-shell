@@ -199,6 +199,13 @@ empty value means reset. It applies the locale in three layers:
    login matches. `data/50-gamepad-settings.rules` grants the polkit action,
    the same way it does for the Time and Network settings.
 
+It returns `(b live, as locale)`: whether the running session picked the
+change up, and the `VAR=value` assignments now in effect system-wide. For
+a reset, the shell re-execs with that restored locale as its "system
+default" rather than its own inherited snapshot, which after a reboot is
+the previously persisted explicit locale. The shell sends its stored
+choice again at every start, so a partly applied change is retried.
+
 **Spike (in §6 step 0):** under strict confinement, confirm that (a)
 `locale-control` lets `gamepadd` reach localed, and (b) `gamepadd` can reach
 the user manager's bus. If (b) is blocked, the fallback is to apply layer 1

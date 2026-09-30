@@ -352,13 +352,15 @@ impl PowerApi {
     /// the system default) the locale for everything the caller's session
     /// launches from now on - see locale.rs's module doc comment. Only the
     /// locales the shell offers are accepted. Returns whether the running
-    /// session already uses it (false: from the next boot).
+    /// session already uses it (false: from the next boot), and the
+    /// system-wide locale assignments (`VAR=value`) now in effect - for
+    /// the system default, the locale that was restored.
     async fn set_session_locale(
         &self,
         lang: String,
         language: String,
         #[zbus(header)] header: zbus::message::Header<'_>,
-    ) -> zbus::fdo::Result<bool> {
+    ) -> zbus::fdo::Result<(bool, Vec<String>)> {
         let requested = crate::locale::assignments(&lang, &language)
             .map_err(|_| zbus::fdo::Error::InvalidArgs(format!("unsupported locale {lang:?} / {language:?}")))?;
         let sender = header.sender().ok_or_else(|| zbus::fdo::Error::Failed("no sender".to_string()))?.to_owned();

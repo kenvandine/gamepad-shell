@@ -94,6 +94,9 @@ thread_local! {
     /// Stands in for the key without an installed schema (development
     /// runs), like osk::prefs' in-memory fallback. Not persisted.
     static MEMORY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    /// The system-wide locale gamepadd last reported restoring for
+    /// "System default" (`VAR=value` assignments), if any.
+    static SYSTEM_DEFAULT: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The stored choice, or `None` for the system default.
@@ -184,6 +187,25 @@ pub fn apply_to_env() {
     }
 }
 
+/// The GAMEPAD_ORIGINAL_* values that make `assignments` (gamepadd's
+/// system default) what "System default" restores. The inherited
+/// snapshot alone is not enough: after a reboot with an explicit locale
+/// persisted, that is what this process inherited.
+fn originals_for(assignments: &[String]) -> Vec<(String, OsString)> {
+    locale_vars()
+        .map(|var| {
+            let value = assignments
+                .iter()
+                .find_map(|assignment| assignment.strip_prefix(var)?.strip_prefix('='))
+                .filter(|value| !value.is_empty())
+                // Matches the LANG gamepadd gives the user manager.
+                .or((var == "LANG").then_some("C.UTF-8"))
+                .unwrap_or(NONE_MARKER);
+            (original_var(var), OsString::from(value))
+        })
+        .collect()
+}
+
 /// Replaces this process with a fresh copy of itself, so the whole UI
 /// is rebuilt in the newly stored language. Same executable and PID, so
 /// the compositor keeps recognizing it as the shell (see
@@ -195,15 +217,22 @@ pub fn restart_shell() -> std::io::Error {
         Err(error) => return error,
     };
     tracing::info!(language = ?current().map(|l| l.tag), "restarting the shell to change language");
-    std::process::Command::new(exe).args(std::env::args_os().skip(1)).exec()
+    let mut command = std::process::Command::new(exe);
+    command.args(std::env::args_os().skip(1));
+    if let Some(assignments) = SYSTEM_DEFAULT.with(|default| default.borrow().clone()) {
+        command.envs(originals_for(&assignments));
+    }
+    command.exec()
 }
 
 /// Makes `language` the session-wide locale for games and apps launched
 /// from now on, through gamepadd (see the module doc comment).
 /// `done(applied_now)` is called on the main loop: true if running
 /// sessions already pick it up, false if it only takes full effect
-/// after the next restart (or gamepadd could not be reached).
+/// after the next restart (or gamepadd could not be reached). The system
+/// default gamepadd reports is remembered for restart_shell().
 pub fn set_session_locale(language: Option<&Language>, done: impl FnOnce(bool) + 'static) {
+    let requested_default = language.is_none();
     let (lang, language) = language.map_or(("", ""), |l| (l.lang, l.language));
     let args = (lang, language).to_variant();
     gio::bus_get(gio::BusType::System, gio::Cancellable::NONE, move |connection| {
@@ -221,12 +250,18 @@ pub fn set_session_locale(language: Option<&Language>, done: impl FnOnce(bool) +
             "com.ubuntu.Gamepad.Daemon1",
             "SetSessionLocale",
             Some(&args),
-            Some(glib::VariantTy::new("(b)").expect("valid type")),
+            Some(glib::VariantTy::new("(bas)").expect("valid type")),
             gio::DBusCallFlags::NONE,
             30_000,
             gio::Cancellable::NONE,
             move |result| match result {
-                Ok(reply) => done(reply.get::<(bool,)>().is_some_and(|(live,)| live)),
+                Ok(reply) => {
+                    let (live, assignments) = reply.get::<(bool, Vec<String>)>().unwrap_or_default();
+                    if requested_default {
+                        SYSTEM_DEFAULT.with(|default| *default.borrow_mut() = Some(assignments));
+                    }
+                    done(live)
+                }
                 Err(error) => {
                     tracing::warn!(%error, "gamepadd SetSessionLocale failed");
                     done(false);
@@ -236,21 +271,14 @@ pub fn set_session_locale(language: Option<&Language>, done: impl FnOnce(bool) +
     });
 }
 
-/// Called once at startup: if the stored choice is not what this session
-/// was started with (the language was changed from a backup, an earlier
-/// SetSessionLocale call failed, or "Restart Now" was skipped), sends it
-/// to gamepadd again so the stored key stays the single source of truth.
-/// The system default is always sent: the shell cannot tell whether an
-/// explicit locale is still persisted system-wide, and gamepadd treats
-/// the request as a no-op when nothing needs restoring.
+/// Called once at startup: sends the stored choice to gamepadd again, so
+/// the stored key stays the single source of truth even if the language
+/// was changed from a backup, an earlier SetSessionLocale call failed or
+/// only partly applied, or "Restart now" was skipped. Always sent: the
+/// shell cannot see every locale variable the user manager or localed
+/// hold, and gamepadd only changes what differs.
 pub fn sync_session_locale() {
-    let language = current();
-    if let Some(language) = language {
-        if inherited_lang().is_some_and(|lang| lang == language.lang) {
-            return;
-        }
-    }
-    set_session_locale(language, |live| tracing::info!(live, "synchronized the session locale"));
+    set_session_locale(current(), |live| tracing::info!(live, "synchronized the session locale"));
 }
 
 #[cfg(test)]
@@ -333,5 +361,26 @@ mod tests {
         assert!(set.contains(&("LC_TIME", OsString::from("en_GB.UTF-8"))));
         assert!(unset.contains(&"LANGUAGE") && unset.contains(&"LC_ALL"));
         assert_eq!(set.len() + unset.len(), 2 + LC_VARS.len());
+    }
+
+    #[test]
+    fn gamepadds_system_default_replaces_the_inherited_snapshot() {
+        // Inherited after a reboot with German persisted; gamepadd reports
+        // the real default is en_US with a British clock.
+        let originals = originals_for(&["LANG=en_US.UTF-8".to_string(), "LC_TIME=en_GB.UTF-8".to_string()]);
+        let lookup = |var: &str| match var {
+            "LANG" => Some(OsString::from("de_DE.UTF-8")),
+            "LANGUAGE" => Some(OsString::from("de_DE:de")),
+            _ => originals.iter().find(|(name, _)| name == var).map(|(_, value)| value.clone()),
+        };
+        let (set, unset) = env_changes(None, &lookup);
+        assert!(set.contains(&("LANG", OsString::from("en_US.UTF-8"))));
+        assert!(set.contains(&("LC_TIME", OsString::from("en_GB.UTF-8"))));
+        assert!(unset.contains(&"LANGUAGE") && unset.contains(&"LC_ALL"));
+
+        // An empty system locale still gets a LANG, as the user manager does.
+        let originals = originals_for(&[]);
+        assert!(originals.contains(&("GAMEPAD_ORIGINAL_LANG".to_string(), OsString::from("C.UTF-8"))));
+        assert!(originals.contains(&("GAMEPAD_ORIGINAL_LANGUAGE".to_string(), OsString::from(NONE_MARKER))));
     }
 }

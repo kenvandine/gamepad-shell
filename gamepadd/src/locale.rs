@@ -169,42 +169,44 @@ async fn set_user_manager(uid: u32, set: &[String]) -> zbus::Result<()> {
 
 /// Applies an already-validated request for the user `uid`. Returns
 /// whether the running session picked it up (the user manager was
-/// updated); a localed failure is returned as an error.
-pub async fn apply(system: &zbus::Connection, uid: u32, requested: Vec<String>) -> zbus::Result<bool> {
-    // The shell asks for the system default at every start while that is
-    // its setting; if no language was ever applied there is nothing to undo.
-    if requested.is_empty() && read_original().is_none() {
-        return Ok(true);
-    }
+/// updated) and the locale assignments now in effect system-wide - for
+/// the system default, what the shell restores its own environment to,
+/// since only this daemon remembers it across reboots. A localed failure
+/// is returned as an error.
+pub async fn apply(system: &zbus::Connection, uid: u32, requested: Vec<String>) -> zbus::Result<(bool, Vec<String>)> {
     // Abort rather than guess: an unreadable locale must never be saved
     // as the "original" that System Default later restores.
     let current = localed_locale(system).await.inspect_err(|error| {
         tracing::warn!(%error, "could not read the system locale from localed");
     })?;
+    let current = locale_assignments_only(&current);
     let target = if requested.is_empty() {
-        let original = read_original().unwrap_or_else(|| current.clone());
-        if locale_assignments_only(&current) == original {
-            // Already back to the original (e.g. the startup sync after
-            // an earlier System Default request): leave the session alone.
-            return Ok(true);
+        match read_original() {
+            Some(original) => original,
+            // The shell asks for the system default at every start while
+            // that is its setting; if no language was ever applied there
+            // is nothing to undo.
+            None => return Ok((true, current)),
         }
-        original
     } else {
         save_original_once(&current);
         requested
     };
 
-    if locale_assignments_only(&current) != target {
+    if current != target {
         set_localed(system, &target).await?;
     }
 
+    // Even when localed already matches (e.g. the startup retry after a
+    // System Default request whose user-manager update failed), the
+    // running session may not: always update it.
     // The user manager needs a LANG even for an empty system default.
-    let session: Vec<String> = if target.is_empty() { vec!["LANG=C.UTF-8".to_string()] } else { target };
+    let session: Vec<String> = if target.is_empty() { vec!["LANG=C.UTF-8".to_string()] } else { target.clone() };
     match set_user_manager(uid, &session).await {
-        Ok(()) => Ok(true),
+        Ok(()) => Ok((true, target)),
         Err(error) => {
             tracing::warn!(%error, uid, "could not update the running user manager's locale; it applies from the next boot");
-            Ok(false)
+            Ok((false, target))
         }
     }
 }
