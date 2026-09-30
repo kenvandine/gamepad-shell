@@ -165,5 +165,34 @@
       </description>
     </key>
 
+    <key name="setup-complete" type="b">
+      <default>false</default>
+      <summary>First-boot setup has been completed</summary>
+      <description>
+        False until the player finishes (or an upgrade skips) the first-boot
+        setup - language, keyboard, Wi-Fi and device PIN. While false the
+        shell shows that setup on top of everything else. An existing
+        install whose settings already have any other key changed is
+        treated as set up and never shown it.
+      </description>
+    </key>
+
+    <key name="setup-step" type="s">
+      <choices>
+        <choice value=""/>
+        <choice value="language"/>
+        <choice value="keyboard"/>
+        <choice value="network"/>
+        <choice value="pin"/>
+        <choice value="done"/>
+      </choices>
+      <default>''</default>
+      <summary>First-boot setup step to resume at</summary>
+      <description>
+        Where first-boot setup picks up after the shell restarts itself to
+        switch to the language just chosen. Empty means the start.
+      </description>
+    </key>
+
   </schema>
 </schemalist>
