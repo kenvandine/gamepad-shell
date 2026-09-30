@@ -13,6 +13,7 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 
 use gp_shell::bluetooth_manager::{BluetoothManagerClient, DeviceInfo};
+use gp_shell::i18n::{fmt, gettext, pgettext};
 use gp_shell::osk::EmbeddedOsk;
 use gp_shell::CHANNEL_POLL;
 
@@ -78,7 +79,8 @@ fn build_device_row(state: &Rc<BluetoothPageState>, device: &DeviceInfo) -> gtk:
     label.set_hexpand(true);
     row.append(&label);
 
-    let status = gtk::Label::new(Some(if connected { "Connected" } else if paired { "Paired" } else { "Available" }));
+    let status_text = if connected { gettext("Connected") } else if paired { gettext("Paired") } else { gettext("Available") };
+    let status = gtk::Label::new(Some(&status_text));
     status.add_css_class("settings-option-description");
     row.append(&status);
 
@@ -87,11 +89,11 @@ fn build_device_row(state: &Rc<BluetoothPageState>, device: &DeviceInfo) -> gtk:
     button.set_hexpand(true);
     if connected {
         button.add_css_class("current");
-        button.set_tooltip_text(Some("Already connected"));
+        button.set_tooltip_text(Some(&gettext("Already connected")));
     } else if paired {
-        button.set_tooltip_text(Some("Connect"));
+        button.set_tooltip_text(Some(&pgettext("button", "Connect")));
     } else {
-        button.set_tooltip_text(Some("Pair"));
+        button.set_tooltip_text(Some(&pgettext("button", "Pair")));
     }
 
     let click_state = state.clone();
@@ -116,7 +118,7 @@ fn build_device_row(state: &Rc<BluetoothPageState>, device: &DeviceInfo) -> gtk:
         let forget_button = gtk::Button::from_icon_name("user-trash-symbolic");
         forget_button.add_css_class("bt-forget-button");
         forget_button.set_valign(gtk::Align::Center);
-        forget_button.set_tooltip_text(Some("Forget this device"));
+        forget_button.set_tooltip_text(Some(&gettext("Forget this device")));
 
         let forget_state = state.clone();
         let forget_path = path.to_string();
@@ -135,7 +137,7 @@ fn apply_bt_filter(state: &Rc<BluetoothPageState>) {
 
     let rows = state.latest_rows.borrow();
     if rows.is_empty() {
-        let label = gtk::Label::new(Some("No devices found yet."));
+        let label = gtk::Label::new(Some(&gettext("No devices found yet.")));
         label.add_css_class("settings-status-label");
         state.device_list.append(&label);
         return;
@@ -145,7 +147,7 @@ fn apply_bt_filter(state: &Rc<BluetoothPageState>) {
     let matches: Vec<&DeviceInfo> = rows.iter().filter(|device| filter.is_empty() || device.alias.to_lowercase().contains(&filter)).collect();
 
     if matches.is_empty() {
-        let label = gtk::Label::new(Some("No devices match."));
+        let label = gtk::Label::new(Some(&gettext("No devices match.")));
         label.add_css_class("settings-status-label");
         state.device_list.append(&label);
         return;
@@ -160,14 +162,14 @@ fn apply_bt_filter(state: &Rc<BluetoothPageState>) {
     let (saved, discovered): (Vec<&DeviceInfo>, Vec<&DeviceInfo>) = matches.into_iter().partition(|device| device.paired);
 
     if !saved.is_empty() {
-        state.device_list.append(&build_section_title("Saved & Paired Devices"));
+        state.device_list.append(&build_section_title(&gettext("Saved & Paired Devices")));
         for device in saved {
             state.device_list.append(&build_device_row(state, device));
         }
     }
 
     if !discovered.is_empty() {
-        state.device_list.append(&build_section_title("Discovered Devices"));
+        state.device_list.append(&build_section_title(&gettext("Discovered Devices")));
         for device in discovered {
             state.device_list.append(&build_device_row(state, device));
         }
@@ -206,7 +208,7 @@ fn refresh_availability(state: &Rc<BluetoothPageState>) {
     let available = state.bt.is_available();
     state.status_label.set_visible(!available);
     if !available {
-        state.status_label.set_text("Bluetooth is not available.");
+        state.status_label.set_text(&gettext("Bluetooth is not available."));
     }
     state.power_button.set_sensitive(available);
     if available {
@@ -217,7 +219,7 @@ fn refresh_availability(state: &Rc<BluetoothPageState>) {
 
 fn refresh_power_button(state: &Rc<BluetoothPageState>) {
     let powered = state.bt.powered();
-    state.power_button.set_label(if powered { "Bluetooth: On" } else { "Bluetooth: Off" });
+    state.power_button.set_label(&fmt(&gettext("Bluetooth: {state}"), &[("state", &if powered { pgettext("switch state", "On") } else { pgettext("switch state", "Off") })]));
     if powered {
         state.power_button.add_css_class("current");
     } else {
@@ -237,12 +239,12 @@ pub fn build_bluetooth_settings_page() -> (gtk::Widget, EmbeddedOsk) {
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 14);
 
-    let power_button = gtk::Button::with_label("Bluetooth");
+    let power_button = gtk::Button::with_label(&gettext("Bluetooth"));
     power_button.add_css_class("settings-option-row");
     content.append(&power_button);
 
     let filter_entry = gtk::Entry::new();
-    filter_entry.set_placeholder_text(Some("Type to filter devices\u{2026}"));
+    filter_entry.set_placeholder_text(Some(&gettext("Type to filter devices\u{2026}")));
     filter_entry.add_css_class("settings-entry");
     content.append(&filter_entry);
 

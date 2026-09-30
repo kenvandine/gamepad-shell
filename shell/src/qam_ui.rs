@@ -41,6 +41,7 @@ use gtk::prelude::*;
 
 use gp_shell::bluetooth_manager::BluetoothManagerClient;
 use gp_shell::gamepad::{PadButton, PadKind};
+use gp_shell::i18n::{fmt, gettext, pgettext, N_};
 use gp_shell::network_manager::NetworkManagerClient;
 use gp_shell::settings_perf_ui::Corner;
 use gp_shell::status_client;
@@ -51,7 +52,7 @@ use gp_shell::{backlight_manager, volume_manager};
 use crate::hud::{self, Hud};
 use crate::{build_hint_bar, build_volume_step_button};
 
-const TABS: &[&str] = &["Quick Settings", "Performance", "System"];
+const TABS: &[&str] = &[N_("Quick Settings"), N_("Performance"), N_("System")];
 const PANEL_WIDTH: i32 = 360;
 /// Same step size as settings_perf_ui.rs's own TDP stepper.
 const TDP_STEP_WATTS: u32 = 1;
@@ -172,15 +173,15 @@ pub fn on_show(state: &Rc<QamPageState>) {
 fn refresh_brightness(state: &Rc<QamPageState>) {
     state.brightness_label.set_text(&match backlight_manager::current_percent() {
         Some(percent) => format!("{percent}%"),
-        None => "Unavailable".to_string(),
+        None => gettext("Unavailable"),
     });
 }
 
 fn refresh_volume(state: &Rc<QamPageState>) {
     state.volume_label.set_text(&match volume_manager::current() {
-        Some(volume) if volume.muted => "Muted".to_string(),
+        Some(volume) if volume.muted => pgettext("volume state", "Muted"),
         Some(volume) => format!("{}%", volume.percent),
-        None => "Unavailable".to_string(),
+        None => gettext("Unavailable"),
     });
 }
 
@@ -200,14 +201,14 @@ fn refresh_output(state: &Rc<QamPageState>) {
             state.output_button.set_sensitive(sinks.len() > 1);
         }
         None if sinks.is_empty() => {
-            state.output_label.set_text("Unavailable");
+            state.output_label.set_text(&gettext("Unavailable"));
             state.output_button.set_sensitive(false);
         }
         None => {
             // A default is set but didn't match anything list_sinks()
             // just returned (e.g. a Bluetooth device that disconnected
             // between the two calls) - name only, better than nothing.
-            state.output_label.set_text(default_name.as_deref().unwrap_or("Unknown"));
+            state.output_label.set_text(&default_name.as_deref().map(str::to_string).unwrap_or_else(|| gettext("Unknown")));
             state.output_button.set_sensitive(sinks.len() > 1);
         }
     }
@@ -242,7 +243,10 @@ fn airplane_mode_enabled(state: &Rc<QamPageState>) -> bool {
 
 fn refresh_airplane(state: &Rc<QamPageState>) {
     let enabled = airplane_mode_enabled(state);
-    state.airplane_button.set_label(if enabled { "Airplane Mode: On" } else { "Airplane Mode: Off" });
+    let state_text = if enabled { pgettext("switch state", "On") } else { pgettext("switch state", "Off") };
+    state
+        .airplane_button
+        .set_label(&fmt(&gettext("Airplane Mode: {state}"), &[("state", &state_text)]));
     if enabled {
         state.airplane_button.add_css_class("current");
     } else {
@@ -273,7 +277,10 @@ fn refresh_wifi(state: &Rc<QamPageState>) {
     let available = state.nm.is_available();
     state.wifi_button.set_sensitive(available);
     let enabled = available && state.nm.wireless_enabled();
-    state.wifi_button.set_label(if enabled { "Wi-Fi: On" } else { "Wi-Fi: Off" });
+    let state_text = if enabled { pgettext("switch state", "On") } else { pgettext("switch state", "Off") };
+    state
+        .wifi_button
+        .set_label(&fmt(&gettext("Wi-Fi: {state}"), &[("state", &state_text)]));
     if enabled {
         state.wifi_button.add_css_class("current");
     } else {
@@ -285,7 +292,10 @@ fn refresh_bluetooth(state: &Rc<QamPageState>) {
     let available = state.bt.is_available();
     state.bt_button.set_sensitive(available);
     let powered = available && state.bt.powered();
-    state.bt_button.set_label(if powered { "Bluetooth: On" } else { "Bluetooth: Off" });
+    let state_text = if powered { pgettext("switch state", "On") } else { pgettext("switch state", "Off") };
+    state
+        .bt_button
+        .set_label(&fmt(&gettext("Bluetooth: {state}"), &[("state", &state_text)]));
     if powered {
         state.bt_button.add_css_class("current");
     } else {
@@ -296,18 +306,21 @@ fn refresh_bluetooth(state: &Rc<QamPageState>) {
 fn refresh_hud(state: &Rc<QamPageState>) {
     let level = hud::current_level(&state.hud);
     let quick_label = match level {
-        hud::HudLevel::Off => "Performance HUD: Off",
-        hud::HudLevel::Simple => "Performance HUD: On (Simple)",
-        hud::HudLevel::Detailed => "Performance HUD: On (Detailed)",
+        hud::HudLevel::Off => gettext("Performance HUD: Off"),
+        hud::HudLevel::Simple => gettext("Performance HUD: On (Simple)"),
+        hud::HudLevel::Detailed => gettext("Performance HUD: On (Detailed)"),
     };
-    state.hud_quick_button.set_label(quick_label);
+    state.hud_quick_button.set_label(&quick_label);
     if level == hud::HudLevel::Off {
         state.hud_quick_button.remove_css_class("current");
     } else {
         state.hud_quick_button.add_css_class("current");
     }
 
-    state.hud_toggle_button.set_label(&format!("HUD Level: {}", level.label()));
+    let level_label = translated_hud_level(level);
+    state
+        .hud_toggle_button
+        .set_label(&fmt(&gettext("HUD Level: {level}"), &[("level", &level_label)]));
     if level == hud::HudLevel::Off {
         state.hud_toggle_button.remove_css_class("current");
     } else {
@@ -324,6 +337,23 @@ fn refresh_hud(state: &Rc<QamPageState>) {
     }
 }
 
+fn translated_hud_level(level: hud::HudLevel) -> String {
+    match level {
+        hud::HudLevel::Off => pgettext("hud level", "Off"),
+        hud::HudLevel::Simple => pgettext("hud level", "Simple"),
+        hud::HudLevel::Detailed => pgettext("hud level", "Detailed"),
+    }
+}
+
+fn translated_corner_label(corner: Corner) -> String {
+    match corner {
+        Corner::TopLeft => pgettext("screen corner", "Top Left"),
+        Corner::TopRight => pgettext("screen corner", "Top Right"),
+        Corner::BottomLeft => pgettext("screen corner", "Bottom Left"),
+        Corner::BottomRight => pgettext("screen corner", "Bottom Right"),
+    }
+}
+
 /// See settings_perf_ui.rs's identical refresh_tdp() - same
 /// gamepadd-backed control, duplicated here rather than shared
 /// since that page's own state is bin-private to the Settings sidebar
@@ -333,7 +363,9 @@ fn refresh_tdp(state: &Rc<QamPageState>) {
     state.tdp.try_reconnect();
     match state.tdp.state() {
         Some(tdp) => {
-            state.tdp_level_label.set_text(&format!("{}W", tdp.watts));
+            state
+                .tdp_level_label
+                .set_text(&fmt(&gettext("{watts}W"), &[("watts", &tdp.watts)]));
             state.tdp_down_button.set_sensitive(tdp.watts > tdp.min_watts);
             state.tdp_up_button.set_sensitive(tdp.watts < tdp.max_watts);
         }
@@ -351,9 +383,14 @@ fn refresh_tdp(state: &Rc<QamPageState>) {
 fn refresh_system(state: &Rc<QamPageState>) {
     let battery = status_client::battery_snapshot();
     state.battery_label.set_text(&if battery.visible {
-        format!("{:.0}%{}", battery.level, if battery.charging { " (charging)" } else { "" })
+        let percent = format!("{:.0}%", battery.level);
+        if battery.charging {
+            fmt(&gettext("{percent} (charging)"), &[("percent", &percent)])
+        } else {
+            percent
+        }
     } else {
-        "Unavailable".to_string()
+        gettext("Unavailable")
     });
     if battery.critical {
         state.battery_label.add_css_class("critical");
@@ -368,19 +405,22 @@ fn refresh_system(state: &Rc<QamPageState>) {
     let connected = devices.iter().find(|device| device.icon == "input-gaming" && device.connected);
     let reconnectable = devices.iter().find(|device| device.icon == "input-gaming" && device.paired && !device.connected);
     state.controller_label.set_text(&match (connected, reconnectable) {
-        (Some(device), _) => format!("{} connected", device.alias),
-        (None, Some(device)) => format!("{} paired, not connected", device.alias),
-        (None, None) => "No Bluetooth controller paired".to_string(),
+        (Some(device), _) => fmt(&gettext("{name} connected"), &[("name", &device.alias)]),
+        (None, Some(device)) => fmt(&gettext("{name} paired, not connected"), &[("name", &device.alias)]),
+        (None, None) => gettext("No Bluetooth controller paired"),
     });
 
     match system_info::thermal_status() {
         Some(reading) => {
             let label = match reading.status {
-                ThermalStatus::Normal => "Normal",
-                ThermalStatus::Warm => "Warm",
-                ThermalStatus::Throttling => "Throttling",
+                ThermalStatus::Normal => pgettext("thermal status", "Normal"),
+                ThermalStatus::Warm => pgettext("thermal status", "Warm"),
+                ThermalStatus::Throttling => pgettext("thermal status", "Throttling"),
             };
-            state.thermal_label.set_text(&format!("{label} ({:.0}\u{b0}C)", reading.celsius));
+            let degrees = format!("{:.0}\u{b0}C", reading.celsius);
+            state
+                .thermal_label
+                .set_text(&fmt(&gettext("{status} ({degrees})"), &[("status", &label), ("degrees", &degrees)]));
             if reading.status == ThermalStatus::Throttling {
                 state.thermal_label.add_css_class("critical");
             } else {
@@ -388,7 +428,7 @@ fn refresh_system(state: &Rc<QamPageState>) {
             }
         }
         None => {
-            state.thermal_label.set_text("Unavailable");
+            state.thermal_label.set_text(&gettext("Unavailable"));
             state.thermal_label.remove_css_class("critical");
         }
     }
@@ -397,20 +437,23 @@ fn refresh_system(state: &Rc<QamPageState>) {
 /// `(nick, display label)` pairs, tap-to-cycle order - see
 /// gamepadd/src/gpu.rs's GpuProfile for what each nick actually pins the
 /// GT frequency range to.
-const GPU_PROFILES: &[(&str, &str)] = &[("battery-saver", "Battery Saver"), ("balanced", "Balanced"), ("performance", "Performance")];
+const GPU_PROFILES: &[(&str, &str)] = &[("battery-saver", N_("Battery Saver")), ("balanced", N_("Balanced")), ("performance", N_("Performance"))];
 
-fn gpu_profile_label(nick: &str) -> &'static str {
-    GPU_PROFILES.iter().find(|&&(n, _)| n == nick).map(|&(_, label)| label).unwrap_or("Unknown")
+fn gpu_profile_label(nick: &str) -> String {
+    GPU_PROFILES.iter().find(|&&(n, _)| n == nick).map(|&(_, label)| gettext(label)).unwrap_or_else(|| gettext("Unknown"))
 }
 
 fn refresh_gpu(state: &Rc<QamPageState>) {
     if !state.tdp.gpu_available() {
-        state.gpu_button.set_label("GPU Clock: Unavailable");
+        state.gpu_button.set_label(&gettext("GPU Clock: Unavailable"));
         state.gpu_button.set_sensitive(false);
         return;
     }
     state.gpu_button.set_sensitive(true);
-    state.gpu_button.set_label(&format!("GPU Clock: {}", gpu_profile_label(&state.tdp.gpu_profile())));
+    let profile = gpu_profile_label(&state.tdp.gpu_profile());
+    state
+        .gpu_button
+        .set_label(&fmt(&gettext("GPU Clock: {profile}"), &[("profile", &profile)]));
 }
 
 fn cycle_gpu_profile(state: &Rc<QamPageState>) {
@@ -441,12 +484,15 @@ fn platform_profile_label(nick: &str) -> String {
 
 fn refresh_platform_profile(state: &Rc<QamPageState>) {
     if !state.tdp.platform_profile_available() {
-        state.platform_profile_button.set_label("Power Profile: Unavailable");
+        state.platform_profile_button.set_label(&gettext("Power Profile: Unavailable"));
         state.platform_profile_button.set_sensitive(false);
         return;
     }
     state.platform_profile_button.set_sensitive(true);
-    state.platform_profile_button.set_label(&format!("Power Profile: {}", platform_profile_label(&state.tdp.platform_profile())));
+    let profile = platform_profile_label(&state.tdp.platform_profile());
+    state
+        .platform_profile_button
+        .set_label(&fmt(&gettext("Power Profile: {profile}"), &[("profile", &profile)]));
 }
 
 fn cycle_platform_profile(state: &Rc<QamPageState>) {
@@ -465,7 +511,9 @@ fn adjust_tdp(state: &Rc<QamPageState>, delta: i32) {
     let Some(tdp) = state.tdp.state() else { return };
     let requested = (tdp.watts as i32 + delta).clamp(tdp.min_watts as i32, tdp.max_watts as i32) as u32;
     state.tdp.set_watts(requested);
-    state.tdp_level_label.set_text(&format!("{requested}W"));
+    state
+        .tdp_level_label
+        .set_text(&fmt(&gettext("{watts}W"), &[("watts", &requested)]));
     state.tdp_down_button.set_sensitive(requested > tdp.min_watts);
     state.tdp_up_button.set_sensitive(requested < tdp.max_watts);
 }
@@ -563,7 +611,7 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     tab_row.add_css_class("qam-tab-row");
     let mut tab_buttons = Vec::new();
     for name in TABS {
-        let button = gtk::Button::with_label(name);
+        let button = gtk::Button::with_label(&gettext(name));
         button.add_css_class("qam-tab-button");
         button.set_hexpand(true);
         tab_row.append(&button);
@@ -579,13 +627,15 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     let quick_page = gtk::Box::new(gtk::Orientation::Vertical, 18);
     quick_page.add_css_class("qam-tab-page");
 
-    let (brightness_row, brightness_label, brightness_down, brightness_up) = build_stepped_row("Brightness", "Brightness Down", "Brightness Up");
+    let (brightness_row, brightness_label, brightness_down, brightness_up) =
+        build_stepped_row(&gettext("Brightness"), &gettext("Brightness Down"), &gettext("Brightness Up"));
     quick_page.append(&brightness_row);
 
-    let (volume_row, volume_label, volume_down, volume_up) = build_stepped_row("Volume", "Volume Down", "Volume Up");
+    let (volume_row, volume_label, volume_down, volume_up) =
+        build_stepped_row(&gettext("Volume"), &gettext("Volume Down"), &gettext("Volume Up"));
     quick_page.append(&volume_row);
 
-    let output_title = gtk::Label::new(Some("Output"));
+    let output_title = gtk::Label::new(Some(&gettext("Output")));
     output_title.add_css_class("settings-option-description");
     output_title.set_halign(gtk::Align::Start);
     quick_page.append(&output_title);
@@ -595,16 +645,16 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     output_button.add_css_class("settings-option-row");
     quick_page.append(&output_button);
 
-    let hud_quick_button = build_toggle_row("Performance HUD");
+    let hud_quick_button = build_toggle_row(&gettext("Performance HUD"));
     quick_page.append(&hud_quick_button);
 
-    let wifi_button = build_toggle_row("Wi-Fi");
+    let wifi_button = build_toggle_row(&gettext("Wi-Fi"));
     quick_page.append(&wifi_button);
 
-    let bt_button = build_toggle_row("Bluetooth");
+    let bt_button = build_toggle_row(&gettext("Bluetooth"));
     quick_page.append(&bt_button);
 
-    let airplane_button = build_toggle_row("Airplane Mode");
+    let airplane_button = build_toggle_row(&gettext("Airplane Mode"));
     quick_page.append(&airplane_button);
 
     content.add_named(&quick_page, Some("quick"));
@@ -613,19 +663,20 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     let perf_page = gtk::Box::new(gtk::Orientation::Vertical, 18);
     perf_page.add_css_class("qam-tab-page");
 
-    let (tdp_row, tdp_level_label, tdp_down, tdp_up) = build_stepped_row("TDP Limit", "TDP Down", "TDP Up");
+    let (tdp_row, tdp_level_label, tdp_down, tdp_up) =
+        build_stepped_row(&gettext("TDP Limit"), &gettext("TDP Down"), &gettext("TDP Up"));
     perf_page.append(&tdp_row);
 
-    let gpu_button = build_toggle_row("GPU Clock");
+    let gpu_button = build_toggle_row(&gettext("GPU Clock"));
     perf_page.append(&gpu_button);
 
-    let platform_profile_button = build_toggle_row("Power Profile");
+    let platform_profile_button = build_toggle_row(&gettext("Power Profile"));
     perf_page.append(&platform_profile_button);
 
-    let hud_toggle_button = build_toggle_row("HUD Level");
+    let hud_toggle_button = build_toggle_row(&gettext("HUD Level"));
     perf_page.append(&hud_toggle_button);
 
-    let corner_title = gtk::Label::new(Some("HUD Position"));
+    let corner_title = gtk::Label::new(Some(&gettext("HUD Position")));
     corner_title.add_css_class("settings-option-description");
     corner_title.set_halign(gtk::Align::Start);
     perf_page.append(&corner_title);
@@ -633,7 +684,7 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     let corner_grid = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let mut corner_buttons = Vec::new();
     for corner in Corner::ALL {
-        let button = gtk::Button::with_label(corner.label());
+        let button = gtk::Button::with_label(&translated_corner_label(corner));
         button.add_css_class("settings-option-row");
         corner_grid.append(&button);
         corner_buttons.push(button);
@@ -653,7 +704,7 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     let system_page = gtk::Box::new(gtk::Orientation::Vertical, 18);
     system_page.add_css_class("qam-tab-page");
 
-    let battery_title = gtk::Label::new(Some("Battery"));
+    let battery_title = gtk::Label::new(Some(&gettext("Battery")));
     battery_title.add_css_class("settings-option-description");
     battery_title.set_halign(gtk::Align::Start);
     system_page.append(&battery_title);
@@ -662,7 +713,7 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     battery_label.add_css_class("qam-level-label");
     system_page.append(&battery_label);
 
-    let controller_title = gtk::Label::new(Some("Controller"));
+    let controller_title = gtk::Label::new(Some(&gettext("Controller")));
     controller_title.add_css_class("settings-option-description");
     controller_title.set_halign(gtk::Align::Start);
     system_page.append(&controller_title);
@@ -671,7 +722,7 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     controller_label.add_css_class("qam-level-label");
     system_page.append(&controller_label);
 
-    let thermal_title = gtk::Label::new(Some("Thermal"));
+    let thermal_title = gtk::Label::new(Some(&gettext("Thermal")));
     thermal_title.add_css_class("settings-option-description");
     thermal_title.set_halign(gtk::Align::Start);
     system_page.append(&thermal_title);
@@ -686,10 +737,10 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
 
     let kind = PadKind::fallback(); // relabeled by main.rs's refresh_hint_glyphs() once a real controller is known
     let hints = [
-        (PadButton::L1, "Prev tab"),
-        (PadButton::R1, "Next tab"),
-        (PadButton::A, "Select"),
-        (PadButton::B, "Close"),
+        (PadButton::L1, pgettext("hint bar", "Prev tab")),
+        (PadButton::R1, pgettext("hint bar", "Next tab")),
+        (PadButton::A, pgettext("hint bar", "Select")),
+        (PadButton::B, pgettext("hint bar", "Close")),
     ];
     let hint_bar = build_hint_bar(&kind, &hints);
     // build_hint_bar()'s 28px inter-hint spacing is tuned for the

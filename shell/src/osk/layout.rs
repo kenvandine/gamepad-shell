@@ -25,6 +25,8 @@
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
+use crate::i18n::N_;
+
 /// One key-width unit, in the quarter-units `Key::width` is measured in.
 pub const U: u8 = 4;
 
@@ -480,7 +482,7 @@ const US_NUMBER_ROW: &str = "`~ 1! 2@ 3# 4$ 5% 6^ 7& 8* 9( 0) -_ =+";
 const LAYOUTS: &[LayoutSpec] = &[
     LayoutSpec {
         id: "us",
-        name: "English (US)",
+        name: N_("English (US)"),
         short: "EN",
         lang: "en",
         letters: LettersSpec {
@@ -492,7 +494,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "gb",
-        name: "English (UK)",
+        name: N_("English (UK)"),
         short: "GB",
         lang: "en",
         letters: LettersSpec {
@@ -504,7 +506,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "de",
-        name: "Deutsch",
+        name: N_("Deutsch"),
         short: "DE",
         lang: "de",
         letters: LettersSpec {
@@ -519,7 +521,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "ch",
-        name: "Deutsch (Schweiz)",
+        name: N_("Deutsch (Schweiz)"),
         short: "CH",
         lang: "de",
         letters: LettersSpec {
@@ -531,7 +533,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "fr",
-        name: "Fran\u{e7}ais",
+        name: N_("Fran\u{e7}ais"),
         short: "FR",
         lang: "fr",
         letters: LettersSpec {
@@ -545,7 +547,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "ch-fr",
-        name: "Français (Suisse)",
+        name: N_("Français (Suisse)"),
         short: "CF",
         lang: "fr",
         letters: LettersSpec {
@@ -557,7 +559,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "be",
-        name: "Français (Belgique)",
+        name: N_("Français (Belgique)"),
         short: "BE",
         lang: "fr",
         letters: LettersSpec {
@@ -569,7 +571,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "ca-fr",
-        name: "Français (Canada)",
+        name: N_("Français (Canada)"),
         short: "CA",
         lang: "fr",
         letters: LettersSpec {
@@ -581,7 +583,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "es",
-        name: "Espa\u{f1}ol",
+        name: N_("Espa\u{f1}ol"),
         short: "ES",
         lang: "es",
         letters: LettersSpec {
@@ -593,7 +595,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "latam",
-        name: "Español (Latinoamérica)",
+        name: N_("Español (Latinoamérica)"),
         short: "LA",
         lang: "es",
         letters: LettersSpec {
@@ -605,7 +607,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "it",
-        name: "Italiano",
+        name: N_("Italiano"),
         short: "IT",
         lang: "it",
         letters: LettersSpec {
@@ -617,7 +619,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "pt",
-        name: "Português (Portugal)",
+        name: N_("Português (Portugal)"),
         short: "PT",
         lang: "pt",
         letters: LettersSpec {
@@ -629,7 +631,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "br",
-        name: "Português (Brasil)",
+        name: N_("Português (Brasil)"),
         short: "BR",
         lang: "pt",
         letters: LettersSpec {
@@ -641,7 +643,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     },
     LayoutSpec {
         id: "sv",
-        name: "Svenska",
+        name: N_("Svenska"),
         short: "SV",
         lang: "sv",
         letters: SWEDISH_FINNISH_LETTERS,
@@ -651,7 +653,7 @@ const LAYOUTS: &[LayoutSpec] = &[
     // word list, not Swedish.
     LayoutSpec {
         id: "fi",
-        name: "Suomi",
+        name: N_("Suomi"),
         short: "FI",
         lang: "fi",
         letters: SWEDISH_FINNISH_LETTERS,

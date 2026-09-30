@@ -39,6 +39,7 @@ use std::rc::Rc;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
+use gp_shell::i18n::gettext;
 use gp_shell::ipc::IpcHandle;
 use gp_shell::settings_display::{current_ui_scale, layout_description, layout_label, persist_choice, persist_ui_scale, SCALE_PRESETS};
 use gp_shell::style::reload_style;
@@ -145,7 +146,8 @@ fn build_option_row(state: &Rc<DisplayPageState>, name: &str) -> gtk::Widget {
     let tile = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
 
-    let title = gtk::Label::new(Some(layout_label(name)));
+    let title_text = gettext(layout_label(name));
+    let title = gtk::Label::new(Some(&title_text));
     title.set_halign(gtk::Align::Start);
     title.set_hexpand(true);
     title.add_css_class("settings-option-title");
@@ -154,7 +156,8 @@ fn build_option_row(state: &Rc<DisplayPageState>, name: &str) -> gtk::Widget {
     tile.append(&header);
 
     if let Some(description) = layout_description(name) {
-        let subtitle = gtk::Label::new(Some(description));
+        let description_text = gettext(description);
+        let subtitle = gtk::Label::new(Some(&description_text));
         subtitle.set_halign(gtk::Align::Start);
         subtitle.set_wrap(true);
         subtitle.add_css_class("settings-option-description");
@@ -249,18 +252,18 @@ pub fn build_display_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<DisplayPa
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.add_css_class("display-page");
 
-    let status_label = gtk::Label::new(Some("Waiting for the compositor\u{2026}"));
+    let status_label = gtk::Label::new(Some(&gettext("Waiting for the compositor\u{2026}")));
     status_label.add_css_class("settings-status-label");
     root.append(&status_label);
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 14);
 
-    let scale_title = gtk::Label::new(Some("Display Scale"));
+    let scale_title = gtk::Label::new(Some(&gettext("Display Scale")));
     scale_title.add_css_class("settings-section-title");
     scale_title.set_halign(gtk::Align::Start);
     content.append(&scale_title);
 
-    let scale_hint = gtk::Label::new(Some("Applies immediately."));
+    let scale_hint = gtk::Label::new(Some(&gettext("Applies immediately.")));
     scale_hint.add_css_class("settings-option-description");
     scale_hint.set_halign(gtk::Align::Start);
     content.append(&scale_hint);
@@ -280,7 +283,7 @@ pub fn build_display_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<DisplayPa
     scale_list.add_css_class("settings-choice-grid");
     content.append(&scale_list);
 
-    let layout_title = gtk::Label::new(Some("Resolution & Layout"));
+    let layout_title = gtk::Label::new(Some(&gettext("Resolution & Layout")));
     layout_title.add_css_class("settings-section-title");
     layout_title.set_halign(gtk::Align::Start);
     content.append(&layout_title);
@@ -291,7 +294,7 @@ pub fn build_display_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<DisplayPa
     // for someone to discover by picking "Compact" and wondering why
     // nothing changed - the Apply Settings button below does that reboot
     // for you, so there is no need to separately go find Settings > Power.
-    let hint_label = gtk::Label::new(Some("Changes apply after a restart. \u{201c}Apply Settings\u{201d} below reboots for you."));
+    let hint_label = gtk::Label::new(Some(&gettext("Changes apply after a restart. \u{201c}Apply Settings\u{201d} below reboots for you.")));
     hint_label.add_css_class("settings-option-description");
     hint_label.set_visible(false);
     content.append(&hint_label);
@@ -307,9 +310,9 @@ pub fn build_display_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<DisplayPa
 
     // Hidden until the selection actually differs from what is running -
     // see update_apply_button().
-    let apply_button = gtk::Button::with_label("Apply Settings");
+    let apply_button = gtk::Button::with_label(&gettext("Apply Settings"));
     apply_button.add_css_class("settings-apply-button");
-    apply_button.set_tooltip_text(Some("Reboots now so the new display setting takes effect"));
+    apply_button.set_tooltip_text(Some(&gettext("Reboots now so the new display setting takes effect")));
     apply_button.set_visible(false);
     content.append(&apply_button);
 

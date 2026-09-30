@@ -30,6 +30,7 @@ use gtk::prelude::*;
 use libadwaita as adw;
 
 use gp_shell::gamepad::{PadButton, PadKind};
+use gp_shell::i18n::{gettext, pgettext, N_};
 use gp_shell::ipc::IpcHandle;
 
 use crate::build_hint_bar;
@@ -49,21 +50,21 @@ struct Category {
 }
 
 const CATEGORIES: &[Category] = &[
-    Category { name: "about", label: "About", icon: "dialog-information-symbolic" },
-    Category { name: "network", label: "Network", icon: "network-wireless-symbolic" },
-    Category { name: "bluetooth", label: "Bluetooth", icon: "bluetooth-active-symbolic" },
-    Category { name: "display", label: "Display", icon: "video-display-symbolic" },
-    Category { name: "audio", label: "Audio", icon: "audio-speakers-symbolic" },
-    Category { name: "time", label: "Time", icon: "preferences-system-time-symbolic" },
-    Category { name: "language", label: "Language", icon: "preferences-desktop-locale-symbolic" },
-    Category { name: "keyboard", label: "Keyboard", icon: "input-keyboard-symbolic" },
+    Category { name: "about", label: N_("About"), icon: "dialog-information-symbolic" },
+    Category { name: "network", label: N_("Network"), icon: "network-wireless-symbolic" },
+    Category { name: "bluetooth", label: N_("Bluetooth"), icon: "bluetooth-active-symbolic" },
+    Category { name: "display", label: N_("Display"), icon: "video-display-symbolic" },
+    Category { name: "audio", label: N_("Audio"), icon: "audio-speakers-symbolic" },
+    Category { name: "time", label: N_("Time"), icon: "preferences-system-time-symbolic" },
+    Category { name: "language", label: N_("Language"), icon: "preferences-desktop-locale-symbolic" },
+    Category { name: "keyboard", label: N_("Keyboard"), icon: "input-keyboard-symbolic" },
     // Not speedometer-symbolic: that's Yaru/breeze-specific, absent from
     // Adwaita - confirmed broken (missing-image glyph) live on the
     // actual device, where the active icon theme falls back to Adwaita
     // for anything Yaru doesn't itself provide. power-profile-
     // performance-symbolic is a real freedesktop/GNOME icon name, so it
     // resolves regardless of which theme ends up active.
-    Category { name: "performance", label: "Performance", icon: "power-profile-performance-symbolic" },
+    Category { name: "performance", label: N_("Performance"), icon: "power-profile-performance-symbolic" },
 ];
 
 /// A page's embedded OSK, if it has one - see the module doc comment.
@@ -194,7 +195,7 @@ fn refresh_a_hint(state: &Rc<SettingsPageState>, root_window: Option<&gtk::Windo
     let on_editable = root_window
         .and_then(gtk::prelude::GtkWindowExt::focus)
         .is_some_and(|focus| focus.downcast::<gtk::Editable>().is_ok());
-    state.a_hint_label.set_text(if on_editable { "Keyboard" } else { "Select" });
+    state.a_hint_label.set_text(&if on_editable { pgettext("hint bar", "Keyboard") } else { pgettext("hint bar", "Select") });
 }
 
 pub fn handle_button(state: &Rc<SettingsPageState>, root_window: &gtk::Window, button: PadButton) -> SettingsAction {
@@ -337,7 +338,8 @@ fn build_category_rail(category_buttons: &mut Vec<gtk::Button>) -> gtk::Widget {
         let button = gtk::Button::new();
         let tile = gtk::Box::new(gtk::Orientation::Horizontal, 14);
         let icon = gtk::Image::from_icon_name(category.icon);
-        let label = gtk::Label::new(Some(category.label));
+        let label_text = gettext(category.label);
+        let label = gtk::Label::new(Some(&label_text));
 
         icon.set_pixel_size(22);
         label.set_halign(gtk::Align::Start);
@@ -529,12 +531,13 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     // it for the real controller once one is known.
     let kind = PadKind::fallback();
     let hints = [
-        (PadButton::L1, "Prev tab"),
-        (PadButton::R1, "Next tab"),
-        (PadButton::A, "Select"),
-        (PadButton::B, "Back"),
+        (PadButton::L1, pgettext("hint bar", "Prev tab")),
+        (PadButton::R1, pgettext("hint bar", "Next tab")),
+        (PadButton::A, pgettext("hint bar", "Select")),
+        (PadButton::B, pgettext("hint bar", "Back")),
     ];
-    let hint_bar = build_hint_bar(&kind, &hints);
+    let hint_refs: Vec<(PadButton, &str)> = hints.iter().map(|(button, label)| (*button, label.as_str())).collect();
+    let hint_bar = build_hint_bar(&kind, &hint_refs);
     root.append(&hint_bar.widget);
     let a_hint_label = hint_bar
         .text_labels

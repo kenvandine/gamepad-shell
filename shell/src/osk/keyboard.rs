@@ -51,6 +51,7 @@ use super::predict::{self, match_case};
 use super::prefs::prefs;
 use super::swipe;
 use crate::gamepad::PadButton;
+use crate::i18n::{gettext, pgettext};
 use crate::vkbd::{Mods, VkbdClient};
 
 const HOLD_FOR_ALTERNATES: Duration = Duration::from_millis(420);
@@ -66,6 +67,96 @@ const SPACE_DRAG_STEP: f64 = 0.45;
 /// Punctuation that swallows the space a suggestion/swipe auto-inserted
 /// ("word " + "." -> "word. ").
 const SMART_PUNCTUATION: &str = ".,!?;:";
+
+fn keycap_label(label: &'static str) -> String {
+    pgettext("keycap", label)
+}
+
+#[allow(dead_code, unused_must_use)]
+fn _keycap_msgids() {
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Space");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "&123");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "ABC");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Esc");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Ctrl");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Alt");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Tab");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Caps");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Enter");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Fn");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "F1");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "F2");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "F3");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "F4");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "F5");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "F6");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "F7");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "F8");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "F9");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "F10");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "F11");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "F12");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Del");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Ins");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Home");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "PgUp");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Undo");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Cut");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Copy");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Paste");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "PrtSc");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "End");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "PgDn");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Redo");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Select all");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Find");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Save");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Menu");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "ScrLk");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Pause");
+    // TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
+    pgettext("keycap", "Alt+Tab");
+}
 
 /// What kind of text is being typed - picks the starting layer and
 /// whether suggestions/swipe are allowed.
@@ -344,7 +435,7 @@ impl Keyboard {
         let layout_badge = badge_label();
         let layout_button = strip_button_with(&layout_label, &layout_badge);
         layout_button.add_css_class("osk-strip-tool");
-        layout_button.set_tooltip_text(Some("Switch keyboard layout"));
+        layout_button.set_tooltip_text(Some(&gettext("Switch keyboard layout")));
         strip.append(&layout_button);
 
         let strip_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -358,7 +449,7 @@ impl Keyboard {
         dock_badge.set_visible(false);
         let dock_button = strip_button_with(&dock_label, &dock_badge);
         dock_button.add_css_class("osk-strip-tool");
-        dock_button.set_tooltip_text(Some("Move keyboard to the other edge"));
+        dock_button.set_tooltip_text(Some(&gettext("Move keyboard to the other edge")));
         dock_button.set_visible(options.dockable);
         strip.append(&dock_button);
 
@@ -366,7 +457,7 @@ impl Keyboard {
         let hide_badge = badge_label();
         let hide_button = strip_button_with(&hide_label, &hide_badge);
         hide_button.add_css_class("osk-strip-tool");
-        hide_button.set_tooltip_text(Some("Hide keyboard"));
+        hide_button.set_tooltip_text(Some(&gettext("Hide keyboard")));
         strip.append(&hide_button);
 
         panel.append(&strip);
@@ -678,8 +769,8 @@ impl Keyboard {
                             kw.sub.set_text(&(if shift { base } else { shifted }).to_string());
                         }
                     }
-                    Action::Space => kw.main.set_text(self.layout.get().name),
-                    _ => kw.main.set_text(kw.key.label),
+                    Action::Space => kw.main.set_text(&gettext(self.layout.get().name)),
+                    _ => kw.main.set_text(&keycap_label(kw.key.label)),
                 }
 
                 let latch = match kw.key.action {

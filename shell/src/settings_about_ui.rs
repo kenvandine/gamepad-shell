@@ -26,6 +26,7 @@ use std::time::Duration;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
+use gp_shell::i18n::{fmt, gettext};
 use gp_shell::network_manager::{DeviceState, NetworkManagerClient, NetworkSnapshot};
 use gp_shell::system_info;
 use gp_shell::CHANNEL_POLL;
@@ -68,9 +69,10 @@ fn push_sample(tile: &LiveTile, value: Option<f64>) {
                 history.pop_front();
             }
             history.push_back(percent);
-            tile.percent_label.set_text(&format!("{percent:.0}%"));
+            let percent = format!("{percent:.0}");
+            tile.percent_label.set_text(&fmt(&gettext("{percent}%"), &[("percent", &percent)]));
         }
-        None => tile.percent_label.set_text("N/A"),
+        None => tile.percent_label.set_text(&gettext("N/A")),
     }
     tile.chart.queue_draw();
 }
@@ -201,26 +203,26 @@ fn network_value_text(headline: &str, ip: Option<&str>) -> String {
 
 fn wifi_status_text(snapshot: &NetworkSnapshot) -> String {
     if !snapshot.wifi_available {
-        return "No Wi-Fi adapter".to_string();
+        return gettext("No Wi-Fi adapter");
     }
     match snapshot.wifi_state {
         Some(DeviceState::Activated) => {
-            let headline = snapshot.wifi_ssid.clone().unwrap_or_else(|| "Connected".to_string());
+            let headline = snapshot.wifi_ssid.clone().unwrap_or_else(|| gettext("Connected"));
             network_value_text(&headline, snapshot.wifi_ip.as_deref())
         }
-        Some(DeviceState::Connecting) => "Connecting\u{2026}".to_string(),
-        _ => "Not connected".to_string(),
+        Some(DeviceState::Connecting) => gettext("Connecting\u{2026}"),
+        _ => gettext("Not connected"),
     }
 }
 
 fn ethernet_status_text(snapshot: &NetworkSnapshot) -> String {
     if !snapshot.ethernet_available {
-        return "No wired adapter".to_string();
+        return gettext("No wired adapter");
     }
     match snapshot.ethernet_state {
-        Some(DeviceState::Activated) => network_value_text("Connected", snapshot.ethernet_ip.as_deref()),
-        Some(DeviceState::Connecting) => "Connecting\u{2026}".to_string(),
-        _ => "Cable unplugged".to_string(),
+        Some(DeviceState::Activated) => network_value_text(&gettext("Connected"), snapshot.ethernet_ip.as_deref()),
+        Some(DeviceState::Connecting) => gettext("Connecting\u{2026}"),
+        _ => gettext("Cable unplugged"),
     }
 }
 
@@ -284,9 +286,9 @@ pub fn build_about_settings_page() -> (gtk::Widget, gtk::ScrolledWindow) {
     live_row.set_homogeneous(true);
     live_row.add_css_class("about-live-row");
 
-    let (cpu_widget, cpu_tile) = build_live_tile("CPU", &system_info::cpu_model(), CPU_COLOR);
-    let (gpu_widget, gpu_tile) = build_live_tile("GPU", &system_info::gpu_driver(), GPU_COLOR);
-    let (ram_widget, ram_tile) = build_live_tile("Memory", &system_info::memory_summary(), RAM_COLOR);
+    let (cpu_widget, cpu_tile) = build_live_tile(&gettext("CPU"), &system_info::cpu_model(), CPU_COLOR);
+    let (gpu_widget, gpu_tile) = build_live_tile(&gettext("GPU"), &system_info::gpu_driver(), GPU_COLOR);
+    let (ram_widget, ram_tile) = build_live_tile(&gettext("Memory"), &system_info::memory_summary(), RAM_COLOR);
 
     live_row.append(&cpu_widget);
     live_row.append(&gpu_widget);
@@ -303,13 +305,13 @@ pub fn build_about_settings_page() -> (gtk::Widget, gtk::ScrolledWindow) {
     info_grid.add_css_class("about-tile-grid");
 
     for (label, value) in [
-        ("Device", system_info::device_model()),
-        ("Operating System", system_info::os_pretty_name()),
-        ("Kernel", system_info::kernel_version()),
-        ("Storage", system_info::storage_summary()),
-        ("Shell Version", SHELL_VERSION.to_string()),
+        (gettext("Device"), system_info::device_model()),
+        (gettext("Operating System"), system_info::os_pretty_name()),
+        (gettext("Kernel"), system_info::kernel_version()),
+        (gettext("Storage"), system_info::storage_summary()),
+        (gettext("Shell Version"), SHELL_VERSION.to_string()),
     ] {
-        let (widget, _value_label) = build_info_tile(label, &value);
+        let (widget, _value_label) = build_info_tile(&label, &value);
         info_grid.append(&widget);
         // FlowBox wraps each child in a focusable FlowBoxChild by default
         // (that's how it supports arrow-key navigation between cells) -
@@ -321,12 +323,12 @@ pub fn build_about_settings_page() -> (gtk::Widget, gtk::ScrolledWindow) {
         }
     }
 
-    let (wifi_widget, wifi_value) = build_info_tile("Wi-Fi", "");
+    let (wifi_widget, wifi_value) = build_info_tile(&gettext("Wi-Fi"), "");
     info_grid.append(&wifi_widget);
     if let Some(wrapper) = info_grid.last_child() {
         wrapper.set_focusable(false);
     }
-    let (ethernet_widget, ethernet_value) = build_info_tile("Wired Network", "");
+    let (ethernet_widget, ethernet_value) = build_info_tile(&gettext("Wired Network"), "");
     info_grid.append(&ethernet_widget);
     if let Some(wrapper) = info_grid.last_child() {
         wrapper.set_focusable(false);

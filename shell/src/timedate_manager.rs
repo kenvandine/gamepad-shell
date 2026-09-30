@@ -17,6 +17,8 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 
 use gio::prelude::*;
 
+use crate::i18n::{fmt, gettext, pgettext};
+
 const TIMEDATE_BUS_NAME: &str = "org.freedesktop.timedate1";
 const TIMEDATE_PATH: &str = "/org/freedesktop/timedate1";
 const TIMEDATE_IFACE: &str = "org.freedesktop.timedate1";
@@ -266,11 +268,12 @@ pub fn sync_process_timezone() {
 /// this text directly instead of walking a built GtkLabel.
 pub fn current_text(tz: Option<&str>, ntp_enabled: bool, ntp_synchronized: bool) -> String {
     let sync_word = if ntp_enabled {
-        if ntp_synchronized { "synchronized" } else { "syncing\u{2026}" }
+        if ntp_synchronized { gettext("synchronized") } else { gettext("syncing\u{2026}") }
     } else {
-        "network time off"
+        gettext("network time off")
     };
-    format!("{} \u{2014} {}", tz.unwrap_or("Unknown timezone"), sync_word)
+    let timezone = tz.map(str::to_string).unwrap_or_else(|| gettext("Unknown timezone"));
+    fmt(&gettext("{timezone} \u{2014} {state}"), &[("timezone", &timezone), ("state", &sync_word)])
 }
 
 /// Whether the user has ever explicitly picked a timezone from Settings >
@@ -324,8 +327,11 @@ pub fn mark_ntp_set_manually() -> std::io::Result<()> {
     std::fs::write(path, "")
 }
 
-pub fn ntp_button_label(ntp_enabled: bool) -> &'static str {
-    if ntp_enabled { "Network Time: On" } else { "Network Time: Off" }
+pub fn ntp_button_label(ntp_enabled: bool) -> String {
+    fmt(
+        &gettext("Network Time: {state}"),
+        &[("state", &if ntp_enabled { pgettext("switch state", "On") } else { pgettext("switch state", "Off") })],
+    )
 }
 
 #[cfg(test)]

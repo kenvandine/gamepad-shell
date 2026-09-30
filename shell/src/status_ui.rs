@@ -13,6 +13,7 @@ use gtk::prelude::*;
 
 use gp_shell::status::{clock_text, twelve_hour_preference};
 use gp_shell::status_client::StatusClient;
+use gp_shell::i18n::gettext;
 use gp_shell::volume_manager;
 
 use crate::CHANNEL_POLL;
@@ -131,7 +132,7 @@ pub fn build_status_widget() -> StatusWidgets {
 
     let volume_button = gtk::Button::from_icon_name("audio-volume-high-symbolic");
     volume_button.add_css_class("volume-button");
-    volume_button.set_tooltip_text(Some("Volume"));
+    volume_button.set_tooltip_text(Some(&gettext("Volume")));
     volume_button.set_valign(gtk::Align::Center);
     root.append(&volume_button);
     update_volume(&volume_button);

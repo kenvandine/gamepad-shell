@@ -8,6 +8,8 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 
 use gio::prelude::*;
 
+use crate::i18n::gettext;
+
 const NM_BUS_NAME: &str = "org.freedesktop.NetworkManager";
 const NM_PATH: &str = "/org/freedesktop/NetworkManager";
 const NM_IFACE: &str = "org.freedesktop.NetworkManager";
@@ -484,7 +486,7 @@ impl NetworkManagerClient {
     /// `changed_tx` refresh happens to show the AP as active.
     pub fn connect_wifi(&self, ap_path: &str, ssid: &[u8], security: ApSecurity, psk: Option<&str>, on_result: impl FnOnce(Result<(), String>) + 'static) {
         let (Some(_connection), Some(root), Some(device_path)) = (&self.connection, &self.root, self.wifi_device_path()) else {
-            on_result(Err("Wi-Fi is not available.".to_string()));
+            on_result(Err(gettext("Wi-Fi is not available.")));
             return;
         };
 

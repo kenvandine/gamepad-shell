@@ -10,6 +10,7 @@
 use gtk4 as gtk;
 use gtk::prelude::*;
 
+use gp_shell::i18n::gettext;
 use gp_shell::network_info;
 
 const REFRESH: std::time::Duration = std::time::Duration::from_secs(10);
@@ -38,6 +39,6 @@ pub fn build_network_info_widget() -> Option<gtk::Widget> {
 }
 
 fn update_addresses(label: &gtk::Label) {
-    let text = network_info::find_ip_addresses().unwrap_or_else(|| "no network".to_string());
+    let text = network_info::find_ip_addresses().unwrap_or_else(|| gettext("no network"));
     label.set_text(&text);
 }

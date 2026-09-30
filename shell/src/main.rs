@@ -40,6 +40,7 @@ use libadwaita as adw;
 use gp_shell::app_catalog::{App, AppCatalog};
 use gp_shell::device_profile::LayoutFamily;
 use gp_shell::gamepad::{self, GamepadEvent, GamepadHandle, PadButton, PadKind};
+use gp_shell::i18n::{fmt, gettext, pgettext};
 use gp_shell::ipc::{self, IpcHandle};
 use gp_shell::native_gamepad;
 use gp_shell::osk;
@@ -537,7 +538,7 @@ fn build_setting_up_window(app: &adw::Application) -> gtk::Window {
     spinner.set_height_request(48);
     content.append(&spinner);
 
-    let label = gtk::Label::new(Some("Setting up your device\u{2026}"));
+    let label = gtk::Label::new(Some(&gettext("Setting up your device\u{2026}")));
     label.add_css_class("setting-up-label");
     content.append(&label);
 
@@ -1589,14 +1590,14 @@ fn track_controller_fix_chord(state: &Rc<ShellState>, button: PadButton, pressed
 /// as every other TdpManagerClient call.
 fn trigger_controller_fix(state: &Rc<ShellState>) {
     tracing::info!("controller-fix chord completed; requesting mode fix + reboot");
-    state.launch_banner_label.set_text("Fixing controller, rebooting…");
+    state.launch_banner_label.set_text(&gettext("Fixing controller, rebooting…"));
     state.launch_banner.set_visible(true);
     state.launch_banner_spinner.set_spinning(true);
 
     // Avoid leaving the UI stuck indefinitely if the reboot request can't be made.
     let watch_state = state.clone();
     glib::source::timeout_add_local_once(Duration::from_secs(30), move || {
-        if watch_state.launch_banner_label.text().as_str() == "Fixing controller, rebooting…" {
+        if watch_state.launch_banner_label.text().as_str() == gettext("Fixing controller, rebooting…") {
             clear_launch_banner(&watch_state);
         }
     });
@@ -2117,21 +2118,21 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
         }
         View::Settings => {
             state.stack.set_visible_child_name("settings");
-            state.source_label.set_text("Settings");
+            state.source_label.set_text(&gettext("Settings"));
         }
         View::Qam => {
             state.stack.set_visible_child_name("qam");
-            state.source_label.set_text("Quick Access");
+            state.source_label.set_text(&gettext("Quick Access"));
             qam_ui::on_show(&state.qam);
         }
         View::ControllerTest => {
             state.stack.set_visible_child_name("controller-test");
-            state.source_label.set_text("Controller Test");
+            state.source_label.set_text(&gettext("Controller Test"));
             controller_test_ui::on_show(&state.controller_test, &state.gamepad);
         }
         View::Store => {
             state.stack.set_visible_child_name("store");
-            state.source_label.set_text("Store");
+            state.source_label.set_text(&gettext("Store"));
             app_store_ui::on_show(&state.store);
         }
     }
@@ -2303,7 +2304,7 @@ fn show_launch_banner(state: &Rc<ShellState>, name: &str, pid: Option<nix::unist
 
     state
         .launch_banner_label
-        .set_text(&format!("Starting {name}…"));
+        .set_text(&fmt(&gettext("Starting {name}\u{2026}"), &[("name", &name)]));
     state.launch_banner.set_visible(true);
     state.launch_banner_spinner.set_spinning(true);
 
@@ -2791,11 +2792,11 @@ fn watch_curated_list(state: &Rc<ShellState>) {
 fn update_source_label(state: &Rc<ShellState>) {
     let catalog = state.catalog.borrow();
     let text = if catalog.show_all() || catalog.list_path().is_none() {
-        "All games"
+        gettext("All games")
     } else {
-        "Library"
+        gettext("Library")
     };
-    state.source_label.set_text(text);
+    state.source_label.set_text(&text);
 }
 
 /// Tears down and rebuilds every app card from the current catalog
@@ -2852,9 +2853,9 @@ fn rebuild_app_grid(state: &Rc<ShellState>) {
     update_source_label(state);
     let catalog = state.catalog.borrow();
     if catalog.show_all() {
-        state.y_hint_label.set_text("Library \u{b7} hold: pin");
+        state.y_hint_label.set_text(&pgettext("hint bar", "Library \u{b7} hold: pin"));
     } else {
-        state.y_hint_label.set_text("All apps");
+        state.y_hint_label.set_text(&pgettext("hint bar", "All apps"));
     }
     drop(catalog);
 
@@ -3426,7 +3427,7 @@ fn button_glyph(kind: &PadKind, button: PadButton) -> String {
             PadButton::R1 => return "R1".to_string(),
             PadButton::L2 => return "L2".to_string(),
             PadButton::R2 => return "R2".to_string(),
-            PadButton::Select => return "Create".to_string(),
+            PadButton::Select => return pgettext("controller button", "Create"),
             PadButton::Guide => return "PS".to_string(),
             _ => {}
         }
@@ -3451,10 +3452,10 @@ fn button_glyph(kind: &PadKind, button: PadButton) -> String {
         PadButton::R1 => "RB",
         PadButton::L2 => "LT",
         PadButton::R2 => "RT",
-        PadButton::Select => "View",
+        PadButton::Select => return pgettext("controller button", "View"),
         PadButton::StickClickLeft => "L3",
         PadButton::StickClickRight => "R3",
-        PadButton::Guide => "Guide",
+        PadButton::Guide => return pgettext("controller button", "Guide"),
         _ => "?",
     }
     .to_string()
@@ -3493,18 +3494,18 @@ struct HintBar {
     text_labels: Vec<(PadButton, gtk::Label)>,
 }
 
-fn build_hint_bar(kind: &PadKind, specs: &[(PadButton, &str)]) -> HintBar {
+fn build_hint_bar<S: AsRef<str>>(kind: &PadKind, specs: &[(PadButton, S)]) -> HintBar {
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 28);
     bar.add_css_class("hint-bar");
     bar.set_halign(gtk::Align::Center);
 
     let mut glyphs = Vec::new();
     let mut text_labels = Vec::new();
-    for &(button, text) in specs {
-        let (hint, key, label) = build_hint(kind, button, text);
+    for (button, text) in specs {
+        let (hint, key, label) = build_hint(kind, *button, text.as_ref());
         bar.append(&hint);
-        glyphs.push((key, button));
-        text_labels.push((button, label));
+        glyphs.push((key, *button));
+        text_labels.push((*button, label));
     }
 
     HintBar {
@@ -3545,12 +3546,12 @@ fn build_app_card(
     label.set_lines(2);
     label.set_wrap(true);
 
-    let running_badge = gtk::Label::new(Some("Running"));
+    let running_badge = gtk::Label::new(Some(&gettext("Running")));
     running_badge.add_css_class("running-badge");
     running_badge.set_halign(gtk::Align::Center);
     running_badge.set_visible(false);
 
-    let pin_badge = gtk::Label::new(Some("Pinned"));
+    let pin_badge = gtk::Label::new(Some(&gettext("Pinned")));
     pin_badge.add_css_class("pinned-badge");
     pin_badge.set_halign(gtk::Align::Center);
     pin_badge.set_visible(catalog.is_favorite(app.id()));
@@ -3656,16 +3657,16 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     top_bar.add_css_class("top-bar");
 
     let title_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let title = gtk::Label::new(Some("Ubuntu"));
+    let title = gtk::Label::new(Some(&gettext("Ubuntu")));
     title.add_css_class("wordmark");
     title.set_halign(gtk::Align::Start);
 
     let source_text = if catalog.show_all() || catalog.list_path().is_none() {
-        "All games"
+        gettext("All games")
     } else {
-        "Library"
+        gettext("Library")
     };
-    let source_label = gtk::Label::new(Some(source_text));
+    let source_label = gtk::Label::new(Some(&source_text));
     source_label.add_css_class("subtitle");
     source_label.set_halign(gtk::Align::Start);
 
@@ -3696,13 +3697,13 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
 
     let settings_button = gtk::Button::from_icon_name("emblem-system-symbolic");
     settings_button.add_css_class("settings-button");
-    settings_button.set_tooltip_text(Some("Settings"));
+    settings_button.set_tooltip_text(Some(&gettext("Settings")));
     settings_button.set_valign(gtk::Align::Center);
     end_box.append(&settings_button);
 
     let power_button = gtk::Button::from_icon_name("system-shutdown-symbolic");
     power_button.add_css_class("power-button");
-    power_button.set_tooltip_text(Some("Power Options"));
+    power_button.set_tooltip_text(Some(&gettext("Power Options")));
     power_button.set_valign(gtk::Align::Center);
     end_box.append(&power_button);
 
@@ -3716,12 +3717,12 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     let popover_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
     popover_box.add_css_class("power-popover-box");
 
-    let popover_title = gtk::Label::new(Some("Power Options"));
+    let popover_title = gtk::Label::new(Some(&gettext("Power Options")));
     popover_title.add_css_class("power-popover-title");
     popover_title.set_halign(gtk::Align::Start);
     popover_box.append(&popover_title);
 
-    let reboot_button = build_power_option_button("system-reboot-symbolic", "Restart");
+    let reboot_button = build_power_option_button("system-reboot-symbolic", &gettext("Restart"));
     popover_box.append(&reboot_button);
 
     // Same popover instance the hardware power-key handler pops up (see
@@ -3733,10 +3734,10 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     // by breeze), so it renders as a broken-image icon on this shell's
     // actual icon themes - "weather-clear-night-symbolic" (a crescent
     // moon) is present in both and reads clearly as "sleep".
-    let suspend_button = build_power_option_button("weather-clear-night-symbolic", "Suspend");
+    let suspend_button = build_power_option_button("weather-clear-night-symbolic", &gettext("Suspend"));
     popover_box.append(&suspend_button);
 
-    let poweroff_button = build_power_option_button("system-shutdown-symbolic", "Power Off");
+    let poweroff_button = build_power_option_button("system-shutdown-symbolic", &gettext("Power Off"));
     popover_box.append(&poweroff_button);
 
     power_popover.set_child(Some(&popover_box));
@@ -3771,7 +3772,7 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     let volume_popover_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
     volume_popover_box.add_css_class("power-popover-box");
 
-    let volume_popover_title = gtk::Label::new(Some("Volume"));
+    let volume_popover_title = gtk::Label::new(Some(&gettext("Volume")));
     volume_popover_title.add_css_class("power-popover-title");
     volume_popover_title.set_halign(gtk::Align::Start);
     volume_popover_box.append(&volume_popover_title);
@@ -3783,9 +3784,9 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
 
     let volume_steps_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     volume_steps_row.set_halign(gtk::Align::Center);
-    let volume_down_button = build_volume_step_button("value-decrease-symbolic", "Volume Down");
-    let volume_mute_button = build_volume_step_button("audio-volume-muted-symbolic", "Mute");
-    let volume_up_button = build_volume_step_button("value-increase-symbolic", "Volume Up");
+    let volume_down_button = build_volume_step_button("value-decrease-symbolic", &gettext("Volume Down"));
+    let volume_mute_button = build_volume_step_button("audio-volume-muted-symbolic", &pgettext("volume action", "Mute"));
+    let volume_up_button = build_volume_step_button("value-increase-symbolic", &gettext("Volume Up"));
     volume_steps_row.append(&volume_down_button);
     volume_steps_row.append(&volume_mute_button);
     volume_steps_row.append(&volume_up_button);
@@ -3804,14 +3805,14 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
         state: Option<gp_shell::volume_manager::VolumeState>,
     ) {
         let Some(state) = state else {
-            volume_label.set_text("Unavailable");
+            volume_label.set_text(&gettext("Unavailable"));
             volume_button.set_visible(false);
             return;
         };
         volume_button.set_visible(true);
         volume_button.set_icon_name(gp_shell::volume_manager::icon_name(&state));
         volume_label.set_text(&if state.muted {
-            "Muted".to_string()
+            pgettext("volume state", "Muted")
         } else {
             format!("{}%", state.percent)
         });
@@ -3897,10 +3898,12 @@ struct HomePage {
 fn build_empty_state() -> gtk::Widget {
     let empty_state = adw::StatusPage::new();
     empty_state.set_icon_name(Some("application-x-executable-symbolic"));
-    empty_state.set_title("No applications");
+    empty_state.set_title(&gettext("No applications"));
     empty_state.set_description(Some(
-        "Add desktop file IDs to ~/.config/gamepad-shell/apps.list, \
-         or press Y to show everything that is installed.",
+        &gettext(
+            "Add desktop file IDs to ~/.config/gamepad-shell/apps.list, \
+             or press Y to show everything that is installed.",
+        ),
     ));
     empty_state.set_vexpand(true);
     empty_state.into()
@@ -3932,10 +3935,10 @@ fn build_home_page(catalog: &AppCatalog, metrics: TileMetrics) -> HomePage {
 
     let kind = PadKind::fallback(); // relabeled once the real kind is known - see refresh_hint_glyphs()
     let hints = [
-        (PadButton::A, "Play"),
-        (PadButton::Y, "All apps"),
-        (PadButton::X, "Close"),
-        (PadButton::Guide, "Switch"),
+        (PadButton::A, pgettext("hint bar", "Play")),
+        (PadButton::Y, pgettext("hint bar", "All apps")),
+        (PadButton::X, pgettext("hint bar", "Close")),
+        (PadButton::Guide, pgettext("hint bar", "Switch")),
     ];
     let hint_bar = build_hint_bar(&kind, &hints);
     page.append(&hint_bar.widget);
@@ -4183,7 +4186,7 @@ fn build_switcher_page() -> SwitcherPage {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     page.add_css_class("switcher-page");
 
-    let heading = gtk::Label::new(Some("Switch app"));
+    let heading = gtk::Label::new(Some(&gettext("Switch app")));
     heading.add_css_class("switcher-heading");
     heading.set_halign(gtk::Align::Center);
     page.append(&heading);
@@ -4200,8 +4203,8 @@ fn build_switcher_page() -> SwitcherPage {
 
     let switcher_empty = adw::StatusPage::new();
     switcher_empty.set_icon_name(Some("view-grid-symbolic"));
-    switcher_empty.set_title("Nothing is running");
-    switcher_empty.set_description(Some("Press B to go back to your library."));
+    switcher_empty.set_title(&gettext("Nothing is running"));
+    switcher_empty.set_description(Some(&gettext("Press B to go back to your library.")));
     switcher_empty.set_vexpand(true);
     switcher_empty.set_visible(false);
 
@@ -4210,12 +4213,13 @@ fn build_switcher_page() -> SwitcherPage {
 
     let kind = PadKind::fallback(); // relabeled once the real kind is known - see refresh_hint_glyphs()
     let hints = [
-        (PadButton::A, "Switch to"),
-        (PadButton::B, "Cancel"),
-        (PadButton::X, "Quit app"),
+        (PadButton::A, pgettext("hint bar", "Switch to")),
+        (PadButton::B, pgettext("hint bar", "Cancel")),
+        (PadButton::X, pgettext("hint bar", "Quit app")),
     ];
     let hint_bar = build_hint_bar(&kind, &hints);
-    let (shoulder_widget, shoulder_hint_label) = build_shoulder_hint(&kind, "Move");
+    let move_hint = pgettext("hint bar", "Move");
+    let (shoulder_widget, shoulder_hint_label) = build_shoulder_hint(&kind, &move_hint);
     hint_bar
         .widget
         .downcast_ref::<gtk::Box>()
@@ -4247,7 +4251,7 @@ fn build_switcher_card(toplevel: &toplevels::Toplevel) -> (gtk::Widget, gtk::But
         .as_ref()
         .map(|info| info.display_name().to_string())
         .or_else(|| toplevel.app_id.clone())
-        .unwrap_or_else(|| "Application".to_string());
+        .unwrap_or_else(|| gettext("Application"));
     let name_label = gtk::Label::new(Some(&name));
     name_label.add_css_class("switcher-name");
     name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -4277,7 +4281,7 @@ fn build_switcher_card(toplevel: &toplevels::Toplevel) -> (gtk::Widget, gtk::But
     close_button.set_halign(gtk::Align::End);
     close_button.set_valign(gtk::Align::Start);
     close_button.set_visible(false);
-    close_button.set_tooltip_text(Some("Quit app"));
+    close_button.set_tooltip_text(Some(&gettext("Quit app")));
 
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&button));

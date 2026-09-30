@@ -20,6 +20,7 @@ use gio::prelude::*;
 use gtk4 as gtk;
 use gtk::prelude::*;
 
+use gp_shell::i18n::{fmt, gettext};
 use gp_shell::network_manager::{AccessPointInfo, ApSecurity, DeviceState, NetworkManagerClient, NetworkSnapshot};
 use gp_shell::osk::EmbeddedOsk;
 use gp_shell::CHANNEL_POLL;
@@ -85,13 +86,13 @@ fn show_wifi_list(state: &Rc<NetworkPageState>) {
 fn show_wifi_connect(state: &Rc<NetworkPageState>, ap: &AccessPointInfo) {
     *state.pending_ap.borrow_mut() = Some((ap.path.clone(), ap.ssid_bytes.clone(), ap.security));
 
-    let ssid_text = if ap.ssid.is_empty() { "this network" } else { &ap.ssid };
-    state.wifi_connect_title.set_text(&format!("Password for \u{201c}{ssid_text}\u{201d}"));
+    let ssid_text = if ap.ssid.is_empty() { gettext("this network") } else { ap.ssid.clone() };
+    state.wifi_connect_title.set_text(&fmt(&gettext("Password for \u{201c}{ssid}\u{201d}"), &[("ssid", &ssid_text)]));
     state.wifi_password_entry.set_text("");
     state.wifi_password_entry.set_visibility(false);
     state.wifi_password_visible.set(false);
     state.wifi_password_toggle.set_icon_name("view-reveal-symbolic");
-    state.wifi_password_toggle.set_tooltip_text(Some("Show password"));
+    state.wifi_password_toggle.set_tooltip_text(Some(&gettext("Show password")));
     state.wifi_connect_status.set_text("");
     state.wifi_connect_page.set_sensitive(true);
 
@@ -112,7 +113,7 @@ fn attempt_connect(state: &Rc<NetworkPageState>) {
     let psk = state.wifi_password_entry.text();
 
     state.wifi_connect_page.set_sensitive(false);
-    state.wifi_connect_status.set_text("Connecting\u{2026}");
+    state.wifi_connect_status.set_text(&gettext("Connecting\u{2026}"));
 
     let result_state = state.clone();
     state.nm.borrow().connect_wifi(&path, &ssid_bytes, security, Some(psk.as_str()), move |result| {
@@ -120,7 +121,7 @@ fn attempt_connect(state: &Rc<NetworkPageState>) {
             Ok(()) => show_wifi_list(&result_state),
             Err(message) => {
                 result_state.wifi_connect_page.set_sensitive(true);
-                result_state.wifi_connect_status.set_text(&format!("Could not connect: {message}"));
+                result_state.wifi_connect_status.set_text(&fmt(&gettext("Could not connect: {message}"), &[("message", &message)]));
             }
         }
     });
@@ -130,14 +131,14 @@ fn build_ap_row(state: &Rc<NetworkPageState>, ap: &AccessPointInfo) -> gtk::Butt
     let button = gtk::Button::new();
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
 
-    let label_text = if ap.ssid.is_empty() { "(hidden network)" } else { &ap.ssid };
-    let label = gtk::Label::new(Some(label_text));
+    let label_text = if ap.ssid.is_empty() { gettext("(hidden network)") } else { ap.ssid.clone() };
+    let label = gtk::Label::new(Some(&label_text));
     label.set_halign(gtk::Align::Start);
     label.set_hexpand(true);
     row.append(&label);
 
     if ap.active {
-        let connected = gtk::Label::new(Some("Connected"));
+        let connected = gtk::Label::new(Some(&gettext("Connected")));
         connected.add_css_class("settings-option-description");
         row.append(&connected);
     }
@@ -152,7 +153,7 @@ fn build_ap_row(state: &Rc<NetworkPageState>, ap: &AccessPointInfo) -> gtk::Butt
     button.add_css_class("settings-option-row");
     if ap.active {
         button.add_css_class("current");
-        button.set_tooltip_text(Some("Forget this network"));
+        button.set_tooltip_text(Some(&gettext("Forget this network")));
     }
 
     let click_state = state.clone();
@@ -182,7 +183,7 @@ fn apply_wifi_filter(state: &Rc<NetworkPageState>) {
 
     let access_points = state.latest_access_points.borrow();
     if access_points.is_empty() {
-        let label = gtk::Label::new(Some("No networks found nearby."));
+        let label = gtk::Label::new(Some(&gettext("No networks found nearby.")));
         label.add_css_class("settings-status-label");
         state.wifi_list.append(&label);
         return;
@@ -192,7 +193,7 @@ fn apply_wifi_filter(state: &Rc<NetworkPageState>) {
     let matches: Vec<&AccessPointInfo> = access_points.iter().filter(|ap| filter.is_empty() || ap.ssid.to_lowercase().contains(&filter)).collect();
 
     if matches.is_empty() {
-        let label = gtk::Label::new(Some("No networks match."));
+        let label = gtk::Label::new(Some(&gettext("No networks match.")));
         label.add_css_class("settings-status-label");
         state.wifi_list.append(&label);
         return;
@@ -210,7 +211,7 @@ fn rebuild_wifi_list(state: &Rc<NetworkPageState>, snapshot: &NetworkSnapshot) {
         while let Some(child) = state.wifi_list.first_child() {
             state.wifi_list.remove(&child);
         }
-        let label = gtk::Label::new(Some("No Wi-Fi adapter found."));
+        let label = gtk::Label::new(Some(&gettext("No Wi-Fi adapter found.")));
         label.add_css_class("settings-status-label");
         state.wifi_list.append(&label);
         return;
@@ -224,7 +225,7 @@ fn rebuild_wifi_list(state: &Rc<NetworkPageState>, snapshot: &NetworkSnapshot) {
 
 fn rebuild_ethernet(state: &Rc<NetworkPageState>, snapshot: &NetworkSnapshot) {
     if !snapshot.ethernet_available {
-        state.eth_status_label.set_text("No wired adapter found.");
+        state.eth_status_label.set_text(&gettext("No wired adapter found."));
         state.eth_dhcp_button.set_sensitive(false);
         state.eth_static_button.set_sensitive(false);
         return;
@@ -234,11 +235,11 @@ fn rebuild_ethernet(state: &Rc<NetworkPageState>, snapshot: &NetworkSnapshot) {
     state.eth_static_button.set_sensitive(true);
 
     let text = match snapshot.ethernet_state {
-        Some(DeviceState::Activated) => "Connected",
-        Some(DeviceState::Unavailable) | None => "Cable unplugged",
-        Some(DeviceState::Connecting) => "Connecting\u{2026}",
+        Some(DeviceState::Activated) => gettext("Connected"),
+        Some(DeviceState::Unavailable) | None => gettext("Cable unplugged"),
+        Some(DeviceState::Connecting) => gettext("Connecting\u{2026}"),
     };
-    state.eth_status_label.set_text(text);
+    state.eth_status_label.set_text(&text);
 }
 
 // --------------------------------------------------------- NM plumbing
@@ -249,7 +250,7 @@ fn refresh(state: &Rc<NetworkPageState>) {
     let available = state.nm.borrow().is_available();
     state.status_label.set_visible(!available);
     if !available {
-        state.status_label.set_text("NetworkManager is not available.");
+        state.status_label.set_text(&gettext("NetworkManager is not available."));
     }
 
     rebuild_wifi_list(state, &snapshot);
@@ -300,7 +301,7 @@ fn build_wifi_page(state_slot: &Rc<RefCell<Option<Rc<NetworkPageState>>>>) -> Wi
     let connect_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 10);
 
     let wifi_filter_entry = gtk::Entry::new();
-    wifi_filter_entry.set_placeholder_text(Some("Type to filter networks\u{2026}"));
+    wifi_filter_entry.set_placeholder_text(Some(&gettext("Type to filter networks\u{2026}")));
     wifi_filter_entry.add_css_class("settings-entry");
     page.append(&wifi_filter_entry);
 
@@ -331,7 +332,7 @@ fn build_wifi_page(state_slot: &Rc<RefCell<Option<Rc<NetworkPageState>>>>) -> Wi
     let wifi_password_toggle = gtk::Button::from_icon_name("view-reveal-symbolic");
     wifi_password_toggle.add_css_class("icon-toggle-button");
     wifi_password_toggle.set_valign(gtk::Align::Center);
-    wifi_password_toggle.set_tooltip_text(Some("Show password"));
+    wifi_password_toggle.set_tooltip_text(Some(&gettext("Show password")));
     let state_slot_clone = state_slot.clone();
     wifi_password_toggle.connect_clicked(move |_| {
         if let Some(state) = state_slot_clone.borrow().as_ref() {
@@ -339,7 +340,7 @@ fn build_wifi_page(state_slot: &Rc<RefCell<Option<Rc<NetworkPageState>>>>) -> Wi
             state.wifi_password_visible.set(now_visible);
             state.wifi_password_entry.set_visibility(now_visible);
             state.wifi_password_toggle.set_icon_name(if now_visible { "view-conceal-symbolic" } else { "view-reveal-symbolic" });
-            state.wifi_password_toggle.set_tooltip_text(Some(if now_visible { "Hide password" } else { "Show password" }));
+            state.wifi_password_toggle.set_tooltip_text(Some(&if now_visible { gettext("Hide password") } else { gettext("Show password") }));
         }
     });
     wifi_password_row.append(&wifi_password_toggle);
@@ -350,7 +351,7 @@ fn build_wifi_page(state_slot: &Rc<RefCell<Option<Rc<NetworkPageState>>>>) -> Wi
     wifi_connect_status.set_halign(gtk::Align::Start);
     connect_page.append(&wifi_connect_status);
 
-    let connect_button = gtk::Button::with_label("Connect");
+    let connect_button = gtk::Button::with_label(&gettext("Connect"));
     connect_button.add_css_class("settings-option-row");
     let state_slot_clone = state_slot.clone();
     connect_button.connect_clicked(move |_| {
@@ -359,7 +360,7 @@ fn build_wifi_page(state_slot: &Rc<RefCell<Option<Rc<NetworkPageState>>>>) -> Wi
         }
     });
 
-    let cancel_button = gtk::Button::with_label("Cancel");
+    let cancel_button = gtk::Button::with_label(&gettext("Cancel"));
     cancel_button.add_css_class("settings-option-row");
     let state_slot_clone = state_slot.clone();
     cancel_button.connect_clicked(move |_| {
@@ -424,7 +425,7 @@ fn build_ethernet_section(state_slot: &Rc<RefCell<Option<Rc<NetworkPageState>>>>
     status_label.set_halign(gtk::Align::Start);
     section.append(&status_label);
 
-    let dhcp_button = gtk::Button::with_label("Automatic (DHCP)");
+    let dhcp_button = gtk::Button::with_label(&gettext("Automatic (DHCP)"));
     dhcp_button.add_css_class("settings-option-row");
     let state_slot_clone = state_slot.clone();
     dhcp_button.connect_clicked(move |_| {
@@ -434,7 +435,7 @@ fn build_ethernet_section(state_slot: &Rc<RefCell<Option<Rc<NetworkPageState>>>>
         }
     });
 
-    let static_button = gtk::Button::with_label("Static IP");
+    let static_button = gtk::Button::with_label(&gettext("Static IP"));
     static_button.add_css_class("settings-option-row");
     let state_slot_clone = state_slot.clone();
     static_button.connect_clicked(move |_| {
@@ -451,20 +452,20 @@ fn build_ethernet_section(state_slot: &Rc<RefCell<Option<Rc<NetworkPageState>>>>
     static_box.set_visible(false);
 
     let address_entry = gtk::Entry::new();
-    address_entry.set_placeholder_text(Some("IP address, e.g. 192.168.1.50"));
+    address_entry.set_placeholder_text(Some(&gettext("IP address, e.g. 192.168.1.50")));
     let prefix_entry = gtk::Entry::new();
-    prefix_entry.set_placeholder_text(Some("Prefix length, e.g. 24"));
+    prefix_entry.set_placeholder_text(Some(&gettext("Prefix length, e.g. 24")));
     let gateway_entry = gtk::Entry::new();
-    gateway_entry.set_placeholder_text(Some("Gateway, e.g. 192.168.1.1"));
+    gateway_entry.set_placeholder_text(Some(&gettext("Gateway, e.g. 192.168.1.1")));
     let dns_entry = gtk::Entry::new();
-    dns_entry.set_placeholder_text(Some("DNS servers, comma separated"));
+    dns_entry.set_placeholder_text(Some(&gettext("DNS servers, comma separated")));
 
     for entry in [&address_entry, &prefix_entry, &gateway_entry, &dns_entry] {
         entry.add_css_class("settings-entry");
         static_box.append(entry);
     }
 
-    let apply_button = gtk::Button::with_label("Apply");
+    let apply_button = gtk::Button::with_label(&gettext("Apply"));
     apply_button.add_css_class("settings-option-row");
     let state_slot_clone = state_slot.clone();
     apply_button.connect_clicked(move |_| {
@@ -518,10 +519,10 @@ pub fn build_network_settings_page() -> (gtk::Widget, EmbeddedOsk) {
     let state_slot: Rc<RefCell<Option<Rc<NetworkPageState>>>> = Rc::new(RefCell::new(None));
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 24);
-    content.append(&build_section_label("Wi-Fi"));
+    content.append(&build_section_label(&gettext("Wi-Fi")));
     let wifi = build_wifi_page(&state_slot);
     content.append(&wifi.stack);
-    content.append(&build_section_label("Ethernet"));
+    content.append(&build_section_label(&gettext("Ethernet")));
     let ethernet = build_ethernet_section(&state_slot);
     content.append(&ethernet.section);
 

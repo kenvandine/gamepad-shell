@@ -41,6 +41,13 @@ from Xlib import display as xdisplay
 
 SOURCE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 BUILD_DIR = os.environ.get("BUILD_DIR", os.path.join(SOURCE_DIR, "build"))
+
+# Baselines are English: pin the language so a translated host locale
+# (or a stored Settings > Language choice leaking in) can't change them.
+os.environ["LANGUAGE"] = "en_US"
+os.environ["LANG"] = "C.UTF-8"
+os.environ.pop("LC_ALL", None)
+os.environ.pop("LC_MESSAGES", None)
 RUN_NESTED = os.path.join(SOURCE_DIR, "tools", "run-nested.sh")
 GP_SHOT = os.path.join(BUILD_DIR, "tools", "gp-shot")
 
