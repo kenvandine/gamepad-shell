@@ -4,14 +4,18 @@
 // binary crate's oobe_ui.rs): which step comes after which, and the two
 // com.ubuntu.Gamepad keys that record progress.
 //
-//   Language -> Keyboard -> Network -> Pin -> Tutorial -> Done
+//   Language -> Keyboard -> Network -> Timezone -> Pin -> Tutorial -> Done
 //
 // Network is passed over, in both directions, while the device is already
-// online (Ethernet, or Wi-Fi that was set up before). Network and Pin can
-// both be skipped by the player; Language and Keyboard always have a
-// sensible default already selected, so "Continue" is all they need.
-// Tutorial is a short tour of the controls, touchscreen swipes and the
-// Ubuntu Store, one `Lesson` per page; it too can be skipped.
+// online (Ethernet, or Wi-Fi that was set up before). Timezone always
+// shows - geoip_manager may already have guessed it once Network is
+// online, but it is worth a glance (or a correction) either way, and
+// there is always a "Continue" to move past it without picking one.
+// Network and Pin can both be skipped by the player; Language and
+// Keyboard always have a sensible default already selected, so
+// "Continue" is all they need. Tutorial is a short tour of the controls,
+// touchscreen swipes and the Ubuntu Store, one `Lesson` per page; it too
+// can be skipped.
 //
 // Choosing a language other than the one running restarts the shell (see
 // language::restart_shell()) - every string, including those already
@@ -40,13 +44,14 @@ pub enum Step {
     Language,
     Keyboard,
     Network,
+    Timezone,
     Pin,
     Tutorial,
     Done,
 }
 
 impl Step {
-    pub const ALL: [Step; 6] = [Step::Language, Step::Keyboard, Step::Network, Step::Pin, Step::Tutorial, Step::Done];
+    pub const ALL: [Step; 7] = [Step::Language, Step::Keyboard, Step::Network, Step::Timezone, Step::Pin, Step::Tutorial, Step::Done];
 
     /// The `setup-step` value.
     pub fn nick(self) -> &'static str {
@@ -54,6 +59,7 @@ impl Step {
             Step::Language => "language",
             Step::Keyboard => "keyboard",
             Step::Network => "network",
+            Step::Timezone => "timezone",
             Step::Pin => "pin",
             Step::Tutorial => "tutorial",
             Step::Done => "done",
@@ -256,7 +262,8 @@ mod tests {
 
     #[test]
     fn forward_online_skips_network() {
-        assert_eq!(Step::Keyboard.next(true), Some(Step::Pin));
+        assert_eq!(Step::Keyboard.next(true), Some(Step::Timezone));
+        assert_eq!(Step::Timezone.next(true), Some(Step::Pin));
         assert_eq!(Step::Pin.next(true), Some(Step::Tutorial));
         assert_eq!(Step::Tutorial.next(true), Some(Step::Done));
         assert_eq!(Step::Done.next(true), None);
@@ -266,8 +273,10 @@ mod tests {
     fn back_navigation() {
         assert_eq!(Step::Language.back(false), None);
         assert_eq!(Step::Keyboard.back(false), Some(Step::Language));
-        assert_eq!(Step::Pin.back(false), Some(Step::Network));
-        assert_eq!(Step::Pin.back(true), Some(Step::Keyboard));
+        assert_eq!(Step::Timezone.back(false), Some(Step::Network));
+        assert_eq!(Step::Timezone.back(true), Some(Step::Keyboard));
+        assert_eq!(Step::Pin.back(false), Some(Step::Timezone));
+        assert_eq!(Step::Pin.back(true), Some(Step::Timezone));
         assert_eq!(Step::Network.back(true), Some(Step::Keyboard));
         assert_eq!(Step::Tutorial.back(true), Some(Step::Pin));
         assert_eq!(Step::Done.back(false), None);
@@ -289,7 +298,7 @@ mod tests {
         assert_eq!(Step::resume(None, false), Step::Language);
         assert_eq!(Step::resume(Some(Step::Keyboard), true), Step::Keyboard);
         assert_eq!(Step::resume(Some(Step::Network), false), Step::Network);
-        assert_eq!(Step::resume(Some(Step::Network), true), Step::Pin);
+        assert_eq!(Step::resume(Some(Step::Network), true), Step::Timezone);
     }
 
     #[test]

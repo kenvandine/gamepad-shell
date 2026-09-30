@@ -3,8 +3,8 @@
 // A full-screen layer-shell window shown once, the first time the device
 // starts (see oobe.rs for when that is, and for the step order):
 //
-//   Language -> Keyboard -> Wi-Fi (skippable) -> PIN (skippable)
-//     -> Tutorial (skippable) -> Done
+//   Language -> Keyboard -> Wi-Fi (skippable) -> Time Zone
+//     -> PIN (skippable) -> Tutorial (skippable) -> Done
 //
 // Wi-Fi is left out when the device is already online (e.g. ethernet).
 // Picking a language other than the one the shell is running in stores
@@ -47,6 +47,8 @@ use gp_shell::oobe::{self, Lesson, PageTurn, Step};
 use gp_shell::osk::{layout, prefs, EmbeddedOsk};
 use gp_shell::pin_pad_ui::{self, PinPad};
 use gp_shell::settings_network_ui;
+use gp_shell::timedate_manager::{self, TimedateEvent, TimedateManagerClient};
+use gp_shell::CHANNEL_POLL;
 
 use crate::{build_hint_bar, button_glyph};
 
@@ -67,6 +69,16 @@ pub struct Oobe {
     keyboard_next: gtk::Button,
     network_osk: EmbeddedOsk,
     network_next: gtk::Button,
+    timedate: TimedateManagerClient,
+    timezone_current: gtk::Label,
+    timezone_continue: gtk::Button,
+    timezone_filter: gtk::Entry,
+    timezone_list: gtk::Box,
+    /// Every zone ListTimezones returned, unfiltered - rebuilt into
+    /// `timezone_list` on each filter change, same as
+    /// settings_time_ui.rs's identical field.
+    all_timezones: RefCell<Vec<String>>,
+    timezone_osk: EmbeddedOsk,
     pin_pad: Rc<PinPad>,
     pin_skip: gtk::Button,
     tutorial_cards: gtk::Stack,
@@ -244,6 +256,37 @@ pub fn build(app: &adw::Application) -> Rc<Oobe> {
     network_overlay.add_overlay(&osk_widget);
     stack.add_named(&network_overlay, Some(Step::Network.nick()));
 
+    // ---- timezone
+    let (timedate, timedate_events) = TimedateManagerClient::new();
+    let timezone_current = gtk::Label::new(Some(""));
+    timezone_current.add_css_class("settings-option-title");
+    let timezone_continue = action_button(&gettext("Continue"));
+    timezone_continue.add_css_class("suggested-action");
+    let timezone_filter = gtk::Entry::new();
+    timezone_filter.set_placeholder_text(Some(&gettext("Type to filter, e.g. \u{201c}denver\u{201d} or \u{201c}europe\u{201d}\u{2026}")));
+    timezone_filter.add_css_class("settings-entry");
+    timezone_filter.set_input_hints(gtk::InputHints::NO_SPELLCHECK);
+    let timezone_list = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let timezone_body = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    timezone_body.append(&timezone_current);
+    timezone_body.append(&timezone_continue);
+    timezone_body.append(&timezone_filter);
+    timezone_body.append(&scrolled(&timezone_list));
+    let timezone = page(
+        &gettext("Time Zone"),
+        &gettext("We've set this automatically where possible. Pick a different one if it's wrong, or continue."),
+        &timezone_body,
+    );
+    let timezone_osk = EmbeddedOsk::new(false);
+    // Same overlay pattern as the network page above.
+    let timezone_overlay = gtk::Overlay::new();
+    timezone_overlay.set_child(Some(&timezone));
+    let timezone_osk_widget = timezone_osk.widget();
+    timezone_osk_widget.set_valign(gtk::Align::End);
+    timezone_overlay.add_overlay(&timezone_osk_widget);
+    timezone_osk.attach(&timezone_filter);
+    stack.add_named(&timezone_overlay, Some(Step::Timezone.nick()));
+
     // ---- PIN
     let pin_pad = PinPad::new();
     let pin_skip = action_button(&gettext("Skip"));
@@ -330,6 +373,13 @@ pub fn build(app: &adw::Application) -> Rc<Oobe> {
         keyboard_next,
         network_osk,
         network_next,
+        timedate,
+        timezone_current,
+        timezone_continue,
+        timezone_filter,
+        timezone_list,
+        all_timezones: RefCell::new(Vec::new()),
+        timezone_osk,
         pin_pad,
         pin_skip,
         tutorial_cards,
@@ -344,6 +394,32 @@ pub fn build(app: &adw::Application) -> Rc<Oobe> {
         glyphs: hints.glyphs,
     });
     wire(&oobe);
+
+    // Kept alive for the whole lifetime of setup (not just while the
+    // Timezone step is showing), same as settings_time_ui.rs's identical
+    // loop - cheap to leave running, and simpler than tearing it down and
+    // rebuilding it around go_to().
+    {
+        let weak = Rc::downgrade(&oobe);
+        glib::source::timeout_add_local(CHANNEL_POLL, move || {
+            let Some(oobe) = weak.upgrade() else { return glib::ControlFlow::Break };
+            while let Ok(event) = timedate_events.try_recv() {
+                match event {
+                    TimedateEvent::Changed => {
+                        oobe.timedate.refresh();
+                        oobe.refresh_timezone_current();
+                    }
+                    TimedateEvent::Error(_) => {}
+                    TimedateEvent::TimezonesReady(zones) => {
+                        oobe.rebuild_timezones(&zones);
+                        oobe.refresh_timezone_current();
+                    }
+                }
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
     oobe
 }
 
@@ -373,6 +449,15 @@ fn wire(oobe: &Rc<Oobe>) {
     }
     connect(&oobe.keyboard_next, Box::new(|oobe| oobe.advance()));
     connect(&oobe.network_next, Box::new(|oobe| oobe.advance()));
+    connect(&oobe.timezone_continue, Box::new(|oobe| oobe.advance()));
+    {
+        let weak = Rc::downgrade(oobe);
+        oobe.timezone_filter.connect_changed(move |_| {
+            if let Some(oobe) = weak.upgrade() {
+                oobe.apply_timezone_filter();
+            }
+        });
+    }
     connect(
         &oobe.pin_skip,
         Box::new(|oobe| {
@@ -577,10 +662,14 @@ impl Oobe {
             }
             Step::Pin => self.start_pin(),
             Step::Tutorial => self.show_tutorial(),
+            Step::Timezone => self.start_timezone(),
             Step::Done => {}
         }
         if step != Step::Network {
             self.network_osk.hide();
+        }
+        if step != Step::Timezone {
+            self.timezone_osk.hide();
         }
     }
 
@@ -597,6 +686,9 @@ impl Oobe {
             }
             Step::Network => {
                 self.network_next.grab_focus();
+            }
+            Step::Timezone => {
+                self.timezone_continue.grab_focus();
             }
             Step::Pin => self.pin_pad.focus_default(),
             Step::Tutorial => {
@@ -720,6 +812,94 @@ impl Oobe {
         }
     }
 
+    /// Entered from `go_to()`: shows whatever geoip_manager may already
+    /// have guessed (see main.rs's `maybe_autodetect_timezone()`) and
+    /// fetches the full zone list fresh - same "don't bother keeping it
+    /// around, ~400 buttons is cheap to rebuild" reasoning as
+    /// settings_time_ui.rs's identical page.
+    fn start_timezone(self: &Rc<Self>) {
+        if self.timedate.is_available() {
+            self.timedate.refresh();
+            self.timedate.list_timezones();
+        } else {
+            self.timezone_current.set_text(&gettext("Timezone selection is not available."));
+        }
+        self.refresh_timezone_current();
+    }
+
+    fn refresh_timezone_current(&self) {
+        if !self.timedate.is_available() {
+            return;
+        }
+        let tz = self.timedate.timezone();
+        let text = timedate_manager::current_text(tz.as_deref(), self.timedate.ntp_enabled(), self.timedate.ntp_synchronized());
+        self.timezone_current.set_text(&text);
+
+        let mut child = self.timezone_list.first_child();
+        while let Some(row) = child {
+            child = row.next_sibling();
+            if row.widget_name() == tz.as_deref().unwrap_or("") {
+                row.add_css_class("current");
+            } else {
+                row.remove_css_class("current");
+            }
+        }
+    }
+
+    fn rebuild_timezones(self: &Rc<Self>, zones: &[String]) {
+        *self.all_timezones.borrow_mut() = zones.to_vec();
+        self.apply_timezone_filter();
+    }
+
+    fn apply_timezone_filter(self: &Rc<Self>) {
+        while let Some(child) = self.timezone_list.first_child() {
+            self.timezone_list.remove(&child);
+        }
+
+        let all_zones = self.all_timezones.borrow();
+        if all_zones.is_empty() {
+            let label = gtk::Label::new(Some(&gettext("Could not list timezones.")));
+            label.add_css_class("settings-status-label");
+            self.timezone_list.append(&label);
+            return;
+        }
+
+        let filter = self.timezone_filter.text().to_lowercase();
+        let matches: Vec<&String> = all_zones.iter().filter(|name| filter.is_empty() || name.to_lowercase().contains(&filter)).collect();
+
+        if matches.is_empty() {
+            let label = gtk::Label::new(Some(&gettext("No timezones match.")));
+            label.add_css_class("settings-status-label");
+            self.timezone_list.append(&label);
+            return;
+        }
+
+        for name in matches {
+            let button = gtk::Button::with_label(name);
+            button.add_css_class("settings-option-row");
+            button.set_halign(gtk::Align::Fill);
+            // Doubles as the "which row is this" lookup
+            // refresh_timezone_current() walks - same trick as
+            // settings_time_ui.rs's identical list.
+            button.set_widget_name(name);
+
+            let weak = Rc::downgrade(self);
+            let tz_name = name.clone();
+            button.connect_clicked(move |_| {
+                let Some(oobe) = weak.upgrade() else { return };
+                oobe.timedate.set_timezone(&tz_name);
+                // A manual pick permanently opts out of the network-based
+                // auto-guess at startup, same as Settings > Time's picker
+                // - see timedate_manager::mark_timezone_set_manually()'s
+                // doc comment.
+                let _ = timedate_manager::mark_timezone_set_manually();
+                oobe.refresh_timezone_current();
+            });
+
+            self.timezone_list.append(&button);
+        }
+    }
+
     fn start_pin(self: &Rc<Self>) {
         if PinStore::default().is_set() {
             // Set on an earlier run that was interrupted before Done.
@@ -777,12 +957,18 @@ impl Oobe {
     pub fn handle_stick(&self, x: f64, y: f64) {
         if self.step.get() == Step::Network && self.network_osk.is_visible() {
             self.network_osk.handle_stick(x, y);
+        } else if self.step.get() == Step::Timezone && self.timezone_osk.is_visible() {
+            self.timezone_osk.handle_stick(x, y);
         }
     }
 
     pub fn handle_button(self: &Rc<Self>, button: PadButton, pressed: bool) {
         if self.step.get() == Step::Network && self.network_osk.is_visible() {
             self.network_osk.handle_button(button, pressed);
+            return;
+        }
+        if self.step.get() == Step::Timezone && self.timezone_osk.is_visible() {
+            self.timezone_osk.handle_button(button, pressed);
             return;
         }
         if !pressed || self.restarting.get() {
@@ -854,6 +1040,8 @@ impl Oobe {
                 if let Ok(editable) = focus.clone().downcast::<gtk::Editable>() {
                     if self.step.get() == Step::Network {
                         self.network_osk.show_for(editable);
+                    } else if self.step.get() == Step::Timezone {
+                        self.timezone_osk.show_for(editable);
                     }
                 } else if let Some(button) = focus.downcast_ref::<gtk::Button>() {
                     // See settings_ui.rs: activate() never fires "clicked".

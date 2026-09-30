@@ -32,18 +32,22 @@ Setup runs only once. It walks you through these screens, in order:
    (see [Connecting to Wi-Fi](#connecting-to-wi-fi) below). This screen
    is left out entirely if the device is already online — for example
    over a network cable.
-4. **Protect this device.** Choose a 4–8 digit **PIN** using the number
+4. **Time Zone.** If the device connected to Wi-Fi above, its time zone
+   is already guessed from your connection — double-check it's right, or
+   type to filter the list and pick a different one, then select
+   **Continue**.
+5. **Protect this device.** Choose a 4–8 digit **PIN** using the number
    pad on screen, then enter it again to confirm. From then on the PIN
    is asked for whenever the device wakes from sleep or starts up — see
    [Your device PIN](#your-device-pin) below. Select **Skip** if you'd
    rather not use one.
-5. **Quick Tour.** A few pages on the controls: moving around Home, the
+6. **Quick Tour.** A few pages on the controls: moving around Home, the
    Guide button, touchscreen swipes, and installing games from the
    **Ubuntu Store**. Turn pages with **Next** (or **LB** / **RB**), or
    select **Skip Tour**. [Chapter 3](03-navigating-the-shell.md) and
    [Chapter 8](08-installing-games.md) cover the same ground in more
    detail.
-6. **You're All Set.** Select **Start Playing** to reach the Home screen.
+7. **You're All Set.** Select **Start Playing** to reach the Home screen.
 
 If the device restarts or runs out of battery partway through, setup
 picks up where it left off.
