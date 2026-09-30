@@ -443,13 +443,6 @@ enabling on language change is done in §4.3.
 ---
 
 
-* Translation source: are machine-drafted `.po` files with native-speaker
-  review acceptable, or do we need a community/Launchpad Translations
-  workflow?
-* Is v1 shell-only, or should the Language page also set the system locale
-  (snap `locale-control`) so apps follow it?
-* Which extra layouts should ship now beyond `br` and a real `pt`
-  (`latam`, `ch-de`, French variants)?
 ## 7. Decisions and remaining questions
 **Decided**
 * Translations are AI-drafted for now, with human review once the feature
@@ -467,4 +460,34 @@ enabling on language change is done in §4.3.
 * Whether Steam honours `LANG` at startup, as assumed (§3.4). The
   maintainer will check; the `-language`/registry fallback is only
   needed if it doesn't.
+
+## 8. Implementation status
+
+Implemented in the first i18n PR (everything below is in the tree):
+
+* `shell/src/i18n.rs`, `shell/src/language.rs`, Settings > Language
+  (`settings_language_ui.rs`), the `language` gschema key, and the
+  startup/re-exec flow in `main.rs`.
+* `gamepadd` `SetSessionLocale` (`gamepadd/src/locale.rs`): an allowlist,
+  localed persistence (saving the original locale for "System default"),
+  and a best-effort `UnsetAndSetEnvironment` on the caller's user manager
+  over its private socket. Snap plugs `locale-control` and
+  `user-systemd-private`.
+* The new keyboard layouts, `for_locale()` mappings and prediction folding.
+* String extraction across the shell, `po/` (meson, POTFILES, `.pot`),
+  AI-drafted `de`, `es`, `fr`, `pt_BR` and `en_GB` catalogs with
+  glossaries, `tools/check-i18n.py`, and English-pinned visual tests.
+
+Not done, needs a device:
+
+* Spike (a): the snap does not stage compiled locales yet. The shell's
+  translations still work without them, because `set_locale_from_env()`
+  falls back to `C.UTF-8` and gettext honours `LANGUAGE`. But number and
+  date formatting stay in the C locale inside the snap until locales are
+  staged (with `LOCPATH`).
+* Spikes (b) and (c): re-exec under the compositor; whether AppArmor lets
+  `gamepadd` reach `/run/user/<uid>/systemd/private`; and Steam
+  following `LANG`.
+* The `user-systemd-private` system-files plug needs a store declaration
+  before it can be auto-connected.
 
