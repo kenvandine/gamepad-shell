@@ -1062,72 +1062,72 @@ msgstr "Svenska"
 msgid "Suomi"
 msgstr "Suomi"
 
-#: shell/src/pin_pad_ui.rs:93 shell/src/pin_pad_ui.rs:94
+#: shell/src/pin_pad_ui.rs:95 shell/src/pin_pad_ui.rs:96
 msgctxt "PIN pad key"
 msgid "Delete"
 msgstr "Excluir"
 
-#: shell/src/pin_pad_ui.rs:97
+#: shell/src/pin_pad_ui.rs:99
 msgctxt "PIN pad key"
 msgid "OK"
 msgstr "OK"
 
-#: shell/src/pin_pad_ui.rs:299
+#: shell/src/pin_pad_ui.rs:326
 #, rust-format
 msgid "A PIN has at least {count} digits"
 msgstr "Um PIN tem pelo menos {count} dígitos"
 
-#: shell/src/pin_pad_ui.rs:310
+#: shell/src/pin_pad_ui.rs:337
 #, rust-format
 msgid "{min} to {max} digits"
 msgstr "{min} a {max} dígitos"
 
-#: shell/src/pin_pad_ui.rs:323
+#: shell/src/pin_pad_ui.rs:350
 msgid "The PINs didn't match. Try again."
 msgstr "Os PINs não coincidem. Tente novamente."
 
-#: shell/src/pin_pad_ui.rs:331
+#: shell/src/pin_pad_ui.rs:358
 msgid "Saving…"
 msgstr "Salvando…"
 
-#: shell/src/pin_pad_ui.rs:345
+#: shell/src/pin_pad_ui.rs:372
 msgid "Couldn't save the PIN"
 msgstr "Não foi possível salvar o PIN"
 
-#: shell/src/pin_pad_ui.rs:373
+#: shell/src/pin_pad_ui.rs:400
 msgid "Choose a PIN"
 msgstr "Escolha um PIN"
 
-#: shell/src/pin_pad_ui.rs:374
+#: shell/src/pin_pad_ui.rs:401
 msgid "Enter the PIN again"
 msgstr "Digite o PIN novamente"
 
-#: shell/src/pin_pad_ui.rs:383
+#: shell/src/pin_pad_ui.rs:410
 #, rust-format
 msgid "Too many wrong PINs. Try again in {n} minute."
 msgid_plural "Too many wrong PINs. Try again in {n} minutes."
 msgstr[0] "Muitos PINs incorretos. Tente novamente em {n} minuto."
 msgstr[1] "Muitos PINs incorretos. Tente novamente em {n} minutos."
 
-#: shell/src/pin_pad_ui.rs:385
+#: shell/src/pin_pad_ui.rs:412
 #, rust-format
 msgid "Too many wrong PINs. Try again in {n} second."
 msgid_plural "Too many wrong PINs. Try again in {n} seconds."
 msgstr[0] "Muitos PINs incorretos. Tente novamente em {n} segundo."
 msgstr[1] "Muitos PINs incorretos. Tente novamente em {n} segundos."
 
-#: shell/src/pin_pad_ui.rs:396
+#: shell/src/pin_pad_ui.rs:423
 #, rust-format
 msgid "Wrong PIN. {n} try left before a wait."
 msgid_plural "Wrong PIN. {n} tries left before a wait."
 msgstr[0] "PIN incorreto. Resta {n} tentativa antes de uma espera."
 msgstr[1] "PIN incorreto. Restam {n} tentativas antes de uma espera."
 
-#: shell/src/pin_pad_ui.rs:398
+#: shell/src/pin_pad_ui.rs:425
 msgid "Wrong PIN"
 msgstr "PIN incorreto"
 
-#: shell/src/pin_pad_ui.rs:422
+#: shell/src/pin_pad_ui.rs:449
 msgid "Checking…"
 msgstr "Verificando…"
 

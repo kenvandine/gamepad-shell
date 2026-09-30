@@ -251,7 +251,7 @@ pub fn handle_button(state: &Rc<SecurityPageState>, button: PadButton) -> bool {
             true
         }
         PadButton::Up if state.cancel_button.has_focus() => {
-            state.pad.focus_default();
+            state.pad.focus_cursor();
             true
         }
         _ if on_pad => state.pad.handle_button(button),

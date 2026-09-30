@@ -228,9 +228,6 @@ impl LockScreen {
     pub fn handle_button(&self, button: PadButton) {
         if !self.pad.contains_focus() {
             self.pad.focus_default();
-            if matches!(button, PadButton::Up | PadButton::Down | PadButton::Left | PadButton::Right) {
-                return;
-            }
         }
         self.pad.handle_button(button);
     }

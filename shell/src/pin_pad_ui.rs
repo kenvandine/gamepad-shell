@@ -32,6 +32,7 @@ const ROWS: usize = 4;
 const BACKSPACE: usize = 9;
 const ZERO: usize = 10;
 const OK: usize = 11;
+const CENTER: usize = 4;
 
 type SubmitHandler = Box<dyn Fn(String)>;
 
@@ -41,6 +42,7 @@ pub struct PinPad {
     message: gtk::Label,
     dots: Vec<gtk::Label>,
     keys: Vec<gtk::Button>,
+    grid: gtk::Grid,
     entry: RefCell<String>,
     busy: Cell<bool>,
     on_submit: RefCell<Option<SubmitHandler>>,
@@ -113,6 +115,7 @@ impl PinPad {
             message,
             dots,
             keys,
+            grid,
             entry: RefCell::new(String::new()),
             busy: Cell::new(false),
             on_submit: RefCell::new(None),
@@ -184,7 +187,7 @@ impl PinPad {
             key.set_sensitive(!busy);
         }
         if !busy && !self.keys.iter().any(|key| key.has_focus()) && self.root.is_mapped() {
-            self.focus_default();
+            self.keys[CENTER].grab_focus();
         }
     }
 
@@ -198,8 +201,28 @@ impl PinPad {
         *self.on_submit.borrow_mut() = Some(Box::new(handler));
     }
 
+    /// Focuses the centre key (the shortest D-pad trip to any other)
+    /// but hides the cursor, so a freshly shown pad doesn't look as if
+    /// "5" were already chosen. The first D-pad or A press reveals it
+    /// without moving or typing.
     pub fn focus_default(&self) {
-        self.keys[4].grab_focus();
+        self.keys[CENTER].grab_focus();
+        self.grid.add_css_class("cursor-hidden");
+    }
+
+    /// Focuses the centre key with the cursor showing, for moving onto the
+    /// pad from a control next to it.
+    pub fn focus_cursor(&self) {
+        self.keys[CENTER].grab_focus();
+        self.reveal_cursor();
+    }
+
+    fn cursor_hidden(&self) -> bool {
+        self.grid.has_css_class("cursor-hidden")
+    }
+
+    fn reveal_cursor(&self) {
+        self.grid.remove_css_class("cursor-hidden");
     }
 
     pub fn contains_focus(&self) -> bool {
@@ -266,6 +289,10 @@ impl PinPad {
             }
             return self.handle_action_button(button);
         };
+        if self.cursor_hidden() && matches!(button, PadButton::Up | PadButton::Down | PadButton::Left | PadButton::Right | PadButton::A) {
+            self.reveal_cursor();
+            return true;
+        }
         let (row, column) = (index / COLUMNS, index % COLUMNS);
         let target = match button {
             PadButton::Up if row > 0 => Some(index - COLUMNS),

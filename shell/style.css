@@ -197,6 +197,14 @@ button.pin-pad-key:focus-visible {
   outline: none;
 }
 
+/* Freshly shown pad: focus sits on "5" but isn't drawn until the first
+   D-pad or A press (see PinPad::focus_default()). */
+.pin-pad-grid.cursor-hidden button.pin-pad-key:focus,
+.pin-pad-grid.cursor-hidden button.pin-pad-key:focus-visible {
+  border-color: transparent;
+  background-color: alpha(#FFFFFF, 0.10);
+}
+
 button.pin-pad-key:disabled {
   opacity: 0.4;
 }

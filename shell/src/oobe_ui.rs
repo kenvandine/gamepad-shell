@@ -794,7 +794,7 @@ impl Oobe {
                 return;
             }
             if button == PadButton::Up {
-                self.pin_pad.focus_default();
+                self.pin_pad.focus_cursor();
                 return;
             }
         }
