@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: gamepad-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/kenvandine/gamepad-shell/issues\n"
-"POT-Creation-Date: 2026-09-30 17:21-0400\n"
+"POT-Creation-Date: 2026-09-30 18:17-0400\n"
 "PO-Revision-Date: 2026-09-30 21:24+0000\n"
 "Last-Translator: AI draft (unreviewed)\n"
 "Language-Team: none\n"
@@ -25,13 +25,13 @@ msgstr "impossible d’analyser le catalogue: {error}"
 
 #: shell/src/app_store.rs:261
 #, rust-format
-msgid "{error} — the gamepadd service isn't responding. Check that it's running (`systemctl status snap.gamepad-shell.gamepadd`) and try again."
-msgstr "{error} — le service gamepadd ne répond pas. Vérifiez qu’il est en cours d’exécution (`systemctl status snap.gamepad-shell.gamepadd`), puis réessayez."
-
-#: shell/src/app_store.rs:268
-#, rust-format
 msgid "{error} — the snapd-control interface is not connected yet. Run `snap connect gamepad-shell:snapd-control` once during device setup, then try again."
 msgstr "{error} — l’interface snapd-control n’est pas encore connectée. Exécutez `snap connect gamepad-shell:snapd-control` une fois pendant la configuration de l’appareil, puis réessayez."
+
+#: shell/src/app_store.rs:276
+#, rust-format
+msgid "{error} — the gamepadd service isn't responding. Check that it's running (`systemctl status snap.gamepad-shell.gamepadd`) and try again."
+msgstr "{error} — le service gamepadd ne répond pas. Vérifiez qu’il est en cours d’exécution (`systemctl status snap.gamepad-shell.gamepadd`), puis réessayez."
 
 #: shell/src/app_store_ui.rs:345
 msgid "Refreshing catalog…"
@@ -798,11 +798,11 @@ msgstr "Portugais (Portugal)"
 msgid "Português (Brasil)"
 msgstr "Portugais (Brésil)"
 
-#: shell/src/osk/layout.rs:646
+#: shell/src/osk/layout.rs:648
 msgid "Svenska"
 msgstr "Suédois"
 
-#: shell/src/osk/layout.rs:656
+#: shell/src/osk/layout.rs:658
 msgid "Suomi"
 msgstr "Finnois"
 
@@ -1738,6 +1738,20 @@ msgstr "forme de réponse RemoveSnap inattendue"
 #: shell/src/snapd_client.rs:234
 msgid "unexpected PollChange reply shape"
 msgstr "forme de réponse PollChange inattendue"
+
+#. TRANSLATORS: 12-hour clock in the top bar, before noon; {time} is e.g. "9:05".
+#: shell/src/status.rs:141
+#, rust-format
+msgctxt "clock"
+msgid "{time} AM"
+msgstr "{time} AM"
+
+#. TRANSLATORS: 12-hour clock in the top bar, from noon; {time} is e.g. "9:05".
+#: shell/src/status.rs:144
+#, rust-format
+msgctxt "clock"
+msgid "{time} PM"
+msgstr "{time} PM"
 
 #: shell/src/system_info.rs:108
 #, rust-format

@@ -8,6 +8,7 @@
 
 use gio::prelude::*;
 
+use crate::i18n::{fmt, pgettext};
 use crate::network_manager::strength_icon_name;
 
 /// org.freedesktop.UPower.Device.State. `pub(crate)`, not private: reused
@@ -127,11 +128,22 @@ pub fn twelve_hour_preference(interface_settings: Option<&gio::Settings>, gamepa
     interface_settings.is_some_and(|settings| settings.string("clock-format") == "12h")
 }
 
-/// `%-I:%M %p` drops the leading zero, which is what a 12-hour clock
+/// `%-I:%M` drops the leading zero, which is what a 12-hour clock
 /// should look like; `%R` is the locale-independent 24-hour form.
+/// chrono's `%p` is always English, so the AM/PM marker (and where it
+/// goes) comes from the translation instead.
 pub fn clock_text(now: chrono::DateTime<chrono::Local>, twelve_hour: bool) -> String {
+    use chrono::Timelike;
     if twelve_hour {
-        now.format("%-I:%M %p").to_string()
+        let time = now.format("%-I:%M").to_string();
+        let template = if now.hour() < 12 {
+            // TRANSLATORS: 12-hour clock in the top bar, before noon; {time} is e.g. "9:05".
+            pgettext("clock", "{time} AM")
+        } else {
+            // TRANSLATORS: 12-hour clock in the top bar, from noon; {time} is e.g. "9:05".
+            pgettext("clock", "{time} PM")
+        };
+        fmt(&template, &[("time", &time)])
     } else {
         now.format("%R").to_string()
     }
@@ -247,6 +259,8 @@ mod tests {
         use chrono::TimeZone;
         let morning = chrono::Local.with_ymd_and_hms(2026, 1, 1, 9, 5, 0).single().unwrap();
         assert_eq!(clock_text(morning, true), "9:05 AM");
+        let afternoon = chrono::Local.with_ymd_and_hms(2026, 1, 1, 12, 30, 0).single().unwrap();
+        assert_eq!(clock_text(afternoon, true), "12:30 PM");
     }
 
     #[test]

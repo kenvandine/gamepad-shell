@@ -563,10 +563,10 @@ const LAYOUTS: &[LayoutSpec] = &[
         short: "BE",
         lang: "fr",
         letters: LettersSpec {
-            row0: "`¬ 1& 2é 3\" 4' 5( 6§ 7è 8! 9ç 0à -_ =+",
+            row0: "²³ 1& 2é 3\" 4' 5( 6§ 7è 8! 9ç 0à )° -_",
             row1: "a z e r t y u i o p ^¨ $*",
             row2: "q s d f g h j k l m ù µ£",
-            row3: "w x c v b n ,? .; :/",
+            row3: "<> w x c v b n ,? .; :/ =+",
         },
     },
     LayoutSpec {
@@ -638,7 +638,9 @@ const LAYOUTS: &[LayoutSpec] = &[
             row0: "'\" 1! 2@ 3# 4$ 5% 6¨ 7& 8* 9( 0) -_ =+",
             row1: "q w e r t y u i o p ´` [{",
             row2: "a s d f g h j k l ç ~^ ]}",
-            row3: "\\| z x c v b n m ,< .> ;:",
+            // ABNT2's extra `/?` key kept; its `\|` key (left of z) does
+            // not fit a letters row, and both are one tap on Symbols.
+            row3: "z x c v b n m ,< .> ;: /?",
         },
     },
     LayoutSpec {

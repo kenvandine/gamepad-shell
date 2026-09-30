@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: gamepad-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/kenvandine/gamepad-shell/issues\n"
-"POT-Creation-Date: 2026-09-30 17:21-0400\n"
+"POT-Creation-Date: 2026-09-30 18:17-0400\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -25,12 +25,12 @@ msgstr ""
 
 #: shell/src/app_store.rs:261
 #, rust-format
-msgid "{error} — the gamepadd service isn't responding. Check that it's running (`systemctl status snap.gamepad-shell.gamepadd`) and try again."
+msgid "{error} — the snapd-control interface is not connected yet. Run `snap connect gamepad-shell:snapd-control` once during device setup, then try again."
 msgstr ""
 
-#: shell/src/app_store.rs:268
+#: shell/src/app_store.rs:276
 #, rust-format
-msgid "{error} — the snapd-control interface is not connected yet. Run `snap connect gamepad-shell:snapd-control` once during device setup, then try again."
+msgid "{error} — the gamepadd service isn't responding. Check that it's running (`systemctl status snap.gamepad-shell.gamepadd`) and try again."
 msgstr ""
 
 #: shell/src/app_store_ui.rs:345
@@ -798,11 +798,11 @@ msgstr ""
 msgid "Português (Brasil)"
 msgstr ""
 
-#: shell/src/osk/layout.rs:646
+#: shell/src/osk/layout.rs:648
 msgid "Svenska"
 msgstr ""
 
-#: shell/src/osk/layout.rs:656
+#: shell/src/osk/layout.rs:658
 msgid "Suomi"
 msgstr ""
 
@@ -1737,6 +1737,20 @@ msgstr ""
 
 #: shell/src/snapd_client.rs:234
 msgid "unexpected PollChange reply shape"
+msgstr ""
+
+#. TRANSLATORS: 12-hour clock in the top bar, before noon; {time} is e.g. "9:05".
+#: shell/src/status.rs:141
+#, rust-format
+msgctxt "clock"
+msgid "{time} AM"
+msgstr ""
+
+#. TRANSLATORS: 12-hour clock in the top bar, from noon; {time} is e.g. "9:05".
+#: shell/src/status.rs:144
+#, rust-format
+msgctxt "clock"
+msgid "{time} PM"
 msgstr ""
 
 #: shell/src/system_info.rs:108

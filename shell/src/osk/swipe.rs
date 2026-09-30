@@ -24,7 +24,7 @@
 
 use std::collections::HashMap;
 
-use super::predict::{fold, Dictionary};
+use super::predict::{fold_str, Dictionary};
 
 /// Points each path is resampled to before comparing.
 const SAMPLES: usize = 32;
@@ -155,13 +155,22 @@ impl Decoder {
     /// keys (a word with a letter from another script, say). A letter's
     /// own key wins (ö on a German layout); failing that, its accent-free
     /// fold (é through the e key on a US layout, where é is a long-press
-    /// alternate).
+    /// alternate), and ß/œ/æ through the keys they fold to (s-s, o-e,
+    /// a-e) on layouts without them.
     fn ideal(&self, word: &str) -> Option<Vec<Point>> {
         let mut points: Vec<Point> = Vec::new();
-        for c in word.chars().flat_map(char::to_lowercase) {
-            let p = *self.centers.get(&c).or_else(|| self.centers.get(&fold(c)))?;
+        let mut push = |p: Point| {
             if points.last() != Some(&p) {
                 points.push(p);
+            }
+        };
+        for c in word.chars().flat_map(char::to_lowercase) {
+            if let Some(&p) = self.centers.get(&c) {
+                push(p);
+                continue;
+            }
+            for folded in fold_str(c.encode_utf8(&mut [0; 4])).chars() {
+                push(*self.centers.get(&folded)?);
             }
         }
         Some(points)
@@ -179,7 +188,9 @@ impl Decoder {
 
         // The dictionary indexes words by folded first/last letter.
         let folded = |keys: Vec<char>| {
-            let mut out: Vec<char> = keys.into_iter().map(fold).collect();
+            // fold_str, not fold: a ß key starts/ends words keyed "ss".
+            let mut out: Vec<char> =
+                keys.into_iter().map(|c| fold_str(c.encode_utf8(&mut [0; 4])).chars().next().unwrap_or(c)).collect();
             out.dedup();
             out.sort_unstable();
             out.dedup();
@@ -421,6 +432,37 @@ mod tests {
         for word in ["danke", "schön", "für", "morgen"] {
             let result = decoder.decode(&gesture(&decoder, word, 0.0), &dict, 3);
             assert_eq!(result.first().map(String::as_str), Some(word), "{result:?}");
+        }
+    }
+
+    fn layout_centers(id: &str) -> Vec<KeyCenter> {
+        let layer = layout::by_id(id).unwrap().layer(LayerId::Letters);
+        let mut centers = Vec::new();
+        for (row_index, row) in layer.rows.iter().enumerate() {
+            let mut start = 0u32;
+            for key in &row.keys {
+                if let Action::Char { base, .. } = key.action {
+                    if base.is_alphabetic() {
+                        let x = (start as f64 + key.width as f64 / 2.0) / layout::U as f64;
+                        centers.push(KeyCenter { ch: base, x, y: row_index as f64 * ROW_PITCH });
+                    }
+                }
+                start += key.width as u32;
+            }
+        }
+        centers
+    }
+
+    #[test]
+    fn eszett_decodes_through_s_s_on_swiss_layout() {
+        // The Swiss German layout has no ß key: "straße" is swiped as
+        // s-t-r-a-s-s-e and must still be suggested, spelled with ß.
+        let dict = predict::dictionary("de").unwrap();
+        let decoder = Decoder::new(&layout_centers("ch"));
+        assert!(!decoder.centers.contains_key(&'ß'));
+        for word in ["straße", "groß"] {
+            let result = decoder.decode(&gesture(&decoder, word, 0.0), &dict, 3);
+            assert!(result.iter().any(|w| w == word), "swipe for {word:?} gave {result:?}");
         }
     }
 }

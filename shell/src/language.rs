@@ -71,11 +71,19 @@ const LC_VARS: &[&str] = &[
     "LC_IDENTIFICATION",
 ];
 
-/// Where apply_to_env() keeps the locale this process inherited, so a
-/// later re-exec for "System default" can restore it rather than keep
-/// the previous choice.
-const ORIGINAL_LANG: &str = "GAMEPAD_ORIGINAL_LANG";
-const ORIGINAL_LANGUAGE: &str = "GAMEPAD_ORIGINAL_LANGUAGE";
+/// Every variable a language choice touches: `LANG`, `LANGUAGE`, then
+/// the `LC_*` categories.
+fn locale_vars() -> impl Iterator<Item = &'static str> {
+    ["LANG", "LANGUAGE"].into_iter().chain(LC_VARS.iter().copied())
+}
+
+/// Where apply_to_env() keeps each locale variable this process
+/// inherited (GAMEPAD_ORIGINAL_LANG, ..._LC_TIME, ...), so a later
+/// re-exec for "System default" can restore it rather than keep the
+/// previous choice.
+fn original_var(var: &str) -> String {
+    format!("GAMEPAD_ORIGINAL_{var}")
+}
 const NONE_MARKER: &str = "\u{1}unset";
 
 fn settings() -> Option<gio::Settings> {
@@ -111,23 +119,30 @@ pub fn set(tag: &str) -> bool {
     }
 }
 
-fn saved_original(var: &str, original: &str) -> Option<OsString> {
-    match std::env::var_os(original) {
+fn saved_original(var: &str, lookup: &impl Fn(&str) -> Option<OsString>) -> Option<OsString> {
+    match lookup(&original_var(var)) {
         Some(value) if value == NONE_MARKER => None,
         Some(value) => Some(value),
-        None => std::env::var_os(var),
+        None => lookup(var),
     }
+}
+
+fn env_lookup(var: &str) -> Option<OsString> {
+    std::env::var_os(var)
 }
 
 /// `LANG` as it was before this shell applied any choice of its own -
 /// what "System default" means for this session.
 pub fn inherited_lang() -> Option<OsString> {
-    saved_original("LANG", ORIGINAL_LANG)
+    saved_original("LANG", &env_lookup)
 }
 
 /// The environment changes for `language` (`None` = restore what was
 /// inherited): variables to set, then variables to remove.
-fn env_changes(language: Option<&Language>) -> (Vec<(&'static str, OsString)>, Vec<&'static str>) {
+fn env_changes(
+    language: Option<&Language>,
+    lookup: &impl Fn(&str) -> Option<OsString>,
+) -> (Vec<(&'static str, OsString)>, Vec<&'static str>) {
     let mut set = Vec::new();
     let mut unset = Vec::new();
     match language {
@@ -137,8 +152,8 @@ fn env_changes(language: Option<&Language>) -> (Vec<(&'static str, OsString)>, V
             unset.extend_from_slice(LC_VARS);
         }
         None => {
-            for (var, original) in [("LANG", ORIGINAL_LANG), ("LANGUAGE", ORIGINAL_LANGUAGE)] {
-                match saved_original(var, original) {
+            for var in locale_vars() {
+                match saved_original(var, lookup) {
                     Some(value) => set.push((var, value)),
                     None => unset.push(var),
                 }
@@ -153,13 +168,14 @@ fn env_changes(language: Option<&Language>) -> (Vec<(&'static str, OsString)>, V
 /// variables is not thread-safe) and before GTK initializes.
 pub fn apply_to_env() {
     // Remember what was inherited, once, so it survives re-execs.
-    for (var, original) in [("LANG", ORIGINAL_LANG), ("LANGUAGE", ORIGINAL_LANGUAGE)] {
-        if std::env::var_os(original).is_none() {
+    for var in locale_vars() {
+        let original = original_var(var);
+        if std::env::var_os(&original).is_none() {
             let value = std::env::var_os(var).unwrap_or_else(|| OsString::from(NONE_MARKER));
             std::env::set_var(original, value);
         }
     }
-    let (set, unset) = env_changes(current());
+    let (set, unset) = env_changes(current(), &env_lookup);
     for var in unset {
         std::env::remove_var(var);
     }
@@ -221,17 +237,20 @@ pub fn set_session_locale(language: Option<&Language>, done: impl FnOnce(bool) +
 }
 
 /// Called once at startup: if the stored choice is not what this session
-/// was started with (the language was changed from a backup, or an
-/// earlier SetSessionLocale call failed), sends it to gamepadd again so
-/// the stored key stays the single source of truth.
+/// was started with (the language was changed from a backup, an earlier
+/// SetSessionLocale call failed, or "Restart Now" was skipped), sends it
+/// to gamepadd again so the stored key stays the single source of truth.
+/// The system default is always sent: the shell cannot tell whether an
+/// explicit locale is still persisted system-wide, and gamepadd treats
+/// the request as a no-op when nothing needs restoring.
 pub fn sync_session_locale() {
-    let Some(language) = current() else {
-        return;
-    };
-    if inherited_lang().is_some_and(|lang| lang == language.lang) {
-        return;
+    let language = current();
+    if let Some(language) = language {
+        if inherited_lang().is_some_and(|lang| lang == language.lang) {
+            return;
+        }
     }
-    set_session_locale(Some(language), |live| tracing::info!(live, "re-applied the session locale"));
+    set_session_locale(language, |live| tracing::info!(live, "synchronized the session locale"));
 }
 
 #[cfg(test)]
@@ -293,9 +312,26 @@ mod tests {
 
     #[test]
     fn choosing_a_language_sets_lang_and_language_and_clears_lc_vars() {
-        let (set, unset) = env_changes(by_tag("pt_BR"));
+        let (set, unset) = env_changes(by_tag("pt_BR"), &|_| None);
         assert!(set.contains(&("LANG", OsString::from("pt_BR.UTF-8"))));
         assert!(set.contains(&("LANGUAGE", OsString::from("pt_BR:pt"))));
         assert!(unset.contains(&"LC_ALL") && unset.contains(&"LC_MESSAGES"));
+    }
+
+    #[test]
+    fn system_default_restores_every_inherited_locale_variable() {
+        let inherited = |var: &str| match var {
+            "GAMEPAD_ORIGINAL_LANG" => Some(OsString::from("en_US.UTF-8")),
+            "GAMEPAD_ORIGINAL_LC_TIME" => Some(OsString::from("en_GB.UTF-8")),
+            "GAMEPAD_ORIGINAL_LANGUAGE" => Some(OsString::from(NONE_MARKER)),
+            // A later choice's value must not be mistaken for the original.
+            "LANG" => Some(OsString::from("de_DE.UTF-8")),
+            _ => None,
+        };
+        let (set, unset) = env_changes(None, &inherited);
+        assert!(set.contains(&("LANG", OsString::from("en_US.UTF-8"))));
+        assert!(set.contains(&("LC_TIME", OsString::from("en_GB.UTF-8"))));
+        assert!(unset.contains(&"LANGUAGE") && unset.contains(&"LC_ALL"));
+        assert_eq!(set.len() + unset.len(), 2 + LC_VARS.len());
     }
 }

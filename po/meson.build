@@ -21,3 +21,23 @@ i18n.gettext('gamepad-shell',
     '--package-name=gamepad-shell',
   ],
 )
+
+# `meson test` fails on a stale template, an incomplete or invalid
+# catalog, an over-long keycap, or an unmarked user-visible literal.
+check_i18n_deps = [
+  find_program('python3', required: false),
+  find_program('xgettext', required: false),
+  find_program('msgfmt', required: false),
+]
+check_i18n_found = true
+foreach dep : check_i18n_deps
+  check_i18n_found = check_i18n_found and dep.found()
+endforeach
+if check_i18n_found
+  test('check-i18n',
+    check_i18n_deps[0],
+    args: [meson.project_source_root() / 'tools' / 'check-i18n.py'],
+    suite: 'i18n',
+    timeout: 120,
+  )
+endif

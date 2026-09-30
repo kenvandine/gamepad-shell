@@ -22,6 +22,7 @@ shell/src/settings_perf_ui.rs
 shell/src/settings_time_ui.rs
 shell/src/settings_ui.rs
 shell/src/snapd_client.rs
+shell/src/status.rs
 shell/src/status_ui.rs
 shell/src/system_info.rs
 shell/src/timedate_manager.rs

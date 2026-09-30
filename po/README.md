@@ -55,6 +55,10 @@ tools/check-i18n.py --update   # refresh POTFILES + .pot, merge into .po files
 tools/check-i18n.py            # CI check: coverage, msgfmt --check, lint
 ```
 
+The check also runs as `meson test --suite i18n`. It needs an xgettext
+that can parse Rust (gettext 0.24+); with an older one it skips the
+template-freshness check and validates the committed `.pot` instead.
+
 With a meson build directory, `ninja -C build gamepad-shell-pot` and
 `ninja -C build gamepad-shell-update-po` do the same regeneration; the
 catalogs are compiled and installed to `share/locale` by `meson install`.

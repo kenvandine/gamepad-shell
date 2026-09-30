@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: gamepad-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/kenvandine/gamepad-shell/issues\n"
-"POT-Creation-Date: 2026-09-30 17:21-0400\n"
+"POT-Creation-Date: 2026-09-30 18:17-0400\n"
 "PO-Revision-Date: 2026-09-30 17:21-0400\n"
 "Last-Translator: AI draft (unreviewed)\n"
 "Language-Team: none\n"
@@ -25,18 +25,13 @@ msgstr "Katalog konnte nicht verarbeitet werden: {error}"
 
 #: shell/src/app_store.rs:261
 #, rust-format
-msgid ""
-"{error} — the gamepadd service isn't responding. Check that it's running "
-"(`systemctl status snap.gamepad-shell.gamepadd`) and try again."
-msgstr "{error} — der Dienst gamepadd antwortet nicht. Prüfen, ob er läuft (`systemctl status snap.gamepad-shell.gamepadd`), und erneut versuchen."
-
-#: shell/src/app_store.rs:268
-#, rust-format
-msgid ""
-"{error} — the snapd-control interface is not connected yet. Run `snap "
-"connect gamepad-shell:snapd-control` once during device setup, then try "
-"again."
+msgid "{error} — the snapd-control interface is not connected yet. Run `snap connect gamepad-shell:snapd-control` once during device setup, then try again."
 msgstr "{error} — die Schnittstelle snapd-control ist noch nicht verbunden. `snap connect gamepad-shell:snapd-control` einmal bei der Geräteeinrichtung ausführen und dann erneut versuchen."
+
+#: shell/src/app_store.rs:276
+#, rust-format
+msgid "{error} — the gamepadd service isn't responding. Check that it's running (`systemctl status snap.gamepad-shell.gamepadd`) and try again."
+msgstr "{error} — der Dienst gamepadd antwortet nicht. Prüfen, ob er läuft (`systemctl status snap.gamepad-shell.gamepadd`), und erneut versuchen."
 
 #: shell/src/app_store_ui.rs:345
 msgid "Refreshing catalog…"
@@ -427,9 +422,7 @@ msgid "No applications"
 msgstr "Keine Anwendungen"
 
 #: shell/src/main.rs:3904
-msgid ""
-"Add desktop file IDs to ~/.config/gamepad-shell/apps.list, or press Y to "
-"show everything that is installed."
+msgid "Add desktop file IDs to ~/.config/gamepad-shell/apps.list, or press Y to show everything that is installed."
 msgstr "Desktop-Datei-IDs zu ~/.config/gamepad-shell/apps.list hinzufügen oder Y drücken, um alles Installierte anzuzeigen."
 
 #: shell/src/main.rs:3938
@@ -805,11 +798,11 @@ msgstr "Portugiesisch (Portugal)"
 msgid "Português (Brasil)"
 msgstr "Portugiesisch (Brasilien)"
 
-#: shell/src/osk/layout.rs:646
+#: shell/src/osk/layout.rs:648
 msgid "Svenska"
 msgstr "Schwedisch"
 
-#: shell/src/osk/layout.rs:656
+#: shell/src/osk/layout.rs:658
 msgid "Suomi"
 msgstr "Finnisch"
 
@@ -1399,16 +1392,11 @@ msgid "Typing"
 msgstr "Eingabe"
 
 #: shell/src/settings_keyboard_ui.rs:118
-msgid ""
-"Completes and corrects words above the keys. Nothing you type is learned or "
-"saved, and the shell's own password fields never show suggestions."
+msgid "Completes and corrects words above the keys. Nothing you type is learned or saved, and the shell's own password fields never show suggestions."
 msgstr "Vervollständigt und korrigiert Wörter oberhalb der Tasten. Nichts Eingegebenes wird gelernt oder gespeichert, und die Passwortfelder der Shell zeigen nie Vorschläge."
 
 #: shell/src/settings_keyboard_ui.rs:124
-msgid ""
-"Slide a finger across the letters to type a whole word; lift to finish. If "
-"it guessed wrong, pick the right word above the keys, or press Backspace "
-"once to remove it. Tapping keys works as usual either way."
+msgid "Slide a finger across the letters to type a whole word; lift to finish. If it guessed wrong, pick the right word above the keys, or press Backspace once to remove it. Tapping keys works as usual either way."
 msgstr "Mit einem Finger über die Buchstaben streichen, um ein ganzes Wort einzugeben; zum Abschließen anheben. Bei falscher Erkennung das richtige Wort oberhalb der Tasten wählen oder einmal Rücktaste drücken, um es zu entfernen. Tippen auf Tasten funktioniert weiterhin wie gewohnt."
 
 #: shell/src/settings_keyboard_ui.rs:128
@@ -1416,9 +1404,7 @@ msgid "Layouts"
 msgstr "Belegungen"
 
 #: shell/src/settings_keyboard_ui.rs:130
-msgid ""
-"The keyboard's layout button (or pressing the right stick) switches between "
-"the layouts enabled here."
+msgid "The keyboard's layout button (or pressing the right stick) switches between the layouts enabled here."
 msgstr "Die Belegungstaste der Tastatur (oder das Drücken des rechten Sticks) wechselt zwischen den hier aktivierten Belegungen."
 
 #: shell/src/settings_language_ui.rs:105
@@ -1426,8 +1412,7 @@ msgid "Restarting…"
 msgstr "Neustart läuft …"
 
 #: shell/src/settings_language_ui.rs:114
-msgid ""
-"Could not restart. The new language will be used next time the device starts."
+msgid "Could not restart. The new language will be used next time the device starts."
 msgstr "Neustart nicht möglich. Die neue Sprache wird beim nächsten Gerätestart verwendet."
 
 #: shell/src/settings_language_ui.rs:123 shell/src/settings_ui.rs:59
@@ -1435,9 +1420,7 @@ msgid "Language"
 msgstr "Sprache"
 
 #: shell/src/settings_language_ui.rs:125
-msgid ""
-"The language used by the shell and by games and apps started from it. The on-"
-"screen keyboard switches to a matching layout."
+msgid "The language used by the shell and by games and apps started from it. The on-screen keyboard switches to a matching layout."
 msgstr "Die Sprache der Shell sowie der daraus gestarteten Spiele und Apps. Die Bildschirmtastatur wechselt zu einer passenden Belegung."
 
 #: shell/src/settings_language_ui.rs:131
@@ -1445,9 +1428,7 @@ msgid "Restart Now"
 msgstr "Jetzt neu starten"
 
 #: shell/src/settings_language_ui.rs:135
-msgid ""
-"The new language is used once the shell restarts. Open games are not closed, "
-"but keep their current language until they are started again."
+msgid "The new language is used once the shell restarts. Open games are not closed, but keep their current language until they are started again."
 msgstr "Die neue Sprache wird nach dem Neustart der Shell verwendet. Geöffnete Spiele werden nicht geschlossen, behalten aber ihre aktuelle Sprache, bis sie erneut gestartet werden."
 
 #: shell/src/settings_language_ui.rs:142
@@ -1584,8 +1565,7 @@ msgstr "Noch keine Frames erfasst."
 #: shell/src/settings_perf_ui.rs:246
 #, rust-format
 msgid "{n} frame · {fps_average} fps average · 1% low {one_percent_low} fps"
-msgid_plural ""
-"{n} frames · {fps_average} fps average · 1% low {one_percent_low} fps"
+msgid_plural "{n} frames · {fps_average} fps average · 1% low {one_percent_low} fps"
 msgstr[0] "{n} Frame · {fps_average} fps Durchschnitt · 1% Low {one_percent_low} fps"
 msgstr[1] "{n} Frames · {fps_average} fps Durchschnitt · 1% Low {one_percent_low} fps"
 
@@ -1629,9 +1609,7 @@ msgid "Capture: On"
 msgstr "Erfassung: Ein"
 
 #: shell/src/settings_perf_ui.rs:504
-msgid ""
-"Frame-time distribution over the last ~60 seconds, 1ms buckets (rightmost "
-"bar: 49ms or slower)"
+msgid "Frame-time distribution over the last ~60 seconds, 1ms buckets (rightmost bar: 49ms or slower)"
 msgstr "Frame-Zeit-Verteilung der letzten ~60 Sekunden, 1-ms-Buckets (rechter Balken: 49 ms oder langsamer)"
 
 #: shell/src/settings_perf_ui.rs:617
@@ -1760,6 +1738,20 @@ msgstr "Unerwartete Antwortform von RemoveSnap"
 #: shell/src/snapd_client.rs:234
 msgid "unexpected PollChange reply shape"
 msgstr "Unerwartete Antwortform von PollChange"
+
+#. TRANSLATORS: 12-hour clock in the top bar, before noon; {time} is e.g. "9:05".
+#: shell/src/status.rs:141
+#, rust-format
+msgctxt "clock"
+msgid "{time} AM"
+msgstr "{time} AM"
+
+#. TRANSLATORS: 12-hour clock in the top bar, from noon; {time} is e.g. "9:05".
+#: shell/src/status.rs:144
+#, rust-format
+msgctxt "clock"
+msgid "{time} PM"
+msgstr "{time} PM"
 
 #: shell/src/system_info.rs:108
 #, rust-format

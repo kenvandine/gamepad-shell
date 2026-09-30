@@ -31,10 +31,12 @@ Copyright (C) 2026 Canonical Ltd.
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+import atexit
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 from Xlib import display as xdisplay
@@ -43,11 +45,21 @@ SOURCE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")
 BUILD_DIR = os.environ.get("BUILD_DIR", os.path.join(SOURCE_DIR, "build"))
 
 # Baselines are English: pin the language so a translated host locale
-# (or a stored Settings > Language choice leaking in) can't change them.
+# can't change them.
 os.environ["LANGUAGE"] = "en_US"
 os.environ["LANG"] = "C.UTF-8"
-os.environ.pop("LC_ALL", None)
-os.environ.pop("LC_MESSAGES", None)
+for var in [v for v in os.environ if v.startswith("LC_")]:
+    del os.environ[var]
+# ...and give the shell a fresh settings store, so the developer's own
+# saved settings (a Settings > Language choice in particular, which the
+# shell applies over the environment above and also sends to gamepadd as
+# the system locale) can't leak into the captures.
+STATE_DIR = tempfile.mkdtemp(prefix="gp-visual-state-")
+atexit.register(shutil.rmtree, STATE_DIR, ignore_errors=True)
+os.environ["XDG_STATE_HOME"] = STATE_DIR
+# The shell seeds a fresh store from the default (dconf) backend; keep
+# that empty too.
+os.environ["GSETTINGS_BACKEND"] = "memory"
 RUN_NESTED = os.path.join(SOURCE_DIR, "tools", "run-nested.sh")
 GP_SHOT = os.path.join(BUILD_DIR, "tools", "gp-shot")
 
