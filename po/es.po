@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: gamepad-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/kenvandine/gamepad-shell/issues\n"
-"POT-Creation-Date: 2026-09-30 18:47-0400\n"
+"POT-Creation-Date: 2026-09-30 18:48-0400\n"
 "PO-Revision-Date: 2026-09-30 17:21-0400\n"
 "Last-Translator: AI draft (unreviewed)\n"
 "Language-Team: none\n"
@@ -209,7 +209,7 @@ msgstr "L2 pulsación completa"
 msgid "R2 Full Pull"
 msgstr "R2 pulsación completa"
 
-#: shell/src/controller_test_ui.rs:208 shell/src/main.rs:2130
+#: shell/src/controller_test_ui.rs:208 shell/src/main.rs:2322
 msgid "Controller Test"
 msgstr "Prueba del mando"
 
@@ -304,179 +304,194 @@ msgstr "CPU --%  ·  GPU --%"
 msgid "Battery: --"
 msgstr "Batería: --"
 
-#: shell/src/main.rs:541
+#: shell/src/lock_screen.rs:78
+msgid "Enter your PIN"
+msgstr "Introduce tu PIN"
+
+#: shell/src/lock_screen.rs:84
+msgctxt "hint bar"
+msgid "Delete"
+msgstr "Borrar"
+
+#: shell/src/lock_screen.rs:84 shell/src/oobe_ui.rs:306 shell/src/qam_ui.rs:742
+#: shell/src/settings_ui.rs:201 shell/src/settings_ui.rs:547
+msgctxt "hint bar"
+msgid "Select"
+msgstr "Elegir"
+
+#: shell/src/main.rs:573
 msgid "Setting up your device…"
 msgstr "Configurando el dispositivo…"
 
-#: shell/src/main.rs:1593 shell/src/main.rs:1600
+#: shell/src/main.rs:1782 shell/src/main.rs:1789
 msgid "Fixing controller, rebooting…"
 msgstr "Corrigiendo el mando, reiniciando…"
 
-#: shell/src/main.rs:2121 shell/src/main.rs:3700
+#: shell/src/main.rs:2313 shell/src/main.rs:3892
 msgid "Settings"
 msgstr "Configuración"
 
-#: shell/src/main.rs:2125
+#: shell/src/main.rs:2317
 msgid "Quick Access"
 msgstr "Acceso rápido"
 
-#: shell/src/main.rs:2135
+#: shell/src/main.rs:2327
 msgid "Store"
 msgstr "Tienda"
 
-#: shell/src/main.rs:2307
+#: shell/src/main.rs:2499
 #, rust-format
 msgid "Starting {name}…"
 msgstr "Iniciando {name}…"
 
-#: shell/src/main.rs:2795 shell/src/main.rs:3665
+#: shell/src/main.rs:2987 shell/src/main.rs:3857
 msgid "All games"
 msgstr "Todos los juegos"
 
-#: shell/src/main.rs:2797 shell/src/main.rs:3667
+#: shell/src/main.rs:2989 shell/src/main.rs:3859
 msgid "Library"
 msgstr "Biblioteca"
 
-#: shell/src/main.rs:2856
+#: shell/src/main.rs:3048
 msgctxt "hint bar"
 msgid "Library · hold: pin"
 msgstr "Biblioteca · mantener: fijar"
 
-#: shell/src/main.rs:2858 shell/src/main.rs:3939
+#: shell/src/main.rs:3050 shell/src/main.rs:4131
 msgctxt "hint bar"
 msgid "All apps"
 msgstr "Todas apps"
 
-#: shell/src/main.rs:3430
+#: shell/src/main.rs:3622
 msgctxt "controller button"
 msgid "Create"
 msgstr "Crear"
 
-#: shell/src/main.rs:3455
+#: shell/src/main.rs:3647
 msgctxt "controller button"
 msgid "View"
 msgstr "Ver"
 
-#: shell/src/main.rs:3458
+#: shell/src/main.rs:3650
 msgctxt "controller button"
 msgid "Guide"
 msgstr "Guía"
 
-#: shell/src/main.rs:3549
+#: shell/src/main.rs:3741
 msgid "Running"
 msgstr "En ejecución"
 
-#: shell/src/main.rs:3554
+#: shell/src/main.rs:3746
 msgid "Pinned"
 msgstr "Fijado"
 
-#: shell/src/main.rs:3660
+#: shell/src/main.rs:3852
 msgid "Ubuntu"
 msgstr "Ubuntu"
 
-#: shell/src/main.rs:3706 shell/src/main.rs:3720
+#: shell/src/main.rs:3898 shell/src/main.rs:3912
 msgid "Power Options"
 msgstr "Opciones de energía"
 
-#: shell/src/main.rs:3725
+#: shell/src/main.rs:3917
 msgid "Restart"
 msgstr "Reiniciar"
 
-#: shell/src/main.rs:3737
+#: shell/src/main.rs:3929
 msgid "Suspend"
 msgstr "Suspender"
 
-#: shell/src/main.rs:3740
+#: shell/src/main.rs:3932
 msgid "Power Off"
 msgstr "Apagar"
 
-#: shell/src/main.rs:3775 shell/src/qam_ui.rs:635 shell/src/status_ui.rs:135
+#: shell/src/main.rs:3967 shell/src/qam_ui.rs:635 shell/src/status_ui.rs:135
 msgid "Volume"
 msgstr "Volumen"
 
-#: shell/src/main.rs:3787 shell/src/qam_ui.rs:635
+#: shell/src/main.rs:3979 shell/src/qam_ui.rs:635
 msgid "Volume Down"
 msgstr "Bajar volumen"
 
-#: shell/src/main.rs:3788
+#: shell/src/main.rs:3980
 msgctxt "volume action"
 msgid "Mute"
 msgstr "Silenciar"
 
-#: shell/src/main.rs:3789 shell/src/qam_ui.rs:635
+#: shell/src/main.rs:3981 shell/src/qam_ui.rs:635
 msgid "Volume Up"
 msgstr "Subir volumen"
 
-#: shell/src/main.rs:3808 shell/src/qam_ui.rs:176 shell/src/qam_ui.rs:184
+#: shell/src/main.rs:4000 shell/src/qam_ui.rs:176 shell/src/qam_ui.rs:184
 #: shell/src/qam_ui.rs:204 shell/src/qam_ui.rs:393 shell/src/qam_ui.rs:431
 msgid "Unavailable"
 msgstr "No disponible"
 
-#: shell/src/main.rs:3815 shell/src/qam_ui.rs:182 shell/src/volume_osd.rs:48
+#: shell/src/main.rs:4007 shell/src/qam_ui.rs:182 shell/src/volume_osd.rs:48
 msgctxt "volume state"
 msgid "Muted"
 msgstr "Silenciado"
 
-#: shell/src/main.rs:3901
+#: shell/src/main.rs:4093
 msgid "No applications"
 msgstr "No hay aplicaciones"
 
-#: shell/src/main.rs:3904
+#: shell/src/main.rs:4096
 msgid "Add desktop file IDs to ~/.config/gamepad-shell/apps.list, or press Y to show everything that is installed."
 msgstr "Añade IDs de archivos desktop a ~/.config/gamepad-shell/apps.list, o pulsa Y para mostrar todo lo instalado."
 
-#: shell/src/main.rs:3938
+#: shell/src/main.rs:4130
 msgctxt "hint bar"
 msgid "Play"
 msgstr "Jugar"
 
-#: shell/src/main.rs:3940 shell/src/qam_ui.rs:743
+#: shell/src/main.rs:4132 shell/src/qam_ui.rs:743
 msgctxt "hint bar"
 msgid "Close"
 msgstr "Cerrar"
 
-#: shell/src/main.rs:3941
+#: shell/src/main.rs:4133
 msgctxt "hint bar"
 msgid "Switch"
 msgstr "Cambiar"
 
-#: shell/src/main.rs:4189
+#: shell/src/main.rs:4381
 msgid "Switch app"
 msgstr "Cambiar aplicación"
 
-#: shell/src/main.rs:4206
+#: shell/src/main.rs:4398
 msgid "Nothing is running"
 msgstr "No hay nada en ejecución"
 
-#: shell/src/main.rs:4207
+#: shell/src/main.rs:4399
 msgid "Press B to go back to your library."
 msgstr "Pulsa B para volver a tu biblioteca."
 
-#: shell/src/main.rs:4216
+#: shell/src/main.rs:4408
 msgctxt "hint bar"
 msgid "Switch to"
 msgstr "Cambiar a"
 
-#: shell/src/main.rs:4217
+#: shell/src/main.rs:4409
 msgctxt "hint bar"
 msgid "Cancel"
 msgstr "Cancelar"
 
-#: shell/src/main.rs:4218
+#: shell/src/main.rs:4410
 msgctxt "hint bar"
 msgid "Quit app"
 msgstr "Salir app"
 
-#: shell/src/main.rs:4221
+#: shell/src/main.rs:4413
 msgctxt "hint bar"
 msgid "Move"
 msgstr "Mover"
 
-#: shell/src/main.rs:4254
+#: shell/src/main.rs:4446
 msgid "Application"
 msgstr "Aplicación"
 
-#: shell/src/main.rs:4284
+#: shell/src/main.rs:4476
 msgid "Quit app"
 msgstr "Salir app"
 
@@ -487,6 +502,243 @@ msgstr "sin red"
 #: shell/src/network_manager.rs:489
 msgid "Wi-Fi is not available."
 msgstr "Wi-Fi no está disponible."
+
+#: shell/src/oobe_ui.rs:181
+msgid "Choose your language."
+msgstr "Elige tu idioma."
+
+#: shell/src/oobe_ui.rs:181
+msgid "Welcome"
+msgstr "Bienvenido"
+
+#: shell/src/oobe_ui.rs:187 shell/src/oobe_ui.rs:690 shell/src/oobe_ui.rs:706
+#: shell/src/oobe_ui.rs:739
+msgid "Continue"
+msgstr "Continuar"
+
+#: shell/src/oobe_ui.rs:216 shell/src/settings_ui.rs:61
+msgid "Keyboard"
+msgstr "Teclado"
+
+#: shell/src/oobe_ui.rs:217
+msgid "The on-screen keyboard starts with the layout for your language. Turn on any others you also type in - the keyboard can switch between them."
+msgstr "El teclado en pantalla empieza con la distribución de tu idioma. Activa cualquier otra que también uses; el teclado puede cambiar entre ellas."
+
+#: shell/src/oobe_ui.rs:226 shell/src/oobe_ui.rs:249 shell/src/oobe_ui.rs:690
+#: shell/src/oobe_ui.rs:709
+msgid "Skip"
+msgstr "Omitir"
+
+#: shell/src/oobe_ui.rs:235
+msgid "Connect to Wi-Fi"
+msgstr "Conectarse a Wi-Fi"
+
+#: shell/src/oobe_ui.rs:236
+msgid "Needed to download games and updates. You can also do this later in Settings."
+msgstr "Necesario para descargar juegos y actualizaciones. También puedes hacerlo más tarde en Configuración."
+
+#: shell/src/oobe_ui.rs:257
+msgid "Protect this device"
+msgstr "Protege este dispositivo"
+
+#: shell/src/oobe_ui.rs:258
+msgid "Choose a PIN to unlock the device when it wakes from sleep or starts up. You can change or remove it later in Settings > Security."
+msgstr "Elige un PIN para desbloquear el dispositivo cuando se reactive o arranque. Puedes cambiarlo o eliminarlo más tarde en Configuración > Seguridad."
+
+#: shell/src/oobe_ui.rs:271
+msgid "Previous"
+msgstr "Anterior"
+
+#: shell/src/oobe_ui.rs:272 shell/src/oobe_ui.rs:739
+msgid "Next"
+msgstr "Siguiente"
+
+#: shell/src/oobe_ui.rs:274
+msgid "Skip Tour"
+msgstr "Omitir recorrido"
+
+#: shell/src/oobe_ui.rs:285
+msgid "A few things worth knowing before you start."
+msgstr "Algunas cosas útiles antes de empezar."
+
+#: shell/src/oobe_ui.rs:285
+msgid "Quick Tour"
+msgstr "Recorrido rápido"
+
+#: shell/src/oobe_ui.rs:290
+msgid "Start Playing"
+msgstr "Empezar a jugar"
+
+#: shell/src/oobe_ui.rs:297
+msgid "You're All Set"
+msgstr "Todo listo"
+
+#: shell/src/oobe_ui.rs:297
+msgid "Your games and apps are on the Home screen. Install more from the Ubuntu Store."
+msgstr "Tus juegos y apps están en la pantalla de inicio. Instala más desde Ubuntu Store."
+
+#: shell/src/oobe_ui.rs:306 shell/src/settings_ui.rs:548
+msgctxt "hint bar"
+msgid "Back"
+msgstr "Atrás"
+
+#: shell/src/oobe_ui.rs:431
+msgid "Getting Around"
+msgstr "Navegación"
+
+#: shell/src/oobe_ui.rs:432
+msgid "On the Home screen, and throughout the shell:"
+msgstr "En la pantalla de inicio y en toda la shell:"
+
+#: shell/src/oobe_ui.rs:434
+msgctxt "controller button"
+msgid "D-pad"
+msgstr "Cruceta"
+
+#: shell/src/oobe_ui.rs:434
+msgid "Move the highlight (the left stick works too)"
+msgstr "Mover el resaltado (el stick izquierdo también funciona)"
+
+#: shell/src/oobe_ui.rs:435
+msgid "Select, or launch the highlighted game"
+msgstr "Seleccionar o iniciar el juego resaltado"
+
+#: shell/src/oobe_ui.rs:436
+msgid "Go back"
+msgstr "Volver"
+
+#: shell/src/oobe_ui.rs:437
+msgid "Close the highlighted app"
+msgstr "Cerrar la app resaltada"
+
+#: shell/src/oobe_ui.rs:438
+msgid "Switch between your library and all apps - hold to pin an app to your library"
+msgstr "Cambiar entre tu biblioteca y todas las apps; mantén para fijar una app a tu biblioteca"
+
+#: shell/src/oobe_ui.rs:439
+msgid "Jump between rows"
+msgstr "Saltar entre filas"
+
+#: shell/src/oobe_ui.rs:444
+#, rust-format
+msgid "On this device the {guide} button is left free for your games - swipes on the touchscreen get you around instead."
+msgstr "En este dispositivo, el botón {guide} queda libre para tus juegos; usa deslizamientos en la pantalla táctil para desplazarte."
+
+#: shell/src/oobe_ui.rs:448 shell/src/oobe_ui.rs:457
+msgid "The Guide Button"
+msgstr "El botón Guía"
+
+#: shell/src/oobe_ui.rs:451 shell/src/oobe_ui.rs:463 shell/src/oobe_ui.rs:485
+msgid "Open the Ubuntu Store"
+msgstr "Abrir Ubuntu Store"
+
+#: shell/src/oobe_ui.rs:452 shell/src/oobe_ui.rs:464
+msgid "Show or hide the performance overlay"
+msgstr "Mostrar u ocultar la superposición de rendimiento"
+
+#: shell/src/oobe_ui.rs:458
+msgid "The button in the middle of the controller works everywhere, even in a game."
+msgstr "El botón del centro del mando funciona en todas partes, incluso dentro de un juego."
+
+#: shell/src/oobe_ui.rs:460
+msgid "Tap to show or hide the Home screen"
+msgstr "Toca para mostrar u ocultar la pantalla de inicio"
+
+#: shell/src/oobe_ui.rs:461
+msgid "Hold to switch between running apps"
+msgstr "Mantén para cambiar entre apps en ejecución"
+
+#: shell/src/oobe_ui.rs:462
+msgid "Quick settings: brightness, volume, Wi-Fi and performance"
+msgstr "Configuración rápida: brillo, volumen, Wi-Fi y rendimiento"
+
+#: shell/src/oobe_ui.rs:468
+msgid "Touchscreen Swipes"
+msgstr "Deslizamientos en pantalla táctil"
+
+#: shell/src/oobe_ui.rs:470
+msgid "Swipe in from an edge of the screen - even while a game is running:"
+msgstr "Desliza desde un borde de la pantalla, incluso mientras se ejecuta un juego:"
+
+#: shell/src/oobe_ui.rs:472
+msgid "If your device has a touchscreen, you can also swipe in from its edges:"
+msgstr "Si tu dispositivo tiene pantalla táctil, también puedes deslizar desde sus bordes:"
+
+#: shell/src/oobe_ui.rs:475
+msgid "From the left edge: switch between running apps"
+msgstr "Desde el borde izquierdo: cambiar entre apps en ejecución"
+
+#: shell/src/oobe_ui.rs:476
+msgid "From the right edge: quick settings"
+msgstr "Desde el borde derecho: configuración rápida"
+
+#: shell/src/oobe_ui.rs:477
+msgid "From the top edge: the Home screen"
+msgstr "Desde el borde superior: pantalla de inicio"
+
+#: shell/src/oobe_ui.rs:478
+msgid "From the bottom edge: the on-screen keyboard"
+msgstr "Desde el borde inferior: teclado en pantalla"
+
+#: shell/src/oobe_ui.rs:482
+msgid "Getting Games"
+msgstr "Conseguir juegos"
+
+#: shell/src/oobe_ui.rs:483
+msgid "The Ubuntu Store has games from the Snap Store that have been tested on this device. Installing needs an internet connection."
+msgstr "Ubuntu Store tiene juegos de Snap Store probados en este dispositivo. Para instalarlos hace falta una conexión a internet."
+
+#: shell/src/oobe_ui.rs:486
+msgid "On the search box, type to find a game; on a game, see its details"
+msgstr "En el cuadro de búsqueda, escribe para encontrar un juego; sobre un juego, consulta sus detalles"
+
+#: shell/src/oobe_ui.rs:487
+msgid "On Install, download and install the game - no password needed"
+msgstr "En Instalar, descarga e instala el juego; no se necesita contraseña"
+
+#: shell/src/oobe_ui.rs:488
+msgid "Installed games appear on the Home screen - hold Y on one to pin it to your library"
+msgstr "Los juegos instalados aparecen en la pantalla de inicio; mantén Y sobre uno para fijarlo a tu biblioteca"
+
+#: shell/src/oobe_ui.rs:489
+msgid "Close the Store"
+msgstr "Cerrar la tienda"
+
+#: shell/src/oobe_ui.rs:547
+#, rust-format
+msgid "Step {number} of {total}"
+msgstr "Paso {number} de {total}"
+
+#: shell/src/oobe_ui.rs:654 shell/src/settings_language_ui.rs:105
+msgid "Restarting…"
+msgstr "Reiniciando…"
+
+#: shell/src/oobe_ui.rs:682 shell/src/settings_keyboard_ui.rs:66
+msgid "Enabled (in use now)"
+msgstr "Activada (en uso ahora)"
+
+#: shell/src/oobe_ui.rs:683 shell/src/settings_keyboard_ui.rs:67
+msgctxt "layout state"
+msgid "Enabled"
+msgstr "Activada"
+
+#: shell/src/oobe_ui.rs:684 shell/src/settings_keyboard_ui.rs:68
+msgctxt "layout state"
+msgid "Disabled"
+msgstr "Desactivada"
+
+#: shell/src/oobe_ui.rs:704
+msgid "A PIN is already set"
+msgstr "Ya hay un PIN configurado"
+
+#: shell/src/oobe_ui.rs:705
+msgid "Change or remove it in Settings > Security."
+msgstr "Cámbialo o elimínalo en Configuración > Seguridad."
+
+#: shell/src/oobe_ui.rs:737
+#, rust-format
+msgid "{page} / {pages}"
+msgstr "{page} / {pages}"
 
 #. TRANSLATORS: on-screen keyboard key; keep very short (fits one key)
 #: shell/src/osk/keyboard.rs:78
@@ -806,8 +1058,77 @@ msgstr "Sueco"
 msgid "Suomi"
 msgstr "Finés"
 
+#: shell/src/pin_pad_ui.rs:92 shell/src/pin_pad_ui.rs:93
+msgctxt "PIN pad key"
+msgid "Delete"
+msgstr "Borrar"
+
+#: shell/src/pin_pad_ui.rs:96
+msgctxt "PIN pad key"
+msgid "OK"
+msgstr "Aceptar"
+
+#: shell/src/pin_pad_ui.rs:298
+#, rust-format
+msgid "A PIN has at least {count} digits"
+msgstr "Un PIN tiene al menos {count} dígitos"
+
+#: shell/src/pin_pad_ui.rs:309
+#, rust-format
+msgid "{min} to {max} digits"
+msgstr "De {min} a {max} dígitos"
+
+#: shell/src/pin_pad_ui.rs:322
+msgid "The PINs didn't match. Try again."
+msgstr "Los PIN no coinciden. Inténtalo de nuevo."
+
+#: shell/src/pin_pad_ui.rs:330
+msgid "Saving…"
+msgstr "Guardando…"
+
+#: shell/src/pin_pad_ui.rs:344
+msgid "Couldn't save the PIN"
+msgstr "No se pudo guardar el PIN"
+
+#: shell/src/pin_pad_ui.rs:372
+msgid "Choose a PIN"
+msgstr "Elige un PIN"
+
+#: shell/src/pin_pad_ui.rs:373
+msgid "Enter the PIN again"
+msgstr "Vuelve a introducir el PIN"
+
+#: shell/src/pin_pad_ui.rs:382
+#, rust-format
+msgid "Too many wrong PINs. Try again in {n} minute."
+msgid_plural "Too many wrong PINs. Try again in {n} minutes."
+msgstr[0] "Demasiados PIN incorrectos. Inténtalo de nuevo en {n} minuto."
+msgstr[1] "Demasiados PIN incorrectos. Inténtalo de nuevo en {n} minutos."
+
+#: shell/src/pin_pad_ui.rs:384
+#, rust-format
+msgid "Too many wrong PINs. Try again in {n} second."
+msgid_plural "Too many wrong PINs. Try again in {n} seconds."
+msgstr[0] "Demasiados PIN incorrectos. Inténtalo de nuevo en {n} segundo."
+msgstr[1] "Demasiados PIN incorrectos. Inténtalo de nuevo en {n} segundos."
+
+#: shell/src/pin_pad_ui.rs:395
+#, rust-format
+msgid "Wrong PIN. {n} try left before a wait."
+msgid_plural "Wrong PIN. {n} tries left before a wait."
+msgstr[0] "PIN incorrecto. Queda {n} intento antes de esperar."
+msgstr[1] "PIN incorrecto. Quedan {n} intentos antes de esperar."
+
+#: shell/src/pin_pad_ui.rs:397
+msgid "Wrong PIN"
+msgstr "PIN incorrecto"
+
+#: shell/src/pin_pad_ui.rs:409
+msgid "Checking…"
+msgstr "Comprobando…"
+
 #: shell/src/qam_ui.rs:55 shell/src/qam_ui.rs:440
-#: shell/src/settings_display.rs:26 shell/src/settings_ui.rs:67
+#: shell/src/settings_display.rs:26 shell/src/settings_ui.rs:69
 msgid "Performance"
 msgstr "Rendimiento"
 
@@ -1001,7 +1322,7 @@ msgid "Wi-Fi"
 msgstr "Wi-Fi"
 
 #: shell/src/qam_ui.rs:654 shell/src/settings_bluetooth_ui.rs:242
-#: shell/src/settings_ui.rs:55
+#: shell/src/settings_ui.rs:56
 msgid "Bluetooth"
 msgstr "Bluetooth"
 
@@ -1049,21 +1370,15 @@ msgstr "Mando"
 msgid "Thermal"
 msgstr "Temperatura"
 
-#: shell/src/qam_ui.rs:740 shell/src/settings_ui.rs:534
+#: shell/src/qam_ui.rs:740 shell/src/settings_ui.rs:545
 msgctxt "hint bar"
 msgid "Prev tab"
 msgstr "Pestaña ant."
 
-#: shell/src/qam_ui.rs:741 shell/src/settings_ui.rs:535
+#: shell/src/qam_ui.rs:741 shell/src/settings_ui.rs:546
 msgctxt "hint bar"
 msgid "Next tab"
 msgstr "Pestaña sig."
-
-#: shell/src/qam_ui.rs:742 shell/src/settings_ui.rs:198
-#: shell/src/settings_ui.rs:536
-msgctxt "hint bar"
-msgid "Select"
-msgstr "Elegir"
 
 #: shell/src/settings_about_ui.rs:73 shell/src/settings_perf_ui.rs:382
 #: shell/src/settings_perf_ui.rs:402
@@ -1273,20 +1588,6 @@ msgstr "{name}: {state}"
 msgid "At least one layout must stay enabled"
 msgstr "Debe quedar activada al menos una distribución"
 
-#: shell/src/settings_keyboard_ui.rs:66
-msgid "Enabled (in use now)"
-msgstr "Activada (en uso ahora)"
-
-#: shell/src/settings_keyboard_ui.rs:67
-msgctxt "layout state"
-msgid "Enabled"
-msgstr "Activada"
-
-#: shell/src/settings_keyboard_ui.rs:68
-msgctxt "layout state"
-msgid "Disabled"
-msgstr "Desactivada"
-
 #: shell/src/settings_keyboard_ui.rs:73 shell/src/settings_keyboard_ui.rs:99
 msgid "Word suggestions"
 msgstr "Sugerencias de palabras"
@@ -1407,10 +1708,6 @@ msgstr "Distribuciones"
 msgid "The keyboard's layout button (or pressing the right stick) switches between the layouts enabled here."
 msgstr "El botón de distribución del teclado (o pulsar el stick derecho) cambia entre las distribuciones activadas aquí."
 
-#: shell/src/settings_language_ui.rs:105
-msgid "Restarting…"
-msgstr "Reiniciando…"
-
 #: shell/src/settings_language_ui.rs:117
 msgid "Could not switch to the system default language. Try again in a moment."
 msgstr "No se pudo cambiar al idioma predeterminado del sistema. Inténtalo de nuevo en un momento."
@@ -1419,7 +1716,7 @@ msgstr "No se pudo cambiar al idioma predeterminado del sistema. Inténtalo de n
 msgid "Could not restart. The new language will be used next time the device starts."
 msgstr "No se pudo reiniciar. El idioma nuevo se usará la próxima vez que arranque el dispositivo."
 
-#: shell/src/settings_language_ui.rs:136 shell/src/settings_ui.rs:59
+#: shell/src/settings_language_ui.rs:136 shell/src/settings_ui.rs:60
 msgid "Language"
 msgstr "Idioma"
 
@@ -1502,7 +1799,7 @@ msgstr "Ocultar contraseña"
 msgid "Connect"
 msgstr "Conectar"
 
-#: shell/src/settings_network_ui.rs:363
+#: shell/src/settings_network_ui.rs:363 shell/src/settings_security_ui.rs:150
 msgid "Cancel"
 msgstr "Cancelar"
 
@@ -1628,6 +1925,42 @@ msgstr "Bajar límite de carga"
 msgid "Charge Limit Up"
 msgstr "Subir límite de carga"
 
+#: shell/src/settings_security_ui.rs:66
+msgid "A PIN is set. It is asked for when the device wakes from sleep or starts up."
+msgstr "Hay un PIN configurado. Se solicita cuando el dispositivo se reactiva o arranca."
+
+#: shell/src/settings_security_ui.rs:68
+msgid "No PIN is set. Anyone holding the device can use it."
+msgstr "No hay ningún PIN configurado. Cualquiera que tenga el dispositivo puede usarlo."
+
+#: shell/src/settings_security_ui.rs:104
+msgid "Enter your current PIN"
+msgstr "Introduce tu PIN actual"
+
+#: shell/src/settings_security_ui.rs:125
+msgid "Couldn't remove the PIN"
+msgstr "No se pudo eliminar el PIN"
+
+#: shell/src/settings_security_ui.rs:133
+msgid "Device PIN"
+msgstr "PIN del dispositivo"
+
+#: shell/src/settings_security_ui.rs:136
+msgid "Set a PIN"
+msgstr "Configurar un PIN"
+
+#: shell/src/settings_security_ui.rs:137
+msgid "Change PIN"
+msgstr "Cambiar PIN"
+
+#: shell/src/settings_security_ui.rs:138
+msgid "Remove PIN"
+msgstr "Eliminar PIN"
+
+#: shell/src/settings_security_ui.rs:143
+msgid "The lock screen covers games too, but a game keeps running underneath it. Forgot the PIN? See the troubleshooting chapter of the user guide."
+msgstr "La pantalla de bloqueo también cubre los juegos, pero el juego sigue ejecutándose debajo. ¿Olvidaste el PIN? Consulta el capítulo de solución de problemas de la guía de usuario."
+
 #: shell/src/settings_time_ui.rs:87
 msgid "Clock: 12-hour"
 msgstr "Reloj: 12 horas"
@@ -1684,39 +2017,34 @@ msgstr "Escribe para filtrar, p. ej. «denver» o «europe»…"
 msgid "Enter the date as YYYY-MM-DD and time as HH:MM."
 msgstr "Introduce la fecha como YYYY-MM-DD y la hora como HH:MM."
 
-#: shell/src/settings_ui.rs:53
+#: shell/src/settings_ui.rs:54
 msgid "About"
 msgstr "Acerca de"
 
-#: shell/src/settings_ui.rs:54
+#: shell/src/settings_ui.rs:55
 msgid "Network"
 msgstr "Red"
 
-#: shell/src/settings_ui.rs:56
+#: shell/src/settings_ui.rs:57
 msgid "Display"
 msgstr "Pantalla"
 
-#: shell/src/settings_ui.rs:57
+#: shell/src/settings_ui.rs:58
 msgid "Audio"
 msgstr "Audio"
 
-#: shell/src/settings_ui.rs:58
+#: shell/src/settings_ui.rs:59
 msgid "Time"
 msgstr "Hora"
 
-#: shell/src/settings_ui.rs:60
-msgid "Keyboard"
-msgstr "Teclado"
+#: shell/src/settings_ui.rs:62
+msgid "Security"
+msgstr "Seguridad"
 
-#: shell/src/settings_ui.rs:198
+#: shell/src/settings_ui.rs:201
 msgctxt "hint bar"
 msgid "Keyboard"
 msgstr "Teclado"
-
-#: shell/src/settings_ui.rs:537
-msgctxt "hint bar"
-msgid "Back"
-msgstr "Atrás"
 
 #: shell/src/snapd_client.rs:68
 #, rust-format
