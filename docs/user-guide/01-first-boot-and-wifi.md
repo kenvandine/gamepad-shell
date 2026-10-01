@@ -57,6 +57,12 @@ picks up where it left off.
 > first setup screen, with the language list; and
 > `screenshots/55-setup-pin.png` — the PIN screen with its number pad.
 
+> 🖼️ **Screenshot needed:** `screenshots/61-setup-keyboard.png` — the
+> Keyboard setup screen, with the current language's layout already
+> turned on; and `screenshots/62-setup-wifi.png` — the Connect to Wi-Fi
+> setup screen (same Wi-Fi list as Settings, with the Continue/Skip
+> buttons around it).
+
 > 🖼️ **Screenshot needed:** `screenshots/56-setup-timezone.png` — the
 > Time Zone setup screen, showing the current-zone label and the
 > filterable zone list.
