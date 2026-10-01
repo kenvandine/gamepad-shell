@@ -833,9 +833,15 @@ parts:
     # shallow clone); --dirty marks local uncommitted builds.
     # safe.directory: the project is mounted into the build container
     # owned by a different uid, which git otherwise refuses to read.
+    # craftctl only lets `version` be set once, and an incremental build
+    # restores it from the previous pull's state before re-running this
+    # scriptlet (source: . is always outdated), so only set it if unset -
+    # `snapcraft clean compositor` to pick up a newer describe locally.
     override-pull: |
       craftctl default
-      craftctl set version="$(git -c safe.directory='*' -C "$CRAFT_PROJECT_DIR" describe --tags --always --dirty)"
+      if [ -z "$(craftctl get version)" ]; then
+        craftctl set version="$(git -c safe.directory='*' -C "$CRAFT_PROJECT_DIR" describe --tags --always --dirty)"
+      fi
     meson-parameters:
       - --prefix=/usr
       - --sysconfdir=/etc
