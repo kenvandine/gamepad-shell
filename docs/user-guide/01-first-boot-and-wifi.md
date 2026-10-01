@@ -22,55 +22,62 @@ Setup runs only once. It walks you through these screens, in order:
    on screen, the shell restarts in it (this takes a few seconds) and
    carries on from the next screen. Games and apps you start later use
    it too.
+
+![the first setup screen, with every language listed in its own name.](screenshots/54-setup-language.png)
+
 2. **Keyboard.** The on-screen keyboard starts with the layout for your
    language, already turned on. Turn on any other layouts you also type
    in, then select **Continue**. You can change these later in
    **Settings > Keyboard**.
+
+![the Keyboard setup screen, with the current language's layout already turned on.](screenshots/61-setup-keyboard.png)
+
 3. **Connect to Wi-Fi.** The same Wi-Fi list as in Settings: pick your
    network, type its password with the on-screen keyboard, and select
    **Continue** once you're connected. Select **Skip** to do it later
    (see [Connecting to Wi-Fi](#connecting-to-wi-fi) below). This screen
    is left out entirely if the device is already online — for example
    over a network cable.
+
+![the Connect to Wi-Fi setup screen, the same Wi-Fi list as in Settings with Continue/Skip buttons around it.](screenshots/62-setup-wifi.png)
+
 4. **Time Zone.** If the device connected to Wi-Fi above, its time zone
    is already guessed from your connection — double-check it's right, or
    type to filter the list and pick a different one, then select
    **Continue**.
+
+> 🖼️ **Screenshot needed:** `screenshots/56-setup-timezone.png` — the
+> Time Zone setup screen, showing the current-zone label and the
+> filterable zone list.
+
 5. **Protect this device.** Choose a 4–8 digit **PIN** using the number
    pad on screen, then enter it again to confirm. From then on the PIN
    is asked for whenever the screen wakes up — including from being idly
    blanked for a few minutes, not just a real suspend — or the device
    starts up. See [Your device PIN](#your-device-pin) below. Select
    **Skip** if you'd rather not use one.
+
+![the PIN setup screen with its number pad.](screenshots/55-setup-pin.png)
+
 6. **Quick Tour.** A few pages on the controls: moving around Home, the
    Guide button, touchscreen swipes, and installing games from the
    **Ubuntu Store**. Turn pages with **Next** (or **LB** / **RB**), or
    select **Skip Tour**. [Chapter 3](03-navigating-the-shell.md) and
    [Chapter 8](08-installing-games.md) cover the same ground in more
    detail.
+
+![Quick Tour page 1: moving around Home.](screenshots/57-setup-tour-1.png)
+
+![Quick Tour page 2: the Guide button.](screenshots/58-setup-tour-2.png)
+
+![Quick Tour page 3: touchscreen swipes.](screenshots/59-setup-tour-3.png)
+
+![Quick Tour page 4: installing games from the Ubuntu Store.](screenshots/60-setup-tour-4.png)
+
 7. **You're All Set.** Select **Start Playing** to reach the Home screen.
 
 If the device restarts or runs out of battery partway through, setup
 picks up where it left off.
-
-> 🖼️ **Screenshot needed:** `screenshots/54-setup-language.png` — the
-> first setup screen, with the language list; and
-> `screenshots/55-setup-pin.png` — the PIN screen with its number pad.
-
-> 🖼️ **Screenshot needed:** `screenshots/61-setup-keyboard.png` — the
-> Keyboard setup screen, with the current language's layout already
-> turned on; and `screenshots/62-setup-wifi.png` — the Connect to Wi-Fi
-> setup screen (same Wi-Fi list as Settings, with the Continue/Skip
-> buttons around it).
-
-> 🖼️ **Screenshot needed:** `screenshots/56-setup-timezone.png` — the
-> Time Zone setup screen, showing the current-zone label and the
-> filterable zone list.
-
-> 🖼️ **Screenshots needed:** `screenshots/57-setup-tour-1.png` through
-> `screenshots/60-setup-tour-4.png` — one per Quick Tour page (moving
-> around Home, the Guide button, touchscreen swipes, installing games
-> from the Ubuntu Store).
 
 ![the Home screen exactly as it appears right after first-time setup, before any apps have been installed.](screenshots/02-home-screen-first-boot.png)
 
