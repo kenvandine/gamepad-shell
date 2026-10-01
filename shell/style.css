@@ -1561,12 +1561,21 @@ button.settings-choice-tile.current .settings-option-description {
   color: @shell_fg_dim;
 }
 
+/* No font-size here used to mean GTK's default (desktop-sized) entry
+ * text - the same "reads small against this shell's deliberately
+ * oversized arm's-length chrome" gap `.settings-list-row-title`'s
+ * comment already covers for row labels, just never fixed for text
+ * entry - every filter field (Wi-Fi, time zone, Bluetooth, app search)
+ * and the Wi-Fi password field share this one class, so the fix is
+ * here rather than per-field. Placeholder text inherits this size too,
+ * with no separate rule needed. */
 entry.settings-entry {
   padding: 10px 14px;
   border-radius: 12px;
   border: 2px solid alpha(#FFFFFF, 0.14);
   background-color: alpha(#1B0D16, 0.58);
   color: @shell_fg;
+  font-size: 17px;
 }
 
 entry.settings-entry.selected,

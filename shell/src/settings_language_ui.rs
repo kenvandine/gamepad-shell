@@ -65,6 +65,7 @@ pub fn row(badge: &str, name: &str) -> (gtk::Button, gtk::Image) {
     row.append(&check);
     button.set_child(Some(&row));
     button.add_css_class("settings-option-row");
+    button.add_css_class("settings-list-row");
     button.set_hexpand(true);
     (button, check)
 }
@@ -155,14 +156,19 @@ pub fn build_language_settings_page() -> gtk::Widget {
     content.append(&restart_box);
 
     let mut rows = Vec::new();
+    // Same boxed-list card as Wi-Fi/time zone - see style.css's
+    // `.settings-boxed-list` comment.
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    list.add_css_class("settings-boxed-list");
     let (button, check) = row("\u{2699}", &gettext("System Default"));
-    content.append(&button);
+    list.append(&button);
     rows.push(("", button, check));
     for language in LANGUAGES {
         let (button, check) = row(language.badge, language.name);
-        content.append(&button);
+        list.append(&button);
         rows.push((language.tag, button, check));
     }
+    content.append(&list);
 
     content.append(&description(&gettext(
         "Translations are machine-generated drafts and may contain mistakes.",

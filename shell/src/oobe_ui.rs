@@ -136,9 +136,17 @@ fn page(heading: &str, text: &str, body: &impl IsA<gtk::Widget>) -> gtk::Box {
     page
 }
 
+/// A single rounded card of rows, same `.settings-boxed-list` widget as
+/// the Wi-Fi network list and time zone list use - zero inter-row
+/// spacing so the hairline dividers and first/last-child corner
+/// rounding in style.css read as one list, not a stack of separate
+/// pills. Rows must carry `settings-list-row` (see
+/// settings_language_ui::row(), and the layout row builders here and in
+/// settings_keyboard_ui.rs) for that CSS to apply.
 fn list_box() -> gtk::Box {
-    let list = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
     list.add_css_class("oobe-list");
+    list.add_css_class("settings-boxed-list");
     list.set_halign(gtk::Align::Center);
     list.set_width_request(560);
     list
@@ -196,9 +204,6 @@ pub fn build(app: &adw::Application) -> Rc<Oobe> {
 
     // ---- keyboard
     let layouts = list_box();
-    let keyboard_next = action_button(&gettext("Continue"));
-    keyboard_next.add_css_class("suggested-action");
-    layouts.append(&keyboard_next);
     let mut layout_rows = Vec::new();
     for layout in layout::all() {
         let button = gtk::Button::new();
@@ -220,14 +225,24 @@ pub fn build(app: &adw::Application) -> Rc<Oobe> {
         row.append(&check);
         button.set_child(Some(&row));
         button.add_css_class("settings-option-row");
+        button.add_css_class("settings-list-row");
         layouts.append(&button);
         layout_rows.push((layout.id, button, check, state));
     }
+    // Continue lives outside the card now that `layouts` is a single
+    // boxed-list - it was only ever the list's first child because
+    // list_box() used to be a plain stack of individually-bordered
+    // pills, where that didn't matter visually.
+    let keyboard_next = action_button(&gettext("Continue"));
+    keyboard_next.add_css_class("suggested-action");
+    let keyboard_body = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    keyboard_body.append(&keyboard_next);
+    keyboard_body.append(&scrolled(&layouts));
     stack.add_named(
         &page(
             &gettext("Keyboard"),
             &gettext("The on-screen keyboard starts with the layout for your language. Turn on any others you also type in - the keyboard can switch between them."),
-            &scrolled(&layouts),
+            &keyboard_body,
         ),
         Some(Step::Keyboard.nick()),
     );
@@ -273,10 +288,16 @@ pub fn build(app: &adw::Application) -> Rc<Oobe> {
     timezone_body.append(&timezone_continue);
     timezone_body.append(&timezone_filter);
     timezone_body.append(&scrolled(&timezone_list));
+    // Same width cap as the network page's clamp above - full screen width
+    // read as a wall of rows, not a page, once there were 400+ of them.
+    let timezone_clamp = adw::Clamp::new();
+    timezone_clamp.set_maximum_size(760);
+    timezone_clamp.set_child(Some(&timezone_body));
+    timezone_clamp.set_vexpand(true);
     let timezone = page(
         &gettext("Time Zone"),
         &gettext("We've set this automatically where possible. Pick a different one if it's wrong, or continue."),
-        &timezone_body,
+        &timezone_clamp,
     );
     let timezone_osk = EmbeddedOsk::new(false);
     // Same overlay pattern as the network page above.

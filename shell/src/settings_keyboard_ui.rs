@@ -130,6 +130,10 @@ pub fn build_keyboard_settings_page() -> (gtk::Widget, EmbeddedOsk) {
         "The keyboard's layout button (or pressing the right stick) switches between the layouts enabled here.",
     )));
     let mut layout_rows = Vec::new();
+    // Same boxed-list card as Wi-Fi/time zone - see style.css's
+    // `.settings-boxed-list` comment.
+    let layouts_list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    layouts_list.add_css_class("settings-boxed-list");
     for layout in layout::all() {
         let button = gtk::Button::new();
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
@@ -145,10 +149,12 @@ pub fn build_keyboard_settings_page() -> (gtk::Widget, EmbeddedOsk) {
         row.append(&check);
         button.set_child(Some(&row));
         button.add_css_class("settings-option-row");
+        button.add_css_class("settings-list-row");
         button.set_hexpand(true);
-        content.append(&button);
+        layouts_list.append(&button);
         layout_rows.push((layout.id, button, check));
     }
+    content.append(&layouts_list);
 
     // ---- controller help
     content.append(&section_title(&gettext("Controller")));
