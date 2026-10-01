@@ -141,9 +141,6 @@ changed from the Quick Access Menu's Performance tab or from
 
 ![a game running with the corner Performance HUD visible.](screenshots/19-performance-hud.png)
 
-> 🖼️ **Screenshot needed:** `screenshots/19-performance-hud.png` — a game
-> running with the corner Performance HUD visible.
-
 ## The on-screen keyboard
 
 Whenever you need to type — a Steam login, a chat message, a game's
