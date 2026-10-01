@@ -267,17 +267,20 @@ plugs:
       - /sys/devices/virtual/firmware-attributes
     write:
       - /sys/devices/virtual/firmware-attributes
-  # gamepadd's TDP control (gamepadd/src/rapl.rs) - same
-  # system-files escape hatch and same "not yet confirmed on a real
-  # boot" caveat as backlight-control just above. Granted to the
-  # gamepadd app below, not gamepad-shell itself - see that app's
-  # own plugs: list.
+  # gamepadd's Intel TDP control (gamepadd/src/rapl.rs, the MSI Claw's
+  # backend). Like /sys/class/firmware-attributes above, /sys/class/
+  # powercap is only a symlink farm - AppArmor checks the resolved
+  # /sys/devices/virtual/powercap path (both the intel-rapl MSR and
+  # intel-rapl-mmio zones live there), so that is what write has to
+  # name. Granted to the gamepadd app below, not gamepad-shell itself -
+  # see that app's own plugs: list.
   rapl-control:
     interface: system-files
     read:
       - /sys/class/powercap
+      - /sys/devices/virtual/powercap
     write:
-      - /sys/class/powercap
+      - /sys/devices/virtual/powercap
   # gamepadd's AMD TDP backend (gamepadd/src/ryzenadj.rs) - ryzenadj
   # itself needs to open /dev/cpu/*/msr to talk to the SMU. Same
   # system-files escape hatch as the two plugs above; unlike them, this

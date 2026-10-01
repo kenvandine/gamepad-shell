@@ -63,10 +63,16 @@ history covers (Quick Access Menu, TDP control).
 - [ ] On real Intel hardware: confirm `gamepad-shell:rapl-control` is
       connected (`snap connections gamepad-shell`), then confirm the TDP
       stepper in Settings > Performance and the QAM's Performance tab
-      both move `/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw`
-      by the expected amount, clamped to whatever `constraint_0_min_power_uw`/
-      `constraint_0_max_power_uw` (or `gamepadd`'s 5-45W fallback) actually
-      allows.
+      both move the `long_term` (PL1) `constraint_N_power_limit_uw` of
+      *every* package zone - `/sys/class/powercap/intel-rapl:0` and, on
+      Meteor/Lunar Lake (MSI Claw), `intel-rapl-mmio:0` too - by the
+      expected amount, clamped to whatever `constraint_N_min_power_uw`/
+      `constraint_N_max_power_uw` (or `gamepadd`'s 5-45W fallback) actually
+      allows, with `short_term` (PL2) following at its original headroom.
+      Check `journalctl` for AppArmor denials on
+      `/sys/devices/virtual/powercap` (the resolved path the plug grants),
+      and re-check both zones after an AC plug/unplug in case the EC
+      rewrites MMIO.
 - [ ] On real AMD hardware: confirm `ryzenadj` actually builds and stages
       correctly (`snap/snapcraft.yaml`'s `ryzenadj` part - flagged in its
       own comment as the least-verified part of this entire change),

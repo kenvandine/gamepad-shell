@@ -13,7 +13,7 @@
 use std::fs;
 
 use crate::lenovo_wmi::LenovoWmi;
-use crate::rapl::RaplZone;
+use crate::rapl::Rapl;
 use crate::ryzenadj::RyzenAdj;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,7 +49,7 @@ pub enum Backend {
     /// vendor-specific backends below whenever present, see
     /// lenovo_wmi.rs's module doc comment.
     LenovoWmi(LenovoWmi),
-    IntelRapl(RaplZone),
+    IntelRapl(Rapl),
     AmdRyzenadj(RyzenAdj),
     /// No supported backend on this hardware - either an unrecognized
     /// CPU vendor, or the expected interface (a RAPL package zone /
@@ -66,7 +66,7 @@ impl Backend {
         let backend = LenovoWmi::detect()
             .map(Backend::LenovoWmi)
             .or_else(|| match vendor {
-                Vendor::Intel => RaplZone::detect().map(Backend::IntelRapl),
+                Vendor::Intel => Rapl::detect().map(Backend::IntelRapl),
                 Vendor::Amd => RyzenAdj::detect().map(Backend::AmdRyzenadj),
                 Vendor::Unknown => None,
             })
@@ -89,7 +89,7 @@ impl Backend {
     pub fn bounds_watts(&self) -> Option<(u32, u32)> {
         match self {
             Backend::LenovoWmi(wmi) => Some(wmi.bounds_watts()),
-            Backend::IntelRapl(zone) => Some(zone.bounds_watts()),
+            Backend::IntelRapl(rapl) => Some(rapl.bounds_watts()),
             Backend::AmdRyzenadj(adj) => Some(adj.bounds_watts()),
             Backend::Unavailable => None,
         }
@@ -98,7 +98,7 @@ impl Backend {
     pub fn current_watts(&self) -> Option<u32> {
         match self {
             Backend::LenovoWmi(wmi) => wmi.current_watts(),
-            Backend::IntelRapl(zone) => zone.current_watts(),
+            Backend::IntelRapl(rapl) => rapl.current_watts(),
             Backend::AmdRyzenadj(adj) => adj.current_watts(),
             Backend::Unavailable => None,
         }
@@ -107,7 +107,7 @@ impl Backend {
     pub fn set_watts(&self, watts: u32) -> Result<(), String> {
         match self {
             Backend::LenovoWmi(wmi) => wmi.set_watts(watts),
-            Backend::IntelRapl(zone) => zone.set_watts(watts).map_err(|error| error.to_string()),
+            Backend::IntelRapl(rapl) => rapl.set_watts(watts),
             Backend::AmdRyzenadj(adj) => adj.set_watts(watts),
             Backend::Unavailable => Err("no supported TDP backend on this hardware".to_string()),
         }
