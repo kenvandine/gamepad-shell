@@ -1404,6 +1404,82 @@ button.settings-option-row:focus {
   outline: none;
 }
 
+/* A tidy single card for the genuinely open-ended lists picked from by
+ * tapping a row - Wi-Fi networks and time zones. Added alongside (not
+ * instead of) button.settings-option-row, so every row keeps that
+ * class's exact widget/focus/activation machinery (d-pad child_focus(),
+ * PadButton::A's emit_clicked(), etc.) - only the paint changes, from a
+ * stack of individually-bordered full-width pills to one rounded card
+ * (`.settings-boxed-list`, wrapping the row container) with hairline
+ * separators between rows, closer to a native list/selector.
+ */
+.settings-boxed-list {
+  background-color: alpha(#1B0D16, 0.58);
+  border: 2px solid alpha(#FFFFFF, 0.10);
+  border-radius: 14px;
+  padding: 2px;
+}
+
+button.settings-option-row.settings-list-row {
+  margin: 0;
+  padding: 14px 18px;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
+  border-bottom: 1px solid alpha(#FFFFFF, 0.08);
+  font-size: 15px;
+  transition: background-color 120ms ease-out;
+}
+
+.settings-boxed-list > button.settings-list-row:first-child {
+  border-top-left-radius: 12px;
+  border-top-right-radius: 12px;
+}
+
+.settings-boxed-list > button.settings-list-row:last-child {
+  border-bottom: none;
+  border-bottom-left-radius: 12px;
+  border-bottom-right-radius: 12px;
+}
+
+button.settings-option-row.settings-list-row:hover {
+  background-color: alpha(#FFFFFF, 0.07);
+}
+
+button.settings-option-row.settings-list-row.current {
+  background-color: alpha(@ubuntu_orange, 0.16);
+  box-shadow: inset 4px 0 0 0 @ubuntu_orange;
+}
+
+button.settings-option-row.settings-list-row:focus {
+  background-color: alpha(@ubuntu_orange, 0.22);
+  box-shadow: inset 4px 0 0 0 @ubuntu_orange;
+  outline: none;
+}
+
+/* The row's main label - plain text otherwise inherits GTK's default
+ * (desktop-sized) font, which reads small against this shell's
+ * deliberately oversized "arm's length" chrome everywhere else. */
+.settings-list-row-title {
+  font-size: 16px;
+  color: @shell_fg;
+}
+
+/* Wi-Fi's lock/signal-strength icons: button.settings-option-row image
+ * above hides icons by default (that rule exists for the check-style
+ * icon other rows - language, keyboard layout - only reveal when
+ * current), so a list row with always-relevant informational icons
+ * opts back in explicitly. */
+button.settings-list-row image.settings-list-row-icon {
+  color: @shell_fg_dim;
+  -gtk-icon-filter: none;
+}
+
+button.settings-list-row.current image.settings-list-row-icon {
+  color: @ubuntu_orange_bright;
+}
+
 /* A small fixed-choice picker (Display's layout picker, Performance's HUD
  * corner picker) - the same launcher-card language as button.app-card /
  * button.settings-tile, since picking one of a short known set reads more

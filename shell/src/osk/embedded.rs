@@ -289,8 +289,21 @@ impl EmbeddedOsk {
     /// way somewhere else (that used to hijack the next Down press - see
     /// settings_network_ui.rs's history). A controller's A on a focused
     /// entry reaches `show_for()` through the page's router instead.
+    ///
+    /// `Capture`, not GTK's default `Bubble`: an `Entry`/`Text` already
+    /// runs its own built-in click gesture (placing the caret, starting a
+    /// selection drag) at target/bubble phase, and on a real touchscreen
+    /// that one reliably wins the sequence before a same-phase gesture
+    /// added later - via `add_controller()`, same as this - ever sees the
+    /// press (confirmed live: A/mouse-click opened the keyboard, a finger
+    /// tap on the same field did nothing). Capture phase runs top-down,
+    /// before target/bubble, so this always gets first look at the press
+    /// regardless; it only reads the event to show the keyboard and
+    /// never claims or denies the sequence, so the entry's own caret/
+    /// selection handling afterward is unaffected.
     pub fn attach(&self, entry: &impl IsA<gtk::Editable>) {
         let gesture = gtk::GestureClick::new();
+        gesture.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&self.0);
         let editable: gtk::Editable = entry.clone().upcast();
         let target = editable.clone();

@@ -266,7 +266,8 @@ pub fn build(app: &adw::Application) -> Rc<Oobe> {
     timezone_filter.set_placeholder_text(Some(&gettext("Type to filter, e.g. \u{201c}denver\u{201d} or \u{201c}europe\u{201d}\u{2026}")));
     timezone_filter.add_css_class("settings-entry");
     timezone_filter.set_input_hints(gtk::InputHints::NO_SPELLCHECK);
-    let timezone_list = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let timezone_list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    timezone_list.add_css_class("settings-boxed-list");
     let timezone_body = gtk::Box::new(gtk::Orientation::Vertical, 10);
     timezone_body.append(&timezone_current);
     timezone_body.append(&timezone_continue);
@@ -887,6 +888,7 @@ impl Oobe {
         for name in matches {
             let button = gtk::Button::with_label(name);
             button.add_css_class("settings-option-row");
+            button.add_css_class("settings-list-row");
             button.set_halign(gtk::Align::Fill);
             // Doubles as the "which row is this" lookup
             // refresh_timezone_current() walks - same trick as

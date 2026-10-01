@@ -138,6 +138,7 @@ fn apply_tz_filter(state: &Rc<TimePageState>) {
     for name in matches {
         let button = gtk::Button::with_label(name);
         button.add_css_class("settings-option-row");
+        button.add_css_class("settings-list-row");
         button.set_halign(gtk::Align::Fill);
         // Doubles as the "which row is this" lookup mark_timezone_selected()
         // walks; GtkWidget's name serves that purpose without needing a
@@ -252,7 +253,8 @@ pub fn build_time_settings_page() -> (gtk::Widget, EmbeddedOsk) {
     tz_filter_entry.add_css_class("settings-entry");
     tz_section.append(&tz_filter_entry);
 
-    let tz_list = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let tz_list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    tz_list.add_css_class("settings-boxed-list");
     tz_section.append(&tz_list);
 
     content.append(&tz_section);

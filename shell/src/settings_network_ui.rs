@@ -133,6 +133,7 @@ fn build_ap_row(state: &Rc<NetworkPageState>, ap: &AccessPointInfo) -> gtk::Butt
 
     let label_text = if ap.ssid.is_empty() { gettext("(hidden network)") } else { ap.ssid.clone() };
     let label = gtk::Label::new(Some(&label_text));
+    label.add_css_class("settings-list-row-title");
     label.set_halign(gtk::Align::Start);
     label.set_hexpand(true);
     row.append(&label);
@@ -144,13 +145,18 @@ fn build_ap_row(state: &Rc<NetworkPageState>, ap: &AccessPointInfo) -> gtk::Butt
     }
 
     if ap.security != ApSecurity::Open {
-        row.append(&gtk::Image::from_icon_name("network-wireless-encrypted-symbolic"));
+        let lock = gtk::Image::from_icon_name("network-wireless-encrypted-symbolic");
+        lock.add_css_class("settings-list-row-icon");
+        row.append(&lock);
     }
 
-    row.append(&gtk::Image::from_icon_name(gp_shell::network_manager::strength_icon_name(ap.strength)));
+    let strength = gtk::Image::from_icon_name(gp_shell::network_manager::strength_icon_name(ap.strength));
+    strength.add_css_class("settings-list-row-icon");
+    row.append(&strength);
 
     button.set_child(Some(&row));
     button.add_css_class("settings-option-row");
+    button.add_css_class("settings-list-row");
     if ap.active {
         button.add_css_class("current");
         button.set_tooltip_text(Some(&gettext("Forget this network")));
@@ -305,7 +311,8 @@ fn build_wifi_page(state_slot: &Rc<RefCell<Option<Rc<NetworkPageState>>>>) -> Wi
     wifi_filter_entry.add_css_class("settings-entry");
     page.append(&wifi_filter_entry);
 
-    let wifi_list = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let wifi_list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    wifi_list.add_css_class("settings-boxed-list");
     page.append(&wifi_list);
 
     let wifi_connect_title = gtk::Label::new(Some(""));
