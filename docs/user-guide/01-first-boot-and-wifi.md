@@ -102,6 +102,10 @@ To set, change or remove your PIN later, open **Settings > Security**
 (changing or removing it asks for the current PIN first). Forgotten your
 PIN? See [Troubleshooting](07-troubleshooting.md#i-forgot-my-device-pin).
 
+> 🖼️ **Screenshot needed:** `screenshots/63-settings-security.png` — the
+> Settings > Security page, showing the "A PIN is set" status and the
+> Change/Remove PIN buttons.
+
 ## Opening Settings
 
 1. Look at the top of the screen for the status bar (clock, battery,

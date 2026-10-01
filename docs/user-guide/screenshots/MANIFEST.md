@@ -73,6 +73,7 @@ regular photos are fine for the hardware/button close-ups.
 | 60 | `60-setup-tour-4.png` | Ch. 1 | Quick Tour page 4: installing games from the Ubuntu Store |
 | 61 | `61-setup-keyboard.png` | Ch. 1 | Setup Keyboard screen, with the current language's layout already turned on |
 | 62 | `62-setup-wifi.png` | Ch. 1 | Setup Connect to Wi-Fi screen (same Wi-Fi list as Settings, Continue/Skip buttons around it) |
+| 63 | `63-settings-security.png` | Ch. 1 | Settings > Security page: "A PIN is set" status with the Change/Remove PIN buttons visible |
 
 ## Tips for consistent-looking shots
 
