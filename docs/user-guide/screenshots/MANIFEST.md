@@ -74,6 +74,7 @@ regular photos are fine for the hardware/button close-ups.
 | 61 | `61-setup-keyboard.png` | Ch. 1 | Setup Keyboard screen, with the current language's layout already turned on |
 | 62 | `62-setup-wifi.png` | Ch. 1 | Setup Connect to Wi-Fi screen (same Wi-Fi list as Settings, Continue/Skip buttons around it) |
 | 63 | `63-settings-security.png` | Ch. 1 | Settings > Security page: "A PIN is set" status with the Change/Remove PIN buttons visible |
+| 64 | `64-settings-display.png` | Ch. 7 | Settings > Display page, showing the list of pre-configured resolution/refresh rate options |
 
 ## Tips for consistent-looking shots
 
