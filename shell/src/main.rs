@@ -113,6 +113,15 @@ const POINTER_IDLE_HIDE: Duration = Duration::from_millis(3000);
 /// full suspend is not, so this only kicks in once it is very likely the
 /// user actually walked away rather than just paused to read something.
 const AUTO_SUSPEND_IDLE: Duration = Duration::from_secs(15 * 60);
+/// How long the shell sits idle before showing the lock screen if a PIN
+/// is set - see `reset_blank_lock_timer()`. Kept equal to
+/// `MIR_SERVER_IDLE_TIMEOUT` (gamepad-session.in) on purpose: that is the
+/// point the display itself goes blank, and a blanked-then-woken screen
+/// must demand the PIN exactly like a real suspend/resume does, not sit
+/// there already unlocked underneath. If the two drift apart, update
+/// both: an unlocked screen going blank is a worse gap than the lock
+/// screen appearing a few seconds before or after the blank does.
+const BLANK_LOCK_IDLE: Duration = Duration::from_secs(300);
 /// How long the lock screen gets to reach the display before the sleep
 /// inhibitor is released - see `wire_modals()`.
 const LOCK_BEFORE_SLEEP: Duration = Duration::from_millis(250);
@@ -327,6 +336,10 @@ struct ShellState {
     /// comment. `None` while a game/app owns the screen, since we never
     /// want to auto-suspend out from under one.
     auto_suspend_source: RefCell<Option<glib::SourceId>>,
+    /// Armed by `reset_blank_lock_timer()` on the same schedule as
+    /// `auto_suspend_source` above, just shorter - see that function's own
+    /// doc comment.
+    blank_lock_source: RefCell<Option<glib::SourceId>>,
     /// Desktop-file ids of apps that handle raw gamepad input natively
     /// and should not receive keyboard/pointer emulation - see
     /// `gp_shell::native_gamepad`.
@@ -735,6 +748,7 @@ fn activate_main_ui(app: &adw::Application) {
         pointer_y: Cell::new(height as f64 / 2.0),
         pointer_idle_source: RefCell::new(None),
         auto_suspend_source: RefCell::new(None),
+        blank_lock_source: RefCell::new(None),
         native_gamepad_ids,
         list_monitor: RefCell::new(None),
         list_reload_source: RefCell::new(None),
@@ -850,6 +864,7 @@ fn activate_main_ui(app: &adw::Application) {
     wire_focus_highlight(&state);
     wire_channels(&state, ipc_events, gamepad_events);
     reset_auto_suspend_timer(&state);
+    reset_blank_lock_timer(&state);
 
     // Same order as C's on_activate(): build everything, then show.
     show_overlay(&state, View::Home);
@@ -967,6 +982,7 @@ fn leave_modal(state: &Rc<ShellState>) {
         show_overlay(state, View::Home);
     }
     reset_auto_suspend_timer(state);
+    reset_blank_lock_timer(state);
 }
 
 // -------------------------------------------------------------- interaction
@@ -996,6 +1012,7 @@ fn set_apps_running(state: &Rc<ShellState>, running: bool) {
     // changes - see `reset_auto_suspend_timer()`'s own doc comment.
     if was_running != running {
         reset_auto_suspend_timer(state);
+        reset_blank_lock_timer(state);
         sync_hud_visibility(state);
     }
 }
@@ -1026,6 +1043,32 @@ fn reset_auto_suspend_timer(state: &Rc<ShellState>) {
         reset_auto_suspend_timer(&timer_state);
     });
     *state.auto_suspend_source.borrow_mut() = Some(source);
+}
+
+/// (Re)arms the idle-lock timer: same gating and reset schedule as
+/// `reset_auto_suspend_timer()` (called from the same places - see that
+/// function's own doc comment - plus `handle_gamepad_event()` directly,
+/// since the lock screen's own PIN-pad button presses must rearm this one
+/// too, not just unlock), but `BLANK_LOCK_IDLE` instead of
+/// `AUTO_SUSPEND_IDLE` and `lock_device()` alone, no `power::suspend()`.
+/// `lock_device()` is a no-op without a PIN set, so this costs nothing on
+/// a device with none. Doesn't re-arm itself once fired (unlike the
+/// suspend timer): `lock_device()` leaves the screen locked, and the next
+/// real input - entering the PIN or otherwise - naturally calls this
+/// again via `handle_gamepad_event()`.
+fn reset_blank_lock_timer(state: &Rc<ShellState>) {
+    if let Some(source) = state.blank_lock_source.borrow_mut().take() {
+        source.remove();
+    }
+    if state.apps_running.get() {
+        return;
+    }
+    let timer_state = state.clone();
+    let source = glib::source::timeout_add_local_once(BLANK_LOCK_IDLE, move || {
+        timer_state.blank_lock_source.borrow_mut().take();
+        lock_device(&timer_state);
+    });
+    *state.blank_lock_source.borrow_mut() = Some(source);
 }
 
 /// Polls the ipc/gamepad background threads' channels on the GTK main
@@ -1225,6 +1268,7 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     // one - counting it again here would just double-reset the timer.
     if !matches!(event, GamepadEvent::KindChanged | GamepadEvent::DevicesChanged | GamepadEvent::MsiClawDriftDetected) {
         reset_auto_suspend_timer(state);
+        reset_blank_lock_timer(state);
     }
 
     let (button, pressed) = match event {

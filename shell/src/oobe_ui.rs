@@ -298,7 +298,7 @@ pub fn build(app: &adw::Application) -> Rc<Oobe> {
     stack.add_named(
         &page(
             &gettext("Protect this device"),
-            &gettext("Choose a PIN to unlock the device when it wakes from sleep or starts up. You can change or remove it later in Settings > Security."),
+            &gettext("Choose a PIN to unlock the device whenever the screen wakes up or it starts up. You can change or remove it later in Settings > Security."),
             &pin_body,
         ),
         Some(Step::Pin.nick()),

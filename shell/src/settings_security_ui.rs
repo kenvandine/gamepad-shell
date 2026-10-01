@@ -1,7 +1,8 @@
 // Gamepad Shell - Settings: Security page (GTK widget)
 //
 // Sets, changes or removes the device PIN (see device_pin.rs) that the
-// lock screen asks for when the device wakes from sleep or starts up.
+// lock screen asks for whenever the screen wakes up (including from a
+// blanked/idle screen, not just a real suspend) or the device starts up.
 // Changing or removing it first asks for the current one - through the
 // same persisted wrong-attempt backoff as the lock screen, so this page
 // is not a way around it on a device someone left unlocked.
@@ -73,7 +74,7 @@ fn option_button(text: &str) -> gtk::Button {
 fn refresh(state: &SecurityPageState) {
     let set = PinStore::default().is_set();
     state.status.set_text(&if set {
-        gettext("A PIN is set. It is asked for when the device wakes from sleep or starts up.")
+        gettext("A PIN is set. It is asked for whenever the screen wakes up or the device starts up.")
     } else {
         gettext("No PIN is set. Anyone holding the device can use it.")
     });

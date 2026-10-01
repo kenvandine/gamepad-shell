@@ -38,9 +38,10 @@ Setup runs only once. It walks you through these screens, in order:
    **Continue**.
 5. **Protect this device.** Choose a 4–8 digit **PIN** using the number
    pad on screen, then enter it again to confirm. From then on the PIN
-   is asked for whenever the device wakes from sleep or starts up — see
-   [Your device PIN](#your-device-pin) below. Select **Skip** if you'd
-   rather not use one.
+   is asked for whenever the screen wakes up — including from being idly
+   blanked for a few minutes, not just a real suspend — or the device
+   starts up. See [Your device PIN](#your-device-pin) below. Select
+   **Skip** if you'd rather not use one.
 6. **Quick Tour.** A few pages on the controls: moving around Home, the
    Guide button, touchscreen swipes, and installing games from the
    **Ubuntu Store**. Turn pages with **Next** (or **LB** / **RB**), or
@@ -70,7 +71,8 @@ picks up where it left off.
 ## Your device PIN
 
 If you set a PIN, a lock screen showing the time and a number pad appears
-whenever the device goes to sleep, and when it starts up. Enter your PIN
+whenever the device goes to sleep, when the screen blanks itself after a
+few idle minutes, and when it starts up. Enter your PIN
 with the **D-pad** and **A** (or by tapping the numbers), then select
 **OK** — press **X** to delete a digit. Nothing else, including the Guide button and touchscreen
 swipes, works until the PIN is entered.
