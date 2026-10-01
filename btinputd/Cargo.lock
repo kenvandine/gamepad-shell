@@ -320,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "gamepad-btinputd"
-version = "0.4.0"
+version = "2026.40.0"
 dependencies = [
  "serde",
  "thiserror",

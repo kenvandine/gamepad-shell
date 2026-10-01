@@ -1,4 +1,4 @@
-gamepad-shell (0.4.0) resolute; urgency=medium
+gamepad-shell (2026.40.0) resolute; urgency=medium
 
   * First-time setup: add a Time Zone step after Wi-Fi.
   * Security: also require the PIN after the screen blanks, not just after

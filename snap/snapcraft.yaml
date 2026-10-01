@@ -1,7 +1,11 @@
 name: gamepad-shell
 title: Gamepad Shell
 base: core26
-version: '0.4.0'
+# Set by the compositor part's override-pull from `git describe`: the
+# release tag (v2026.40.0) on a tagged commit, tag+commits+hash
+# (v2026.40.0-3-g1a2b3c4) in between - see the version comment in the
+# top-level Cargo.toml for the vYYYY.WW.MINOR scheme.
+adopt-info: compositor
 summary: Controller-driven gaming shell for handheld devices
 description: |
   A Wayland desktop shell built on the Mir compositor, driven entirely by
@@ -825,6 +829,13 @@ parts:
   compositor:
     plugin: meson
     source: .
+    # --always falls back to a bare hash if no tag is reachable (e.g. a
+    # shallow clone); --dirty marks local uncommitted builds.
+    # safe.directory: the project is mounted into the build container
+    # owned by a different uid, which git otherwise refuses to read.
+    override-pull: |
+      craftctl default
+      craftctl set version="$(git -c safe.directory='*' -C "$CRAFT_PROJECT_DIR" describe --tags --always --dirty)"
     meson-parameters:
       - --prefix=/usr
       - --sysconfdir=/etc
@@ -833,6 +844,7 @@ parts:
       - meson
       - ninja-build
       - pkgconf
+      - git
       - libmiral-dev
       - libmirplatform-dev
       - libglib2.0-dev
