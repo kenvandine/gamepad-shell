@@ -120,11 +120,6 @@ to the previous / next category from anywhere in Settings.
 
 ![the full Settings screen, with all ten categories in the list down the left side and the About page open beside it.](screenshots/04-settings-home.png)
 
-> 🖼️ **Screenshot needed:** `screenshots/04-settings-home.png` — re-shoot
-> so the category list includes the new **Language**, **Keyboard** and
-> **Security** entries (between Time and Performance); the current image
-> predates them.
-
 > 💡 **Want another language?** You chose one during first-time setup;
 > to change it, see
 > [Changing the language](03-navigating-the-shell.md#changing-the-language)
@@ -148,11 +143,6 @@ network later, it's in Settings:
    with a text field already focused.
 
 ![the "Password for (network name)" screen, with the on-screen keyboard visible and the password field focused.](screenshots/06-wifi-password-entry.png)
-
-> 🖼️ **Screenshot needed:** `screenshots/06-wifi-password-entry.png` — the
-> on-screen keyboard has been redesigned (full keyboard with Esc/Tab/Ctrl,
-> controller-button badges on the keys); the current image shows the old
-> one.
 
 5. Press **A** on the password field (or tap it) to bring up the
    **on-screen keyboard**. Use the D-pad or left stick to move between

@@ -34,10 +34,6 @@ typing part of a game's title always finds it fastest.
 
 ![the Store's search box filled in with a partial game name, with the grid below narrowed down to matching cards.](screenshots/43-store-search-filtered.png)
 
-> 🖼️ **Screenshot needed:** `screenshots/43-store-search-filtered.png` —
-> re-shoot with the redesigned on-screen keyboard; the current image shows
-> the old one.
-
 | Button | Action |
 | --- | --- |
 | **D-pad / Left Stick** | Move the highlight around the grid, or into the search box |

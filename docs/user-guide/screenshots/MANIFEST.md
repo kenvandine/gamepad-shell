@@ -14,9 +14,9 @@ regular photos are fine for the hardware/button close-ups.
 | 1 | `01-boot-logo.png` | Ch. 1 | Boot/splash screen (Ubuntu logo) at power-on |
 | 2 | `02-home-screen-first-boot.png` | Ch. 1 | Home screen immediately after first boot, before Wi-Fi/apps are set up |
 | 3 | `03-top-bar-gear-icon.png` | Ch. 1 | Close-up of the top status bar with the Settings gear icon focused/highlighted |
-| 4 | `04-settings-home.png` | Ch. 1 | Full Settings screen: all eight categories (About, Network, Bluetooth, Display, Audio, Time, Keyboard, Performance) in the list down the left side, About page open — **needs re-shooting**: current image predates the Keyboard category |
+| 4 | `04-settings-home.png` | Ch. 1 | Full Settings screen: all ten categories in the list down the left side, About page open |
 | 5 | `05-network-wifi-list.png` | Ch. 1 | Network settings page with a scanned list of nearby Wi-Fi networks |
-| 6 | `06-wifi-password-entry.png` | Ch. 1 | "Password for [network]" screen with the on-screen keyboard visible — **needs re-shooting**: current image shows the old keyboard |
+| 6 | `06-wifi-password-entry.png` | Ch. 1 | "Password for [network]" screen with the on-screen keyboard visible |
 | 7 | `07-wifi-connecting.png` | Ch. 1 | "Connecting…" status message |
 | 8 | `08-wifi-connected.png` | Ch. 1 | Network page showing "Connected" label + Wi-Fi icon in top bar |
 | 9 | `09-home-steam-tile.png` | Ch. 2 | Home screen app grid with the Steam tile highlighted |
@@ -53,7 +53,7 @@ regular photos are fine for the hardware/button close-ups.
 | 40 | `40-installer-reboot-menu.png` | Ch. 0 | Final reboot/power-off menu — **filled**, rendered from the real dialog |
 | 41 | `41-controller-test.png` | Ch. 7 | Controller Test view open, showing tiles, stick indicators, coverage checklist, and raw event log — **filled** |
 | 42 | `42-store-browse-grid.png` | Ch. 8 | Ubuntu Store open on its default browse view — alphabetical grid of game cards with the search box above it |
-| 43 | `43-store-search-filtered.png` | Ch. 8 | Store search box with a partial game name typed in, grid filtered to matching cards — **needs re-shooting**: current image shows the old on-screen keyboard |
+| 43 | `43-store-search-filtered.png` | Ch. 8 | Store search box with a partial game name typed in, grid filtered to matching cards |
 | 44 | `44-store-game-details.png` | Ch. 8 | A game's Store details page — icon, title, publisher, screenshot carousel, description, and Install button |
 | 45 | `45-store-screenshot-popover.png` | Ch. 8 | A screenshot opened full size in its popover, filling most of the screen, with the "n / N" indicator visible |
 | 46 | `46-store-install-progress.png` | Ch. 8 | Game details page mid-install, showing the progress bar and status label |

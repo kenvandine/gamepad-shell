@@ -56,9 +56,7 @@ restart) followed by powering back on can help.
 Open **Settings > Display** and choose one of the pre-configured
 resolution/refresh rate options for your device rather than a custom one.
 
-> 🖼️ **Screenshot needed:** `screenshots/64-settings-display.png` — the
-> Settings > Display page, showing the list of pre-configured
-> resolution/refresh rate options.
+![the Settings > Display page, showing the list of pre-configured resolution/refresh rate options.](screenshots/64-settings-display.png)
 
 ## Testing your buttons, sticks, and triggers
 
