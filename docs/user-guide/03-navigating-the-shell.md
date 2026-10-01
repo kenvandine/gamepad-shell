@@ -160,10 +160,6 @@ just for typing text.
 
 ![the on-screen keyboard open over a running game on the letters page, with the controller cursor on a key and the controller-button badges visible on Backspace, Space, Shift, Enter and the arrow keys.](screenshots/49-osk-keyboard.png)
 
-> 🖼️ **Screenshot needed:** `screenshots/49-osk-keyboard.png` — the
-> on-screen keyboard open over a running game (letters page), with a few
-> letters typed and word suggestions showing in the bar above the keys.
-
 When the keyboard opens, no key is highlighted. Your first D-pad (or
 Left Stick) or **A** press shows the highlight in the middle of the
 keys without typing anything.
@@ -202,10 +198,6 @@ move to the one you want and press **A**, or **B** to cancel.
 
 ![the bar above the keys showing accented versions of "e" (é è ê ë ē ė ę) after holding A on the E key.](screenshots/50-osk-accents.png)
 
-> 🖼️ **Screenshot needed:** `screenshots/50-osk-accents.png` — the
-> accent choices for a letter (e.g. é è ê ë after holding **A** on **E**)
-> showing in the bar above the keys, with the first one highlighted.
-
 On a touchscreen, just tap the keys. Hold a letter for its accents, drag
 along the space bar to move the text cursor, and — if you turn on **Swipe
 typing** in **Settings > Keyboard** — slide across the letters to type a
@@ -214,10 +206,6 @@ from the bar above the keys, or press Backspace once to remove the whole
 word.
 
 ![a word being swiped across the letter keys, with the orange trail following the finger and alternative words in the bar above.](screenshots/51-osk-swipe.png)
-
-> 🖼️ **Screenshot needed:** `screenshots/51-osk-swipe.png` — swipe typing
-> in progress: a finger (or just the orange trail) mid-way across the
-> letters, with the previous word's alternatives in the bar above.
 
 **Ctrl**, **Alt** and **Shift** stay latched for just the next key after
 one tap, so shortcuts like Ctrl+V work from the controller too — tap
