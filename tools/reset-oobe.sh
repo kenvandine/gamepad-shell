@@ -57,55 +57,51 @@ if [ -f "$SETTINGS_INI" ]; then
 fi
 
 log "resetting setup-complete/setup-step in $SETTINGS_INI"
-python3 - "$SETTINGS_INI" <<'PYEOF'
-import sys
-
-path = sys.argv[1]
-try:
-    with open(path) as f:
-        lines = f.readlines()
-except FileNotFoundError:
-    lines = []
-
-wanted = {"setup-complete": "false", "setup-step": "''"}
-out = []
-in_group = False
-seen_group = False
-seen_keys = set()
-
-for line in lines:
-    stripped = line.strip()
-    if stripped.startswith("[") and stripped.endswith("]"):
-        if in_group:
-            for key in set(wanted) - seen_keys:
-                out.append(f"{key}={wanted[key]}\n")
-        in_group = stripped == "[gamepad]"
-        if in_group:
-            seen_group = True
-            seen_keys = set()
-        out.append(line)
-        continue
-    if in_group:
-        key = stripped.split("=", 1)[0] if "=" in stripped else None
-        if key in wanted:
-            out.append(f"{key}={wanted[key]}\n")
-            seen_keys.add(key)
-            continue
-    out.append(line)
-
-if in_group:
-    for key in set(wanted) - seen_keys:
-        out.append(f"{key}={wanted[key]}\n")
-elif not seen_group:
-    if out and not out[-1].endswith("\n"):
-        out.append("\n")
-    out.append("[gamepad]\n")
-    for key, value in wanted.items():
-        out.append(f"{key}={value}\n")
-
-with open(path, "w") as f:
-    f.writelines(out)
-PYEOF
+# awk, not python3 - the snap (and many bare devices) has no system
+# Python, only what's bundled inside other snaps' own confinement.
+touch "$SETTINGS_INI"
+EMPTY_STEP_VALUE="''"
+awk -v step_value="$EMPTY_STEP_VALUE" '
+    BEGIN {
+        want["setup-complete"] = "false"
+        want["setup-step"] = step_value
+        in_group = 0
+        seen_group = 0
+    }
+    function flush_missing(    key) {
+        for (key in want) {
+            if (!(key in seen)) print key "=" want[key]
+        }
+        delete seen
+    }
+    /^\[.*\]$/ {
+        if (in_group) flush_missing()
+        in_group = ($0 == "[gamepad]")
+        if (in_group) seen_group = 1
+        print
+        next
+    }
+    {
+        if (in_group) {
+            split($0, parts, "=")
+            key = parts[1]
+            if (key in want) {
+                print key "=" want[key]
+                seen[key] = 1
+                next
+            }
+        }
+        print
+    }
+    END {
+        if (in_group) flush_missing()
+        else if (!seen_group) {
+            print "[gamepad]"
+            for (key in want) print key "=" want[key]
+        }
+    }
+' "$SETTINGS_INI" > "$SETTINGS_INI.tmp"
+mv "$SETTINGS_INI.tmp" "$SETTINGS_INI"
 
 log "dropping the show-all-steps marker, so the Wi-Fi screen doesn't auto-skip"
 touch "$STATE_DIR/oobe-show-all-steps"
