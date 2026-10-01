@@ -128,6 +128,27 @@ pub fn should_run(complete: bool, step_saved: bool, used_before: bool) -> bool {
     !complete && (step_saved || !used_before)
 }
 
+/// Developer/test override, for walking every setup screen over ssh for
+/// screenshots (see tools/reset-oobe.sh): `Step::Network` normally skips
+/// itself whenever the device is already online, which on a device set
+/// up once for real also makes it unreachable - and turning Wi-Fi off to
+/// force it on screen would cut the very ssh session being used to
+/// capture it. A marker file (not a GSettings key - the same "capture
+/// state a prior real setup run would never itself have written"
+/// reasoning as `timezone-set-manually` et al.) disables only that one
+/// skip; oobe_ui.rs still shows the Network screen's actual Wi-Fi state
+/// (Connected and "Continue", if it really is connected) rather than
+/// faking "offline".
+const SHOW_ALL_STEPS_MARKER: &str = "oobe-show-all-steps";
+
+pub fn show_all_steps() -> bool {
+    state_dir().join(SHOW_ALL_STEPS_MARKER).exists()
+}
+
+fn state_dir() -> std::path::PathBuf {
+    glib::user_state_dir().join("gamepad-shell")
+}
+
 // ------------------------------------------------------------- settings
 
 fn settings() -> Option<gio::Settings> {
@@ -146,7 +167,7 @@ fn used_before(settings: &gio::Settings) -> bool {
             .iter()
             .any(|key| key != COMPLETE_KEY && key != STEP_KEY && settings.user_value(key).is_some())
     });
-    let dir = glib::user_state_dir().join("gamepad-shell");
+    let dir = state_dir();
     customised || USE_MARKERS.iter().any(|name| Path::new(&dir.join(name)).exists())
 }
 
@@ -193,6 +214,9 @@ pub fn mark_complete() {
         crate::gamepad_settings::logged(settings.set_boolean(COMPLETE_KEY, true));
         settings.reset(STEP_KEY);
     }
+    // Finishing setup for real, screenshot run or not, is exactly when
+    // this override has done its job - see its own doc comment.
+    let _ = std::fs::remove_file(state_dir().join(SHOW_ALL_STEPS_MARKER));
 }
 
 /// One page of the Tutorial step, in order.

@@ -11,20 +11,18 @@
 # edits that keyfile directly rather than using `gsettings set`, which
 # would not reach the running shell at all.
 #
-# The Wi-Fi screen (Step::Network) is skipped automatically whenever the
-# device is already online - see oobe.rs's `Step::skipped()` - which a
-# screenshot run normally would be, having gone through setup for real
-# once already. `--keep-wifi-screen` (the default) works around that by
-# turning the Wi-Fi radio off for the restart, so that screen still shows;
-# turn it back on once it's on screen (or any time after) with
-# `nmcli radio wifi on` - the saved network reconnects on its own, no need
-# to re-enter its password, and the on-screen "Skip" button live-updates
-# to "Continue" within a couple of seconds once it does.
+# The Wi-Fi screen (Step::Network) normally skips itself whenever the
+# device is already online - which it will be on anything already set up
+# once for real, over the same Wi-Fi an ssh session for screenshots would
+# be using. Rather than touching the radio (which would cut that very ssh
+# session), this drops a marker file oobe::show_all_steps() checks - see
+# its doc comment in shell/src/oobe.rs - that disables only that one skip;
+# the Network screen itself still shows its real Wi-Fi state (Connected,
+# with a Continue button) rather than faking "offline". The marker is
+# removed automatically once setup actually finishes.
 #
 # Usage:
-#   tools/reset-oobe.sh                 # reset + keep the Wi-Fi screen (default)
-#   tools/reset-oobe.sh --skip-network  # reset, but let Wi-Fi auto-skip as normal
-#   tools/reset-oobe.sh --wifi-on       # just turn the Wi-Fi radio back on
+#   tools/reset-oobe.sh
 #
 # Run this on the device itself (or over `ssh player@host`), not in this
 # source checkout - it edits the *running* shell's state and restarts it.
@@ -36,17 +34,6 @@ set -euo pipefail
 
 log() { printf '\033[1;38;5;208m==>\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31m error:\033[0m %s\n' "$*" >&2; exit 1; }
-
-if [ "${1:-}" = "--wifi-on" ]; then
-    log "turning the Wi-Fi radio back on"
-    nmcli radio wifi on
-    exit 0
-fi
-
-KEEP_WIFI_SCREEN=1
-if [ "${1:-}" = "--skip-network" ]; then
-    KEEP_WIFI_SCREEN=0
-fi
 
 # Same path the shell itself resolves (glib::user_state_dir(), i.e.
 # $XDG_STATE_HOME or ~/.local/state) - under the snap that is
@@ -62,7 +49,7 @@ else
 fi
 SETTINGS_INI="$STATE_DIR/settings.ini"
 
-[ -d "$STATE_DIR" ] || die "no such directory: $STATE_DIR (has the shell ever run here?)"
+mkdir -p "$STATE_DIR"
 
 if [ -f "$SETTINGS_INI" ]; then
     cp "$SETTINGS_INI" "$SETTINGS_INI.bak"
@@ -120,15 +107,8 @@ with open(path, "w") as f:
     f.writelines(out)
 PYEOF
 
-if [ "$KEEP_WIFI_SCREEN" = 1 ]; then
-    if command -v nmcli >/dev/null 2>&1 && [ "$(nmcli radio wifi 2>/dev/null)" = "enabled" ]; then
-        log "turning the Wi-Fi radio off so the Wi-Fi screen doesn't auto-skip"
-        nmcli radio wifi off
-        log "remember: run 'tools/reset-oobe.sh --wifi-on' (or 'nmcli radio wifi on') once you reach that screen"
-    else
-        log "Wi-Fi already off, or nmcli unavailable - nothing to do there"
-    fi
-fi
+log "dropping the show-all-steps marker, so the Wi-Fi screen doesn't auto-skip"
+touch "$STATE_DIR/oobe-show-all-steps"
 
 log "restarting the shell"
 if command -v snap >/dev/null 2>&1 && snap list gamepad-shell >/dev/null 2>&1; then
@@ -137,4 +117,4 @@ else
     systemctl --user restart snap.gamepad-shell.gamepad-shell.service
 fi
 
-log "done - setup starts over at Welcome the next time the shell shows a frame"
+log "done - setup starts over at Welcome, every screen reachable, ssh (and Wi-Fi) untouched"

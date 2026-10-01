@@ -606,7 +606,7 @@ impl Oobe {
     /// Shows setup at the saved step (or the beginning).
     pub fn start(self: &Rc<Self>) {
         self.update_online();
-        let step = Step::resume(oobe::saved_step(), self.online.get());
+        let step = Step::resume(oobe::saved_step(), self.skip_online());
         self.go_to(step);
         self.window.present();
         self.focus_step();
@@ -628,6 +628,16 @@ impl Oobe {
         let snapshot = self.nm.borrow_mut().refresh();
         let online = [snapshot.wifi_state, snapshot.ethernet_state].contains(&Some(DeviceState::Activated));
         self.online.set(online);
+    }
+
+    /// What `Step::next()`/`back()`/`resume()` should treat the device as
+    /// being online for, i.e. whether the Network step gets skipped -
+    /// `self.online` itself (used everywhere else: the Network screen's
+    /// own "Connected"/Continue-vs-Skip display) always reflects reality,
+    /// oobe::show_all_steps() override or not. See that function's doc
+    /// comment for why the two need to differ at all.
+    fn skip_online(&self) -> bool {
+        self.online.get() && !oobe::show_all_steps()
     }
 
     fn go_to(self: &Rc<Self>, step: Step) {
@@ -702,14 +712,14 @@ impl Oobe {
 
     fn advance(self: &Rc<Self>) {
         self.update_online();
-        if let Some(next) = self.step.get().next(self.online.get()) {
+        if let Some(next) = self.step.get().next(self.skip_online()) {
             self.go_to(next);
             self.focus_step();
         }
     }
 
     fn back(self: &Rc<Self>) {
-        if let Some(previous) = self.step.get().back(self.online.get()) {
+        if let Some(previous) = self.step.get().back(self.skip_online()) {
             self.go_to(previous);
             self.focus_step();
         }
