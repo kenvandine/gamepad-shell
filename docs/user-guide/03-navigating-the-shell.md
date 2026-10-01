@@ -249,9 +249,6 @@ fields never show suggestions.
 
 ![Settings > Keyboard, showing the Try It box, the Word suggestions and Swipe typing toggles, and the list of layouts with English (US) checked.](screenshots/52-settings-keyboard.png)
 
-> 🖼️ **Screenshot needed:** `screenshots/52-settings-keyboard.png` — the
-> Settings > Keyboard page (Try It box, Typing toggles, Layouts list).
-
 ## Changing the language
 
 **Settings > Language** sets the language of the whole shell — menus,
@@ -289,10 +286,6 @@ is used the next time the device starts.
 > and may contain mistakes; they'll be reviewed by native speakers.
 
 ![Settings > Language, with Français checked and the Restart Now button highlighted.](screenshots/53-settings-language.png)
-
-> 🖼️ **Screenshot needed:** `screenshots/53-settings-language.png` — the
-> Settings > Language page with a non-default language checked and the
-> **Restart Now** button visible.
 
 ## Settings
 
