@@ -61,7 +61,7 @@ Setup runs only once. It walks you through these screens, in order:
    Guide button, touchscreen swipes, and installing games from the
    **Ubuntu Store**. Turn pages with **Next** (or **LB** / **RB**), or
    select **Skip Tour**. [Chapter 3](03-navigating-the-shell.md) and
-   [Chapter 8](08-installing-games.md) cover the same ground in more
+   [Chapter 7](07-installing-games.md) cover the same ground in more
    detail.
 
 ![Quick Tour page 1: moving around Home.](screenshots/57-setup-tour-1.png)
@@ -98,7 +98,7 @@ power button) and choose **Lock Device**. It only appears once a PIN is set.
 
 To set, change or remove your PIN later, open **Settings > Security**
 (changing or removing it asks for the current PIN first). Forgotten your
-PIN? See [Troubleshooting](07-troubleshooting.md#i-forgot-my-device-pin).
+PIN? See [Troubleshooting](08-troubleshooting.md#i-forgot-my-device-pin).
 
 ![the Settings > Security page, showing the "A PIN is set" status and the Change/Remove PIN buttons.](screenshots/63-settings-security.png)
 

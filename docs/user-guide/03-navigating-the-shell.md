@@ -40,7 +40,7 @@ everywhere:
 | **Hold** (about a third of a second) | Open the **Task Switcher** |
 | **Guide + A** | Open the **Quick Access Menu** |
 | **Guide + Y** | Show/hide the **Performance HUD** |
-| **Guide + Select** (held) | Open **Controller Test** — see [Troubleshooting](07-troubleshooting.md#testing-your-buttons-sticks-and-triggers) |
+| **Guide + Select** (held) | Open **Controller Test** — see [Troubleshooting](08-troubleshooting.md#testing-your-buttons-sticks-and-triggers) |
 | **Guide + X** | Open the **Ubuntu Store** — see below |
 
 > On the MSI Claw and Legion Go S, the Guide button's tap and hold
@@ -92,7 +92,7 @@ Press **B**, or **Guide + A** again, to close it and return to your game.
 have been tested and verified to work well on your device. On the MSI
 Claw and Legion Go S, a plain **tap** of the Guide button opens it
 instead (no **+ X** needed — see the note above). See
-[Installing Games](08-installing-games.md) for the full walkthrough:
+[Installing Games](07-installing-games.md) for the full walkthrough:
 browsing, searching, installing, and pinning a game to your Home library.
 
 ## Touchscreen edge swipes

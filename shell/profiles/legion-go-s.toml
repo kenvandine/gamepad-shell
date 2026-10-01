@@ -39,7 +39,7 @@
 # resetting the board directly, bypassing the OS and its input
 # subsystem entirely. Nothing in this profile (or in gamepad-shell at
 # all) can prevent it; documented here so nobody re-investigates this
-# from scratch. See `docs/user-guide/07-troubleshooting.md`.
+# from scratch. See `docs/user-guide/08-troubleshooting.md`.
 
 id = "legion-go-s"
 display_name = "Lenovo Legion Go S"

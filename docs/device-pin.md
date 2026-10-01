@@ -13,7 +13,7 @@ The player can set an optional 4–8 digit PIN, either during first-boot setup
 
 The user guide covers the player-facing side in
 [01-first-boot-and-wifi.md](user-guide/01-first-boot-and-wifi.md#your-device-pin)
-and [07-troubleshooting.md](user-guide/07-troubleshooting.md#i-forgot-my-device-pin).
+and [08-troubleshooting.md](user-guide/08-troubleshooting.md#i-forgot-my-device-pin).
 
 ## Storage
 

@@ -124,4 +124,4 @@ doesn't currently use — everything you need is on the buttons above.
 > a full photo of the DS4 with Cross/Circle/Square/Triangle, L1/R1,
 > L2/R2, Share, Options, and the PS button all labeled.
 
-Next: **[Troubleshooting →](07-troubleshooting.md)**
+Next: **[Installing Games →](07-installing-games.md)**

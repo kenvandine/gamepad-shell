@@ -39,15 +39,15 @@ total in that top row:
 | **LT / RT** | L2 / R2 | Analog triggers — used in-game; Shift / Enter on the on-screen keyboard |
 | **≡ (bottom-right, "3 lines" icon)** | Start | Left to the game (usually its own pause menu). To open the on-screen keyboard, **swipe up from the bottom edge** of the screen instead |
 | **⧉ (bottom-left, overlapping-squares icon)** | Select | Step the switcher from the Home screen; switch pages on the on-screen keyboard |
-| **Legion-logo button (top-left)** | Guide | Opens the **Ubuntu Store** directly (tap) — see [Installing Games](08-installing-games.md). Home, the Task Switcher, and the Quick Access Menu are reached with touchscreen edge-swipes on this device instead — see [Touchscreen edge swipes](03-navigating-the-shell.md#touchscreen-edge-swipes) |
+| **Legion-logo button (top-left)** | Guide | Opens the **Ubuntu Store** directly (tap) — see [Installing Games](07-installing-games.md). Home, the Task Switcher, and the Quick Access Menu are reached with touchscreen edge-swipes on this device instead — see [Touchscreen edge swipes](03-navigating-the-shell.md#touchscreen-edge-swipes) |
 | **Unlabeled button (top-right, above ≡)** | Share | Not currently used by the shell on this device — open the Quick Access Menu by **swiping in from the right edge** of the screen |
-| **Y1 (rear paddle, left grip)** | Y1 | Not yet assigned an action - visible in [Controller Test](07-troubleshooting.md#testing-your-buttons-sticks-and-triggers) |
-| **Y2 (rear paddle, right grip)** | Y2 | Not yet assigned an action - visible in [Controller Test](07-troubleshooting.md#testing-your-buttons-sticks-and-triggers) |
+| **Y1 (rear paddle, left grip)** | Y1 | Not yet assigned an action - visible in [Controller Test](08-troubleshooting.md#testing-your-buttons-sticks-and-triggers) |
+| **Y2 (rear paddle, right grip)** | Y2 | Not yet assigned an action - visible in [Controller Test](08-troubleshooting.md#testing-your-buttons-sticks-and-triggers) |
 
 > ⚠️ **Known issue:** on this device, a quick **Guide + A** press reliably
 > **reboots it**. This is a hardware quirk in the controller's own
 > firmware, not something Ubuntu Gamepad causes or can fix in software -
-> see [Troubleshooting](07-troubleshooting.md#guide--a-reboots-my-legion-go-s).
+> see [Troubleshooting](08-troubleshooting.md#guide--a-reboots-my-legion-go-s).
 > Open the Quick Access Menu by **swiping in from the right edge** of
 > the screen instead - Ubuntu Gamepad itself doesn't use Guide + A on
 > this device, so there's never a reason to press it.

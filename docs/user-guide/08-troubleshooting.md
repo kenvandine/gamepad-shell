@@ -1,4 +1,4 @@
-# 7. Troubleshooting
+# 8. Troubleshooting
 
 A few quick fixes for the most common things a new user runs into.
 

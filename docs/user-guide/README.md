@@ -32,13 +32,13 @@ installed.
 6. **[Bluetooth Controllers (Xbox & DS4)](06-bluetooth-controllers.md)** —
    pairing an Xbox Wireless Controller or a PS4 DualShock 4 over
    Bluetooth, and how their buttons map to the shell.
-7. **[Troubleshooting](07-troubleshooting.md)** — quick fixes for the most
+7. **[Installing Games](07-installing-games.md)** — browsing, searching,
+   and installing games from the curated **Ubuntu Store**, and pinning
+   them to your library.
+8. **[Troubleshooting](08-troubleshooting.md)** — quick fixes for the most
    common first-day hiccups (including a forgotten PIN), plus
    **Controller Test** for verifying every button, stick, and trigger
    works as expected.
-8. **[Installing Games](08-installing-games.md)** — browsing, searching,
-   and installing games from the curated **Ubuntu Store**, and pinning
-   them to your library.
 
 Every page in this guide is meant to work equally well printed out, read on
 a phone, or read on a second monitor while you set the device up next to

@@ -51,13 +51,13 @@ regular photos are fine for the hardware/button close-ups.
 | 38 | `38-installer-progress.png` | Ch. 0 | "Installing" progress gauge while the image is written — **filled**, rendered from the real dialog |
 | 39 | `39-installer-complete.png` | Ch. 0 | "Installation Complete" dialog reporting bytes written — **filled**, rendered from the real dialog |
 | 40 | `40-installer-reboot-menu.png` | Ch. 0 | Final reboot/power-off menu — **filled**, rendered from the real dialog |
-| 41 | `41-controller-test.png` | Ch. 7 | Controller Test view open, showing tiles, stick indicators, coverage checklist, and raw event log — **filled** |
-| 42 | `42-store-browse-grid.png` | Ch. 8 | Ubuntu Store open on its default browse view — alphabetical grid of game cards with the search box above it |
-| 43 | `43-store-search-filtered.png` | Ch. 8 | Store search box with a partial game name typed in, grid filtered to matching cards |
-| 44 | `44-store-game-details.png` | Ch. 8 | A game's Store details page — icon, title, publisher, screenshot carousel, description, and Install button |
-| 45 | `45-store-screenshot-popover.png` | Ch. 8 | A screenshot opened full size in its popover, filling most of the screen, with the "n / N" indicator visible |
-| 46 | `46-store-install-progress.png` | Ch. 8 | Game details page mid-install, showing the progress bar and status label |
-| 47 | `47-store-not-removable-note.png` | Ch. 8 | Details page for a non-removable base-system game, showing the "Part of the base system" note in place of Remove |
+| 41 | `41-controller-test.png` | Ch. 8 | Controller Test view open, showing tiles, stick indicators, coverage checklist, and raw event log — **filled** |
+| 42 | `42-store-browse-grid.png` | Ch. 7 | Ubuntu Store open on its default browse view — alphabetical grid of game cards with the search box above it |
+| 43 | `43-store-search-filtered.png` | Ch. 7 | Store search box with a partial game name typed in, grid filtered to matching cards |
+| 44 | `44-store-game-details.png` | Ch. 7 | A game's Store details page — icon, title, publisher, screenshot carousel, description, and Install button |
+| 45 | `45-store-screenshot-popover.png` | Ch. 7 | A screenshot opened full size in its popover, filling most of the screen, with the "n / N" indicator visible |
+| 46 | `46-store-install-progress.png` | Ch. 7 | Game details page mid-install, showing the progress bar and status label |
+| 47 | `47-store-not-removable-note.png` | Ch. 7 | Details page for a non-removable base-system game, showing the "Part of the base system" note in place of Remove |
 | 48 | `48-edge-gesture-guide.png` | Ch. 3 | Game running full-screen, captured partway through an edge swipe, with the touch ring and the direction/distance guide line both visible |
 | 49 | `49-osk-keyboard.png` | Ch. 3 | On-screen keyboard open over a running game (letters page), a few letters typed, word suggestions in the bar above the keys, controller cursor and button badges visible |
 | 50 | `50-osk-accents.png` | Ch. 3 | Accent choices for a letter (e.g. é è ê ë ē ė ę after holding **A** on **E**) in the bar above the keys, first one highlighted |
@@ -74,7 +74,7 @@ regular photos are fine for the hardware/button close-ups.
 | 61 | `61-setup-keyboard.png` | Ch. 1 | Setup Keyboard screen, with the current language's layout already turned on |
 | 62 | `62-setup-wifi.png` | Ch. 1 | Setup Connect to Wi-Fi screen (same Wi-Fi list as Settings, Continue/Skip buttons around it) |
 | 63 | `63-settings-security.png` | Ch. 1 | Settings > Security page: "A PIN is set" status with the Change/Remove PIN buttons visible |
-| 64 | `64-settings-display.png` | Ch. 7 | Settings > Display page, showing the list of pre-configured resolution/refresh rate options |
+| 64 | `64-settings-display.png` | Ch. 8 | Settings > Display page, showing the list of pre-configured resolution/refresh rate options |
 
 ## Tips for consistent-looking shots
 

@@ -1,4 +1,4 @@
-# 8. Installing Games
+# 7. Installing Games
 
 The **Ubuntu Store** is a curated list of games that have actually been
 tested and verified to work well on your device — not a search box into
@@ -125,3 +125,4 @@ supported baseline for your device.
   is nowhere on a gamepad-only screen to type one). Try Install again
   afterward.
 
+Next: **[Troubleshooting →](08-troubleshooting.md)**
