@@ -46,9 +46,7 @@ Setup runs only once. It walks you through these screens, in order:
    type to filter the list and pick a different one, then select
    **Continue**.
 
-> 🖼️ **Screenshot needed:** `screenshots/56-setup-timezone.png` — the
-> Time Zone setup screen, showing the current-zone label and the
-> filterable zone list.
+![the Time Zone setup screen, showing the current-zone label and the filterable zone list.](screenshots/56-setup-timezone.png)
 
 5. **Protect this device.** Choose a 4–8 digit **PIN** using the number
    pad on screen, then enter it again to confirm. From then on the PIN
@@ -102,9 +100,7 @@ To set, change or remove your PIN later, open **Settings > Security**
 (changing or removing it asks for the current PIN first). Forgotten your
 PIN? See [Troubleshooting](07-troubleshooting.md#i-forgot-my-device-pin).
 
-> 🖼️ **Screenshot needed:** `screenshots/63-settings-security.png` — the
-> Settings > Security page, showing the "A PIN is set" status and the
-> Change/Remove PIN buttons.
+![the Settings > Security page, showing the "A PIN is set" status and the Change/Remove PIN buttons.](screenshots/63-settings-security.png)
 
 ## Opening Settings
 
