@@ -64,6 +64,13 @@ regular photos are fine for the hardware/button close-ups.
 | 51 | `51-osk-swipe.png` | Ch. 3 | Swipe typing mid-gesture: the orange trail across the letters, previous word's alternatives in the bar above (turn on Settings > Keyboard > Swipe typing first) |
 | 52 | `52-settings-keyboard.png` | Ch. 3 | Settings > Keyboard page: Try It box, Word suggestions / Swipe typing toggles, Layouts list |
 | 53 | `53-settings-language.png` | Ch. 3 | Settings > Language page with a non-default language (e.g. Français) checked and the Restart Now button visible |
+| 54 | `54-setup-language.png` | Ch. 1 | First setup screen: the language list |
+| 55 | `55-setup-pin.png` | Ch. 1 | Setup PIN screen with its number pad |
+| 56 | `56-setup-timezone.png` | Ch. 1 | Setup Time Zone screen: current-zone label and filterable zone list |
+| 57 | `57-setup-tour-1.png` | Ch. 1 | Quick Tour page 1: moving around Home |
+| 58 | `58-setup-tour-2.png` | Ch. 1 | Quick Tour page 2: the Guide button |
+| 59 | `59-setup-tour-3.png` | Ch. 1 | Quick Tour page 3: touchscreen swipes |
+| 60 | `60-setup-tour-4.png` | Ch. 1 | Quick Tour page 4: installing games from the Ubuntu Store |
 
 ## Tips for consistent-looking shots
 

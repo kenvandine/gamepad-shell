@@ -56,6 +56,15 @@ picks up where it left off.
 > first setup screen, with the language list; and
 > `screenshots/55-setup-pin.png` — the PIN screen with its number pad.
 
+> 🖼️ **Screenshot needed:** `screenshots/56-setup-timezone.png` — the
+> Time Zone setup screen, showing the current-zone label and the
+> filterable zone list.
+
+> 🖼️ **Screenshots needed:** `screenshots/57-setup-tour-1.png` through
+> `screenshots/60-setup-tour-4.png` — one per Quick Tour page (moving
+> around Home, the Guide button, touchscreen swipes, installing games
+> from the Ubuntu Store).
+
 ![the Home screen exactly as it appears right after first-time setup, before any apps have been installed.](screenshots/02-home-screen-first-boot.png)
 
 ## Your device PIN
