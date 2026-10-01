@@ -1,3 +1,18 @@
+gamepad-shell (0.4.0) resolute; urgency=medium
+
+  * First-time setup: add a Time Zone step after Wi-Fi.
+  * Security: also require the PIN after the screen blanks, not just after
+    a real sleep; fix the lock screen clock ignoring the 12h/24h setting.
+  * TDP: drive every Intel RAPL package zone (MSR and MMIO) and keep PL2
+    headroom, and fix the rapl-control plug's sysfs paths, for MSI Claw
+    TDP control.
+  * Tools: add tools/reset-oobe.sh to replay first-boot setup.
+  * CI: build the snap and upload it as an artifact.
+  * Docs: new and updated user guide screenshots, a PDF build script, and
+    Troubleshooting moved to the end of the guide.
+
+ -- Ken VanDine <ken.vandine@canonical.com>  Wed, 30 Sep 2026 22:25:25 -0400
+
 gamepad-shell (0.3.1) resolute; urgency=medium
 
   * First-time setup: new first-boot flow with a quick tour.
