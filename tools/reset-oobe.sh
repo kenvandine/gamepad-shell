@@ -108,7 +108,15 @@ touch "$STATE_DIR/oobe-show-all-steps"
 
 log "restarting the shell"
 if command -v snap >/dev/null 2>&1 && snap list gamepad-shell >/dev/null 2>&1; then
-    snap restart gamepad-shell
+    # Plain `snap restart` is refused ("access denied (try with sudo)") for
+    # the player account on a real device - confirmed live: the settings
+    # file was rewritten correctly but the already-running shell, which
+    # made its OOBE decision at its own last startup, was never actually
+    # restarted to notice. sudo here is passwordless on a shipping device
+    # (player is provisioned into the sudo group with NOPASSWD - see
+    # pc-gamepad-gadget); it may still prompt elsewhere, which is fine for
+    # this interactive, ssh-at-a-keyboard tool.
+    sudo snap restart gamepad-shell
 else
     systemctl --user restart snap.gamepad-shell.gamepad-shell.service
 fi
