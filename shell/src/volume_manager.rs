@@ -101,13 +101,23 @@ pub fn current() -> Option<VolumeState> {
     Some(VolumeState { percent, muted })
 }
 
-/// pactl allows raising past 100% (over-amplification); relative +/-
-/// steps naturally stop mattering once a real ceiling is added by a
-/// caller, so this does not clamp on its own.
+/// Ceiling for adjust(). pactl's relative `+N%` happily over-amplifies
+/// past 100% (distorted, and hard on small handheld speakers), so steps
+/// are computed here and applied as an absolute value instead.
+const MAX_PERCENT: u32 = 100;
+
 pub fn adjust(delta_percent: i32) -> Option<VolumeState> {
-    let sign = if delta_percent >= 0 { '+' } else { '-' };
-    pactl(&["set-sink-volume", "@DEFAULT_SINK@", &format!("{sign}{}%", delta_percent.abs())])?;
+    let percent = parse_volume_percent(&pactl(&["get-sink-volume", "@DEFAULT_SINK@"])?)?;
+    let target = step_percent(percent, delta_percent);
+    pactl(&["set-sink-volume", "@DEFAULT_SINK@", &format!("{target}%")])?;
     current()
+}
+
+/// Applies a relative step, clamped to 0..=MAX_PERCENT. A sink already
+/// above the ceiling (raised by something else) only ever comes down.
+fn step_percent(percent: u32, delta_percent: i32) -> u32 {
+    let target = (percent as i64 + delta_percent as i64).max(0) as u32;
+    if delta_percent > 0 { target.min(MAX_PERCENT.max(percent)) } else { target }
 }
 
 pub fn toggle_mute() -> Option<VolumeState> {
@@ -241,6 +251,16 @@ mod tests {
                 SinkInfo { name: "bluez_output.AA_BB_CC_DD_EE_FF.1".to_string(), description: "WH-1000XM4".to_string() },
             ]
         );
+    }
+
+    #[test]
+    fn step_percent_clamps_to_range() {
+        assert_eq!(step_percent(50, 5), 55);
+        assert_eq!(step_percent(98, 5), 100);
+        assert_eq!(step_percent(100, 5), 100);
+        assert_eq!(step_percent(3, -5), 0);
+        assert_eq!(step_percent(150, 5), 150);
+        assert_eq!(step_percent(150, -5), 145);
     }
 
     #[test]
