@@ -654,8 +654,11 @@ fn activate_main_ui(app: &adw::Application) {
     let (ipc, ipc_events) = ipc::spawn();
     let (gamepad, gamepad_events) = gamepad::spawn();
 
-    build_background_window(app);
-    let overlay = build_overlay_window(app, &catalog, ipc.clone());
+    // Decoded once and shared between the background window and the
+    // overlay's own opaque backdrop - see build_wallpaper_backdrop().
+    let wallpaper = load_wallpaper_texture();
+    build_background_window(app, wallpaper.as_ref());
+    let overlay = build_overlay_window(app, &catalog, ipc.clone(), wallpaper.as_ref());
     let osk_window = build_osk_window(app);
     let hud = hud::build(app, ipc.clone());
     let volume_osd = volume_osd::build(app);
@@ -3705,25 +3708,29 @@ fn path_from_uri(uri: &str) -> Option<std::path::PathBuf> {
     path.exists().then_some(path)
 }
 
-fn build_background_window(app: &adw::Application) {
-    let window = gtk::Window::new();
-    window.init_layer_shell();
-    window.set_namespace(Some("gamepad-wallpaper"));
-    window.set_layer(Layer::Background);
-    window.set_keyboard_mode(KeyboardMode::None);
-    for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
-        window.set_anchor(edge, true);
+fn load_wallpaper_texture() -> Option<gtk::gdk::Texture> {
+    let path = resolve_wallpaper_path()?;
+    match gtk::gdk::Texture::from_filename(&path) {
+        Ok(texture) => Some(texture),
+        Err(err) => {
+            eprintln!("gamepad-shell: failed to load wallpaper {}: {err}", path.display());
+            None
+        }
     }
-    window.set_exclusive_zone(-1);
-    window.add_css_class("wallpaper-window");
+}
 
+/// The wallpaper (or its flat fallback gradient) with `.wallpaper-scrim`
+/// on top - the background window's whole content, and also reused as
+/// an opaque backdrop behind the overlay's Home and Switcher pages (see
+/// `with_wallpaper_backdrop()`).
+fn build_wallpaper_backdrop(wallpaper: Option<&gtk::gdk::Texture>) -> gtk::Overlay {
     let overlay = gtk::Overlay::new();
     overlay.set_hexpand(true);
     overlay.set_vexpand(true);
 
-    match resolve_wallpaper_path() {
-        Some(path) => {
-            let picture = gtk::Picture::for_filename(&path);
+    match wallpaper {
+        Some(texture) => {
+            let picture = gtk::Picture::for_paintable(texture);
             picture.set_content_fit(gtk::ContentFit::Cover);
             picture.set_can_shrink(true);
             picture.set_hexpand(true);
@@ -3746,7 +3753,42 @@ fn build_background_window(app: &adw::Application) {
     scrim.set_vexpand(true);
     overlay.add_overlay(&scrim);
 
-    window.set_child(Some(&overlay));
+    overlay
+}
+
+/// Stacks `page` over its own copy of the wallpaper so it is fully
+/// opaque. The overlay window itself is transparent (window.shell-overlay
+/// in style.css) so the Quick Access Menu can sit over a live game - but
+/// Home and Switcher are full-screen views, and letting a running game
+/// show through them (reported live: summoning either with an edge
+/// swipe mid-game made it hard to tell what was going on) is just
+/// confusing. With nothing running, this renders identically to the
+/// background window beneath it.
+fn with_wallpaper_backdrop(
+    page: &impl IsA<gtk::Widget>,
+    wallpaper: Option<&gtk::gdk::Texture>,
+) -> gtk::Widget {
+    let backdrop = build_wallpaper_backdrop(wallpaper);
+    backdrop.add_overlay(page);
+    // The page's own size request, not the picture's, is what the stack
+    // should measure.
+    backdrop.set_measure_overlay(page, true);
+    backdrop.into()
+}
+
+fn build_background_window(app: &adw::Application, wallpaper: Option<&gtk::gdk::Texture>) {
+    let window = gtk::Window::new();
+    window.init_layer_shell();
+    window.set_namespace(Some("gamepad-wallpaper"));
+    window.set_layer(Layer::Background);
+    window.set_keyboard_mode(KeyboardMode::None);
+    for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
+        window.set_anchor(edge, true);
+    }
+    window.set_exclusive_zone(-1);
+    window.add_css_class("wallpaper-window");
+
+    window.set_child(Some(&build_wallpaper_backdrop(wallpaper)));
     app.add_window(&window);
     window.present();
 }
@@ -4411,6 +4453,7 @@ fn build_overlay_window(
     app: &adw::Application,
     catalog: &AppCatalog,
     ipc: IpcHandle,
+    wallpaper: Option<&gtk::gdk::Texture>,
 ) -> OverlayWindow {
     let window = gtk::Window::new();
     window.init_layer_shell();
@@ -4438,8 +4481,8 @@ fn build_overlay_window(
     let settings = settings_ui::build_settings_page(ipc);
 
     let stack = gtk::Stack::new();
-    stack.add_named(&home.widget, Some("home"));
-    stack.add_named(&switcher.widget, Some("switcher"));
+    stack.add_named(&with_wallpaper_backdrop(&home.widget, wallpaper), Some("home"));
+    stack.add_named(&with_wallpaper_backdrop(&switcher.widget, wallpaper), Some("switcher"));
     stack.add_named(&settings_ui::widget(&settings), Some("settings"));
     stack.set_vexpand(true);
     // GtkStack's default homogeneous sizing (both axes) makes the whole
