@@ -170,6 +170,21 @@ pub fn list_model_snaps() -> Result<Vec<String>, SnapdError> {
     Ok(names)
 }
 
+/// gamepadd's `ListJoystickSnaps` - every snap whose `joystick` plug is
+/// connected, i.e. every snap that reads the gamepad itself. main.rs keeps
+/// the stick-as-pointer, D-pad-as-arrows and A-as-Enter emulation away
+/// from their windows (see native_gamepad::wants_emulation()).
+pub fn list_joystick_snaps() -> Result<Vec<String>, SnapdError> {
+    let proxy = connect_proxy()?;
+    let reply = call(&proxy, "ListJoystickSnaps", None)?;
+    // Not marked for translation like the Store's errors above: this one is
+    // only ever logged, never shown.
+    let (names,) = reply
+        .get::<(Vec<String>,)>()
+        .ok_or_else(|| SnapdError::Call("unexpected ListJoystickSnaps reply shape".to_string()))?;
+    Ok(names)
+}
+
 /// gamepadd's `InstallSnap` - returns the change id to hand to
 /// `poll_change()`. `classic` mirrors the catalog entry's own
 /// `install_flags` containing `--classic` (see gamepad-game-store's

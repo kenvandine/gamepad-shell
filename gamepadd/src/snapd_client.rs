@@ -521,6 +521,35 @@ pub fn connect_interface(
     Ok(())
 }
 
+/// `GET /v2/connections?interface=joystick` - every snap whose `joystick`
+/// plug is connected, i.e. every snap that reads the gamepad itself. The
+/// shell keeps its pointer, arrow-key and Enter emulation away from
+/// these (see the shell's native_gamepad.rs): a game reading the pad and
+/// also getting the left stick as pointer motion turns its camera with
+/// the stick it walks with.
+pub fn joystick_snap_names() -> Result<Vec<String>, SnapdError> {
+    let raw = request("GET", "/v2/connections?interface=joystick", None)?;
+    let envelope = parse_envelope(&raw)?;
+    Ok(plug_snaps_from_connections(&envelope.result, "joystick"))
+}
+
+/// The plug side's snap of every `established` connection of
+/// `interface` in a `GET /v2/connections` result, sorted and without
+/// repeats (a snap with two connected joystick plugs is listed once).
+fn plug_snaps_from_connections(result: &serde_json::Value, interface: &str) -> Vec<String> {
+    let mut names: Vec<String> = result
+        .get("established")
+        .and_then(|e| e.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|c| c.get("interface").and_then(|i| i.as_str()) == Some(interface))
+        .filter_map(|c| c.pointer("/plug/snap").and_then(|s| s.as_str()).map(str::to_string))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// `GET /v2/changes/{id}` once - see `ChangeProgress`'s doc comment.
 /// Public so `api.rs`'s `PollChange` D-Bus method (called repeatedly by
 /// the shell's own background thread, since a real install/remove can
@@ -751,5 +780,46 @@ signature-not-parsed";
         };
         let err = parse_envelope(&raw).unwrap_err();
         assert!(matches!(err, SnapdError::Snapd(m) if m == "snap not found"));
+    }
+
+    #[test]
+    fn joystick_snaps_are_the_plug_side_of_established_connections() {
+        let raw = RawResponse {
+            status: 200,
+            body: serde_json::json!({
+                "type": "sync",
+                "status-code": 200,
+                "result": {
+                    "established": [
+                        {"slot": {"snap": "snapd", "slot": "joystick"},
+                         "plug": {"snap": "verdigris-protocol", "plug": "joystick"},
+                         "interface": "joystick", "manual": true},
+                        {"slot": {"snap": "snapd", "slot": "joystick"},
+                         "plug": {"snap": "foam-frenzy", "plug": "joystick"},
+                         "interface": "joystick", "manual": true},
+                        {"slot": {"snap": "snapd", "slot": "joystick"},
+                         "plug": {"snap": "foam-frenzy", "plug": "pads"},
+                         "interface": "joystick"},
+                        {"slot": {"snap": "gamepad-shell", "slot": "wayland"},
+                         "plug": {"snap": "supertux", "plug": "wayland"},
+                         "interface": "wayland"}
+                    ],
+                    "plugs": [],
+                    "slots": []
+                }
+            })
+            .to_string(),
+        };
+        let envelope = parse_envelope(&raw).unwrap();
+        assert_eq!(
+            plug_snaps_from_connections(&envelope.result, "joystick"),
+            vec!["foam-frenzy", "verdigris-protocol"]
+        );
+    }
+
+    #[test]
+    fn no_established_connections_is_no_joystick_snaps() {
+        let result = serde_json::json!({"plugs": [], "slots": []});
+        assert!(plug_snaps_from_connections(&result, "joystick").is_empty());
     }
 }

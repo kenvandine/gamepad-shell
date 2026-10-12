@@ -433,6 +433,17 @@ impl PowerApi {
             .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
     }
 
+    /// `GET /v2/connections?interface=joystick` - the snaps whose
+    /// `joystick` plug is connected. The shell gives their windows none of
+    /// its pointer/arrow-key/Enter emulation, since they read the pad
+    /// themselves - see snapd_client::joystick_snap_names().
+    async fn list_joystick_snaps(&self) -> zbus::fdo::Result<Vec<String>> {
+        tokio::task::spawn_blocking(snapd_client::joystick_snap_names)
+            .await
+            .map_err(|error| zbus::fdo::Error::Failed(format!("snapd request panicked: {error}")))?
+            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    }
+
     /// `POST /v2/snaps/{name}` with `{"action": "install", ...}` -
     /// returns the change id for `poll_change()` below.
     async fn install_snap(&self, name: String, channel: String, classic: bool) -> zbus::fdo::Result<String> {

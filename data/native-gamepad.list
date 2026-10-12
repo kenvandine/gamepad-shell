@@ -8,6 +8,8 @@
 #
 # Applications listed here (such as Steam) handle raw gamepad input natively,
 # so keyboard/pointer emulation is disabled for them to avoid double input.
+# Snaps with the joystick interface connected read the pad themselves too
+# and get no emulation either, without being listed here.
 
 steam_steam
 steam
