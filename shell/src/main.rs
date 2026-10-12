@@ -47,6 +47,7 @@ use gp_shell::ipc::{self, IpcHandle};
 use gp_shell::native_gamepad;
 use gp_shell::osk;
 use gp_shell::power;
+use gp_shell::snapd_client;
 use gp_shell::tdp_manager::TdpManagerClient;
 use gp_shell::timedate_manager::TimedateManagerClient;
 use gp_shell::toplevels::{self, ToplevelClient};
@@ -105,6 +106,14 @@ const MSI_DRIFT_FIX_MAX_ATTEMPTS_PER_SESSION: u32 = 2;
 /// How long the stick-driven pointer sits still before it tucks itself
 /// away - see `park_pointer_offscreen()` and `on_stick_motion()`.
 const POINTER_IDLE_HIDE: Duration = Duration::from_millis(3000);
+/// How often, at most, stick and trigger input pokes Mir's idle timer -
+/// see `keep_display_awake()`. Far shorter than `MIR_SERVER_IDLE_TIMEOUT`
+/// (5 minutes), far longer than the stream of events a moving stick sends.
+const ANALOG_WAKE_INTERVAL: Duration = Duration::from_secs(10);
+/// How far a stick or trigger has to be pushed to count for
+/// `keep_display_awake()`, so a stick resting slightly off centre can't
+/// keep the screen on forever.
+const ANALOG_WAKE_DEADZONE: f64 = 0.25;
 /// How long the shell sits idle at the launcher (no game/app open, no
 /// gamepad input) before it suspends the whole machine to RAM - see
 /// `reset_auto_suspend_timer()`. Deliberately much longer than Mir's own
@@ -326,6 +335,12 @@ struct ShellState {
     /// is authoritative on our side and just mirrored to it.
     pointer_x: Cell<f64>,
     pointer_y: Cell<f64>,
+    /// True while the pointer sits in the corner `park_pointer_offscreen()`
+    /// tucked it into rather than at `pointer_x`/`pointer_y`.
+    pointer_parked: Cell<bool>,
+    /// When stick or trigger input last poked Mir's idle timer - see
+    /// `keep_display_awake()`.
+    last_analog_wake: Cell<Option<Instant>>,
     /// Set on every real stick motion, cleared (and the pointer parked -
     /// see `park_pointer_offscreen()`) once it has sat still for
     /// `POINTER_IDLE_HIDE_MS`.
@@ -344,6 +359,15 @@ struct ShellState {
     /// and should not receive keyboard/pointer emulation - see
     /// `gp_shell::native_gamepad`.
     native_gamepad_ids: HashSet<String>,
+    /// Snaps with the `joystick` interface connected, from gamepadd - they
+    /// read the pad themselves and get no emulation either, see
+    /// `refresh_joystick_snaps()` and
+    /// `native_gamepad::wants_emulation()`.
+    joystick_snaps: RefCell<HashSet<String>>,
+    /// How many toplevels were open at the last change, so a new window
+    /// opening can be told apart from a title change - see
+    /// `refresh_joystick_snaps()`.
+    toplevel_count: Cell<usize>,
     /// Kept alive for the process lifetime once `watch_curated_list()`
     /// arms it - dropping a `GFileMonitor` stops its "changed" signal.
     /// `None` if there is no curated list to watch, or the watch itself
@@ -746,10 +770,14 @@ fn activate_main_ui(app: &adw::Application) {
         vpointer,
         pointer_x: Cell::new(width as f64 / 2.0),
         pointer_y: Cell::new(height as f64 / 2.0),
+        pointer_parked: Cell::new(false),
+        last_analog_wake: Cell::new(None),
         pointer_idle_source: RefCell::new(None),
         auto_suspend_source: RefCell::new(None),
         blank_lock_source: RefCell::new(None),
         native_gamepad_ids,
+        joystick_snaps: RefCell::new(HashSet::new()),
+        toplevel_count: Cell::new(0),
         list_monitor: RefCell::new(None),
         list_reload_source: RefCell::new(None),
         hud,
@@ -775,6 +803,7 @@ fn activate_main_ui(app: &adw::Application) {
     }
 
     watch_curated_list(&state);
+    refresh_joystick_snaps(&state);
 
     // Applies the real controller kind (build_hint_bar() defaulted to
     // Xbox glyphs before any device was known) and arms the live
@@ -1100,11 +1129,15 @@ fn wire_channels(
             .as_mut()
             .is_some_and(ToplevelClient::dispatch);
         if changed {
-            let running = state
+            let count = state
                 .toplevels
                 .borrow()
                 .as_ref()
-                .is_some_and(|client| client.items().next().is_some());
+                .map_or(0, |client| client.items().count());
+            if count > state.toplevel_count.replace(count) {
+                refresh_joystick_snaps(&state);
+            }
+            let running = count > 0;
             set_apps_running(&state, running);
             prune_launch_pids(&state);
             update_running_badges(&state);
@@ -1201,12 +1234,41 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
 /// dispatch otherwise. Without this, `MIR_SERVER_IDLE_TIMEOUT`'s blanked
 /// screen could only ever be woken by moving the stick, never by a button
 /// press - see gamepad-session.in's own doc comment on that timeout.
+///
+/// Resends the parked corner while the pointer is parked: sending the
+/// stick's position then would jump it back out, and a game that has
+/// captured the mouse turns that jump into a sudden turn of its view.
 fn wake_display(state: &Rc<ShellState>) {
     let Some(vpointer) = &state.vpointer else {
         return;
     };
     let (width, height) = output_size(&state.overlay_window);
-    vpointer.send_motion_absolute(state.pointer_x.get(), state.pointer_y.get(), width, height);
+    let (x, y) = if state.pointer_parked.get() {
+        (0.0, 0.0)
+    } else {
+        (state.pointer_x.get(), state.pointer_y.get())
+    };
+    vpointer.send_motion_absolute(x, y, width, height);
+}
+
+/// Keeps `MIR_SERVER_IDLE_TIMEOUT` from blanking the screen while someone
+/// plays with just the sticks and triggers. Buttons wake the display
+/// themselves (see handle_gamepad_event()), and the left stick used to
+/// through its pointer motion, but an app that reads the pad itself gets
+/// none (see native_gamepad::wants_emulation()), and the right stick and
+/// triggers never sent any. Throttled to `ANALOG_WAKE_INTERVAL`, since a
+/// moving stick sends a stream of events.
+fn keep_display_awake(state: &Rc<ShellState>) {
+    let now = Instant::now();
+    if state
+        .last_analog_wake
+        .get()
+        .is_some_and(|last| now.duration_since(last) < ANALOG_WAKE_INTERVAL)
+    {
+        return;
+    }
+    state.last_analog_wake.set(Some(now));
+    wake_display(state);
 }
 
 /// Backstop for `show_overlay()`'s own proactive `wake_display()` call on
@@ -1269,6 +1331,11 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     if !matches!(event, GamepadEvent::KindChanged | GamepadEvent::DevicesChanged | GamepadEvent::MsiClawDriftDetected) {
         reset_auto_suspend_timer(state);
         reset_blank_lock_timer(state);
+    }
+    match event {
+        GamepadEvent::StickAxis { x, y, .. } if x.hypot(y) > ANALOG_WAKE_DEADZONE => keep_display_awake(state),
+        GamepadEvent::TriggerAxis { raw, .. } if raw > ANALOG_WAKE_DEADZONE => keep_display_awake(state),
+        _ => {}
     }
 
     let (button, pressed) = match event {
@@ -2174,13 +2241,54 @@ fn find_active_toplevel(state: &Rc<ShellState>) -> Option<toplevels::Toplevel> {
 
 /// Resolves the toplevel's actual `GAppInfo` first (same normalization
 /// `resolve_app_info()` already does for the switcher/toplevel identity),
-/// rather than comparing the raw Wayland app id directly.
+/// rather than comparing the raw Wayland app id directly. False for apps
+/// in native-gamepad.list and for snaps with the joystick connected - see
+/// `native_gamepad::wants_emulation()`.
 fn app_wants_keyboard_passthrough(state: &Rc<ShellState>, toplevel: &toplevels::Toplevel) -> bool {
     let Some(info) = toplevels::resolve_app_info(toplevel.app_id.as_deref()) else {
         return true;
     };
     let Some(id) = info.id() else { return true };
-    native_gamepad::wants_keyboard_passthrough(&state.native_gamepad_ids, Some(id.as_str()))
+    let snap = info
+        .downcast_ref::<gio_unix::DesktopAppInfo>()
+        .and_then(|info| info.string("X-SnapInstanceName"));
+    native_gamepad::wants_emulation(
+        &state.native_gamepad_ids,
+        &state.joystick_snaps.borrow(),
+        Some(id.as_str()),
+        snap.as_deref(),
+    )
+}
+
+/// Asks gamepadd which snaps have the `joystick` interface connected and
+/// keeps the answer in `joystick_snaps`, off the main thread (it is a
+/// D-Bus round trip to gamepadd and an HTTP one to snapd). Called at
+/// startup and whenever a new window opens, so a game installed and
+/// connected since is known by the time its window can take input. A
+/// failed call (gamepadd not up yet, no snapd) keeps the list it had.
+fn refresh_joystick_snaps(state: &Rc<ShellState>) {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let _ = tx.send(snapd_client::list_joystick_snaps());
+    });
+
+    let state = state.clone();
+    glib::source::timeout_add_local(CHANNEL_POLL, move || match rx.try_recv() {
+        Ok(Ok(names)) => {
+            let names: HashSet<String> = names.into_iter().collect();
+            if *state.joystick_snaps.borrow() != names {
+                tracing::info!(?names, "snaps with the joystick connected get no pad emulation");
+                *state.joystick_snaps.borrow_mut() = names;
+            }
+            glib::ControlFlow::Break
+        }
+        Ok(Err(error)) => {
+            tracing::debug!(%error, "could not list snaps with the joystick connected");
+            glib::ControlFlow::Break
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+    });
 }
 
 /// True wherever the left stick should drive the pointer instead of
@@ -2211,6 +2319,7 @@ fn park_pointer_offscreen(state: &Rc<ShellState>) {
         return;
     };
     let (width, height) = output_size(&state.overlay_window);
+    state.pointer_parked.set(true);
     vpointer.send_motion_absolute(0.0, 0.0, width, height);
 }
 
@@ -2240,6 +2349,7 @@ fn on_stick_motion(state: &Rc<ShellState>, dx: f64, dy: f64) {
     *state.pointer_idle_source.borrow_mut() = Some(source);
 
     if let Some(vpointer) = &state.vpointer {
+        state.pointer_parked.set(false);
         vpointer.send_motion_absolute(x, y, width, height);
     }
 }

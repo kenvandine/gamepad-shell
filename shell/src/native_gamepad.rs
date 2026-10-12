@@ -2,9 +2,11 @@
 //
 // Desktop-file IDs of apps that handle raw gamepad input themselves (such
 // as Steam) and should NOT receive the shell's keyboard/pointer emulation
-// (D-pad -> arrow keys, A -> Enter, left stick -> pointer motion). All
-// other apps default to receiving it. Checks both native-gamepad.list
-// and the older keyboard-passthrough.list name for the same file.
+// (D-pad -> arrow keys, A -> Enter, left stick -> pointer motion). Snaps
+// with the `joystick` interface connected read the pad themselves too and
+// are left alone the same way (see wants_emulation()). All other apps
+// default to receiving it. Checks both native-gamepad.list and the older
+// keyboard-passthrough.list name for the same file.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -77,6 +79,23 @@ pub fn wants_keyboard_passthrough(ids: &HashSet<String>, app_id: Option<&str>) -
     }
 }
 
+/// Whether the app should get the keyboard/pointer emulation: not when
+/// native-gamepad.list names it (see `wants_keyboard_passthrough()`), and
+/// not when it is a snap (`snap`, its desktop entry's
+/// `X-SnapInstanceName`) with the `joystick` interface connected - that
+/// snap reads the pad itself, so the emulation would double its input: a
+/// game's own left stick also moving the pointer, which a game that
+/// captures the mouse turns into looking around, and A arriving as Enter
+/// too.
+pub fn wants_emulation(
+    ids: &HashSet<String>,
+    joystick_snaps: &HashSet<String>,
+    app_id: Option<&str>,
+    snap: Option<&str>,
+) -> bool {
+    wants_keyboard_passthrough(ids, app_id) && !snap.is_some_and(|snap| joystick_snaps.contains(snap))
+}
+
 /// Steam writes a `.desktop` shortcut for every game it installs whose
 /// `Exec` just runs `steam steam://rungameid/<id>` (or the older
 /// `steam://launch/<id>/...` form) - detecting that pattern identifies a
@@ -127,6 +146,37 @@ mod tests {
     fn no_app_id_wants_passthrough() {
         let ids = HashSet::new();
         assert!(wants_keyboard_passthrough(&ids, None));
+    }
+
+    #[test]
+    fn snap_with_joystick_connected_does_not_want_emulation() {
+        let ids = HashSet::new();
+        let joystick_snaps = HashSet::from(["verdigris-protocol".to_string()]);
+        assert!(!wants_emulation(
+            &ids,
+            &joystick_snaps,
+            Some("verdigris-protocol_verdigris-protocol.desktop"),
+            Some("verdigris-protocol")
+        ));
+    }
+
+    #[test]
+    fn snap_without_joystick_wants_emulation() {
+        let ids = HashSet::new();
+        let joystick_snaps = HashSet::from(["verdigris-protocol".to_string()]);
+        assert!(wants_emulation(&ids, &joystick_snaps, Some("gamepad-2048_gamepad-2048.desktop"), Some("gamepad-2048")));
+    }
+
+    #[test]
+    fn listed_app_does_not_want_emulation() {
+        let ids = HashSet::from(["steam_steam.desktop".to_string()]);
+        assert!(!wants_emulation(&ids, &HashSet::new(), Some("steam_steam.desktop"), Some("steam")));
+    }
+
+    #[test]
+    fn app_that_is_not_a_snap_wants_emulation() {
+        let joystick_snaps = HashSet::from(["firefox".to_string()]);
+        assert!(wants_emulation(&HashSet::new(), &joystick_snaps, Some("firefox.desktop"), None));
     }
 
     #[test]
