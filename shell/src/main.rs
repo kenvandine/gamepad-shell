@@ -685,7 +685,7 @@ fn activate_main_ui(app: &adw::Application) {
     // gp_shell library crate like qam_ui/controller_test_ui's own pages
     // do not need to.
     let store = app_store_ui::build_store_page();
-    overlay.stack.add_named(&app_store_ui::widget(&store), Some("store"));
+    overlay.stack.add_named(&with_wallpaper_backdrop(&app_store_ui::widget(&store), wallpaper.as_ref()), Some("store"));
 
     // Must come after the windows exist: binding either protocol needs
     // a display, and the toplevel manager immediately reports any
@@ -3759,10 +3759,10 @@ fn build_wallpaper_backdrop(wallpaper: Option<&gtk::gdk::Texture>) -> gtk::Overl
 /// Stacks `page` over its own copy of the wallpaper so it is fully
 /// opaque. The overlay window itself is transparent (window.shell-overlay
 /// in style.css) so the Quick Access Menu can sit over a live game - but
-/// Home and Switcher are full-screen views, and letting a running game
-/// show through them (reported live: summoning either with an edge
-/// swipe mid-game made it hard to tell what was going on) is just
-/// confusing. With nothing running, this renders identically to the
+/// Home, Switcher, Settings and Store are full-screen views, and letting
+/// a running game show through them (reported live: summoning Home or
+/// the switcher with an edge swipe mid-game made it hard to tell what
+/// was going on) is just confusing. With nothing running, this renders identically to the
 /// background window beneath it.
 fn with_wallpaper_backdrop(
     page: &impl IsA<gtk::Widget>,
@@ -4483,7 +4483,7 @@ fn build_overlay_window(
     let stack = gtk::Stack::new();
     stack.add_named(&with_wallpaper_backdrop(&home.widget, wallpaper), Some("home"));
     stack.add_named(&with_wallpaper_backdrop(&switcher.widget, wallpaper), Some("switcher"));
-    stack.add_named(&settings_ui::widget(&settings), Some("settings"));
+    stack.add_named(&with_wallpaper_backdrop(&settings_ui::widget(&settings), wallpaper), Some("settings"));
     stack.set_vexpand(true);
     // GtkStack's default homogeneous sizing (both axes) makes the whole
     // stack request whichever page's natural size is largest, not just
