@@ -376,12 +376,67 @@ void gp::WindowManager::advise_delete_window(WindowInfo const& window_info)
     if (app_windows.erase(window_info.window()) == 0)
         return;
 
+    if (last_active_app == window_info.window())
+        last_active_app = {};
+
     if (app_windows.empty())
     {
         // Nothing left to look at: fall back to the launcher rather than
         // leaving the user staring at the wallpaper with no way back.
         ipc.send("apps-empty");
         ipc.send("home-show");
+    }
+}
+
+void gp::WindowManager::advise_focus_gained(WindowInfo const& window_info)
+{
+    MinimalWindowManager::advise_focus_gained(window_info);
+
+    if (is_application_window(window_info))
+        last_active_app = window_info.window();
+}
+
+/// The "soft pause": a game that is covered by a full-screen shell view
+/// (Home, switcher, Settings, Store) should see itself lose focus, the
+/// same signal a desktop gives it when another window is raised - SDL
+/// and most engines turn that into "pause and/or mute" on their own. The
+/// Quick Access Menu is meant to be glanced at mid-game, so it must not
+/// trigger that.
+///
+/// Mapping the overlay already covers the common case on its own: the
+/// shell maps it with exclusive keyboard interactivity for a full view,
+/// which makes it the active window (see advise_new_window()), and with
+/// none for the QAM, which leaves the game active. What mapping cannot
+/// cover is a view change while the overlay stays mapped (QAM -> Home):
+/// changing a mapped layer surface's keyboard interactivity does not move
+/// focus in Mir (checked nested). So "full" clears focus outright when a
+/// game still has it, and "qam"/"hidden" hand it back - but only when
+/// focus is empty, i.e. only undoing what "full" did; anything else
+/// (the overlay itself unmapping, the switcher activating a different
+/// app) is already handled by Mir's own refocus or the shell's request.
+void gp::WindowManager::set_overlay_state(OverlayState state)
+{
+    static bool const debug_focus = getenv("GAMEPAD_DEBUG_FOCUS") != nullptr;
+
+    overlay_state = state;
+    auto const active = tools.active_window();
+
+    if (state == OverlayState::full)
+    {
+        if (active && is_application_window(tools.info_for(active)))
+        {
+            if (debug_focus)
+                std::cerr << "handheld: overlay covers the game, deactivating it\n";
+            tools.select_active_window(miral::Window{});
+        }
+        return;
+    }
+
+    if (!active && last_active_app && app_windows.count(last_active_app))
+    {
+        if (debug_focus)
+            std::cerr << "handheld: game uncovered, reactivating it\n";
+        tools.select_active_window(last_active_app);
     }
 }
 
@@ -451,8 +506,12 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
     // Only while a game, not the shell's own overlay, has focus. Logged
     // only for a fresh down (not every move/up) so this doesn't spam once
     // per touch sample while the shell's own UI is being used normally.
+    // overlay_state matters too: the QAM leaves the game focused (see
+    // set_overlay_state()), but its panel still needs ordinary touches
+    // near the right edge rather than having them swallowed as a swipe.
     auto const active_window = tools.active_window();
-    if (!active_window || !is_application_window(tools.info_for(active_window)))
+    if (overlay_state != OverlayState::hidden ||
+        !active_window || !is_application_window(tools.info_for(active_window)))
     {
         if (debug_touch && mir_touch_event_point_count(event) > 0 &&
             mir_touch_event_action(event, 0) == mir_touch_action_down)
@@ -842,6 +901,18 @@ void gp::WindowManager::handle_shell_command(std::string const& command)
     if (command == "close-active")
     {
         close_active_application();
+    }
+    else if (command == "overlay-state hidden")
+    {
+        set_overlay_state(OverlayState::hidden);
+    }
+    else if (command == "overlay-state qam")
+    {
+        set_overlay_state(OverlayState::qam);
+    }
+    else if (command == "overlay-state full")
+    {
+        set_overlay_state(OverlayState::full);
     }
     else if (command == "ping")
     {

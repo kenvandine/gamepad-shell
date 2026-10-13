@@ -58,6 +58,7 @@ public:
 
     void advise_new_window(miral::WindowInfo const& window_info) override;
     void advise_delete_window(miral::WindowInfo const& window_info) override;
+    void advise_focus_gained(miral::WindowInfo const& window_info) override;
 
     /// Handle a command sent by the shell over the control socket.
     void handle_shell_command(std::string const& command);
@@ -81,6 +82,21 @@ private:
     /// does - a dialog can appear and disappear (e.g. Steam's startup
     /// zenity splash) without any application window ever existing.
     std::set<miral::Window> dialog_windows;
+
+    /// What the shell's overlay is currently showing, as last reported by
+    /// its "overlay-state" command - see handle_shell_command().
+    enum class OverlayState { hidden, qam, full };
+    OverlayState overlay_state = OverlayState::hidden;
+
+    /// The application window that most recently had focus, so it can be
+    /// handed focus back after "overlay-state full" took it away - see
+    /// set_overlay_state().
+    miral::Window last_active_app;
+
+    /// Applies an "overlay-state" command: deactivates the focused game
+    /// while a full-screen shell view covers it, and reactivates it when
+    /// the overlay goes away or only the Quick Access Menu is showing.
+    void set_overlay_state(OverlayState state);
 
     /// True while the user is holding Alt during an Alt-Tab gesture.
     bool alt_tab_in_progress = false;

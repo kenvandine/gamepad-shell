@@ -107,6 +107,7 @@ session.
 | `close-active` | Ask the focused app to quit |
 | `quit` | End the session |
 | `ping` | Liveness check (replies `pong`) |
+| `overlay-state <hidden\|qam\|full>` | What the overlay is showing. `full` (Home, switcher, Settings, Store) takes focus from the game so it can pause itself; `qam` and `hidden` give it back. Also keeps edge swipes off while the overlay is up |
 | `display-list` | Settings > Display asking what layouts exist and which is active |
 | `display-select <name>` | Settings > Display picking a layout for the *next* session start (see §4.10 — `select_layout()` does not reconfigure the running server); ignored if `<name>` isn't one `display-list` reported |
 
