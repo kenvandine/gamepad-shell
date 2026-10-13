@@ -279,10 +279,7 @@ struct ShellState {
     /// gives up - see `PendingLaunch`.
     pending_launch: RefCell<Option<PendingLaunch>>,
     launch_generation: Cell<u64>,
-    /// Outbound sends (display-select, etc.) land with the settings pages
-    /// that need them (tasks 26-28); kept here now so those additions do
-    /// not need to touch ShellState's shape.
-    #[allow(dead_code)]
+    /// Outbound sends to the compositor - see sync_overlay_focus().
     ipc: IpcHandle,
     gamepad: GamepadHandle,
     selected: RefCell<Option<gtk::Widget>>,
@@ -2486,6 +2483,10 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
     let was_visible = state.overlay_visible.get();
 
     state.view.set(view);
+    // Before the window maps below, not after: whether mapping it takes
+    // focus from the game is decided by its keyboard mode at that moment
+    // (see sync_overlay_focus()).
+    state.overlay_window.set_keyboard_mode(overlay_keyboard_mode(view));
 
     match view {
         View::Switcher => {
@@ -2523,9 +2524,6 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
     }
 
     if !was_visible {
-        state
-            .overlay_window
-            .set_keyboard_mode(KeyboardMode::Exclusive);
         state.overlay_window.set_visible(true);
         state.overlay_window.present();
         state.overlay_visible.set(true);
@@ -2563,6 +2561,8 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
         prime_overlay_focus(state);
     }
 
+    sync_overlay_focus(state);
+
     if view == View::Home {
         let focus = gtk::prelude::GtkWindowExt::focus(&state.overlay_window);
         let in_grid = focus
@@ -2593,6 +2593,40 @@ fn show_overlay(state: &Rc<ShellState>, view: View) {
         // app_store_ui.rs's own on_show()/focus_default() doc comments.
         app_store_ui::focus_default(&state.store);
     }
+}
+
+/// The Quick Access Menu is meant to be glanced at mid-game, so it never
+/// takes keyboard focus: a layer surface mapped with `KeyboardMode::None`
+/// leaves the game focused underneath (checked nested against the real
+/// compositor). Every other view is full-screen and does take it - which
+/// the game sees as losing focus, the "soft pause" most engines already
+/// react to. QAM navigation does not need real keyboard focus: it is
+/// driven from the shell's own gamepad grab, and GTK still draws `:focus`
+/// on the focused widget of an inactive window (also checked nested).
+fn overlay_keyboard_mode(view: View) -> KeyboardMode {
+    if view == View::Qam {
+        KeyboardMode::None
+    } else {
+        KeyboardMode::Exclusive
+    }
+}
+
+/// Tells the compositor what the overlay is showing, so it can take focus
+/// from the game while a full-screen view covers it and give it back
+/// afterwards - see compositor/window_manager.cpp's set_overlay_state()
+/// for why mapping the overlay with the right keyboard mode
+/// (overlay_keyboard_mode()) is not enough on its own: a view change
+/// while the overlay stays mapped (QAM -> Home and back) does not move
+/// focus by itself.
+fn sync_overlay_focus(state: &Rc<ShellState>) {
+    let overlay_state = if !state.overlay_visible.get() {
+        "hidden"
+    } else if state.view.get() == View::Qam {
+        "qam"
+    } else {
+        "full"
+    };
+    state.ipc.send(format!("overlay-state {overlay_state}"));
 }
 
 fn hide_overlay(state: &Rc<ShellState>) {
@@ -2634,6 +2668,7 @@ fn hide_overlay_unconditional(state: &Rc<ShellState>) {
     state.overlay_window.set_visible(false);
     state.overlay_visible.set(false);
     state.view.set(View::Home);
+    sync_overlay_focus(state);
 
     // Leaving the shell view: park the pointer out of the way unless the
     // app taking over wants it too - the compositor's cursor has no
