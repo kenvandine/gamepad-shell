@@ -1,3 +1,18 @@
+gamepad-shell (2026.42.0) resolute; urgency=medium
+
+  * Shell: Home, Switcher, Settings and Store are now opaque over running
+    games, and the game is soft-paused behind full-screen views rather
+    than behind the QAM.
+  * Input: leave snaps that read the pad themselves alone.
+  * Volume: cap volume steps at 100%.
+  * OSK/OOBE: fix tap-to-open on touch; redesign the Wi-Fi and time zone
+    lists, narrow time zone, unify list widgets, enlarge entry text.
+  * Snap: only set the version once per pull state.
+  * Tools: use sudo for snap restart in reset-oobe.sh.
+  * Docs: refreshed user guide screenshots.
+
+ -- Ken VanDine <ken.vandine@canonical.com>  Tue, 13 Oct 2026 15:30:00 -0400
+
 gamepad-shell (2026.40.0) resolute; urgency=medium
 
   * First-time setup: add a Time Zone step after Wi-Fi.

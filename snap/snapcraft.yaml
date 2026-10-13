@@ -2,8 +2,8 @@ name: gamepad-shell
 title: Gamepad Shell
 base: core26
 # Set by the compositor part's override-pull from `git describe`: the
-# release tag (v2026.40.0) on a tagged commit, tag+commits+hash
-# (v2026.40.0-3-g1a2b3c4) in between - see the version comment in the
+# release tag (v2026.42.0) on a tagged commit, tag+commits+hash
+# (v2026.42.0-3-g1a2b3c4) in between - see the version comment in the
 # top-level Cargo.toml for the vYYYY.WW.MINOR scheme.
 adopt-info: compositor
 summary: Controller-driven gaming shell for handheld devices

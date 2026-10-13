@@ -14,11 +14,11 @@ exclude = ["btinputd", "gamepadd"]
 [workspace.package]
 # Date-based: YYYY.WW.MINOR - ISO year and week (`date +%G.%V`), then the
 # release number within that week starting at 0. Git tags add a `v`
-# (v2026.40.0); Cargo and Debian versions cannot. No zero-padding in
+# (v2026.42.0); Cargo and Debian versions cannot. No zero-padding in
 # weeks 1-9 (2027.3.0, not 2027.03.0) - semver forbids leading zeros.
 # Keep in sync with btinputd/ and gamepadd/Cargo.toml, meson.build
 # and debian/changelog (the snap takes its version from `git describe`).
-version = "2026.40.0"
+version = "2026.42.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
