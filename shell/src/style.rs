@@ -96,6 +96,7 @@ thread_local! {
 fn apply_current_scale(provider: &gtk::CssProvider) {
     let scale: f64 = current_ui_scale().parse().unwrap_or(1.0);
     let css = std::fs::read_to_string(style_css_path()).unwrap_or_default();
+    let css = crate::theme::apply_colors(&css, &crate::theme::current().colors);
     let css = if scale != 1.0 { scale_css(&css, scale) } else { css };
     provider.load_from_data(&css);
 }

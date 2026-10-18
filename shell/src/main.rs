@@ -3708,6 +3708,10 @@ fn schema_exists(schema_id: &str) -> bool {
 }
 
 fn resolve_wallpaper_path() -> Option<std::path::PathBuf> {
+    if let Some(path) = gp_shell::theme::current().wallpaper.as_ref().filter(|p| p.exists()) {
+        return Some(path.clone());
+    }
+
     if let Some(settings) = gp_shell::gamepad_settings::settings() {
         let uri = settings.string("wallpaper-uri");
         if let Some(path) = path_from_uri(&uri) {
@@ -4117,7 +4121,7 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     top_bar.add_css_class("top-bar");
 
     let title_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let title = gtk::Label::new(Some(&gettext("Ubuntu")));
+    let title = gtk::Label::new(Some(&gp_shell::theme::brand(&gettext("Ubuntu"))));
     title.add_css_class("wordmark");
     title.set_halign(gtk::Align::Start);
 

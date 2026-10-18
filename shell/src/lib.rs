@@ -58,6 +58,7 @@ pub mod snapd_client;
 pub mod status;
 pub mod status_client;
 pub mod style;
+pub mod theme;
 pub mod system_info;
 pub mod tdp_manager;
 pub mod timedate_manager;
