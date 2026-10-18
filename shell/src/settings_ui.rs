@@ -123,6 +123,35 @@ pub fn handle_ipc_command(state: &Rc<SettingsPageState>, command: &str) {
     settings_perf_ui::handle_ipc_command(&state.perf, command);
 }
 
+/// Dev/screenshot hook behind the "settings-page <name> [osk]" IPC
+/// command (tools/capture-demo.py): jumps to a category and optionally
+/// raises its embedded keyboard on the page's first text entry.
+pub fn show_page(state: &Rc<SettingsPageState>, name: &str, with_osk: bool) {
+    let Some(index) = CATEGORIES.iter().position(|category| category.name == name) else {
+        return;
+    };
+    select_category(state, index);
+    state.category_buttons[index].grab_focus();
+    if !with_osk {
+        return;
+    }
+    let (Some(Some(osk)), Some(page)) = (state.page_osks.get(index), state.content.child_by_name(name)) else {
+        return;
+    };
+    let mut stack = vec![page];
+    while let Some(widget) = stack.pop() {
+        if let Some(entry) = widget.downcast_ref::<gtk::Entry>() {
+            osk.show_for(entry.clone().upcast());
+            return;
+        }
+        let mut child = widget.last_child();
+        while let Some(c) = child {
+            child = c.prev_sibling();
+            stack.push(c);
+        }
+    }
+}
+
 fn select_category(state: &Rc<SettingsPageState>, index: usize) {
     state.content.set_visible_child_name(CATEGORIES[index].name);
 }

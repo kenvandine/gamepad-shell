@@ -1157,7 +1157,8 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
         || command.starts_with("qam-")
         || command.starts_with("osk-")
         || command.starts_with("edge-gesture-")
-        || command == "settings-show";
+        || command == "settings-show"
+        || command.starts_with("settings-page ");
     if navigation && modal_active(state) {
         tracing::debug!(command, "ignored while locked or in setup");
         return;
@@ -1173,6 +1174,13 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
         "home-toggle" => toggle_home(state),
         "home-show" => show_overlay(state, View::Home),
         "settings-show" => show_overlay(state, View::Settings),
+        cmd if cmd.starts_with("settings-page ") => {
+            let mut args = cmd["settings-page ".len()..].split_whitespace();
+            if let Some(name) = args.next() {
+                show_overlay(state, View::Settings);
+                settings_ui::show_page(&state.settings, name, args.next() == Some("osk"));
+            }
+        }
         "overlay-hide" => hide_overlay(state),
         // Unlike "overlay-hide", not guarded on apps_running: sent for a
         // floating dialog (see advise_new_window in
@@ -2173,6 +2181,14 @@ fn sync_gamepad_grab(state: &Rc<ShellState>) {
 /// use always has exactly one (the panel), which is the whole point of
 /// this being a fixed-geometry handheld shell rather than a desktop one.
 fn output_size(window: &gtk::Window) -> (i32, i32) {
+    // Dev/screenshot override (tools/capture-demo.py): lets a nested
+    // desktop window lay out at the handheld's panel size.
+    if let Some((w, h)) = std::env::var("GAMEPAD_OUTPUT_SIZE")
+        .ok()
+        .and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))))
+    {
+        return (w, h);
+    }
     let display = gtk::prelude::WidgetExt::display(window);
     let monitor = display
         .monitors()
