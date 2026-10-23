@@ -28,8 +28,7 @@ override_dh_auto_configure:
 override_dh_auto_build:
 	dh_auto_build --buildsystem=meson
 	cargo build --release --manifest-path btinputd/Cargo.toml
-	# Builds both bin targets in this package: gamepadd itself and
-	# msi-mode-reset (gamepadd/src/bin/msi-mode-reset.rs) - cargo builds
+	# Builds gamepadd, steam-bridge and msi-mode-reset - cargo builds
 	# every bin target in a package by default, not just the one
 	# matching the package name.
 	cargo build --release --manifest-path gamepadd/Cargo.toml
@@ -42,6 +41,10 @@ override_dh_auto_install:
 		debian/tmp/usr/libexec/gamepad-btinputd
 	install -D -m0755 gamepadd/target/release/gamepadd \
 		debian/tmp/usr/libexec/gamepadd
+	install -D -m0755 gamepadd/target/release/steam-bridge \
+		debian/tmp/usr/libexec/steam-bridge
+	install -D -m0755 gamepadd/target/release/input-provider \
+		debian/tmp/usr/libexec/input-provider
 	install -D -m0755 gamepadd/target/release/msi-mode-reset \
 		debian/tmp/usr/libexec/msi-mode-reset
 	install -D -m0755 target/release/gamepad-shell \

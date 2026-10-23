@@ -9,11 +9,9 @@
 // reports on AMD hardware - that backend is unverified against real
 // silicon.
 //
-// Unlike bluetooth_manager.rs, there is no live-change subscription:
-// nothing else on this system changes the TDP limit out from under the
-// shell (same "single writer" assumption volume_manager.rs and
-// backlight_manager.rs already make), so this just re-reads fresh on
-// demand rather than watching for external changes over a signal.
+// The optional Steam bridge/profile worker is another writer. Refresh
+// properties on demand (at most once per second) until gamepadd provides
+// live property-change signals.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -74,6 +72,7 @@ pub struct TdpManagerClient {
     last_set_gpu_profile: RefCell<Option<String>>,
     last_set_platform_profile: RefCell<Option<String>>,
     last_set_charge_limit: Cell<Option<u8>>,
+    last_refresh: Cell<Option<Instant>>,
 }
 
 impl TdpManagerClient {
@@ -85,10 +84,55 @@ impl TdpManagerClient {
             last_set_gpu_profile: RefCell::new(None),
             last_set_platform_profile: RefCell::new(None),
             last_set_charge_limit: Cell::new(None),
+            last_refresh: Cell::new(None),
+        }
+    }
+
+    fn refresh_properties(&self) -> bool {
+        if self.last_refresh.get().is_some_and(|last| last.elapsed() < Duration::from_secs(1)) {
+            return self.proxy.borrow().is_some();
+        }
+        let result = {
+            let borrowed = self.proxy.borrow();
+            let Some(proxy) = borrowed.as_ref() else { return false };
+            proxy.connection().call_sync(
+                Some(DAEMON_BUS_NAME), DAEMON_PATH, "org.freedesktop.DBus.Properties",
+                "GetAll", Some(&(DAEMON_IFACE,).to_variant()), None,
+                gio::DBusCallFlags::NONE, 1000, gio::Cancellable::NONE,
+            )
+        };
+        match result {
+            Ok(reply) => {
+                let Some((properties,)) = reply.get::<(std::collections::HashMap<String, glib::Variant>,)>() else {
+                    tracing::warn!("invalid gamepadd GetAll reply");
+                    *self.proxy.borrow_mut() = None;
+                    return false;
+                };
+                if let Some(proxy) = self.proxy.borrow().as_ref() {
+                    for (name, value) in properties {
+                        proxy.set_cached_property(&name, Some(&value));
+                    }
+                }
+                self.last_set_watts.set(None);
+                self.last_set_charge_limit.set(None);
+                self.last_set_gpu_profile.borrow_mut().take();
+                self.last_set_platform_profile.borrow_mut().take();
+                self.last_refresh.set(Some(Instant::now()));
+                true
+            }
+            Err(error) => {
+                tracing::debug!(%error, "cannot refresh gamepadd properties; reconnecting");
+                *self.proxy.borrow_mut() = None;
+                self.last_refresh.set(None);
+                false
+            }
         }
     }
 
     fn available_property(&self) -> bool {
+        if !self.refresh_properties() {
+            return false;
+        }
         self.proxy.borrow().as_ref().is_some_and(|proxy| proxy.cached_property("Available").and_then(|v| v.get::<bool>()).unwrap_or(false))
     }
 
@@ -167,12 +211,18 @@ impl TdpManagerClient {
     /// gamepadd/src/gpu.rs's module doc comment for why i915/amdgpu are not
     /// implemented there yet.
     pub fn gpu_available(&self) -> bool {
+        if !self.refresh_properties() {
+            return false;
+        }
         self.proxy.borrow().as_ref().is_some_and(|proxy| proxy.cached_property("GpuAvailable").and_then(|v| v.get::<bool>()).unwrap_or(false))
     }
 
     /// One of "battery-saver"/"balanced"/"performance"/"unknown" - see
     /// gamepadd's GpuProfile::as_str()/XeGpu::current_profile().
     pub fn gpu_profile(&self) -> String {
+        if !self.refresh_properties() {
+            return "unknown".into();
+        }
         if let Some(local) = self.last_set_gpu_profile.borrow().as_ref() {
             return local.clone();
         }
@@ -206,6 +256,9 @@ impl TdpManagerClient {
     /// attribute - see gamepadd/src/battery.rs's module doc comment (not
     /// present on this project's own MSI Claw test unit).
     pub fn battery_charge_limit_available(&self) -> bool {
+        if !self.refresh_properties() {
+            return false;
+        }
         self.proxy.borrow().as_ref().is_some_and(|proxy| {
             proxy.cached_property("BatteryChargeLimitAvailable").and_then(|v| v.get::<bool>()).unwrap_or(false)
         })
@@ -244,6 +297,9 @@ impl TdpManagerClient {
     /// see gamepadd/src/platform_profile.rs's module doc comment (not
     /// present on this project's own MSI Claw test unit).
     pub fn platform_profile_available(&self) -> bool {
+        if !self.refresh_properties() {
+            return false;
+        }
         self.proxy.borrow().as_ref().is_some_and(|proxy| {
             proxy.cached_property("PlatformProfileAvailable").and_then(|v| v.get::<bool>()).unwrap_or(false)
         })
@@ -253,6 +309,9 @@ impl TdpManagerClient {
     /// unavailable, see `PlatformProfile::choices()`'s own doc comment in
     /// gamepadd for why there is no fixed vocabulary to assume instead.
     pub fn platform_profile_choices(&self) -> Vec<String> {
+        if !self.refresh_properties() {
+            return Vec::new();
+        }
         self.proxy
             .borrow()
             .as_ref()
@@ -264,6 +323,9 @@ impl TdpManagerClient {
     /// One of `platform_profile_choices()`'s values, or "unknown" - same
     /// convention `gpu_profile()` uses.
     pub fn platform_profile(&self) -> String {
+        if !self.refresh_properties() {
+            return "unknown".into();
+        }
         if let Some(local) = self.last_set_platform_profile.borrow().as_ref() {
             return local.clone();
         }

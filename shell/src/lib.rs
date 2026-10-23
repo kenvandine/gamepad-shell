@@ -35,6 +35,7 @@ pub mod geoip_manager;
 pub mod i18n;
 pub mod language;
 pub mod ipc;
+pub mod inputplumber;
 pub mod native_gamepad;
 pub mod network_info;
 pub mod network_manager;

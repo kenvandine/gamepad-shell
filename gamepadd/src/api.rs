@@ -9,12 +9,10 @@
 // crate was `gamepad-powerd`) - see main.rs's own doc comment for why:
 // this API covers more than power now.
 //
-// Unlike btinputd's BtInput1 API, there is no external state to watch:
-// nothing else on this system changes the TDP limit out from under this
-// daemon (same "single writer" assumption the shell's own
-// volume_manager.rs/backlight_manager.rs already make), so this is a
-// plain synchronous-under-the-hood read/write surface with no
-// background watch loop or change signal.
+// This surface has no change signals yet. The optional Steam bridge/profile
+// worker reads uncached properties, and the shell refreshes on demand to
+// account for multiple writers. See docs/steam-handheld-integration.md for
+// the future signal/telemetry work.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -95,6 +93,26 @@ pub struct PowerApi {
 
 #[interface(name = "com.ubuntu.Gamepad.Daemon1")]
 impl PowerApi {
+    fn composite_snapshot(&self) -> zbus::fdo::Result<String> {
+        gamepadd::input_control::snapshot().map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    }
+
+    /// Manual root-only opt-in. Host udev operations remain outside the strict
+    /// snap, behind a bool-only, root-owned mailbox.
+    async fn set_composite_enabled(
+        &self,
+        enabled: bool,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> zbus::fdo::Result<()> {
+        let sender = header.sender().ok_or_else(|| zbus::fdo::Error::AccessDenied("missing sender".into()))?;
+        let bus = zbus::fdo::DBusProxy::new(&self.conn).await?;
+        let credentials = bus.get_connection_credentials(sender.clone().into()).await?;
+        if !gamepadd::input_control::authorized(credentials.unix_user_id(), credentials.linux_security_label().map(Vec::as_slice)) {
+            return Err(zbus::fdo::Error::AccessDenied("requires root input-provider app under strict confinement".into()));
+        }
+        gamepadd::input_control::request(enabled).await.map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    }
+
     #[zbus(property)]
     fn vendor(&self) -> String {
         self.vendor.as_str().to_string()

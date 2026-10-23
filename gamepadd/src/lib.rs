@@ -13,3 +13,5 @@
 //! two that could drift.
 
 pub mod msi_claw;
+pub mod input_control;
+pub mod input_host;

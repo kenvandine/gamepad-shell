@@ -1,3 +1,5 @@
 usr/libexec/gamepadd
+usr/libexec/steam-bridge
+usr/libexec/input-provider
 usr/libexec/msi-mode-reset
 usr/lib/systemd/system/gamepadd.service
