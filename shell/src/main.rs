@@ -2381,6 +2381,8 @@ fn reset_provider_input(state: &Rc<ShellState>) {
         }
     }
     state.guide_down.set(false);
+    // Suppress a late release from the replaced source without executing its
+    // tap action. A real new press resets these suppression flags.
     state.guide_handled.set(true);
     state.guide_chord_consumed.set(true);
     state.favorite_held.set(true);

@@ -93,8 +93,10 @@ pub struct PowerApi {
 
 #[interface(name = "com.ubuntu.Gamepad.Daemon1")]
 impl PowerApi {
-    fn composite_snapshot(&self) -> zbus::fdo::Result<String> {
-        gamepadd::input_control::snapshot().map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+    async fn composite_snapshot(&self) -> zbus::fdo::Result<String> {
+        tokio::task::spawn_blocking(gamepadd::input_control::snapshot).await
+            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?
+            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
     }
 
     /// Manual root-only opt-in. Host udev operations remain outside the strict

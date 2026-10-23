@@ -216,23 +216,7 @@ impl Worker {
                 lease: &self.lease,
                 pending_restore: self.pending_restore,
             })?;
-            let temp = path.with_extension("tmp");
-            use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&temp)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            fs::rename(temp, path)?;
-            if let Some(parent) = path.parent() {
-                if !parent.as_os_str().is_empty() {
-                    fs::File::open(parent)?.sync_all()?;
-                }
-            }
+            gamepadd::durable_file::replace(path, &bytes, unsafe { libc::geteuid() })?;
         }
         Ok(())
     }
@@ -365,16 +349,17 @@ impl Worker {
             self.persist()?;
         }
         if let Some(applied) = self.lease.applied.watts {
+            let coupled = self.daemon.tdp_backend().await? == "lenovo-wmi";
             let current = self.daemon.tdp_watts().await?;
             // A failed Lenovo write may have selected custom before failing
             // to change the limit. Its unchanged baseline is not an override.
             let watts_owned =
                 current == applied || (self.pending_restore && Some(current) == self.lease.baseline.watts);
-            if !watts_owned && self.daemon.tdp_backend().await? == "lenovo-wmi" {
+            if !watts_owned && coupled {
                 platform_owned = false;
                 self.lease.applied.platform = None;
             }
-            if platform_owned && watts_owned {
+            if (!coupled || platform_owned) && watts_owned {
                 if let Some(watts) = self.lease.baseline.watts {
                     self.daemon.set_tdp_watts(watts).await?;
                 }
@@ -413,6 +398,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     struct Model {
+        lenovo: bool,
         watts: u32,
         gpu: String,
         platform: String,
@@ -442,7 +428,11 @@ mod tests {
         }
         #[zbus(property)]
         fn tdp_backend(&self) -> &str {
-            "lenovo-wmi"
+            if self.0.lock().unwrap().lenovo {
+                "lenovo-wmi"
+            } else {
+                "rapl"
+            }
         }
         #[zbus(property)]
         fn gpu_available(&self) -> bool {
@@ -474,7 +464,9 @@ mod tests {
                 return Err(zbus::fdo::Error::InvalidArgs("outside range".into()));
             }
             state.watts = watts;
-            state.platform = "custom".into();
+            if state.lenovo {
+                state.platform = "custom".into();
+            }
             Ok(())
         }
         fn set_gpu_profile(&self, profile: &str) -> zbus::fdo::Result<()> {
@@ -534,6 +526,7 @@ mod tests {
     #[ignore = "run inside dbus-run-session; exercises a real private D-Bus"]
     async fn bus_profiles_restore_recover_and_respect_manual_overrides() -> Result<()> {
         let model = Arc::new(Mutex::new(Model {
+            lenovo: true,
             watts: 15,
             gpu: "balanced".into(),
             platform: "balanced".into(),
@@ -675,6 +668,24 @@ mod tests {
         assert_eq!(model.lock().unwrap().gpu, "battery-saver");
         assert_eq!(model.lock().unwrap().watts, 20);
         fs::rename(root.join("exited-game"), &game)?;
+        // On an independent backend a platform override must not suppress
+        // restoration of the TDP lease; Lenovo remains coupled above.
+        worker.restore().await?;
+        model.lock().unwrap().lenovo = false;
+        model.lock().unwrap().watts = 15;
+        model.lock().unwrap().platform = "balanced".into();
+        let mut independent = Worker::new(daemon.clone(), Config::default(), None)?;
+        independent
+            .apply(Profile {
+                tdp_watts: Some(20),
+                platform_profile: Some("custom".into()),
+                ..Profile::default()
+            })
+            .await?;
+        model.lock().unwrap().platform = "performance".into();
+        independent.restore().await?;
+        assert_eq!(model.lock().unwrap().watts, 15);
+        assert_eq!(model.lock().unwrap().platform, "performance");
         // Only remove this test's own explicitly-created fixture.
         fs::remove_file(game.join("cmdline"))?;
         fs::remove_file(game.join("stat"))?;

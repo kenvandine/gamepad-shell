@@ -82,6 +82,11 @@ This per-game lifetime marker is also used by
 and [OpenGamepadUI](https://github.com/ShadowBlip/OpenGamepadUI/blob/0db5812f21e98d0a5ac70bb1b5a674f2f369c22c/core/systems/launcher/reaper.gd).
 It does not depend on the launch path, window titles, focus or Steam client PID.
 Process birth timestamps protect against PID reuse; zombies are excluded.
+This marker is a lifecycle convention, **not an authentication boundary**:
+a same-user process can name its executable `reaper` and copy the arguments.
+It could select a configured profile but cannot supply arbitrary power values
+through the marker. Only enable profiles for a trusted player session; do not
+use this convention to authorize operations beyond the validated profile schema.
 Observation failures preserve the current lease instead of pretending the game
 exited. No arbitrary game is chosen when multiple AppIDs are initially running;
 an existing lease remains until that game exits.
@@ -127,20 +132,40 @@ Platform choices come from hardware, not a fixed vocabulary. On Lenovo, a TDP
 profile requires custom mode; an explicitly conflicting platform profile is
 rejected. Baselines are captured before writes; restoration orders TDP before
 platform mode and leaves values changed by manual/QAM overrides alone.
+Only Lenovo couples TDP restoration to platform ownership; changing a platform
+preset on an independent backend does not suppress restoration of its TDP lease.
 Partial applications are rolled back, failed restoration is retried, and
 journaling preserves ownership across bridge crashes. Shutdown restores before
 exit; if a hardware write fails during shutdown, the journal remains for the
 next invocation. An override that changes away and back between observations
 cannot be distinguished without the future writer/signalling protocol in #5.
 
-The shell now re-fetches gamepadd properties at most once per second on demand,
-so other writers are no longer hidden indefinitely behind optimistic caches.
+The shell re-fetches gamepadd properties on a dedicated I/O worker, at most once
+per second on demand with a single request in flight. GTK getters only consume
+cached results, including during initial bus connection. Failed reads retry
+with bounded 2/4/8-second backoff; unavailable/expired power state is not shown
+as current hardware state (the cache expires after ten seconds).
+Read generations prevent a reply started before or during an asynchronous
+setter from erasing that setter's optimistic state. A subsequent read after all
+write callbacks confirms the hardware values; failed writes invalidate the
+optimistic cache and log an error. Other writers are therefore no longer
+hidden indefinitely behind optimistic caches.
 The worker always uses uncached D-Bus reads. Existing image
 `dbus-gamepadd-client` and `system-observe` connections cover this path; no
 `/proc/*/environ` access is requested. Reaper visibility still needs confirmation
 across the actual Steam snap boundary. Unsupported client versions that do
 not use this reaper convention are not guessed from generic windows.
 Non-Steam direct launches are unchanged.
+
+Journal replacement uses exclusively created, no-follow mode-0600 temporary
+files, then file/directory fsync; pre-planted temporary hardlinks or symlinks
+are never opened for truncation. A corrupt profile journal fails closed:
+stop Steam and the bridge, preserve the corrupt file, and restore a trusted
+intact backup at the configured `--state` path before restarting the bridge.
+Without a backup, inspect the daemon's actual power values and restore the
+desired baseline manually first; archive the corrupt file as evidence and
+start a new journal only after accepting that lost restoration history.
+Do not delete a journal while its game/bridge is still active.
 
 Refresh is deliberately not accepted in the profile schema: the compositor
 currently exposes display-layout selection, not supported per-output refresh
@@ -184,6 +209,12 @@ to return to direct input. This is not a provider installation command or an
 instruction to restart a live handheld without fallback SSH/touch access.
 The opt-in initially requires the provider to be reachable for controller
 discovery; keyboard/touch navigation is the fallback on authorization failure.
+Both direct ObjectManager reads and host CompositeSnapshot reads run on a
+single-flight I/O worker, never the gamepad loop. Refresh consumes cached
+results without waiting; failure uses bounded 2/4/8-second retry backoff.
+After three seconds without a valid result, discovery is suspended and the
+last physical-source exclusions remain in force. Keyboard/touch remain the
+explicit fallback, not an automatic switch back to potentially owned devices.
 
 An Xbox target does not automatically expose arbitrary paddles or gyro as
 native Steam Input capabilities. Verify the selected target's actual report
@@ -258,6 +289,17 @@ unconfined/complain callers and the ordinary shell app. The host helper starts
 disabled, recovers before accepting requests, and never replays a persisted
 enable after restart. A start acknowledgement means the supervised provider was
 spawned, not that hardware composition or shell access has been verified.
+Malformed startup/runtime requests are rejected once per changed file and
+quarantined as `control/request.rejected.json`, with an explicit error reply.
+They queue stop/recovery without terminating the supervisor or touching its
+restoration journal. A fresh valid request can be submitted afterwards.
+Failed cleanup keeps activation blocked until a later stop/recovery succeeds.
+Lifecycle work is serialized on a blocking worker; control and snapshot
+publication continue while provider termination or udev cleanup waits.
+Transitions immediately invalidate outstanding ready reads and publish an
+unavailable snapshot, rather than advertising stale ownership as ready.
+CompositeSnapshot itself offloads file access from the daemon's async handler;
+the low-sensitivity source-path data has no additional label gate.
 The daemon times out unacknowledged requests and cancels pending enables; errors
 are not presented as successful activation.
 
@@ -302,6 +344,30 @@ Replacement/hotplug nodes never receive an old node's ACL; their normal udev
 rules are re-evaluated instead. The service uses `KillMode=control-group`,
 does not auto-restart a provider, and its recovery command fails nonzero on
 incomplete cleanup. Keep binaries in place until disable/recovery succeeds.
+
+If `state/journal.json` is corrupt, stop Steam and the host service, retain
+SSH/touch/keyboard access, and preserve the journal plus
+`/run/udev/rules.d/71-gamepad-input-*.rules` for diagnosis. Do not remove the
+journal to bypass the recovery gate or rerun enable. With a verified intact
+backup, restore it as root:root mode 0600 at the same path, then run
+`sudo /writable/system-data/gamepad-input/releases/1/usr/libexec/gamepad-input-host recover`.
+Require a zero exit status and verify the affected physical nodes' modes/ACLs
+and generated-rule removal before restarting the service and opting in again.
+Recovery checks boot/inode/device/sysfs identities; a backup for different
+nodes is not proof of restored ACLs. Without an intact backup, a root operator
+must audit the recorded devices and generated rules, restore normal per-device
+udev permissions/ACLs from trusted system policy, and reconstruct a valid
+journal from confirmed facts before retrying recovery. There is intentionally
+no force-delete/allow-all recovery switch.
+
+The root unit currently relies on a root-only state/control tree, UMask 0077,
+control-group termination and explicit recovery, not a comprehensive provider
+sandbox. It must mutate host `/run/udev/rules.d`, reload/trigger host udev,
+restore node permissions/ACLs, and access real input/uinput and selected
+hardware. No speculative `ProtectSystem`, device/capability restrictions or
+home masking are added without testing those exact provider paths on the
+image. The pinned third-party provider still executes as full host root;
+auditing and establishing a tested least-privilege unit remain rollout gates.
 
 This wires actual provider source code to host ownership operations, not just
 broker scaffolding. It is still **not booted-image/hardware validated**:
@@ -365,6 +431,9 @@ cargo test --offline --manifest-path gamepadd/Cargo.toml --bin steam-bridge
 dbus-run-session -- cargo test --offline --manifest-path gamepadd/Cargo.toml \
   --bin steam-bridge -- --ignored
 cargo test --offline -p gamepad-shell --lib inputplumber::tests
+dbus-run-session -- cargo test --offline -p gamepad-shell --lib delayed_dbus -- --ignored
+cargo test --offline -p gamepad-shell --lib background_poll::tests
+cargo test --offline --manifest-path gamepadd/Cargo.toml --bin gamepad-input-host
 cargo test --offline --manifest-path gamepadd/Cargo.toml --lib input_
 ```
 
@@ -372,5 +441,10 @@ The private-bus test exercises actual Properties.Get/Set against the adapter,
 backend error propagation, profile apply/restore, journaling/restart, observation
 loss, PID reuse, concurrent games, manual Lenovo overrides and failed-write
 restoration retry. Provider state tests cover disappearance, incomplete restart
-and recovery while retaining source exclusions. These checks
+and recovery while retaining source exclusions. Delayed real D-Bus replies
+exercise nonblocking input/UI calls and read-after-write cache ordering.
+Mailbox tests cover malformed startup/runtime requests, quarantine and restart;
+lifecycle tests cover stalled cleanup and recovery failure blocking activation.
+Exclusive temporary-file and bounded-backoff regressions exercise both journals
+and the polling worker. These checks
 do not constitute real Steam/QAM, firmware or physical composite-device testing.

@@ -108,35 +108,57 @@ impl Ownership {
 }
 
 pub struct Client {
-    connection: gio::DBusConnection,
-    host: bool,
+    poll: crate::background_poll::BackgroundPoll<Snapshot>,
     pub ownership: Ownership,
-    last_poll: Option<Instant>,
+    last_success: Option<Instant>,
 }
 
 impl Client {
-    pub fn connect(host: bool) -> Result<Self, glib::Error> {
-        let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)?;
-        Ok(Self {
-            connection,
-            host,
+    #[cfg(test)]
+    pub(crate) fn test_host(connection: gio::DBusConnection) -> Self {
+        Self {
+            poll: crate::background_poll::BackgroundPoll::new(move || Self::read(&connection, true)),
             ownership: Ownership::default(),
-            last_poll: None,
+            last_success: None,
+        }
+    }
+
+    pub fn connect(host: bool) -> Result<Self, glib::Error> {
+        Ok(Self {
+            poll: crate::background_poll::BackgroundPoll::new(move || {
+                let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
+                    .map_err(|error| error.to_string())?;
+                Self::read(&connection, host)
+            }),
+            ownership: Ownership::default(),
+            last_success: None,
         })
     }
 
     /// Errors retain the last source exclusion set. Never reopen sources just
     /// because their owner's bus disappeared or its property read was denied.
     pub fn refresh(&mut self) -> bool {
-        if self
-            .last_poll
-            .is_some_and(|last| last.elapsed() < Duration::from_secs(1))
-        {
-            return false;
+        let mut changed = false;
+        if let Some(result) = self.poll.take() {
+            if result.is_ok() {
+                self.last_success = Some(Instant::now());
+            }
+            changed = self.ownership.update(result);
         }
-        self.last_poll = Some(Instant::now());
-        let result = if self.host {
-            self.connection
+        if self
+            .last_success
+            .is_some_and(|last| last.elapsed() > Duration::from_secs(3))
+        {
+            self.ownership
+                .update(Err("ownership cache expired; keyboard/touch fallback required".into()));
+        }
+        self.poll.start();
+        changed
+    }
+
+    fn read(connection: &gio::DBusConnection, host: bool) -> Result<Snapshot, String> {
+        if host {
+            connection
                 .call_sync(
                     Some("com.ubuntu.Gamepad.Daemon"),
                     "/com/ubuntu/Gamepad/Daemon",
@@ -154,7 +176,7 @@ impl Client {
                     Self::parse_host(&json)
                 })
         } else {
-            self.connection
+            connection
                 .call_sync(
                     Some(NAME),
                     PATH,
@@ -173,8 +195,7 @@ impl Client {
                         .ok_or("invalid InputPlumber object-manager reply")?;
                     parse(objects)
                 })
-        };
-        self.ownership.update(result)
+        }
     }
 
     fn parse_host(json: &str) -> Result<Snapshot, String> {

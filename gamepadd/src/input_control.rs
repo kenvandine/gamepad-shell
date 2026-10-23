@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,6 +13,7 @@ pub const RELEASE: &str = "/writable/system-data/gamepad-input/releases/1";
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 pub fn owner_uid() -> u32 {
+    // Fixture ownership follows the test user; production is always host root.
     #[cfg(test)]
     {
         unsafe { libc::geteuid() }
@@ -56,7 +57,8 @@ pub fn snapshot() -> Result<String> {
     if file.metadata()?.modified()?.elapsed()? > std::time::Duration::from_secs(3) {
         return Err("input host ownership snapshot expired".into());
     }
-    let state: HostSnapshot = read(&path)?;
+    // Freshness and content must refer to the same inode during atomic replace.
+    let state: HostSnapshot = read_file(file)?;
     if state.version != 1 || fs::read_to_string("/proc/sys/kernel/random/boot_id")?.trim() != state.boot_id {
         return Err("input host ownership snapshot has incompatible version/boot identity".into());
     }
@@ -72,11 +74,69 @@ pub fn startup_reply(previous: Option<Request>) -> Reply {
     }
 }
 
+pub enum Incoming {
+    Request(Request),
+    Rejected { id: String, error: String },
+}
+
+#[derive(Default)]
+pub struct Inbox {
+    seen: Option<(u64, u64, i64, i64, u64)>,
+}
+
+impl Inbox {
+    /// Invalid control data is quarantined, never the restoration journal.
+    /// An unquarantinable inode is reported once until it is replaced/changed.
+    pub fn poll(&mut self, directory: &Path) -> Result<Option<Incoming>> {
+        let path = directory.join("request.json");
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let identity = (
+            metadata.dev(),
+            metadata.ino(),
+            metadata.mtime(),
+            metadata.mtime_nsec(),
+            metadata.len(),
+        );
+        if self.seen == Some(identity) {
+            return Ok(None);
+        }
+        self.seen = Some(identity);
+        let result = read::<Request>(&path);
+        let (id, error) = match result {
+            Ok(request) if request.version == 1 && !request.id.is_empty() && request.id.len() <= 128 => {
+                return Ok(Some(Incoming::Request(request)));
+            }
+            Ok(request) => (
+                if request.id.len() <= 128 {
+                    request.id
+                } else {
+                    "rejected".into()
+                },
+                "invalid input control request/version".into(),
+            ),
+            Err(error) => ("rejected".into(), error.to_string()),
+        };
+        let rejected = directory.join("request.rejected.json");
+        let error = match fs::rename(&path, &rejected) {
+            Ok(()) => {
+                File::open(directory)?.sync_all()?;
+                error
+            }
+            Err(quarantine) => format!("{error}; quarantine failed: {quarantine}"),
+        };
+        Ok(Some(Incoming::Rejected { id, error }))
+    }
+}
+
 pub fn private_file(path: &Path, write: bool) -> Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .write(write)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .open(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() || metadata.uid() != owner_uid() || metadata.mode() & 0o077 != 0 || metadata.nlink() != 1 {
@@ -86,8 +146,12 @@ pub fn private_file(path: &Path, write: bool) -> Result<File> {
 }
 
 pub fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    read_file(private_file(path, false)?)
+}
+
+fn read_file<T: serde::de::DeserializeOwned>(file: File) -> Result<T> {
     let mut bytes = Vec::new();
-    private_file(path, false)?.take(65537).read_to_end(&mut bytes)?;
+    file.take(65537).read_to_end(&mut bytes)?;
     if bytes.len() > 65536 {
         return Err("oversized input control file".into());
     }
@@ -102,22 +166,7 @@ pub fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     if bytes.len() > 65536 {
         return Err("input state exceeds bounded recovery format".into());
     }
-    let temp = path.with_extension("new");
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(&temp)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.uid() != owner_uid() || metadata.nlink() != 1 || metadata.mode() & 0o077 != 0 {
-        return Err("unsafe input state temporary file".into());
-    }
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    fs::rename(&temp, path)?;
-    File::open(path.parent().ok_or("state path lacks parent")?)?.sync_all()?;
+    crate::durable_file::replace(path, bytes, owner_uid())?;
     Ok(())
 }
 
@@ -242,5 +291,60 @@ mod tests {
         ] {
             assert!(serde_json::from_str::<Request>(invalid).is_err());
         }
+    }
+
+    #[test]
+    fn malformed_startup_and_runtime_requests_are_quarantined_without_losing_journal() {
+        let directory = std::env::temp_dir().join(format!("gp-inbox-{}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("request.json");
+        let journal = directory.join("journal.json");
+        atomic_bytes(&journal, b"must never discard").unwrap();
+        let mut inbox = Inbox::default();
+        for bytes in [
+            b"not-json".as_slice(),
+            br#"{"version":2,"id":"future","enabled":true}"#,
+            br#"{"version":1,"id":"","enabled":true}"#,
+            br#"{"version":1,"id":"x","enabled":true,"command":"bad"}"#,
+            &[b' '; 65537],
+        ] {
+            // The oversized case is a hostile writer, not the bounded broker.
+            use std::io::Write;
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)
+                .unwrap();
+            file.write_all(bytes).unwrap();
+            drop(file);
+            assert!(matches!(
+                inbox.poll(&directory).unwrap(),
+                Some(Incoming::Rejected { .. })
+            ));
+            assert!(!path.exists());
+            assert!(inbox.poll(&directory).unwrap().is_none());
+            assert_eq!(fs::read(&journal).unwrap(), b"must never discard");
+        }
+        atomic(
+            &path,
+            &Request {
+                version: 1,
+                id: "fresh".into(),
+                enabled: false,
+            },
+        )
+        .unwrap();
+        assert!(matches!(inbox.poll(&directory).unwrap(), Some(Incoming::Request(_))));
+        assert!(inbox.poll(&directory).unwrap().is_none());
+        let mut restarted = Inbox::default();
+        let Some(Incoming::Request(previous)) = restarted.poll(&directory).unwrap() else {
+            panic!("valid startup request");
+        };
+        assert!(!startup_reply(Some(previous)).enabled);
+        for entry in fs::read_dir(&directory).unwrap() {
+            fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+        fs::remove_dir(directory).unwrap();
     }
 }
