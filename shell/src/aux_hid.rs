@@ -40,10 +40,6 @@ pub struct AuxHidState {
 }
 
 impl AuxHidState {
-    pub fn path(&self) -> &std::path::Path {
-        &self.path
-    }
-
     pub fn as_fd(&self) -> BorrowedFd<'_> {
         self.file.as_fd()
     }
@@ -140,14 +136,7 @@ fn interface_number_from_path(path: &Path) -> Option<u32> {
 /// hidraw node is currently present. Called alongside `try_open_device()`
 /// for the same physical controller - see `gamepad.rs`'s `Runtime::scan()`.
 pub fn try_open(spec: &AuxHidSpec) -> Option<AuxHidState> {
-    try_open_unless(spec, |_| false)
-}
-
-pub fn try_open_unless(spec: &AuxHidSpec, excluded: impl FnOnce(&std::path::Path) -> bool) -> Option<AuxHidState> {
     let path = find_hidraw_node(spec)?;
-    if excluded(&path) {
-        return None;
-    }
     let file = match File::open(&path) {
         Ok(file) => file,
         Err(error) => {

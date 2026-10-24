@@ -93,28 +93,6 @@ pub struct PowerApi {
 
 #[interface(name = "com.ubuntu.Gamepad.Daemon1")]
 impl PowerApi {
-    async fn composite_snapshot(&self) -> zbus::fdo::Result<String> {
-        tokio::task::spawn_blocking(gamepadd::input_control::snapshot).await
-            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?
-            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
-    }
-
-    /// Manual root-only opt-in. Host udev operations remain outside the strict
-    /// snap, behind a bool-only, root-owned mailbox.
-    async fn set_composite_enabled(
-        &self,
-        enabled: bool,
-        #[zbus(header)] header: zbus::message::Header<'_>,
-    ) -> zbus::fdo::Result<()> {
-        let sender = header.sender().ok_or_else(|| zbus::fdo::Error::AccessDenied("missing sender".into()))?;
-        let bus = zbus::fdo::DBusProxy::new(&self.conn).await?;
-        let credentials = bus.get_connection_credentials(sender.clone().into()).await?;
-        if !gamepadd::input_control::authorized(credentials.unix_user_id(), credentials.linux_security_label().map(Vec::as_slice)) {
-            return Err(zbus::fdo::Error::AccessDenied("requires root input-provider app under strict confinement".into()));
-        }
-        gamepadd::input_control::request(enabled).await.map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
-    }
-
     #[zbus(property)]
     fn vendor(&self) -> String {
         self.vendor.as_str().to_string()

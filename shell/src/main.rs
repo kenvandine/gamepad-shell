@@ -1328,11 +1328,7 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     // dpad press already counted as real input when it first arrived
     // (see `record_msi_claw_drift_signal()`), not a second, independent
     // one - counting it again here would just double-reset the timer.
-    if !matches!(
-        event,
-        GamepadEvent::KindChanged | GamepadEvent::DevicesChanged |
-        GamepadEvent::OwnershipChanged | GamepadEvent::MsiClawDriftDetected
-    ) {
+    if !matches!(event, GamepadEvent::KindChanged | GamepadEvent::DevicesChanged | GamepadEvent::MsiClawDriftDetected) {
         reset_auto_suspend_timer(state);
         reset_blank_lock_timer(state);
     }
@@ -1392,10 +1388,6 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
             return;
         }
         GamepadEvent::DevicesChanged => return,
-        GamepadEvent::OwnershipChanged => {
-            reset_provider_input(state);
-            return;
-        }
         GamepadEvent::MsiClawDriftDetected => {
             handle_msi_claw_drift_detected(state);
             return;
@@ -2370,37 +2362,6 @@ fn forward_stick_click(state: &Rc<ShellState>, pressed: bool) {
         return;
     };
     vpointer.send_button(evdev::KeyCode::BTN_LEFT.0 as u32, pressed);
-}
-
-fn reset_provider_input(state: &Rc<ShellState>) {
-    for timer in [
-        &state.guide_hold_source, &state.favorite_hold_source, &state.controller_fix_hold_source,
-    ] {
-        if let Some(source) = timer.borrow_mut().take() {
-            source.remove();
-        }
-    }
-    state.guide_down.set(false);
-    // Suppress a late release from the replaced source without executing its
-    // tap action. A real new press resets these suppression flags.
-    state.guide_handled.set(true);
-    state.guide_chord_consumed.set(true);
-    state.favorite_held.set(true);
-    for down in [
-        &state.controller_fix_l1_down, &state.controller_fix_r1_down,
-        &state.controller_fix_l2_down, &state.controller_fix_r2_down,
-    ] {
-        down.set(false);
-    }
-    if let Some(keycode) = state.passthrough_keycode.take() {
-        if let Some(vkbd) = &state.vkbd {
-            vkbd.send_key_state(keycode, false);
-        }
-    }
-    if let Some(pointer) = &state.vpointer {
-        pointer.send_button(evdev::KeyCode::BTN_LEFT.0 as u32, false);
-    }
-    state.osk.reset();
 }
 
 /// Forwards D-pad directions as arrow keys and button A as Enter key to

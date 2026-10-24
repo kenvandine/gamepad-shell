@@ -230,9 +230,6 @@ pub enum GamepadEvent {
     /// `StickAxis` above, and the same reason: Controller Test only.
     TriggerAxis { left: bool, raw: f64, pressed: bool },
     DevicesChanged,
-    /// Opt-in provider handover/removal: cancel held emulation and shortcuts
-    /// without interpreting a synthetic Guide release as a tap.
-    OwnershipChanged,
     KindChanged,
     /// Hardware volume-up key pressed (e.g. the physical rocker on an MSI
     /// Claw, Legion Go S, or ROG Ally).
@@ -789,7 +786,6 @@ fn handle_keyboard_readable(device: &mut Device, events: &Sender<GamepadEvent>) 
 }
 
 struct Runtime {
-    inputplumber: Option<crate::inputplumber::Client>,
     devices: HashMap<PathBuf, DeviceState>,
     /// Order devices were opened in, newest last - drives "newest wins" primary selection.
     order: Vec<PathBuf>,
@@ -826,7 +822,6 @@ struct Runtime {
 impl Runtime {
     fn new(shared_kind: Arc<Mutex<PadKind>>, profiles: Vec<Arc<DeviceProfile>>, dmi_vendor: Option<String>, dmi_product: Option<String>) -> Self {
         Self {
-            inputplumber: None,
             devices: HashMap::new(),
             order: Vec::new(),
             primary: None,
@@ -862,11 +857,6 @@ impl Runtime {
     }
 
     fn scan(&mut self, events: &Sender<GamepadEvent>) {
-        if let Some(provider) = &self.inputplumber {
-            if !provider.ownership.ready {
-                return;
-            }
-        }
         let Ok(read_dir) = std::fs::read_dir(DEVICE_DIR) else {
             return;
         };
@@ -879,9 +869,6 @@ impl Runtime {
                 continue;
             };
             if !name.starts_with("event") {
-                continue;
-            }
-            if self.inputplumber.as_ref().is_some_and(|provider| provider.ownership.snapshot.sources.contains(&path)) {
                 continue;
             }
 
@@ -897,22 +884,7 @@ impl Runtime {
                 continue;
             }
 
-            let virtual_target = self.inputplumber.is_some() && crate::inputplumber::is_uinput(&path);
-            let (vendor, product) = if virtual_target { (None, None) } else { (self.dmi_vendor.as_deref(), self.dmi_product.as_deref()) };
-            if let Some(mut state) = try_open_device(&path, &self.profiles, vendor, product) {
-                if virtual_target {
-                    // Standard virtual reports must not get physical button
-                    // remaps, raw-HID readers or controller-mode recovery.
-                    let mut profile = (*state.kind.0).clone();
-                    profile.aux_hid = None;
-                    profile.button_remap.clear();
-                    profile.quirks = device_profile::Quirks::default();
-                    profile.quirks.disable_button_overlay_shortcuts =
-                        self.inputplumber.as_ref().is_some_and(|provider| {
-                            state.device.name().is_some_and(|name| provider.ownership.snapshot.target_names.contains(name))
-                        });
-                    state.kind = PadKind::from_profile(Arc::new(profile));
-                }
+            if let Some(mut state) = try_open_device(&path, &self.profiles, self.dmi_vendor.as_deref(), self.dmi_product.as_deref()) {
                 if self.grabbed {
                     let _ = state.device.grab();
                 }
@@ -925,9 +897,7 @@ impl Runtime {
                 self.order.push(path.clone());
                 self.devices.insert(path.clone(), state);
                 if let Some(spec) = aux_spec {
-                    if let Some(aux) = crate::aux_hid::try_open_unless(&spec, |path| {
-                        self.inputplumber.as_ref().is_some_and(|provider| provider.ownership.snapshot.sources.contains(path))
-                    }) {
+                    if let Some(aux) = crate::aux_hid::try_open(&spec) {
                         self.aux_hid.insert(path.clone(), aux);
                     }
                 }
@@ -953,26 +923,6 @@ impl Runtime {
         }
     }
 
-    fn refresh_inputplumber(&mut self, events: &Sender<GamepadEvent>) {
-        let Some(provider) = &mut self.inputplumber else { return };
-        if !provider.refresh() {
-            return;
-        }
-        let sources = provider.ownership.snapshot.sources.clone();
-        let remove: Vec<_> = self.devices.keys().chain(self.keyboards.keys())
-            .filter(|path| sources.contains(*path)).cloned().collect();
-        for path in remove {
-            self.remove(&path, events);
-        }
-        let old_aux_count = self.aux_hid.len();
-        self.aux_hid.retain(|_, aux| !sources.contains(aux.path()));
-        if old_aux_count != self.aux_hid.len() {
-            let _ = events.send(GamepadEvent::OwnershipChanged);
-        }
-        self.skipped.clear();
-        self.scan(events);
-    }
-
     fn remove(&mut self, path: &Path, events: &Sender<GamepadEvent>) {
         self.keyboards.remove(path);
         self.aux_hid.remove(path);
@@ -982,9 +932,6 @@ impl Runtime {
 
         if self.devices.remove(path).is_none() {
             return;
-        }
-        if self.inputplumber.is_some() {
-            let _ = events.send(GamepadEvent::OwnershipChanged);
         }
         self.order.retain(|p| p != path);
 
@@ -1252,17 +1199,6 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
     let dmi_vendor = device_profile::read_dmi("sys_vendor");
     let dmi_product = device_profile::read_dmi("product_name");
     let mut runtime = Runtime::new(shared_kind, profiles, dmi_vendor, dmi_product);
-    let provider_mode = std::env::var("GAMEPAD_INPUTPLUMBER").unwrap_or_default();
-    if provider_mode == "1" || provider_mode == "host" {
-        match crate::inputplumber::Client::connect(provider_mode == "host") {
-            Ok(provider) => runtime.inputplumber = Some(provider),
-            Err(error) => {
-                tracing::error!(%error, "InputPlumber requested but system bus unavailable; not opening physical controllers");
-                return;
-            }
-        }
-        runtime.refresh_inputplumber(&events);
-    }
     runtime.scan(&events);
 
     if runtime.devices.is_empty() {
@@ -1285,7 +1221,6 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
     let mut last_pump_tick = Instant::now();
 
     loop {
-        runtime.refresh_inputplumber(&events);
         while let Ok(command) = commands.try_recv() {
             match command {
                 GamepadCommand::SetGrabbed(grabbed) => runtime.set_grabbed(grabbed, &events),

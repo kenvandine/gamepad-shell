@@ -197,12 +197,6 @@ layout:
 # they're the identical path from two completely different snaps' own
 # separate interface grants).
 plugs:
-  # Optional external provider; do not connect to an invented store snap.
-  # See docs/steam-handheld-integration.md for the Core deployment gate.
-  dbus-inputplumber-client:
-    interface: dbus
-    bus: system
-    name: org.shadowblip.InputPlumber
   steam-shortcuts:
     interface: personal-files
     read:
@@ -370,10 +364,6 @@ plugs:
     interface: dbus
     bus: system
     name: com.ubuntu.Gamepad.Daemon
-  input-host-control:
-    interface: system-files
-    write:
-      - /writable/system-data/gamepad-input/control
 
 apps:
   gamepad-shell:
@@ -630,7 +620,6 @@ apps:
       # control - see gamepadd/src/snapd_client.rs and
       # shell/src/snapd_client.rs's own module doc comments.
       - dbus-gamepadd-client
-      - dbus-inputplumber-client
       # See the hidraw-legion-go-s plug's own comment above.
       - hidraw-legion-go-s
     slots:
@@ -754,7 +743,6 @@ apps:
     daemon: simple
     restart-condition: on-failure
     plugs:
-      - input-host-control
       - rapl-control
       - msr-control
       - battery-charge-control
@@ -808,13 +796,6 @@ apps:
       - user-systemd-private
     slots:
       - dbus-gamepadd
-
-  # Manual opt-in only. Does not change Steam's launch path or install a
-  # second privileged hardware service. Native Steam UI needs image testing.
-  input-provider:
-    command: usr/libexec/input-provider
-    plugs:
-      - dbus-gamepadd-client
 
   # Per-user session daemon (like the shell itself) so it runs as `player`
   # on the session bus under its own AppArmor label, which is what grants
@@ -1070,8 +1051,6 @@ parts:
           "$CRAFT_PART_INSTALL/usr/libexec/gamepadd"
       install -D -m0755 gamepadd/target/release/steam-bridge \
           "$CRAFT_PART_INSTALL/usr/libexec/steam-bridge"
-      install -D -m0755 gamepadd/target/release/input-provider \
-          "$CRAFT_PART_INSTALL/usr/libexec/input-provider"
       # msi-mode-reset app (see that app entry's own comment) - a second
       # bin target in the same gamepadd/ package (src/bin/msi-mode-reset.rs),
       # already built by the `cargo build --release --manifest-path

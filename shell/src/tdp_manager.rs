@@ -78,7 +78,7 @@ mod tests {
                     gio::DBusCallFlags::NONE, 1000, gio::Cancellable::NONE).unwrap();
                 let watts = Rc::new(Cell::new(15u32));
                 let node = gio::DBusNodeInfo::for_xml(
-                    "<node><interface name='org.freedesktop.DBus.Properties'><method name='GetAll'><arg type='s' direction='in'/><arg type='a{sv}' direction='out'/></method></interface><interface name='com.ubuntu.Gamepad.Daemon1'><method name='CompositeSnapshot'><arg type='s' direction='out'/></method><method name='SetTdpWatts'><arg type='u' direction='in'/></method></interface></node>"
+                    "<node><interface name='org.freedesktop.DBus.Properties'><method name='GetAll'><arg type='s' direction='in'/><arg type='a{sv}' direction='out'/></method></interface><interface name='com.ubuntu.Gamepad.Daemon1'><method name='SetTdpWatts'><arg type='u' direction='in'/></method></interface></node>"
                 ).unwrap();
                 let values = watts.clone();
                 let properties = connection.register_object(DAEMON_PATH, &node.lookup_interface("org.freedesktop.DBus.Properties").unwrap())
@@ -97,21 +97,14 @@ mod tests {
                     }).build().unwrap();
                 let methods = connection.register_object(DAEMON_PATH, &node.lookup_interface(DAEMON_IFACE).unwrap())
                     .method_call(move |_, _, _, _, method, parameters, invocation| {
-                        if method == "CompositeSnapshot" {
-                            glib::MainContext::ref_thread_default().spawn_local(async move {
-                                glib::timeout_future(Duration::from_millis(500)).await;
-                                let json = r#"{"version":1,"boot_id":"test","sources":["/dev/input/event4"],"target_types":["xb360"],"error":null}"#;
-                                invocation.return_value(Some(&(json,).to_variant()));
-                            });
-                        } else {
-                            let (requested,) = parameters.get::<(u32,)>().unwrap();
-                            let watts = watts.clone();
-                            glib::MainContext::ref_thread_default().spawn_local(async move {
-                                glib::timeout_future(Duration::from_millis(300)).await;
-                                watts.set(requested);
-                                invocation.return_value(Some(&().to_variant()));
-                            });
-                        }
+                        let _ = method;
+                        let (requested,) = parameters.get::<(u32,)>().unwrap();
+                        let watts = watts.clone();
+                        glib::MainContext::ref_thread_default().spawn_local(async move {
+                            glib::timeout_future(Duration::from_millis(300)).await;
+                            watts.set(requested);
+                            invocation.return_value(Some(&().to_variant()));
+                        });
                     }).build().unwrap();
                 started.send(()).unwrap();
                 while stop.try_recv().is_err() {
@@ -141,10 +134,8 @@ mod tests {
                     .map_err(|error| error.to_string())?;
                     TdpManagerClient::read_proxy(proxy)
                 });
-                let mut input = crate::inputplumber::Client::test_host(connection);
                 let begin = Instant::now();
                 for _ in 0..1000 {
-                    input.refresh();
                     assert!(power.state().is_none());
                 }
                 assert!(
@@ -152,8 +143,7 @@ mod tests {
                     "caller must not wait for 500ms D-Bus"
                 );
                 let deadline = Instant::now() + Duration::from_secs(4);
-                while !input.ownership.ready || power.state().is_none() {
-                    input.refresh();
+                while power.state().is_none() {
                     context.iteration(false);
                     assert!(Instant::now() < deadline);
                     std::thread::sleep(Duration::from_millis(1));
@@ -173,26 +163,6 @@ mod tests {
                 }
                 assert_eq!(power.state().unwrap().watts, 20);
                 quit.send(()).unwrap();
-                let deadline = Instant::now() + Duration::from_secs(4);
-                while input.ownership.ready {
-                    input.refresh();
-                    assert!(Instant::now() < deadline);
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                assert!(
-                    input
-                        .ownership
-                        .snapshot
-                        .sources
-                        .contains(std::path::Path::new("/dev/input/event4")),
-                    "service failure must retain physical-source exclusions"
-                );
-                let begin = Instant::now();
-                for _ in 0..1000 {
-                    input.refresh();
-                    power.state();
-                }
-                assert!(begin.elapsed() < Duration::from_millis(100));
             })
             .unwrap();
         server.join().unwrap();
