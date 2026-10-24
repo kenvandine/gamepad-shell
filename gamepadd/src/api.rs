@@ -121,6 +121,21 @@ impl PowerApi {
         self.backend.bounds_watts().map(|(_, max)| max).unwrap_or(0)
     }
 
+    /// quiet/balanced/performance watts for this device, clamped into the
+    /// active backend's range; empty when the device isn't in
+    /// hardware/devices.toml or there is no backend.
+    #[zbus(property)]
+    fn tdp_presets(&self) -> std::collections::HashMap<String, u32> {
+        let (Some(device), Some((min, max))) = (crate::hardware::current(), self.backend.bounds_watts()) else {
+            return Default::default();
+        };
+        let presets = device.presets;
+        [("quiet", presets.quiet), ("balanced", presets.balanced), ("performance", presets.performance)]
+            .into_iter()
+            .map(|(name, watts)| (name.to_string(), watts.clamp(min, max)))
+            .collect()
+    }
+
     #[zbus(property)]
     fn tdp_watts(&self) -> u32 {
         self.backend.current_watts().unwrap_or(0)

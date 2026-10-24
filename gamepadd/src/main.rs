@@ -23,6 +23,7 @@ mod api;
 mod backend;
 mod battery;
 mod gpu;
+mod hardware;
 mod lenovo_wmi;
 mod locale;
 mod platform_profile;

@@ -1,0 +1,44 @@
+# Per-device power limits, keyed on DMI product_name.
+#
+# Only consulted where the TDP backend has no limits of its own: the
+# ryzenadj backend, which otherwise falls back to a deliberately narrow
+# default range. Firmware-reported ranges (lenovo-wmi) and RAPL's own
+# constraints always win, so an entry here never widens what the firmware
+# allows.
+#
+# Watts are sustained (STAPM) limits. These are conservative starting
+# values and should be confirmed per device before being widened.
+# `presets` are the values the quiet/balanced/performance profiles apply and
+# are clamped into [tdp_min, tdp_max].
+
+[[device]]
+name = "Lenovo Legion Go S"
+sys_vendor = "LENOVO"
+product_prefixes = ["83L3", "83N6", "83Q2", "83Q3"]
+tdp_min = 5
+tdp_max = 25
+presets = { quiet = 8, balanced = 15, performance = 25 }
+
+[[device]]
+name = "Lenovo Legion Go"
+sys_vendor = "LENOVO"
+product_prefixes = ["83E1"]
+tdp_min = 8
+tdp_max = 30
+presets = { quiet = 8, balanced = 15, performance = 30 }
+
+[[device]]
+name = "ASUS ROG Ally"
+sys_vendor = "ASUSTeK"
+product_prefixes = ["RC71L"]
+tdp_min = 7
+tdp_max = 30
+presets = { quiet = 9, balanced = 15, performance = 25 }
+
+[[device]]
+name = "ASUS ROG Ally X"
+sys_vendor = "ASUSTeK"
+product_prefixes = ["RC72LA"]
+tdp_min = 7
+tdp_max = 30
+presets = { quiet = 9, balanced = 17, performance = 25 }

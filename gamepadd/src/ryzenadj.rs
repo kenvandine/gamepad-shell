@@ -40,6 +40,9 @@ const MAX_WATTS: u32 = 25;
 
 pub struct RyzenAdj {
     binary: String,
+    /// Per-device limits from hardware/devices.toml, when this machine is
+    /// listed; otherwise the narrow MIN_WATTS/MAX_WATTS default applies.
+    bounds: (u32, u32),
     /// The last value this daemon itself set, in watts - ryzenadj has no
     /// stable machine-readable way to read the *current* STAPM limit
     /// back (its `-i`/`--info` output is unstructured human text, not
@@ -52,11 +55,12 @@ pub struct RyzenAdj {
 impl RyzenAdj {
     pub fn detect() -> Option<Self> {
         let binary = which("ryzenadj")?;
-        Some(RyzenAdj { binary, last_set_watts: AtomicU32::new(0) })
+        let bounds = crate::hardware::detect().map_or((MIN_WATTS, MAX_WATTS), |d| (d.tdp_min, d.tdp_max));
+        Some(RyzenAdj { binary, bounds, last_set_watts: AtomicU32::new(0) })
     }
 
     pub fn bounds_watts(&self) -> (u32, u32) {
-        (MIN_WATTS, MAX_WATTS)
+        self.bounds
     }
 
     pub fn current_watts(&self) -> Option<u32> {
@@ -67,7 +71,7 @@ impl RyzenAdj {
     }
 
     pub fn set_watts(&self, watts: u32) -> Result<(), String> {
-        let clamped = watts.clamp(MIN_WATTS, MAX_WATTS);
+        let clamped = watts.clamp(self.bounds.0, self.bounds.1);
         let milliwatts = clamped * 1000;
         let output = Command::new(&self.binary)
             .arg(format!("--stapm-limit={milliwatts}"))
