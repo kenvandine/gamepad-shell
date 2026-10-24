@@ -1,10 +1,10 @@
 # Per-device power limits, keyed on DMI product_name.
 #
 # Only consulted where the TDP backend has no limits of its own: the
-# ryzenadj backend, which otherwise falls back to a deliberately narrow
-# default range. Firmware-reported ranges (lenovo-wmi) and RAPL's own
-# constraints always win, so an entry here never widens what the firmware
-# allows.
+# ryzenadj backend (which otherwise uses a deliberately narrow default
+# range) and RAPL when the kernel reports no range. Firmware-reported
+# ranges (lenovo-wmi) and RAPL's own constraints always win, so an entry
+# here never widens what the firmware allows.
 #
 # Watts are sustained (STAPM) limits. These are conservative starting
 # values and should be confirmed per device before being widened.
@@ -42,3 +42,20 @@ product_prefixes = ["RC72LA"]
 tdp_min = 7
 tdp_max = 30
 presets = { quiet = 9, balanced = 17, performance = 25 }
+
+# Intel handhelds use the RAPL backend; see the note at the top.
+[[device]]
+name = "MSI Claw A1M"
+sys_vendor = "Micro-Star"
+product_prefixes = ["Claw A1M"]
+tdp_min = 8
+tdp_max = 30
+presets = { quiet = 10, balanced = 20, performance = 30 }
+
+[[device]]
+name = "MSI Claw 8 AI+"
+sys_vendor = "Micro-Star"
+product_prefixes = ["Claw A8"]
+tdp_min = 8
+tdp_max = 30
+presets = { quiet = 10, balanced = 20, performance = 30 }

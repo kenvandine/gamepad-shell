@@ -66,13 +66,20 @@ struct Zone {
 
 pub struct Rapl {
     zones: Vec<Zone>,
+    /// Used for whichever bound the kernel doesn't report - the device's
+    /// hardware/devices.toml range when listed, else the wide defaults.
+    fallback: (u32, u32),
 }
 
 impl Rapl {
     /// `None` unless at least one package zone with a writable-looking
     /// long-term constraint exists.
     pub fn detect() -> Option<Self> {
-        Self::detect_in(Path::new(POWERCAP_ROOT))
+        let mut rapl = Self::detect_in(Path::new(POWERCAP_ROOT))?;
+        if let Some(device) = crate::hardware::current() {
+            rapl.fallback = (device.tdp_min, device.tdp_max);
+        }
+        Some(rapl)
     }
 
     fn detect_in(root: &Path) -> Option<Self> {
@@ -84,7 +91,7 @@ impl Rapl {
             candidates.sort();
             zones.extend(candidates.into_iter().filter_map(|path| Zone::detect(path.clone())));
         }
-        (!zones.is_empty()).then_some(Rapl { zones })
+        (!zones.is_empty()).then_some(Rapl { zones, fallback: (FALLBACK_MIN_WATTS, FALLBACK_MAX_WATTS) })
     }
 
     fn primary(&self) -> &Zone {
@@ -95,7 +102,7 @@ impl Rapl {
         let zone = self.primary();
         let min = zone.read_constraint_uw(zone.pl1, "min_power_uw").map(uw_to_watts);
         let max = zone.read_constraint_uw(zone.pl1, "max_power_uw").map(uw_to_watts);
-        (min.unwrap_or(FALLBACK_MIN_WATTS), max.unwrap_or(FALLBACK_MAX_WATTS))
+        (min.unwrap_or(self.fallback.0), max.unwrap_or(self.fallback.1))
     }
 
     /// The effective PL1 - the lowest across every package zone, since
