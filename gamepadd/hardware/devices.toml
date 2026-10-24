@@ -16,8 +16,8 @@ name = "Lenovo Legion Go S"
 sys_vendor = "LENOVO"
 product_prefixes = ["83L3", "83N6", "83Q2", "83Q3"]
 tdp_min = 5
-tdp_max = 25
-presets = { quiet = 8, balanced = 15, performance = 25 }
+tdp_max = 30
+presets = { quiet = 8, balanced = 15, performance = 30 }
 
 [[device]]
 name = "Lenovo Legion Go"
@@ -41,7 +41,7 @@ sys_vendor = "ASUSTeK"
 product_prefixes = ["RC72LA"]
 tdp_min = 7
 tdp_max = 30
-presets = { quiet = 9, balanced = 17, performance = 25 }
+presets = { quiet = 9, balanced = 17, performance = 30 }
 
 # Intel handhelds use the RAPL backend; see the note at the top.
 [[device]]
