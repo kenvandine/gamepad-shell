@@ -248,7 +248,6 @@ owner or reintroduce built-in-pad shortcut races.
 
 ```sh
 cargo test --offline -p gamepad-shell --lib inputplumber::tests
-dbus-run-session -- cargo test --offline -p gamepad-shell --lib delayed_dbus -- --ignored
 cargo test --offline -p gamepad-shell --lib background_poll::tests
 cargo test --offline --manifest-path gamepadd/Cargo.toml --bin gamepad-input-host
 cargo test --offline --manifest-path gamepadd/Cargo.toml --lib input_
