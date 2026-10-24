@@ -489,33 +489,23 @@ button.volume-step-button:focus:hover {
   padding: 40px 44px 26px 44px;
 }
 
-/* The card fills its cell; the margin is what shrinks it when unfocused, so
- * gaining focus reads as the tile growing. GTK4 CSS has no transform, so
- * margin and shadow do the work. margin and padding here are deliberately
- * chosen so margin+padding (the card's total footprint, what the grid
- * actually lays out around) is identical in both states - 14+14+36+28=92
- * vertical either way - so the card's allocated cell never has to resize,
- * only what's painted inside it. That only holds if both ease in lockstep:
- * padding must stay in `transition:` alongside margin, or it snaps to its
- * new value the instant focus moves while margin is still easing, briefly
- * blowing the footprint out to their combined start+end sizes - which
- * (this being a homogeneous FlowBox - see main.rs's build_app_grid())
- * resizes every card in the row together and shoves whatever is below the
- * grid down for the duration of the glitch. */
+/* Selection is paint-only (colour, border, shadow): margin and padding are
+ * the same in every state, so moving focus never triggers a relayout of the
+ * homogeneous FlowBox (see main.rs's build_app_grid()). They used to
+ * animate to fake a "grow", which re-laid-out the grid every frame and made
+ * D-pad navigation feel sluggish. */
 button.app-card {
-  margin: 14px;
-  padding: 36px 24px 28px 24px;
+  margin: 9px;
+  padding: 41px 29px 33px 29px;
   border-radius: 28px;
   border: 2px solid alpha(#FFFFFF, 0.10);
   background-image: none;
   background-color: alpha(#1B0D16, 0.58);
   box-shadow: 0 4px 16px alpha(#000000, 0.35);
   color: @shell_fg;
-  transition: margin 140ms ease-out,
-              padding 140ms ease-out,
-              background-color 140ms ease-out,
-              border-color 140ms ease-out,
-              box-shadow 140ms ease-out;
+  transition: background-color 90ms ease-out,
+              border-color 90ms ease-out,
+              box-shadow 90ms ease-out;
 }
 
 button.app-card:hover {
@@ -526,8 +516,6 @@ button.app-card:hover {
 button.app-card.selected,
 button.app-card:focus,
 button.app-card:focus:hover {
-  margin: 4px;
-  padding: 46px 34px 38px 34px;
   background-color: alpha(#3A1A28, 0.88);
   border-color: @ubuntu_orange;
   box-shadow: 0 0 0 4px alpha(@ubuntu_orange, 0.35),
