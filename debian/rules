@@ -42,6 +42,8 @@ override_dh_auto_install:
 		debian/tmp/usr/libexec/gamepad-btinputd
 	install -D -m0755 gamepadd/target/release/gamepadd \
 		debian/tmp/usr/libexec/gamepadd
+	install -D -m0755 gamepadd/target/release/input-provider \
+		debian/tmp/usr/libexec/input-provider
 	install -D -m0755 gamepadd/target/release/msi-mode-reset \
 		debian/tmp/usr/libexec/msi-mode-reset
 	install -D -m0755 target/release/gamepad-shell \

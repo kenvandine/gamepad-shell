@@ -322,6 +322,7 @@ dependencies = [
 name = "gamepadd"
 version = "2026.42.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "tokio",

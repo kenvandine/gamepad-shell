@@ -38,6 +38,11 @@ The system uses a clean two-process architecture separating compositor window ma
 
 ## Key Features
 
+Actual InputPlumber coexistence is **opt-in**. See
+[InputPlumber integration](docs/inputplumber-integration.md) for usage,
+Core deployment gates, and the future interception work. Composite hardware
+support is not yet validated on an image.
+
 * **Gamepad-First Navigation**: Direct `/dev/input/event*` evdev access with Linux kernel input normalization (`BTN_SOUTH`, etc.), hotplug monitoring, analogue stick deadzones, and exclusive input grabbing (`EVIOCGRAB`) when the shell overlay is active.
 * **Curated App Launcher**: Supports a prioritized `apps.list` configuration (XDG user config → `/etc/xdg` OEM config → default system catalog). Live-reloaded via a `GFileMonitor` on the curated list (`shell/src/app_catalog.rs`).
 * **Task Switcher**: Controller-friendly task switching powered by `zwlr_foreign_toplevel_manager_v1` with Most Recently Used (MRU) order. On touchscreen devices it can also be raised with a left-edge swipe, alongside the QAM (right edge), Home (top edge) and the on-screen keyboard (bottom edge) - see [Controls & Keybindings](#controls--keybindings).

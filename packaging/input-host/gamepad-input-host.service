@@ -1,0 +1,22 @@
+[Unit]
+Description=Gamepad host input ownership supervisor (default off)
+After=dbus.service systemd-udevd.service
+Before=snap.gamepad-shell.gamepadd.service
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+ExecStart=/writable/system-data/gamepad-input/releases/1/usr/libexec/gamepad-input-host serve
+ExecStopPost=/writable/system-data/gamepad-input/releases/1/usr/libexec/gamepad-input-host recover
+KillMode=control-group
+TimeoutStopSec=120
+Restart=no
+WorkingDirectory=/writable/system-data/gamepad-input/releases/1
+Environment=LD_LIBRARY_PATH=/writable/system-data/gamepad-input/releases/1/usr/lib
+
+[Install]
+WantedBy=multi-user.target
