@@ -80,7 +80,7 @@ It has three tabs:
 
 - **Quick Settings** — screen brightness, volume and audio output, Wi-Fi
   and Bluetooth on/off, Airplane Mode.
-- **Performance** — power/TDP limit, GPU mode, and the Performance HUD's
+- **Performance** — power profile, GPU mode, and the Performance HUD's
   detail level and screen corner.
 - **System** — at-a-glance device status.
 

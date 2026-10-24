@@ -293,6 +293,53 @@ impl TdpManagerClient {
         );
     }
 
+    /// Wattage presets for this device from gamepadd's hardware table,
+    /// ordered quiet, balanced, performance - empty when the device isn't
+    /// listed (or gamepadd predates the `TdpPresets` property).
+    pub fn tdp_presets(&self) -> Vec<(String, u32)> {
+        let presets = self
+            .proxy
+            .borrow()
+            .as_ref()
+            .and_then(|proxy| proxy.cached_property("TdpPresets"))
+            .and_then(|v| v.get::<std::collections::HashMap<String, u32>>())
+            .unwrap_or_default();
+        ["quiet", "balanced", "performance"]
+            .into_iter()
+            .filter_map(|name| presets.get(name).map(|watts| (name.to_string(), *watts)))
+            .collect()
+    }
+
+    /// Profiles the user can pick: the firmware's platform profiles where
+    /// present (minus the "custom" one, which only exists as the result of
+    /// a manual wattage write), otherwise this device's wattage presets.
+    pub fn power_profile_choices(&self) -> Vec<String> {
+        if self.platform_profile_available() {
+            return self.platform_profile_choices().into_iter().filter(|choice| choice != "custom").collect();
+        }
+        self.tdp_presets().into_iter().map(|(name, _)| name).collect()
+    }
+
+    /// The active profile, or "custom" when the wattage matches no preset.
+    pub fn power_profile(&self) -> String {
+        if self.platform_profile_available() {
+            return self.platform_profile();
+        }
+        let Some(state) = self.state() else { return "unknown".to_string() };
+        self.tdp_presets()
+            .into_iter()
+            .find(|(_, watts)| *watts == state.watts)
+            .map_or_else(|| "custom".to_string(), |(name, _)| name)
+    }
+
+    pub fn set_power_profile(&self, profile: &str) {
+        if self.platform_profile_available() {
+            self.set_platform_profile(profile);
+        } else if let Some((_, watts)) = self.tdp_presets().into_iter().find(|(name, _)| name == profile) {
+            self.set_watts(watts);
+        }
+    }
+
     /// Fires gamepadd's `FixControllerMode` - see that method's own
     /// doc comment in gamepadd/src/api.rs for what it actually does
     /// (resend the MSI Claw's switch-to-XInput-Mode command, then reboot

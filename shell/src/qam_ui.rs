@@ -54,9 +54,6 @@ use crate::{build_hint_bar, build_volume_step_button};
 
 const TABS: &[&str] = &[N_("Quick Settings"), N_("Performance"), N_("System")];
 const PANEL_WIDTH: i32 = 360;
-/// Same step size as settings_perf_ui.rs's own TDP stepper.
-const TDP_STEP_WATTS: u32 = 1;
-
 pub struct QamPageState {
     root: gtk::Widget,
     content: gtk::Stack,
@@ -69,9 +66,6 @@ pub struct QamPageState {
     hud_toggle_button: gtk::Button,
     last_active_hud_level: Cell<hud::HudLevel>,
     tdp: TdpManagerClient,
-    tdp_level_label: gtk::Label,
-    tdp_down_button: gtk::Button,
-    tdp_up_button: gtk::Button,
     gpu_button: gtk::Button,
     platform_profile_button: gtk::Button,
     /// One button per Corner::ALL, same order - a compact copy of
@@ -164,7 +158,6 @@ pub fn on_show(state: &Rc<QamPageState>) {
     refresh_bluetooth(state);
     refresh_airplane(state);
     refresh_hud(state);
-    refresh_tdp(state);
     refresh_gpu(state);
     refresh_platform_profile(state);
     refresh_system(state);
@@ -354,29 +347,6 @@ fn translated_corner_label(corner: Corner) -> String {
     }
 }
 
-/// See settings_perf_ui.rs's identical refresh_tdp() - same
-/// gamepadd-backed control, duplicated here rather than shared
-/// since that page's own state is bin-private to the Settings sidebar
-/// (see this module's doc comment on why the QAM is a separate Stack
-/// page rather than routing into Settings itself).
-fn refresh_tdp(state: &Rc<QamPageState>) {
-    state.tdp.try_reconnect();
-    match state.tdp.state() {
-        Some(tdp) => {
-            state
-                .tdp_level_label
-                .set_text(&fmt(&gettext("{watts}W"), &[("watts", &tdp.watts)]));
-            state.tdp_down_button.set_sensitive(tdp.watts > tdp.min_watts);
-            state.tdp_up_button.set_sensitive(tdp.watts < tdp.max_watts);
-        }
-        None => {
-            state.tdp_level_label.set_text("\u{2014}");
-            state.tdp_down_button.set_sensitive(false);
-            state.tdp_up_button.set_sensitive(false);
-        }
-    }
-}
-
 /// Battery/controller/thermal state for the System tab - see that tab's
 /// own construction comment in build_qam_page() for why this is a
 /// refresh-on-open read, not a live notification feed.
@@ -483,39 +453,31 @@ fn platform_profile_label(nick: &str) -> String {
 }
 
 fn refresh_platform_profile(state: &Rc<QamPageState>) {
-    if !state.tdp.platform_profile_available() {
+    state.tdp.try_reconnect();
+    if state.tdp.power_profile_choices().is_empty() {
         state.platform_profile_button.set_label(&gettext("Power Profile: Unavailable"));
         state.platform_profile_button.set_sensitive(false);
         return;
     }
     state.platform_profile_button.set_sensitive(true);
-    let profile = platform_profile_label(&state.tdp.platform_profile());
+    let profile = platform_profile_label(&state.tdp.power_profile());
     state
         .platform_profile_button
         .set_label(&fmt(&gettext("Power Profile: {profile}"), &[("profile", &profile)]));
 }
 
 fn cycle_platform_profile(state: &Rc<QamPageState>) {
-    let choices = state.tdp.platform_profile_choices();
+    let choices = state.tdp.power_profile_choices();
     if choices.is_empty() {
         return;
     }
-    let current = state.tdp.platform_profile();
-    let index = choices.iter().position(|choice| choice == &current).unwrap_or(0);
-    let next = &choices[(index + 1) % choices.len()];
-    state.tdp.set_platform_profile(next);
+    let current = state.tdp.power_profile();
+    let next = match choices.iter().position(|choice| choice == &current) {
+        Some(index) => &choices[(index + 1) % choices.len()],
+        None => &choices[0],
+    };
+    state.tdp.set_power_profile(next);
     refresh_platform_profile(state);
-}
-
-fn adjust_tdp(state: &Rc<QamPageState>, delta: i32) {
-    let Some(tdp) = state.tdp.state() else { return };
-    let requested = (tdp.watts as i32 + delta).clamp(tdp.min_watts as i32, tdp.max_watts as i32) as u32;
-    state.tdp.set_watts(requested);
-    state
-        .tdp_level_label
-        .set_text(&fmt(&gettext("{watts}W"), &[("watts", &requested)]));
-    state.tdp_down_button.set_sensitive(requested > tdp.min_watts);
-    state.tdp_up_button.set_sensitive(requested < tdp.max_watts);
 }
 
 pub fn focus_default(state: &Rc<QamPageState>) {
@@ -663,10 +625,6 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
     let perf_page = gtk::Box::new(gtk::Orientation::Vertical, 18);
     perf_page.add_css_class("qam-tab-page");
 
-    let (tdp_row, tdp_level_label, tdp_down, tdp_up) =
-        build_stepped_row(&gettext("TDP Limit"), &gettext("TDP Down"), &gettext("TDP Up"));
-    perf_page.append(&tdp_row);
-
     let gpu_button = build_toggle_row(&gettext("GPU Clock"));
     perf_page.append(&gpu_button);
 
@@ -777,9 +735,6 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
         hud_toggle_button,
         last_active_hud_level,
         tdp: TdpManagerClient::new(),
-        tdp_level_label,
-        tdp_down_button: tdp_down,
-        tdp_up_button: tdp_up,
         gpu_button,
         platform_profile_button,
         corner_buttons,
@@ -919,16 +874,6 @@ pub fn build_qam_page(hud: Rc<Hud>) -> Rc<QamPageState> {
         settings.connect_changed(Some("hud-corner"), move |_settings, _key| {
             refresh_hud(&state_for_corner);
         });
-    }
-    {
-        let tdp_down = state.tdp_down_button.clone();
-        let state = state.clone();
-        tdp_down.connect_clicked(move |_| adjust_tdp(&state, -(TDP_STEP_WATTS as i32)));
-    }
-    {
-        let tdp_up = state.tdp_up_button.clone();
-        let state = state.clone();
-        tdp_up.connect_clicked(move |_| adjust_tdp(&state, TDP_STEP_WATTS as i32));
     }
     {
         let gpu_button = state.gpu_button.clone();

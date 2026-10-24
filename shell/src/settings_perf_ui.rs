@@ -36,12 +36,6 @@ use gp_shell::tdp_manager::TdpManagerClient;
 /// polls faster).
 const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 
-/// TDP stepper's per-press increment - fine enough to matter (RAPL/
-/// ryzenadj both operate in whole-watt-or-finer granularity) without
-/// needing an impractical number of presses to cross a typical
-/// handheld's ~5-30W range.
-const TDP_STEP_WATTS: u32 = 1;
-
 /// Battery charge-limit stepper's per-press increment - matches the
 /// granularity adjustor's own UI offers (70/80/85/90/95%), fine enough
 /// to reach any of those in one or two presses without needing a
@@ -175,9 +169,7 @@ pub struct PerfPageState {
 
     tdp: TdpManagerClient,
     tdp_status_label: gtk::Label,
-    tdp_level_label: gtk::Label,
-    tdp_down_button: gtk::Button,
-    tdp_up_button: gtk::Button,
+    power_profile_button: gtk::Button,
 
     /// No separate client - battery.rs/platform_profile.rs are exposed
     /// on the same Daemon1 API as TDP/GPU, so `tdp` above already covers
@@ -323,8 +315,8 @@ fn refresh_hud_level_button(button: &gtk::Button, level: HudLevel) {
     }
 }
 
-/// UI_UX_POLISH_PLAN.md §3.2 "Performance & Power Tuning": TDP wattage
-/// control, backed by gamepadd's Daemon1 API (see tdp_manager.rs).
+/// UI_UX_POLISH_PLAN.md §3.2 "Performance & Power Tuning": power profile
+/// control (wattage is read-only status), backed by gamepadd's Daemon1 API (see tdp_manager.rs).
 /// Called on page map and on every REFRESH_INTERVAL tick while visible,
 /// same as request_refresh() - also doubles as the retry point for
 /// gamepadd's own startup race (see TdpManagerClient::
@@ -333,39 +325,53 @@ fn refresh_hud_level_button(button: &gtk::Button, level: HudLevel) {
 fn refresh_tdp(state: &Rc<PerfPageState>) {
     state.tdp.try_reconnect();
 
+    let choices = state.tdp.power_profile_choices();
     match state.tdp.state() {
         Some(tdp) => {
             let vendor = state.tdp.vendor().unwrap_or_else(|| "unknown".to_string());
             state.tdp_status_label.set_text(&fmt(
-                &gettext("{vendor} \u{b7} {min}\u{2013}{max}W range"),
-                &[("vendor", &vendor), ("min", &tdp.min_watts), ("max", &tdp.max_watts)],
+                &gettext("{vendor} \u{b7} {watts}W ({min}\u{2013}{max}W range)"),
+                &[("vendor", &vendor), ("watts", &tdp.watts), ("min", &tdp.min_watts), ("max", &tdp.max_watts)],
             ));
-            state.tdp_status_label.set_visible(true);
-            state.tdp_level_label.set_text(&fmt(&gettext("{watts}W"), &[("watts", &tdp.watts)]));
-            state.tdp_down_button.set_sensitive(tdp.watts > tdp.min_watts);
-            state.tdp_up_button.set_sensitive(tdp.watts < tdp.max_watts);
         }
-        None => {
-            state.tdp_status_label.set_text(&gettext("TDP control is not available on this hardware."));
-            state.tdp_status_label.set_visible(true);
-            state.tdp_level_label.set_text("\u{2014}");
-            state.tdp_down_button.set_sensitive(false);
-            state.tdp_up_button.set_sensitive(false);
-        }
+        None => state.tdp_status_label.set_text(&gettext("TDP control is not available on this hardware.")),
+    }
+    state.tdp_status_label.set_visible(true);
+
+    if choices.is_empty() {
+        state.power_profile_button.set_label(&gettext("Power Profile: Unavailable"));
+        state.power_profile_button.set_sensitive(false);
+    } else {
+        let profile = profile_label(&state.tdp.power_profile());
+        state.power_profile_button.set_label(&fmt(&gettext("Power Profile: {profile}"), &[("profile", &profile)]));
+        state.power_profile_button.set_sensitive(true);
     }
 }
 
-fn adjust_tdp(state: &Rc<PerfPageState>, delta: i32) {
-    let Some(tdp) = state.tdp.state() else { return };
-    let requested = (tdp.watts as i32 + delta).clamp(tdp.min_watts as i32, tdp.max_watts as i32) as u32;
-    state.tdp.set_watts(requested);
-    // Optimistic - reflects the just-sent request immediately rather than
-    // waiting a full REFRESH_INTERVAL tick, the same "assume it landed,
-    // let the next poll correct it if not" tradeoff request_refresh()'s
-    // own perf-report/perf-histogram round trip already makes.
-    state.tdp_level_label.set_text(&fmt(&gettext("{watts}W"), &[("watts", &requested)]));
-    state.tdp_down_button.set_sensitive(requested > tdp.min_watts);
-    state.tdp_up_button.set_sensitive(requested < tdp.max_watts);
+/// "low-power" -> "Low Power"; same shape as the Quick Access Menu's own.
+fn profile_label(nick: &str) -> String {
+    nick.split('-')
+        .map(|word| {
+            let mut chars = word.chars();
+            chars.next().map_or_else(String::new, |first| first.to_uppercase().collect::<String>() + chars.as_str())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn cycle_power_profile(state: &Rc<PerfPageState>) {
+    let choices = state.tdp.power_profile_choices();
+    if choices.is_empty() {
+        return;
+    }
+    let current = state.tdp.power_profile();
+    let next = match choices.iter().position(|choice| choice == &current) {
+        Some(index) => &choices[(index + 1) % choices.len()],
+        None => &choices[0],
+    };
+    state.tdp.set_power_profile(next);
+    // Optimistic, like the other pages' controls: the next poll corrects it.
+    refresh_tdp(state);
 }
 
 /// Same shape as `refresh_tdp()` - see this page's own module doc
@@ -584,11 +590,11 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     // UI_UX_POLISH_PLAN.md §3.2 "Performance & Power Tuning": TDP
     // wattage control. gamepadd reports itself unavailable rather
     // than the shell hiding this section outright - a status label
-    // instead explains why the stepper is greyed out (no RAPL zone /
+    // instead explains why the control is greyed out (no RAPL zone /
     // ryzenadj on this hardware, or the daemon is not reachable yet),
     // the same "show, don't hide, an unavailable control" idiom
     // Settings > Bluetooth already uses.
-    let tdp_title = gtk::Label::new(Some(&gettext("TDP Limit")));
+    let tdp_title = gtk::Label::new(Some(&gettext("Power Profile")));
     tdp_title.add_css_class("settings-section-title");
     tdp_title.set_halign(gtk::Align::Start);
     content.append(&tdp_title);
@@ -598,19 +604,9 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     tdp_status_label.set_halign(gtk::Align::Start);
     content.append(&tdp_status_label);
 
-    let tdp_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    let tdp_down_tooltip = gettext("TDP Down");
-    let tdp_down_button = build_step_button("value-decrease-symbolic", &tdp_down_tooltip);
-    let tdp_level_label = gtk::Label::new(Some(""));
-    tdp_level_label.add_css_class("volume-popover-level");
-    tdp_level_label.set_hexpand(true);
-    tdp_level_label.set_halign(gtk::Align::Center);
-    let tdp_up_tooltip = gettext("TDP Up");
-    let tdp_up_button = build_step_button("value-increase-symbolic", &tdp_up_tooltip);
-    tdp_row.append(&tdp_down_button);
-    tdp_row.append(&tdp_level_label);
-    tdp_row.append(&tdp_up_button);
-    content.append(&tdp_row);
+    let power_profile_button = gtk::Button::with_label(&gettext("Power Profile"));
+    power_profile_button.add_css_class("settings-option-row");
+    content.append(&power_profile_button);
 
     // Battery charge limit - same "gamepadd reports itself unavailable,
     // status label explains why" idiom as TDP just above.
@@ -666,9 +662,7 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
         preview_marker,
         tdp: TdpManagerClient::new(),
         tdp_status_label,
-        tdp_level_label,
-        tdp_down_button,
-        tdp_up_button,
+        power_profile_button,
         battery_status_label,
         battery_level_label,
         battery_down_button,
@@ -744,14 +738,9 @@ pub fn build_performance_settings_page(ipc: IpcHandle) -> (gtk::Widget, Rc<PerfP
     }
 
     {
-        let tdp_down_button = state.tdp_down_button.clone();
+        let power_profile_button = state.power_profile_button.clone();
         let state = state.clone();
-        tdp_down_button.connect_clicked(move |_| adjust_tdp(&state, -(TDP_STEP_WATTS as i32)));
-    }
-    {
-        let tdp_up_button = state.tdp_up_button.clone();
-        let state = state.clone();
-        tdp_up_button.connect_clicked(move |_| adjust_tdp(&state, TDP_STEP_WATTS as i32));
+        power_profile_button.connect_clicked(move |_| cycle_power_profile(&state));
     }
     {
         let battery_down_button = state.battery_down_button.clone();
