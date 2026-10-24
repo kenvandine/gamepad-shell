@@ -1,12 +1,105 @@
 # Ubuntu Gamepad: product review and path to a shippable handheld / console OS
 
-Review date: 2026-09-13. Reviewed at `gamepad-shell` ba42ff1, `gamepad-model`
-cd23590, `pc-gamepad-gadget` 35f8ad5, `gamepad-installer` 278487d.
+Original review: 2026-09-13 (at `gamepad-shell` ba42ff1, `gamepad-model`
+cd23590, `pc-gamepad-gadget` 35f8ad5, `gamepad-installer` 278487d).
+**Status update: 2026-10-24**, against `gamepad-shell` `main` at
+v2026.42.0 (9776b7e), plus `gamepad-model` and `pc-gamepad-gadget` as of
+2026-10-23. The original findings below are kept as written; each carries a
+status tag (**Done**, **Partial**, **Open**) where it has moved.
 
 Target as stated by the product owner: a controller-first OS, factory
 installed on consumer devices, distributed globally, on (a) MSI Claw and
 Legion Go class handhelds and (b) small form factor desktop PCs used as
 living-room consoles with no keyboard or mouse.
+
+---
+
+## 0. Status update (2026-10-24)
+
+Six weeks after the first review, the product-experience and hardware
+workstreams have moved a long way. The platform, factory and legal
+workstreams have not moved, so the overall verdict is unchanged: a much
+stronger prototype, still not a shippable product.
+
+### 0.1 What changed
+
+| Area | Then | Now |
+| --- | --- | --- |
+| First boot (C1) | Straight to Home, silent GeoIP | Thorough OOBE: language, keyboard layout, Wi-Fi, time zone, optional device PIN, quick tour. Lock screen with PIN pad, "Lock Device" in the power menu, PIN required after blank/sleep/shell start (`docs/device-pin.md`). `tools/reset-oobe.sh` replays it. |
+| Verified devices (B1) | MSI Claw A1M only | **MSI Claw A1M and Claw 8 AI+ (Meteor Lake and Lunar Lake) and Lenovo Legion Go S, verified on device.** Controller profiles are data-driven (`shell/profiles/*.toml`, `docs/adding-device-support.md`); Controller Test view and M1/M2/Y1/Y2 paddles added. |
+| Legion Go S (H1) | Code never run on the hardware | Boots and operates end to end: controller input (d-pad, Guide/Share/Legion button) and the Lenovo WMI TDP backend (below). |
+| MSI Claw controller mode (B3) | Three live incidents, manual 20 s chord | Controller targeted at XInput mode (`msi_claw.rs`), with continuous drift detection and an `msi-mode-reset` helper. Root cause with MSI still unknown, so keep as a watch item rather than closed. |
+| Internationalisation (C2) | None | `gettext` across the shell, session-wide locale, language picker, AI-drafted translations (de, es, fr, pt_BR, en_GB), 6 extra OSK layouts, i18n checks and plan (`I18N_PLAN.md`). No CJK/RTL/Indic yet. |
+| App management (C4) | None | "Ubuntu Store" view over snapd's REST API (via `gamepadd`), screenshot carousel, auto-surfacing of installed store games. |
+| Input (B7) | Touch unaddressed | Touch edge gestures (Home, Switcher, QAM, OSK) with an on-screen guide; button-triggered gestures disabled on built-in handheld pads. |
+| Display/UX | 150 % scale unverified | Live Display Scale picker, shell-side CSS scaling, opaque Home/Settings/Store over running games with soft-pause of the game behind them. |
+| CI (E1) | PPA publish only | Adds a snap-build workflow. Still no `cargo test`, `meson test`, image or hardware CI. |
+| Packaging (E2) | `.deb` broken after rename | `debian/` caught up with the `gamepadd` rename (not rebuilt in CI). |
+| Docs (A11) | Stale | README, user guide (first boot, Claw and Legion controls, Store, USB install), PDF tooling and screenshots refreshed. |
+| Versioning (E5) | 0.1.0 | Date-based `vYYYY.WW.MINOR` (currently 2026.42.0). |
+| Image (A5) | SOF firmware only | Lunar Lake: iwlwifi BE201 firmware bundled, SOF re-probe on any Intel platform, kernel 26.10 track for 7.3, extra `core22`/`gnome-42-2204`/`mesa-core22` bases added to the model (which makes A6 worse). |
+
+### 0.2 TDP and power: significant progress, not complete
+
+Done since the review:
+- **Backend dispatch** (`gamepadd/src/backend.rs`) picks Lenovo WMI, Intel
+  RAPL or `ryzenadj` at start-up behind one API.
+- **Lenovo WMI backend** (`lenovo_wmi.rs`) drives the
+  `lenovo-wmi-other` firmware-attributes (PL1/SPL, PL2/SPPT, PL3/FPPT),
+  switching `platform_profile` to `custom`. Confirmed live on a Legion Go S
+  (5-33 W SPL/SPPT, 5-35 W FPPT, defaults 33/33/35 W). This is the
+  vendor-blessed path and **replaces raw SMU writes on Lenovo hardware**,
+  which largely retires the safety half of B2.
+- **Intel RAPL backend** (`rapl.rs`) now writes every package zone (MSR and
+  MMIO), because the lower of the two wins and Claw firmware programs MMIO.
+  PL2 headroom is preserved relative to PL1.
+- Shell side: TDP stepper and profile caching fixed, effective value
+  re-read on start, battery charge-limit and `platform_profile` controls,
+  performance HUD fixes.
+
+Still open:
+- **Claw RAPL fix is not yet confirmed on device**: which zones the kernel
+  exposes, their ranges, whether the EC rewrites MMIO on AC change or
+  resume, and whether PkgWatt really follows the setting. The test plan is
+  in the untracked `CLAW_TDP_TESTING.md`; commit it under `docs/` once run.
+- Limits are not restored after reboot or resume, and there is no per-SKU
+  clamp table keyed by DMI.
+- `ryzenadj` remains in the tree, still unverified, and is the fallback for
+  any AMD device that is not Lenovo (Claw A8, ROG Ally). Keep it off the
+  product image or gate it behind a verified DMI allow-list.
+- GPU clock control is still `xe` only; no per-game TDP/GPU profile as
+  default behaviour (none by default); no fan control.
+- Suspend/resume interaction with TDP and the 15-minute auto-suspend is
+  still not signed off (B5).
+
+### 0.3 What has not moved (the critical path)
+
+Everything in Phase 1 (identity, store, `grade: signed`, FDE, killing the
+injected script, upstream snapd and Steam, boot/update/recovery), the
+console form factor (B4/H3), the developer SSH key and passwordless sudo
+(D1), `btinputd` auto-pairing (D3), notifications, accessibility,
+telemetry, SBOM and licensing, factory flashing, and the Valve agreement.
+`gamepad-model` and `pc-gamepad-gadget` have only gained device firmware
+and base-snap changes, and the injected `gamepad-connect-setup.sh` has
+grown (A2). The three blockers that decide whether this can ship are
+unchanged: **A1/A2 platform provisioning, A3 forks, and D1 the backdoor.**
+
+### 0.4 Revised recommendation
+
+1. Treat the hardware matrix as **MSI Claw A1M, Claw 8 AI+, Legion Go S: v1
+   launch devices verified**. Next device targets are Claw A8 and ROG Ally,
+   which need an AMD TDP path other than raw `ryzenadj`.
+2. Finish TDP: run `CLAW_TDP_TESTING.md`, add reapply-on-resume and
+   AC-change handling, add per-SKU limits keyed by DMI, then fold the
+   result into `PHASE4_QA_CHECKLIST.md` (0 of 24 items checked at present).
+3. Redirect effort from shell features to **Phase 1 and the console
+   reference platform**: the shell is now ahead of the platform it runs on.
+4. Next product-experience items by value: notifications, Software Update
+   UX with refresh holds, Controller and Storage settings, accessibility
+   baseline, CJK/RTL fonts and OSK, factory reset reachable from Settings.
+5. Timeline: the 9 to 12 month estimate stands. The OOBE, i18n baseline
+   and two extra verified devices reduce Phase 2 and 3 work by roughly a
+   month; nothing yet reduces Phase 1.
 
 ---
 
@@ -145,19 +238,19 @@ ship), **Major** (ships with unacceptable risk or obvious gaps), **Minor**.
 | A8 | Updates: `gamepad-shell` refresh restarts the compositor (kills the running game); kernel/base refresh reboots. No refresh scheduling, no `refresh-app-awareness`, no hold window, no user-facing update UI, no staged rollout channels. | Major |
 | A9 | No recovery or factory-reset path reachable by controller; Core's recovery chooser is keyboard/grub driven. | Major |
 | A10 | Reproducibility: kernel/base revisions float on channels; no validation sets; no image manifest kept with releases. | Minor |
-| A11 | `PLAN.md` §6 non-goals ("No OSK", "No audio/brightness UI") and the user guide's "row of tiles" Settings description are stale. `DPAD_DEBUG_NOTES.md` (1,300 lines) is a lab notebook at repo root. | Minor |
+| A11 | **Partial:** README and user guide refreshed. Was: `PLAN.md` §6 non-goals ("No OSK", "No audio/brightness UI") and the user guide's "row of tiles" Settings description are stale. `DPAD_DEBUG_NOTES.md` (1,300 lines) is a lab notebook at repo root. | Minor |
 
 ### B. Hardware enablement
 
 | # | Finding | Sev |
 | --- | --- | --- |
-| B1 | Verified matrix is one device: MSI Claw A1M. Legion Go S, ROG Ally, Claw 8 AI+ and Claw A8 have DMI/VID:PID entries only (`shell/src/handheld.rs`, `gamepad.rs:30-47`). | Blocker |
-| B2 | AMD TDP backend shells out to `ryzenadj` with hand-typed flags and a 7-25 W clamp, explicitly "UNVERIFIED" (`gamepadd/src/ryzenadj.rs:11-26`), via raw `/dev/cpu/*/msr` writes with no firmware backstop. Shipping this on Lenovo hardware without Lenovo-approved limits is a warranty and safety issue. | Blocker |
-| B3 | MSI Claw controller mode: three live incidents, automatic fixup removed, now a 20-second LB+RB+LT+RT chord plus an SSH escape hatch (`gamepadd/src/msi_claw.rs`). A consumer cannot be asked to do this. Root cause is still unknown. | Blocker |
+| B1 | **Done (2026-10-24): Claw A1M, Claw 8 AI+ and Legion Go S verified.** Was: verified matrix is one device: MSI Claw A1M. Legion Go S, ROG Ally, Claw 8 AI+ and Claw A8 have DMI/VID:PID entries only (`shell/src/handheld.rs`, `gamepad.rs:30-47`). | Blocker |
+| B2 | **Partial:** Lenovo WMI backend replaces ryzenadj on Legion hardware; ryzenadj still unverified for other AMD. Was: AMD TDP backend shells out to `ryzenadj` with hand-typed flags and a 7-25 W clamp, explicitly "UNVERIFIED" (`gamepadd/src/ryzenadj.rs:11-26`), via raw `/dev/cpu/*/msr` writes with no firmware backstop. Shipping this on Lenovo hardware without Lenovo-approved limits is a warranty and safety issue. | Blocker |
+| B3 | **Partial:** XInput targeting plus drift detection; root cause still unknown. Was: MSI Claw controller mode: three live incidents, automatic fixup removed, now a 20-second LB+RB+LT+RT chord plus an SSH escape hatch (`gamepadd/src/msi_claw.rs`). A consumer cannot be asked to do this. Root cause is still unknown. | Blocker |
 | B4 | Console form factor is undesigned: HDMI/DP hotplug and TV modes (1080p/4K, overscan, HDMI audio), multiple simultaneous controllers, no-battery status handling, controller-only Bluetooth pairing on a machine with no input device at all, wake-from-controller, always-plugged power policy. | Blocker |
 | B5 | Suspend/resume has never been exercised (`PHASE4_QA_CHECKLIST.md` "Wake/suspend"), yet the shell auto-suspends after 15 minutes idle (`main.rs:105`). | Major |
 | B6 | GPU clock control is `xe` only; `amdgpu`/`i915` return "unavailable". Fan control is impossible with current drivers. Charge-limit and platform-profile modules are unverified on any device. Brightness control is unverified. | Major |
-| B7 | Touchscreens (present on Claw and Legion Go) are neither supported nor deliberately disabled in the shell; Mir will deliver touch to apps. | Major |
+| B7 | **Partial:** edge-swipe gestures added; touch-in-shell policy still open. Was: touchscreens (present on Claw and Legion Go) are neither supported nor deliberately disabled in the shell; Mir will deliver touch to apps. | Major |
 | B8 | Controller features beyond navigation are out of scope today: rumble (a stuck-FF busy loop was found and patched), gyro, back paddles, RGB, deadzone/calibration, per-controller remapping. Needs an explicit yes/no (see HHD discussion in `DPAD_DEBUG_NOTES.md:894`). | Major |
 | B9 | Display: 150 % scale seeding on first boot unverified on hardware; no VRR; panel orientation quirks (portrait-native panels on some handhelds) unhandled; 120 Hz on the Claw untested through Settings. | Minor |
 | B10 | Audio: Bluetooth A2DP untested; HDMI audio untested; mic/chat untested; the pulse-socket bridge is a workaround for a snapd gap (`build.sh:559-650`). | Minor |
@@ -166,10 +259,10 @@ ship), **Major** (ships with unacceptable risk or obvious gaps), **Minor**.
 
 | # | Finding | Sev |
 | --- | --- | --- |
-| C1 | No out-of-box experience. First boot lands on Home. Needed: language, region, Wi-Fi, time zone consent, EULA/privacy, controller check, update check, Steam sign-in hand-off. | Blocker |
-| C2 | No internationalisation at all (no `gettext`, no locale-aware formats, no CJK/Arabic/Indic fonts, Latin-only OSK). "Global distribution" is impossible without this. | Blocker |
+| C1 | **Done (core flow):** language, keyboard, Wi-Fi, time zone, PIN, tour; EULA/privacy, controller check, update check and Steam hand-off still missing. Was: no out-of-box experience. First boot lands on Home. Needed: language, region, Wi-Fi, time zone consent, EULA/privacy, controller check, update check, Steam sign-in hand-off. | Blocker |
+| C2 | **Partial:** gettext, 5 locales, language picker, more OSK layouts; no CJK/RTL/Indic. Was: no internationalisation at all (no `gettext`, no locale-aware formats, no CJK/Arabic/Indic fonts, Latin-only OSK). "Global distribution" is impossible without this. | Blocker |
 | C3 | No accessibility: no screen reader, high contrast, text scaling, reduced motion, colour-blind modes. The EU Accessibility Act applies to consumer electronics sold from 2025. | Major |
-| C4 | No app management: `snap-store` is removed, the curated `apps.list` is static. Users cannot install Heroic, RetroArch, a browser or media apps without SSH. | Major |
+| C4 | **Partial:** Ubuntu Store view added; no curated per-region list. Was: no app management: `snap-store` is removed, the curated `apps.list` is static. Users cannot install Heroic, RetroArch, a browser or media apps without SSH. | Major |
 | C5 | Settings missing for a product: Storage (SD card, game space), Controller, Software Update, Language & Region, Accessibility, Privacy, Parental controls, Legal/Licences, Factory reset. | Major |
 | C6 | No notification surface (low battery, controller connected/disconnected, update ready, download complete). No `xdg-desktop-portal` Settings backend, so apps cannot read dark mode via portal. | Major |
 | C7 | Performance features SteamOS users expect: frame limiter, VRR, per-game TDP/GPU profiles remembered per title, FSR/upscaling. Only measurement exists. | Major |
@@ -185,7 +278,7 @@ ship), **Major** (ships with unacceptable risk or obvious gaps), **Minor**.
 | D3 | `btinputd` auto-pairs any unpaired device with icon `input-gaming` using Just Works with no user confirmation (`btinputd/src/api.rs:340-395`, `agent.rs`). A nearby attacker can pair a HID device to a console in a shared space. Needs a pairing window opened by the user, or confirmation for the first pairing. | Major |
 | D4 | Broad `system-files` grants (`/sys/class/power_supply`, `/dev/cpu`, `/sys/class/powercap`, `/sys/class/backlight`) instead of purpose-built interfaces; the store will not auto-connect these without review. | Major |
 | D5 | Polkit rule trusts `subject.user == "player"` regardless of session (`data/50-gamepad-settings.rules`). | Minor |
-| D6 | GeoIP lookup at every first boot with no consent (`geoip_manager.rs`). Privacy notice required in OOBE. | Minor |
+| D6 | **Partial:** OOBE now has an explicit time zone step; confirm GeoIP is consent-gated. Was: GeoIP lookup at every first boot with no consent (`geoip_manager.rs`). Privacy notice required in OOBE. | Minor |
 | D7 | No crash reporting, no opt-in telemetry, no journald retention policy. A fleet in the field is blind. | Major |
 | D8 | Licence compliance: 213 vendored crates, GPL-3 shell, proprietary Steam, Mesa, SOF firmware. No SBOM, no third-party notices screen, no written GPL source offer. | Major |
 
@@ -193,8 +286,8 @@ ship), **Major** (ships with unacceptable risk or obvious gaps), **Minor**.
 
 | # | Finding | Sev |
 | --- | --- | --- |
-| E1 | CI is a single manual PPA-publish workflow. No PR build, no `cargo test`, no `meson test`, no snapcraft build, no image build. | Major |
-| E2 | Classic packaging is broken: `debian/rules:30,38`, `debian/control:33,81` and `debian/gamepad-powerd.install` reference `powerd/` and `gamepad-powerd`; the crate is now `gamepadd/`. `dpkg-buildpackage` fails. | Major (or drop the classic path) |
+| E1 | **Partial:** snap-build workflow added. Was: CI is a single manual PPA-publish workflow. No PR build, no `cargo test`, no `meson test`, no snapcraft build, no image build. | Major |
+| E2 | **Done:** `debian/` updated for the rename. Was: classic packaging is broken: `debian/rules:30,38`, `debian/control:33,81` and `debian/gamepad-powerd.install` reference `powerd/` and `gamepad-powerd`; the crate is now `gamepadd/`. `dpkg-buildpackage` fails. | Major (or drop the classic path) |
 | E3 | Two product paths (classic `.deb`/ISO with GDM, and Core snap) double the test matrix. | Major |
 | E4 | No hardware lab or automated device tests; `PHASE4_QA_CHECKLIST.md` is entirely manual and mostly unchecked. | Major |
 | E5 | Bus factor of one; eight repos across two GitHub orgs; everything is version 0.1.0; no release process, changelog, or issue triage. | Major |
