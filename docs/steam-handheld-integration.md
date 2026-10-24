@@ -46,7 +46,10 @@ Existing xe presets are not mislabeled as AMD GPU power profiles.
 
 Run `/usr/libexec/steam-bridge --compat` on a developer classic installation, or
 `snap run gamepad-shell.steam-bridge --compat` to test name ownership in a snap.
-Do not run it alongside the actual SteamOS Manager. No service is auto-started.
+Do not run it alongside the actual SteamOS Manager. The snap starts it as a
+per-user daemon (`snap.gamepad-shell.steam-bridge.service`, `--compat` only);
+to run it by hand or with `--profiles`, first stop it with
+`systemctl --user stop snap.gamepad-shell.steam-bridge.service`.
 
 **Core gate:** Steam's current upstream manifest declares `steam-support`;
 upstream snapd gives that client broad D-Bus permission. However snapd's

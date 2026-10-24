@@ -816,8 +816,18 @@ apps:
     plugs:
       - dbus-gamepadd-client
 
+  # Per-user session daemon (like the shell itself) so it runs as `player`
+  # on the session bus under its own AppArmor label, which is what grants
+  # the dbus-steamos-manager slot's name bind. A child spawned from the
+  # shell would inherit the shell's profile instead. Starts with --compat
+  # only; per-game profiles need `--profiles/--state`, and only one bridge
+  # may run per session: stop the service first (see
+  # docs/steam-handheld-integration.md).
   steam-bridge:
-    command: usr/libexec/steam-bridge
+    command: usr/libexec/steam-bridge --compat
+    daemon: simple
+    daemon-scope: user
+    restart-condition: on-failure
     plugs:
       - dbus-gamepadd-client
       - system-observe
