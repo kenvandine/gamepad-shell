@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MIN_DIGITS: usize = 4;
-pub const MAX_DIGITS: usize = 8;
+pub const MAX_DIGITS: usize = 4;
 
 /// PBKDF2 rounds for newly-set PINs - about 0.25 s on a desktop CPU,
 /// somewhat more on a handheld's. Stored alongside each hash, so raising it later only
@@ -634,9 +634,8 @@ mod tests {
     #[test]
     fn pin_validity() {
         assert!(is_valid_pin("1234"));
-        assert!(is_valid_pin("12345678"));
+        assert!(!is_valid_pin("12345"));
         assert!(!is_valid_pin("123"));
-        assert!(!is_valid_pin("123456789"));
         assert!(!is_valid_pin("12a4"));
         assert!(!is_valid_pin("１２３４"));
     }

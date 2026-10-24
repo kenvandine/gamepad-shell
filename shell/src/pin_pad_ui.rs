@@ -356,7 +356,7 @@ pub fn start_set_pin(pad: &Rc<PinPad>, done: impl Fn(bool) + 'static) {
     let done = Rc::new(done);
     pad.clear();
     show_setup_stage(pad, &flow.borrow());
-    pad.set_message(&fmt(&gettext("{min} to {max} digits"), &[("min", &MIN_DIGITS), ("max", &MAX_DIGITS)]), false);
+    pad.set_message(&fmt(&gettext("Choose a {count}-digit PIN"), &[("count", &MAX_DIGITS)]), false);
 
     let weak = Rc::downgrade(pad);
     let flow_for_submit = flow.clone();
