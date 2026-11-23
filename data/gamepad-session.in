@@ -235,6 +235,23 @@ if [ -r "${SYSCONFDIR}/gamepad-shell/session.conf" ]; then
     . "${SYSCONFDIR}/gamepad-shell/session.conf"
 fi
 
+# Single-app vs multi-app. The default is single-app: one application at a
+# time and no way to switch between running ones (left-edge swipe, Alt-Tab,
+# Guide hold, Start/Select), which is all a console can support. A
+# touchscreen handheld's OEM can opt in with
+#   snap set gamepad-shell multi-app=true
+# (validated by snap/hooks/configure); outside a snap, set it from
+# session.conf instead. Read by both the compositor and the shell it
+# spawns, only at startup - a change applies on the next session start.
+if [ -n "${SNAP:-}" ] && command -v snapctl >/dev/null 2>&1; then
+    snap_multi_app="$(snapctl get multi-app 2>/dev/null || true)"
+    if [ -n "${snap_multi_app}" ]; then
+        GAMEPAD_MULTI_APP="${snap_multi_app}"
+    fi
+fi
+GAMEPAD_MULTI_APP="${GAMEPAD_MULTI_APP:-false}"
+export GAMEPAD_MULTI_APP
+
 # BINDIR is a compile-time constant (@BINDIR@, literally /usr/bin) - wrong
 # inside a snap's mount namespace, the same reason GAMEPAD_SHELL_BINARY
 # needs its own override above. $SNAP is always set for a confined

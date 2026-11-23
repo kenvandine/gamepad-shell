@@ -40,7 +40,7 @@ The system uses a clean two-process architecture separating compositor window ma
 
 * **Gamepad-First Navigation**: Direct `/dev/input/event*` evdev access with Linux kernel input normalization (`BTN_SOUTH`, etc.), hotplug monitoring, analogue stick deadzones, and exclusive input grabbing (`EVIOCGRAB`) when the shell overlay is active.
 * **Curated App Launcher**: Supports a prioritized `apps.list` configuration (XDG user config → `/etc/xdg` OEM config → default system catalog). Live-reloaded via a `GFileMonitor` on the curated list (`shell/src/app_catalog.rs`).
-* **Task Switcher**: Controller-friendly task switching powered by `zwlr_foreign_toplevel_manager_v1` with Most Recently Used (MRU) order. On touchscreen devices it can also be raised with a left-edge swipe, alongside the QAM (right edge), Home (top edge) and the on-screen keyboard (bottom edge) - see [Controls & Keybindings](#controls--keybindings).
+* **Task Switcher**: Controller-friendly task switching powered by `zwlr_foreign_toplevel_manager_v1` with Most Recently Used (MRU) order. On touchscreen devices it can also be raised with a left-edge swipe, alongside the QAM (right edge), Home (top edge) and the on-screen keyboard (bottom edge) - see [Controls & Keybindings](#controls--keybindings). Only available in multi-app mode, which is **off by default** - see [Single-app and multi-app mode](#single-app-and-multi-app-mode).
 * **Integrated Settings**: A full-screen page, opened from the gear icon in the top bar, built directly into the shell instead of launching an external app, navigated through a scrollable category rail down the left side - About (device/OS/hardware info, plus live CPU/GPU/RAM usage sparklines), Network (Wi-Fi and Ethernet, via NetworkManager/libnm), Bluetooth (pairing and managing devices, primarily game controllers, via BlueZ), Display (a curated set of resolution/refresh/scale layouts), Audio (output device and a test tone), Time (timezone, network time, manual override), Keyboard (on-screen keyboard languages, word suggestions and swipe typing), and Performance (see below). Everything a Settings page changes is saved to `~/.local/state/gamepad-shell/` - see [Configuration](#configuration). The shell no longer launches `gnome-control-center`; the emulator/ISO images deliberately still ship it *installed* (just unused) rather than removing it, because removing it cascades to removing GDM itself - see PLAN.md §4.8.
 * **Device Profiles (Controller HAL)**: Per-controller quirks - vendor/product recognition, a DMI fallback for built-in handheld pads, button remaps, the on-screen Guide-button label, and (for hardware whose evdev interface simply never reports some of its buttons at all) a raw-HID auxiliary channel - are data, not code: one TOML file per device under `shell/profiles/` (`shell/src/device_profile.rs`), bundled at compile time plus optionally overridden at runtime from `/etc/gamepad-shell/device-profiles/` or `$XDG_CONFIG_HOME/gamepad-shell/device-profiles/` (same precedence as the curated app list below). Adding a new controller is almost always just adding one TOML file - see [`docs/adding-device-support.md`](docs/adding-device-support.md).
 * **Bluetooth Controller Pairing**: Xbox One, PS5 (DualSense) and Steam Controller are all supported out of the box - the kernel's `xpad`/`hid-playstation`/`hid-steam` drivers already normalise them to the same generic gamepad interface `shell/src/gamepad.rs` reads regardless of whether they're connected over USB or Bluetooth. Pairing is hands-off: put a controller into pairing mode and it gets discovered and paired automatically, no menu required. All of this - adapter power, the pairing agent, host-initiated reconnect, and the auto-pair scan itself (auto-accepted, no PIN entry UI, all three pair via Just Works, whenever no controller is currently connected, retried periodically for as long as that stays true) - lives entirely in a standalone daemon, `gamepad-btinputd` (`btinputd/`, see `btinputd/src/api.rs`'s `autopair_loop()`), so it keeps working even when the shell isn't running. The shell's Settings > Bluetooth page (`shell/src/bluetooth_manager.rs`) is a thin client of btinputd's own private D-Bus API (`com.ubuntu.Gamepad.BtInput1`) rather than talking to BlueZ directly - btinputd is BlueZ's sole client, so the two processes can never race each other's pairing/discovery calls. Settings > Bluetooth is still there for picking a specific device by name, forgetting one, or watching the scan happen.
@@ -92,6 +92,11 @@ screen-edge swipe is a physically distinct input channel no game or launcher
 has a reason to bind. They only activate while a game (not the shell's own
 overlay) has focus, and only for touches starting within a thin band at the
 relevant screen edge.
+
+In single-app mode (the default - see [Single-app and multi-app
+mode](#single-app-and-multi-app-mode)) every task-switcher row above is
+inert: Guide hold opens Home instead, Start/Select and Alt-Tab/F9/F10 are
+left to the app, and the left edge is not a gesture band.
 
 ---
 
@@ -366,7 +371,27 @@ scp player@handheld:demo.mp4 .
   * `osk-layouts` / `osk-layout`: On-screen keyboard languages (`us`, `gb`, `de`, `fr`, `es`, `it`, `pt`, `sv`, `fi`) and the current one - Settings > Keyboard. Empty means the session language's layout plus US English.
   * `osk-suggestions` / `osk-swipe`: Word suggestions (default on) and swipe typing (default off).
   * `osk-position`: Where the on-screen keyboard docks (`bottom`, `top`) - its ⇅ button.
+* **Single-app / multi-app mode**: see [below](#single-app-and-multi-app-mode).
 * **On-screen keyboard word lists**: `data/osk/dict/<lang>.txt` (installed to `/usr/share/gamepad-shell/osk/dict/`); a user's own `~/.local/share/gamepad-shell/osk/dict/<lang>.txt` takes precedence. See `data/osk/dict/README.md` for format and licensing.
+
+### Single-app and multi-app mode
+
+By default the shell runs **one application at a time**: there is no task
+switcher (no left-edge swipe, Guide hold, Alt-Tab or Start/Select
+stepping), and launching a different app from Home while one is running
+asks to close the running one first. This is the only mode a console can
+support. A touchscreen handheld's OEM can opt into multi-app instead:
+
+```sh
+snap set gamepad-shell multi-app=true    # or false (the default)
+```
+
+The snap's configure hook only accepts `true` or `false`. The setting is
+read once when the session starts (`data/gamepad-session.in` exports it as
+`GAMEPAD_MULTI_APP` to the compositor and shell), so restart the session or
+reboot for a change to take effect. Outside the snap, set
+`GAMEPAD_MULTI_APP=true` in `/etc/gamepad-shell/session.conf` instead (see
+`data/examples/session.conf`).
 
 ---
 

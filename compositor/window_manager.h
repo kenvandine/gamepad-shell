@@ -101,6 +101,12 @@ private:
     /// True while the user is holding Alt during an Alt-Tab gesture.
     bool alt_tab_in_progress = false;
 
+    /// GAMEPAD_MULTI_APP (set from `snap set gamepad-shell multi-app=...`
+    /// by gamepad-session). When false, nothing here can reach the
+    /// shell's task switcher: no Alt-Tab, no F9/F10 debug aliases, and
+    /// the left screen edge is not a gesture band at all.
+    bool const multi_app;
+
     /// Tracks an in-progress screen-edge swipe gesture, if any - see
     /// handle_edge_gesture_touch(). At most one is tracked at a time (the
     /// first touch to land inside an edge band while none is active); other

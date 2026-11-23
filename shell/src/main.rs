@@ -44,6 +44,7 @@ use gp_shell::device_profile::LayoutFamily;
 use gp_shell::gamepad::{self, GamepadEvent, GamepadHandle, PadButton, PadKind};
 use gp_shell::i18n::{fmt, gettext, pgettext};
 use gp_shell::ipc::{self, IpcHandle};
+use gp_shell::multi_app;
 use gp_shell::native_gamepad;
 use gp_shell::osk;
 use gp_shell::power;
@@ -279,7 +280,13 @@ struct ShellState {
     /// gives up - see `PendingLaunch`.
     pending_launch: RefCell<Option<PendingLaunch>>,
     launch_generation: Cell<u64>,
-    /// Outbound sends to the compositor - see sync_overlay_focus().
+    /// Single-app mode's "close the running app first?" popover, paired
+    /// with the app card it is anchored to - see
+    /// `confirm_replace_running_app()`.
+    launch_confirm: RefCell<Option<(gtk::Popover, gtk::Button)>>,
+    /// Bumped per confirmed replace, so a superseded wait in
+    /// `replace_running_app()` stops instead of also launching.
+    replace_generation: Cell<u64>,
     ipc: IpcHandle,
     gamepad: GamepadHandle,
     selected: RefCell<Option<gtk::Widget>>,
@@ -748,6 +755,8 @@ fn activate_main_ui(app: &adw::Application) {
         launch_banner_spinner: overlay.launch_banner_spinner,
         pending_launch: RefCell::new(None),
         launch_generation: Cell::new(0),
+        launch_confirm: RefCell::new(None),
+        replace_generation: Cell::new(0),
         ipc,
         gamepad,
         selected: RefCell::new(None),
@@ -1166,6 +1175,12 @@ fn handle_ipc_command(state: &Rc<ShellState>, command: &str) {
     // with it and expose whatever is underneath.
     if command == "quit-request" && modal_active(state) {
         tracing::info!("quit request ignored while locked or in setup");
+        return;
+    }
+    // Belt and braces: the compositor already stops sending these in
+    // single-app mode (see its own multi_app flag).
+    if command.starts_with("switcher-") && !multi_app::enabled() {
+        tracing::debug!(command, "ignored: multi-app is disabled");
         return;
     }
 
@@ -1714,14 +1729,16 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
                 navigate(state, gtk::DirectionType::Down);
             }
         }
-        PadButton::Start | PadButton::Select => step_switcher(state, 1),
+        PadButton::Start | PadButton::Select if multi_app::enabled() => step_switcher(state, 1),
         _ => {}
     }
 }
 
 /// A tap toggles Home, a hold past `GUIDE_HOLD` summons the switcher
 /// (landing on index 1 - "the app you were just in"), and releasing
-/// after a hold commits whatever is currently selected there.
+/// after a hold commits whatever is currently selected there. In
+/// single-app mode (see `multi_app`) there is no switcher, so the hold
+/// opens Home instead and the release does nothing more.
 ///
 /// On a known handheld's own built-in pad, both of those meanings are
 /// suppressed entirely (see `Quirks::disable_button_overlay_shortcuts`) -
@@ -1808,7 +1825,13 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
         let source = glib::source::timeout_add_local_once(hold, move || {
             held_state.guide_hold_source.borrow_mut().take();
             held_state.guide_handled.set(true);
-            step_switcher(&held_state, 1);
+            if multi_app::enabled() {
+                step_switcher(&held_state, 1);
+            } else {
+                // No switcher in single-app mode; a long hold still has
+                // to escape a game that owns the tap (or has hung).
+                show_overlay(&held_state, View::Home);
+            }
         });
         *state.guide_hold_source.borrow_mut() = Some(source);
 
@@ -1828,7 +1851,9 @@ fn handle_guide_button(state: &Rc<ShellState>, pressed: bool) {
     }
 
     if state.guide_handled.get() {
-        activate_switcher_selection(state);
+        if multi_app::enabled() {
+            activate_switcher_selection(state);
+        }
     } else if state.overlay_visible.get() || !active_app_owns_guide_tap(state) {
         toggle_home(state);
     }
@@ -2030,7 +2055,14 @@ fn open_top_bar_popover(state: &Rc<ShellState>) -> Option<(gtk::Popover, gtk::Bu
             return Some((popover.clone(), button.clone()));
         }
     }
-    None
+    // Not a top-bar popover, but driven exactly like one - see
+    // confirm_replace_running_app().
+    state
+        .launch_confirm
+        .borrow()
+        .as_ref()
+        .filter(|(popover, _)| popover.is_visible())
+        .cloned()
 }
 
 fn same_widget(a: Option<&gtk::Widget>, b: Option<&gtk::Widget>) -> bool {
@@ -2846,6 +2878,9 @@ fn toggle_home(state: &Rc<ShellState>) {
 /// if only one app is running) - "the app you were just in" - matching
 /// Alt-Tab/guide-hold on a desktop.
 fn step_switcher(state: &Rc<ShellState>, delta: i32) {
+    if !multi_app::enabled() {
+        return;
+    }
     if state.view.get() != View::Switcher {
         show_overlay(state, View::Switcher);
 
@@ -3512,6 +3547,20 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
     let Some(app) = app else { return };
     let name = app.name().to_string();
 
+    // Computed up here (used further down too) so single-app mode can
+    // tell "Steam is running and will handle this game itself" apart
+    // from "a different app is running".
+    let steam_uri = app.exec().as_deref().and_then(native_gamepad::steam_uri_from_exec);
+
+    if !multi_app::enabled() {
+        let steam_handles_it =
+            steam_uri.is_some() && find_running_toplevel(state, STEAM_DESKTOP_ID).is_some();
+        if !steam_handles_it && !running_toplevels(state).is_empty() {
+            confirm_replace_running_app(state, id, &name);
+            return;
+        }
+    }
+
     // Steam writes a plain `steam steam://rungameid/<id>` Exec for every
     // game it installs, whether that's the curated Steam launcher entry
     // itself or one of its own per-game shortcuts (see
@@ -3526,7 +3575,6 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
     // per-game shortcut too - those have no GIO-backed info at all (see
     // app_catalog.rs's store_shortcuts_dir() doc comment), only a raw
     // Exec= string parsed by hand.
-    let steam_uri = app.exec().as_deref().and_then(native_gamepad::steam_uri_from_exec);
     if let Some(uri) = steam_uri {
         // find_running_toplevel() at the top of this function only ever
         // matches by *this* game shortcut's own id, never Steam's, so a
@@ -3571,6 +3619,154 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
     // launch_app_direct() (classic only) doesn't hand one back either -
     // both fall back to LAUNCH_TIMEOUT alone in watch_pending_launch().
     show_launch_banner(state, &name, None);
+}
+
+/// How long `replace_running_app()` waits for the old app's windows to go
+/// away - comfortably past `FORCE_CLOSE_GRACE`'s escalation to a kill.
+const REPLACE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Every toplevel not already on its way out.
+fn running_toplevels(state: &Rc<ShellState>) -> Vec<toplevels::Toplevel> {
+    state.toplevels.borrow().as_ref().map_or_else(Vec::new, |client| {
+        client.items().filter(|toplevel| !toplevel.closed).cloned().collect()
+    })
+}
+
+/// Single-app mode: asks before `launch_app()` closes whatever is running
+/// to make room for `id`. A popover on `id`'s own card, driven by the
+/// same D-pad/A/B handling as the top-bar popovers (see
+/// `open_top_bar_popover()`).
+fn confirm_replace_running_app(state: &Rc<ShellState>, id: &str, name: &str) {
+    let anchor = state
+        .app_buttons
+        .borrow()
+        .iter()
+        .find(|(_, app_id, _)| app_id == id)
+        .map(|(button, _, _)| button.clone());
+    let Some(anchor) = anchor else {
+        tracing::warn!(id, "no app card to anchor the replace confirmation to");
+        return;
+    };
+
+    if let Some((popover, _)) = state.launch_confirm.borrow_mut().take() {
+        popover.popdown();
+    }
+
+    // MRU order, so the first entry is what the user was just in.
+    let running_name = running_toplevels(state)
+        .first()
+        .and_then(|toplevel| {
+            toplevels::resolve_app_info(toplevel.app_id.as_deref())
+                .map(|info| info.display_name().to_string())
+                .or_else(|| toplevel.title.clone())
+        })
+        .filter(|running| !running.is_empty())
+        .unwrap_or_else(|| gettext("the running app"));
+
+    let popover = gtk::Popover::new();
+    popover.add_css_class("power-popover");
+    popover.set_has_arrow(true);
+    popover.set_parent(&anchor);
+
+    let popover_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    popover_box.add_css_class("power-popover-box");
+
+    let title = gtk::Label::new(Some(&fmt(&gettext("Close {app}?"), &[("app", &running_name)])));
+    title.add_css_class("power-popover-title");
+    title.set_halign(gtk::Align::Start);
+    popover_box.append(&title);
+
+    let body = gtk::Label::new(Some(&fmt(
+        &gettext("Only one app can run at a time. {running} will be closed so {app} can start."),
+        &[("running", &running_name), ("app", &name)],
+    )));
+    body.set_wrap(true);
+    body.set_max_width_chars(36);
+    body.set_xalign(0.0);
+    popover_box.append(&body);
+
+    let replace_button = build_power_option_button(
+        "media-playback-start-symbolic",
+        &fmt(&gettext("Close and start {app}"), &[("app", &name)]),
+    );
+    popover_box.append(&replace_button);
+
+    let cancel_button = build_power_option_button("window-close-symbolic", &gettext("Cancel"));
+    popover_box.append(&cancel_button);
+
+    popover.set_child(Some(&popover_box));
+
+    {
+        let state = state.clone();
+        let popover = popover.clone();
+        let id = id.to_string();
+        let name = name.to_string();
+        replace_button.connect_clicked(move |_| {
+            popover.popdown();
+            replace_running_app(&state, &id, &name);
+        });
+    }
+    {
+        let popover = popover.clone();
+        cancel_button.connect_clicked(move |_| popover.popdown());
+    }
+    {
+        let state = state.clone();
+        let anchor = anchor.clone();
+        popover.connect_closed(move |popover| {
+            let mine = state
+                .launch_confirm
+                .borrow()
+                .as_ref()
+                .is_some_and(|(current, _)| current == popover);
+            if mine {
+                state.launch_confirm.borrow_mut().take();
+            }
+            if state.overlay_visible.get() {
+                anchor.grab_focus();
+            }
+            // Not from inside its own "closed" emission.
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || popover.unparent());
+        });
+    }
+
+    *state.launch_confirm.borrow_mut() = Some((popover.clone(), anchor));
+    popover.popup();
+    // Cancel by default: an accidental double-press of A must not throw
+    // away a running game.
+    cancel_button.grab_focus();
+}
+
+/// Closes every running toplevel, then launches `id` once they are all
+/// gone (or gives up after `REPLACE_TIMEOUT`).
+fn replace_running_app(state: &Rc<ShellState>, id: &str, name: &str) {
+    let generation = state.replace_generation.get() + 1;
+    state.replace_generation.set(generation);
+
+    for toplevel in running_toplevels(state) {
+        force_close_toplevel(state, toplevel.id);
+    }
+    show_launch_banner(state, name, None);
+
+    let state = state.clone();
+    let id = id.to_string();
+    let started = Instant::now();
+    glib::source::timeout_add_local(LAUNCH_WATCH_INTERVAL, move || {
+        if state.replace_generation.get() != generation {
+            return glib::ControlFlow::Break;
+        }
+        if running_toplevels(&state).is_empty() {
+            launch_app(&state, &id);
+            return glib::ControlFlow::Break;
+        }
+        if started.elapsed() >= REPLACE_TIMEOUT {
+            tracing::warn!(id, "running app never closed; not launching");
+            clear_launch_banner(&state);
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
 }
 
 /// Classic-only direct exec, restored to how this whole function used to
@@ -4401,12 +4597,14 @@ fn build_home_page(catalog: &AppCatalog, metrics: TileMetrics) -> HomePage {
     page.append(&content);
 
     let kind = PadKind::fallback(); // relabeled once the real kind is known - see refresh_hint_glyphs()
-    let hints = [
+    let mut hints = vec![
         (PadButton::A, pgettext("hint bar", "Play")),
         (PadButton::Y, pgettext("hint bar", "All apps")),
         (PadButton::X, pgettext("hint bar", "Close")),
-        (PadButton::Guide, pgettext("hint bar", "Switch")),
     ];
+    if multi_app::enabled() {
+        hints.push((PadButton::Guide, pgettext("hint bar", "Switch")));
+    }
     let hint_bar = build_hint_bar(&kind, &hints);
     page.append(&hint_bar.widget);
     let y_hint_label = hint_bar
