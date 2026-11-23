@@ -287,6 +287,9 @@ struct ShellState {
     /// Bumped per confirmed replace, so a superseded wait in
     /// `replace_running_app()` stops instead of also launching.
     replace_generation: Cell<u64>,
+    /// True while `replace_running_app()` waits for the old app to go
+    /// away; single-app mode refuses other launches meanwhile.
+    replace_in_progress: Cell<bool>,
     ipc: IpcHandle,
     gamepad: GamepadHandle,
     selected: RefCell<Option<gtk::Widget>>,
@@ -757,6 +760,7 @@ fn activate_main_ui(app: &adw::Application) {
         launch_generation: Cell::new(0),
         launch_confirm: RefCell::new(None),
         replace_generation: Cell::new(0),
+        replace_in_progress: Cell::new(false),
         ipc,
         gamepad,
         selected: RefCell::new(None),
@@ -3553,6 +3557,13 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
     let steam_uri = app.exec().as_deref().and_then(native_gamepad::steam_uri_from_exec);
 
     if !multi_app::enabled() {
+        // A launch that hasn't mapped a window yet (or a replacement still
+        // closing the old app) isn't in running_toplevels(), so without
+        // this a second pick from Home would start alongside it.
+        if state.replace_in_progress.get() || state.pending_launch.borrow().is_some() {
+            tracing::info!(id, "launch ignored: another launch is still in progress");
+            return;
+        }
         let steam_handles_it =
             steam_uri.is_some() && find_running_toplevel(state, STEAM_DESKTOP_ID).is_some();
         if !steam_handles_it && !running_toplevels(state).is_empty() {
@@ -3696,19 +3707,27 @@ fn confirm_replace_running_app(state: &Rc<ShellState>, id: &str, name: &str) {
 
     popover.set_child(Some(&popover_box));
 
+    // Weak: the popover owns these buttons, so a strong capture would be
+    // a cycle that keeps every dismissed confirmation alive.
     {
         let state = state.clone();
-        let popover = popover.clone();
+        let popover = popover.downgrade();
         let id = id.to_string();
         let name = name.to_string();
         replace_button.connect_clicked(move |_| {
-            popover.popdown();
+            if let Some(popover) = popover.upgrade() {
+                popover.popdown();
+            }
             replace_running_app(&state, &id, &name);
         });
     }
     {
-        let popover = popover.clone();
-        cancel_button.connect_clicked(move |_| popover.popdown());
+        let popover = popover.downgrade();
+        cancel_button.connect_clicked(move |_| {
+            if let Some(popover) = popover.upgrade() {
+                popover.popdown();
+            }
+        });
     }
     {
         let state = state.clone();
@@ -3743,6 +3762,7 @@ fn confirm_replace_running_app(state: &Rc<ShellState>, id: &str, name: &str) {
 fn replace_running_app(state: &Rc<ShellState>, id: &str, name: &str) {
     let generation = state.replace_generation.get() + 1;
     state.replace_generation.set(generation);
+    state.replace_in_progress.set(true);
 
     for toplevel in running_toplevels(state) {
         force_close_toplevel(state, toplevel.id);
@@ -3757,11 +3777,16 @@ fn replace_running_app(state: &Rc<ShellState>, id: &str, name: &str) {
             return glib::ControlFlow::Break;
         }
         if running_toplevels(&state).is_empty() {
+            // Release the launch gate for this replacement's own launch,
+            // which re-arms the banner itself.
+            state.replace_in_progress.set(false);
+            clear_launch_banner(&state);
             launch_app(&state, &id);
             return glib::ControlFlow::Break;
         }
         if started.elapsed() >= REPLACE_TIMEOUT {
             tracing::warn!(id, "running app never closed; not launching");
+            state.replace_in_progress.set(false);
             clear_launch_banner(&state);
             return glib::ControlFlow::Break;
         }

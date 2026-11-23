@@ -163,6 +163,10 @@ def capture_view(name, harness_path, disp):
     try:
         if kind == "shell":
             env_overrides = {}
+            if needs_running_app:
+                # The switcher only exists in multi-app mode; single-app
+                # (the default) ignores "switcher-*" commands.
+                env_overrides["GAMEPAD_MULTI_APP"] = "true"
             if command is not None:
                 env_overrides["GAMEPAD_TEST_COMMAND"] = command
                 # Give a stand-in app time to launch and render first (see
