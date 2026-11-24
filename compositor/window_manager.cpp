@@ -15,10 +15,12 @@
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
+#include <string>
 
 using namespace miral;
 using namespace miral::toolkit;
@@ -33,6 +35,23 @@ auto constexpr modifier_mask =
     mir_input_event_modifier_meta |
     mir_input_event_modifier_sym |
     mir_input_event_modifier_function;
+
+/// Mirrors shell/src/multi_app.rs's parse(): the usual boolean spellings
+/// of GAMEPAD_MULTI_APP mean true, anything else (including unset) false.
+bool multi_app_enabled()
+{
+    auto const value = getenv("GAMEPAD_MULTI_APP");
+    if (!value)
+        return false;
+
+    std::string normalized{value};
+    auto const is_space = [](unsigned char c) { return std::isspace(c) != 0; };
+    normalized.erase(normalized.begin(), std::find_if_not(normalized.begin(), normalized.end(), is_space));
+    normalized.erase(std::find_if_not(normalized.rbegin(), normalized.rend(), is_space).base(), normalized.end());
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return normalized == "true" || normalized == "1" || normalized == "yes" || normalized == "on";
+}
 
 /// Width of the screen-edge band a touch must start within to be considered
 /// for an edge-swipe gesture, and the distance it must then travel before
@@ -108,8 +127,10 @@ auto constexpr swipe_downward_ratio = 0.5f;
 
 gp::WindowManager::WindowManager(WindowManagerTools const& tools, ShellIpc& ipc) :
     MinimalWindowManager{tools},
-    ipc{ipc}
+    ipc{ipc},
+    multi_app{multi_app_enabled()}
 {
+    std::cerr << "handheld: multi-app " << (multi_app ? "enabled" : "disabled") << '\n';
 }
 
 bool gp::WindowManager::is_shell_surface(WindowSpecification const& spec)
@@ -465,7 +486,8 @@ void gp::WindowManager::close_active_application()
 /// the matching IPC command once, and lifting it ends tracking. Any other
 /// touch - before, during, or after - is left alone.
 ///
-/// Edge-to-destination mapping: left -> switcher, right -> QAM,
+/// Edge-to-destination mapping: left -> switcher (multi-app mode only;
+/// otherwise the left edge is not a gesture band), right -> QAM,
 /// top (swipe down) -> Home, bottom (swipe up) -> OSK. The OSK's own
 /// physical button (the "hamburger"/three-bars button most controllers
 /// ship) is a button plenty of games bind for their own in-game menu, so -
@@ -724,7 +746,7 @@ bool gp::WindowManager::handle_edge_gesture_touch(MirTouchEvent const* event)
 
         auto const band = short_side * edge_band_fraction;
         auto edge = EdgeGesture::Edge::none;
-        if (x < band)
+        if (multi_app && x < band)
             edge = EdgeGesture::Edge::left;
         else if (x > width - band)
             edge = EdgeGesture::Edge::right;
@@ -799,9 +821,13 @@ bool gp::WindowManager::handle_global_event(MirEvent const* raw_event)
             switch (keysym)
             {
             case XKB_KEY_F9:
+                if (!multi_app)
+                    break;
                 ipc.send("switcher-next");
                 return true;
             case XKB_KEY_F10:
+                if (!multi_app)
+                    break;
                 ipc.send("switcher-commit");
                 return true;
             case XKB_KEY_F11:
@@ -817,7 +843,8 @@ bool gp::WindowManager::handle_global_event(MirEvent const* raw_event)
     }
 
     // Alt-Tab: cycle while Alt is held, commit when it is released. This is
-    // the keyboard twin of holding the controller's guide button.
+    // the keyboard twin of holding the controller's guide button. Left to
+    // reach the focused app untouched in single-app mode.
     if (action == mir_keyboard_action_up &&
         (keysym == XKB_KEY_Alt_L || keysym == XKB_KEY_Alt_R || keysym == XKB_KEY_Meta_L))
     {
@@ -834,7 +861,7 @@ bool gp::WindowManager::handle_global_event(MirEvent const* raw_event)
 
     if (keysym == XKB_KEY_Tab || keysym == XKB_KEY_ISO_Left_Tab)
     {
-        if (modifiers & mir_input_event_modifier_alt)
+        if (multi_app && (modifiers & mir_input_event_modifier_alt))
         {
             alt_tab_in_progress = true;
             ipc.send((modifiers & mir_input_event_modifier_shift) ? "switcher-prev" : "switcher-next");

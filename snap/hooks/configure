@@ -1,0 +1,24 @@
+#!/bin/sh
+#
+# Gamepad Shell - snap configure hook
+#
+# multi-app (true|false, default false): whether more than one application
+# may run at once, with a task switcher to move between them. Read by
+# gamepad-session at startup, so a change applies on the next session start.
+#
+# Copyright (C) 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+
+multi_app="$(snapctl get multi-app)"
+case "${multi_app}" in
+    true|false)
+        ;;
+    "")
+        snapctl set multi-app=false
+        ;;
+    *)
+        echo "multi-app must be 'true' or 'false', not '${multi_app}'" >&2
+        exit 1
+        ;;
+esac

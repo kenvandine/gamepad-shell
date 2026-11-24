@@ -60,6 +60,13 @@ without touching the Guide button at all — see
 
 ## The Task Switcher
 
+> Your device may be set up to run **one app at a time**, which is the
+> default. In that case there is no Task Switcher: holding **Guide** opens
+> the Home screen, the left-edge swipe does nothing, and starting a
+> different app from Home first asks to close the one that's running.
+> Device makers can turn on multi-app with
+> `snap set gamepad-shell multi-app=true` (then restart).
+
 Holding **Guide** opens a strip of your recently-used apps and games, most
 recent first.
 

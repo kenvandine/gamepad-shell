@@ -42,6 +42,7 @@ use gp_shell::device_pin::PinStore;
 use gp_shell::gamepad::{PadButton, PadKind};
 use gp_shell::i18n::{fmt, gettext, pgettext};
 use gp_shell::language::{self, LANGUAGES};
+use gp_shell::multi_app;
 use gp_shell::network_manager::{DeviceState, NetworkManagerClient};
 use gp_shell::oobe::{self, Lesson, PageTurn, Step};
 use gp_shell::osk::{layout, prefs, EmbeddedOsk};
@@ -571,17 +572,22 @@ fn lesson_card(lesson: Lesson, kind: &PadKind) -> gtk::Box {
                 ],
             )
         }
-        Lesson::Guide => tutorial_card(
-            &gettext("The Guide Button"),
-            &gettext("The button in the middle of the controller works everywhere, even in a game."),
-            &[
+        Lesson::Guide => {
+            let mut rows = vec![
                 (chord(kind, &[Guide]), gettext("Tap to show or hide the Home screen")),
-                (chord(kind, &[Guide]), gettext("Hold to switch between running apps")),
                 (chord(kind, &[Guide, A]), gettext("Quick settings: brightness, volume, Wi-Fi and performance")),
                 (chord(kind, &[Guide, X]), gettext("Open the Ubuntu Store")),
                 (chord(kind, &[Guide, Y]), gettext("Show or hide the performance overlay")),
-            ],
-        ),
+            ];
+            if multi_app::enabled() {
+                rows.insert(1, (chord(kind, &[Guide]), gettext("Hold to switch between running apps")));
+            }
+            tutorial_card(
+                &gettext("The Guide Button"),
+                &gettext("The button in the middle of the controller works everywhere, even in a game."),
+                &rows,
+            )
+        }
         Lesson::Gestures => tutorial_card(
             &gettext("Touchscreen Swipes"),
             &if handheld {
@@ -590,11 +596,14 @@ fn lesson_card(lesson: Lesson, kind: &PadKind) -> gtk::Box {
                 gettext("If your device has a touchscreen, you can also swipe in from its edges:")
             },
             &[
-                ("\u{2192}".to_string(), gettext("From the left edge: switch between running apps")),
-                ("\u{2190}".to_string(), gettext("From the right edge: quick settings")),
-                ("\u{2193}".to_string(), gettext("From the top edge: the Home screen")),
-                ("\u{2191}".to_string(), gettext("From the bottom edge: the on-screen keyboard")),
-            ],
+                multi_app::enabled().then(|| ("\u{2192}".to_string(), gettext("From the left edge: switch between running apps"))),
+                Some(("\u{2190}".to_string(), gettext("From the right edge: quick settings"))),
+                Some(("\u{2193}".to_string(), gettext("From the top edge: the Home screen"))),
+                Some(("\u{2191}".to_string(), gettext("From the bottom edge: the on-screen keyboard"))),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>(),
         ),
         Lesson::Store => tutorial_card(
             &gettext("Getting Games"),

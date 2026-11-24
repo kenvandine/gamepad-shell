@@ -119,7 +119,8 @@ pub enum Shortcut {
     Find,
     Save,
     /// Alt+Tab - the compositor turns this into its own app switcher (see
-    /// compositor/window_manager.cpp's handle_global_event()).
+    /// compositor/window_manager.cpp's handle_global_event()), or passes
+    /// it to the focused app in single-app mode.
     AltTab,
 }
 
