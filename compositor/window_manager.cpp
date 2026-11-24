@@ -44,12 +44,12 @@ bool multi_app_enabled()
     if (!value)
         return false;
 
-    std::string normalized;
-    for (auto const* c = value; *c; ++c)
-    {
-        if (!std::isspace(static_cast<unsigned char>(*c)))
-            normalized += static_cast<char>(std::tolower(static_cast<unsigned char>(*c)));
-    }
+    std::string normalized{value};
+    auto const is_space = [](unsigned char c) { return std::isspace(c) != 0; };
+    normalized.erase(normalized.begin(), std::find_if_not(normalized.begin(), normalized.end(), is_space));
+    normalized.erase(std::find_if_not(normalized.rbegin(), normalized.rend(), is_space).base(), normalized.end());
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return normalized == "true" || normalized == "1" || normalized == "yes" || normalized == "on";
 }
 

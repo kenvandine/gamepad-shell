@@ -290,6 +290,12 @@ struct ShellState {
     /// True while `replace_running_app()` waits for the old app to go
     /// away; single-app mode refuses other launches meanwhile.
     replace_in_progress: Cell<bool>,
+    /// Single-app mode: the app launched while nothing was running and
+    /// when, held until its first window shows up in the toplevel list
+    /// (or `LAUNCH_RESERVATION_TIMEOUT`). Unlike `pending_launch`, which
+    /// only drives the banner and clears on overlay-hide, this outlives a
+    /// splash screen or a slow start - see `launch_reserved()`.
+    launch_reservation: RefCell<Option<(String, Instant)>>,
     ipc: IpcHandle,
     gamepad: GamepadHandle,
     selected: RefCell<Option<gtk::Widget>>,
@@ -761,6 +767,7 @@ fn activate_main_ui(app: &adw::Application) {
         launch_confirm: RefCell::new(None),
         replace_generation: Cell::new(0),
         replace_in_progress: Cell::new(false),
+        launch_reservation: RefCell::new(None),
         ipc,
         gamepad,
         selected: RefCell::new(None),
@@ -3560,8 +3567,16 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
         // A launch that hasn't mapped a window yet (or a replacement still
         // closing the old app) isn't in running_toplevels(), so without
         // this a second pick from Home would start alongside it.
-        if state.replace_in_progress.get() || state.pending_launch.borrow().is_some() {
-            tracing::info!(id, "launch ignored: another launch is still in progress");
+        if state.replace_in_progress.get() {
+            tracing::info!(id, "launch ignored: a replacement is in progress");
+            return;
+        }
+        if launch_reserved(state) {
+            tracing::info!(id, "launch ignored: another app is still starting");
+            let starting = state.launch_reservation.borrow().as_ref().map(|(name, _)| name.clone());
+            if let (Some(starting), false) = (starting, state.launch_banner.is_visible()) {
+                show_launch_banner(state, &starting, None);
+            }
             return;
         }
         let steam_handles_it =
@@ -3626,6 +3641,7 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
     }
 
     state.catalog.borrow_mut().note_launch(id);
+    reserve_single_app_launch(state, &name);
     // No pid: open_desktop_entry()'s D-Bus launch is fire-and-forget, and
     // launch_app_direct() (classic only) doesn't hand one back either -
     // both fall back to LAUNCH_TIMEOUT alone in watch_pending_launch().
@@ -3635,6 +3651,34 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
 /// How long `replace_running_app()` waits for the old app's windows to go
 /// away - comfortably past `FORCE_CLOSE_GRACE`'s escalation to a kill.
 const REPLACE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Generous: a cold Steam start can take well past `LAUNCH_TIMEOUT`.
+/// Only bounds a launch that never shows a window at all (none of the
+/// launch paths hand back a pid to watch instead).
+const LAUNCH_RESERVATION_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Single-app mode: reserves the slot for `name` if nothing is running.
+/// (With something running, later launches already hit the replace
+/// confirmation, e.g. Steam handling one of its own games.)
+fn reserve_single_app_launch(state: &Rc<ShellState>, name: &str) {
+    if !multi_app::enabled() && running_toplevels(state).is_empty() {
+        *state.launch_reservation.borrow_mut() = Some((name.to_string(), Instant::now()));
+    }
+}
+
+/// True while a reserved launch is still starting. Released lazily once
+/// any toplevel exists (it is then subject to the replace confirmation
+/// like any running app) or the reservation times out.
+fn launch_reserved(state: &Rc<ShellState>) -> bool {
+    let Some(started) = state.launch_reservation.borrow().as_ref().map(|(_, started)| *started) else {
+        return false;
+    };
+    if !running_toplevels(state).is_empty() || started.elapsed() >= LAUNCH_RESERVATION_TIMEOUT {
+        state.launch_reservation.borrow_mut().take();
+        return false;
+    }
+    true
+}
 
 /// Every toplevel not already on its way out.
 fn running_toplevels(state: &Rc<ShellState>) -> Vec<toplevels::Toplevel> {
@@ -3895,6 +3939,7 @@ fn launch_steam_game_in_gamepadui(state: &Rc<ShellState>, id: &str, name: &str, 
     }
 
     state.catalog.borrow_mut().note_launch(id);
+    reserve_single_app_launch(state, name);
     show_launch_banner(state, name, None);
 }
 
