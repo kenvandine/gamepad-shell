@@ -291,8 +291,8 @@ struct ShellState {
     /// away; single-app mode refuses other launches meanwhile.
     replace_in_progress: Cell<bool>,
     /// Single-app mode: the app launched while nothing was running and
-    /// when, held until its first window shows up in the toplevel list
-    /// (or `LAUNCH_RESERVATION_TIMEOUT`). Unlike `pending_launch`, which
+    /// when, held until its first window shows up (`set_apps_running()`
+    /// or the toplevel list) or `LAUNCH_RESERVATION_TIMEOUT`. Unlike `pending_launch`, which
     /// only drives the banner and clears on overlay-hide, this outlives a
     /// splash screen or a slow start - see `launch_reserved()`.
     launch_reservation: RefCell<Option<(String, Instant)>>,
@@ -1053,6 +1053,11 @@ fn sync_hud_visibility(state: &Rc<ShellState>) {
 /// worked, it just wasn't obvious that was the fix, and looked like the
 /// shell itself had crashed).
 fn set_apps_running(state: &Rc<ShellState>, running: bool) {
+    if running {
+        // The reserved launch produced a window; from here on it is a
+        // running app (or, if it exits, nothing), not a pending one.
+        state.launch_reservation.borrow_mut().take();
+    }
     let was_running = state.apps_running.replace(running);
     if was_running && !running && !state.overlay_visible.get() {
         show_overlay(state, View::Home);
@@ -3666,8 +3671,9 @@ fn reserve_single_app_launch(state: &Rc<ShellState>, name: &str) {
     }
 }
 
-/// True while a reserved launch is still starting. Released lazily once
-/// any toplevel exists (it is then subject to the replace confirmation
+/// True while a reserved launch is still starting. Released by
+/// `set_apps_running()` once an app window maps, or lazily here once any
+/// toplevel exists (it is then subject to the replace confirmation
 /// like any running app) or the reservation times out.
 fn launch_reserved(state: &Rc<ShellState>) -> bool {
     let Some(started) = state.launch_reservation.borrow().as_ref().map(|(_, started)| *started) else {
