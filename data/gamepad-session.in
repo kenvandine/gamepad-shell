@@ -224,7 +224,27 @@ export MIR_SERVER_IDLE_TIMEOUT
 # A layout picked from the in-shell Settings > Display page, if any. This is
 # a plain default, not an override: an explicit MIR_SERVER_DISPLAY_LAYOUT
 # from session.conf below still wins, the same as it always has.
+#
+# Device-wide since player profiles: gamepadd keeps it in its
+# device-settings file (gamepadd/src/device_settings.rs, shell/src/
+# device_settings.rs), whoever is playing. The old per-user file is the
+# fallback, for devices that haven't moved it over yet and for runs
+# without gamepadd.
+if [ -n "${GAMEPAD_DEVICE_SETTINGS:-}" ]; then
+    DEVICE_SETTINGS="${GAMEPAD_DEVICE_SETTINGS}"
+elif [ -n "${SNAP_COMMON:-}" ]; then
+    DEVICE_SETTINGS="${SNAP_COMMON}/device-settings"
+else
+    DEVICE_SETTINGS="/var/lib/gamepadd/device-settings"
+fi
 STATE_DISPLAY_LAYOUT="${XDG_STATE_HOME:-$HOME/.local/state}/gamepad-shell/display-layout"
+if [ -z "${MIR_SERVER_DISPLAY_LAYOUT:-}" ] && [ -r "${DEVICE_SETTINGS}" ]; then
+    device_layout="$(sed -n 's/^display-layout=//p' "${DEVICE_SETTINGS}" | tail -n 1)"
+    if [ -n "${device_layout}" ]; then
+        MIR_SERVER_DISPLAY_LAYOUT="${device_layout}"
+        export MIR_SERVER_DISPLAY_LAYOUT
+    fi
+fi
 if [ -z "${MIR_SERVER_DISPLAY_LAYOUT:-}" ] && [ -r "${STATE_DISPLAY_LAYOUT}" ]; then
     MIR_SERVER_DISPLAY_LAYOUT="$(cat "${STATE_DISPLAY_LAYOUT}")"
     export MIR_SERVER_DISPLAY_LAYOUT

@@ -30,6 +30,7 @@ use crate::battery::Battery;
 use crate::gpu::{GpuProfile, XeGpu};
 use crate::platform_profile::PlatformProfile;
 use crate::snapd_client;
+use gamepadd::device_settings::DeviceSettings;
 use gamepadd::pins::{self, PinState, PinStore};
 
 const BUS_NAME: &str = "com.ubuntu.Gamepad.Daemon";
@@ -104,6 +105,9 @@ pub struct PowerApi {
     pin_lock: Arc<Mutex<()>>,
     /// (caller's unique name, profile) -> when it last gave the right PIN.
     pin_grants: Arc<Mutex<HashMap<(String, String), Instant>>>,
+    device_settings: DeviceSettings,
+    /// Serialises read-modify-write of the device settings file.
+    device_settings_lock: Arc<Mutex<()>>,
 }
 
 fn check_profile(profile: &str) -> zbus::fdo::Result<()> {
@@ -693,6 +697,32 @@ impl PowerApi {
             Err(pins::ImportError::Io(error)) => Err(zbus::fdo::Error::Failed(format!("could not save the PIN: {error}"))),
         }
     }
+    // ------------------------------------------------------------------
+    // Device-wide settings (see device_settings.rs): the shell reads the
+    // file itself; writes come through here, since it is root's.
+
+    /// Every device-wide setting that has been set, as `key -> value`.
+    async fn device_settings(&self) -> HashMap<String, String> {
+        let store = self.device_settings.clone();
+        tokio::task::spawn_blocking(move || store.load().into_iter().collect()).await.unwrap_or_default()
+    }
+
+    /// Sets one device-wide setting. Only the keys and values
+    /// device_settings::KEYS allows.
+    async fn set_device_setting(&self, key: String, value: String) -> zbus::fdo::Result<()> {
+        if !gamepadd::device_settings::is_valid(&key, &value) {
+            return Err(zbus::fdo::Error::InvalidArgs(format!("not a device setting: {key:?}={value:?}")));
+        }
+        tracing::info!(key = key.as_str(), value = value.as_str(), "SetDeviceSetting");
+        let (store, lock) = (self.device_settings.clone(), self.device_settings_lock.clone());
+        tokio::task::spawn_blocking(move || {
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            store.set(&key, &value)
+        })
+        .await
+        .map_err(|error| zbus::fdo::Error::Failed(format!("settings worker panicked: {error}")))?
+        .map_err(|error| zbus::fdo::Error::Failed(format!("could not save the device setting: {error}")))
+    }
 }
 
 async fn register(conn: &zbus::Connection, api: PowerApi) -> zbus::Result<()> {
@@ -729,6 +759,9 @@ pub async fn run(conn: zbus::Connection) {
     tracing::info!(dir = %pins.dir().display(), "player PIN store");
     let pin_lock = Arc::new(Mutex::new(()));
     let pin_grants = Arc::new(Mutex::new(HashMap::new()));
+    let device_settings = DeviceSettings::system();
+    tracing::info!(path = %device_settings.path().display(), "device settings");
+    let device_settings_lock = Arc::new(Mutex::new(()));
 
     loop {
         let api = PowerApi {
@@ -747,6 +780,8 @@ pub async fn run(conn: zbus::Connection) {
             pins: pins.clone(),
             pin_lock: pin_lock.clone(),
             pin_grants: pin_grants.clone(),
+            device_settings: device_settings.clone(),
+            device_settings_lock: device_settings_lock.clone(),
         };
         match register(&conn, api).await {
             Ok(()) => break,

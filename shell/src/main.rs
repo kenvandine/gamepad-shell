@@ -644,6 +644,10 @@ fn build_setting_up_window(app: &adw::Application) -> gtk::Window {
 fn activate_main_ui(app: &adw::Application) {
     // Before anything below gets a chance to write a setting of its own
     // - see oobe::migrate_existing_install().
+    // Device-wide settings (display layout, manual time zone and network
+    // time, setup done) move from this account to gamepadd once - see
+    // device_settings.rs. Before migrate_existing_install() reads them.
+    gp_shell::device_settings::migrate_to_daemon();
     let run_setup = gp_shell::oobe::migrate_existing_install();
     if run_setup && gp_shell::oobe::saved_step().is_none() {
         gp_shell::oobe::save_step(gp_shell::oobe::Step::Language);

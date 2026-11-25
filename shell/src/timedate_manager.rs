@@ -286,20 +286,15 @@ pub fn current_text(tz: Option<&str>, ntp_enabled: bool, ntp_synchronized: bool)
 /// silently fails to persist even though reads still work fine against
 /// the compiled schema defaults). Same directory settings_display.rs's
 /// persist_choice() already uses successfully for the same reason.
-fn manual_timezone_marker_path() -> std::path::PathBuf {
-    glib::user_state_dir().join("gamepad-shell/timezone-set-manually")
-}
-
+///
+/// Device-wide since player profiles: kept by gamepadd, with this old
+/// per-user marker as the fallback (see device_settings.rs).
 pub fn timezone_set_manually() -> bool {
-    manual_timezone_marker_path().exists()
+    crate::device_settings::flag(crate::device_settings::TIMEZONE_SET_MANUALLY)
 }
 
 pub fn mark_timezone_set_manually() -> std::io::Result<()> {
-    let path = manual_timezone_marker_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, "")
+    crate::device_settings::set_flag(crate::device_settings::TIMEZONE_SET_MANUALLY, true)
 }
 
 /// Same "has the user ever touched this from Settings" gate as
@@ -311,20 +306,13 @@ pub fn mark_timezone_set_manually() -> std::io::Result<()> {
 /// the same way as the timezone auto-guess: apply it once at every
 /// startup, but only until the user has ever pressed the Network Time
 /// button in Settings > Time, manually turning it off included.
-fn manual_ntp_marker_path() -> std::path::PathBuf {
-    glib::user_state_dir().join("gamepad-shell/ntp-set-manually")
-}
-
+/// Device-wide too, like `timezone_set_manually()`.
 pub fn ntp_set_manually() -> bool {
-    manual_ntp_marker_path().exists()
+    crate::device_settings::flag(crate::device_settings::NTP_SET_MANUALLY)
 }
 
 pub fn mark_ntp_set_manually() -> std::io::Result<()> {
-    let path = manual_ntp_marker_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, "")
+    crate::device_settings::set_flag(crate::device_settings::NTP_SET_MANUALLY, true)
 }
 
 pub fn ntp_button_label(ntp_enabled: bool) -> String {

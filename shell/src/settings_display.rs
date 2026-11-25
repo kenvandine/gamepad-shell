@@ -44,11 +44,12 @@ pub fn known_layout_names() -> impl Iterator<Item = &'static str> {
     KNOWN_LAYOUTS.iter().map(|(name, _, _)| *name)
 }
 
-/// Writes `name` to `$XDG_STATE_HOME/gamepad-shell/display-layout`.
+/// Remembers `name` as the device's display layout - device-wide since
+/// player profiles (device_settings.rs), falling back to
+/// `$XDG_STATE_HOME/gamepad-shell/display-layout` without gamepadd.
+/// gamepad-session reads it back at the next session start.
 pub fn persist_choice(name: &str) -> std::io::Result<()> {
-    let dir = glib::user_state_dir().join("gamepad-shell");
-    std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join("display-layout"), name)
+    crate::device_settings::set_display_layout(name)
 }
 
 /// The Settings > Display scale picker's fixed choices: literal scale

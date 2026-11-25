@@ -28,6 +28,7 @@ pub mod aux_hid;
 pub mod backlight_manager;
 pub mod bluetooth_manager;
 pub mod device_pin;
+pub mod device_settings;
 pub mod device_profile;
 pub mod gamepad;
 pub mod gamepad_settings;
