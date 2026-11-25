@@ -2322,3 +2322,77 @@ msgstr ""
 #: shell/src/settings_players_ui.rs
 msgid "Save"
 msgstr ""
+
+#: shell/src/settings_players_ui.rs
+msgid "Set up on a phone"
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+msgid "On a phone connected to the same Wi-Fi, scan this code with the camera. Or open the address below and type the code."
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+msgid "Allow"
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+msgid "Block"
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+msgid "Start again"
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+msgid "Stop"
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+msgid "Connect the device to Wi-Fi first. The phone needs to be on the same network."
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "Couldn't start phone setup: {name}"
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+msgid "Waiting for a phone…"
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "A phone ({phone}) wants to change {name}'s profile. Allow it?"
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+msgid "Photo updated. Anything else changed on the phone shows up here."
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+msgid "Profile updated. Anything else changed on the phone shows up here."
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+msgid "Connected. Changes made on the phone show up here."
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+msgid "All done."
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+msgid "Stopped after too many wrong codes."
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+msgid "Blocked. The phone can't change anything."
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+msgid "Phone setup stopped after a while with nothing to do."
+msgstr ""
+
+#: shell/src/settings_players_ui.rs
+msgid "Phone setup has ended."
+msgstr ""

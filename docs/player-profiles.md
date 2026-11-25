@@ -106,3 +106,44 @@ for the next player. Logs: `journalctl -u gamepad-profile-wipe.service`.
 | `ConsumeUnlock` | `() -> b` |
 | signal `ProfilesChanged` | `()` |
 | property `ProfileColours` | `as` |
+
+## Setting up a profile from a phone
+
+Settings > Players > a player > **Add a photo and more from a phone**
+(a player for themselves, or the owner for anyone) shows a QR code, the
+device's address and a six-digit code. A phone on the same Wi-Fi scans
+the code, or opens the address and types the code, and gets a small page
+to change the player's name, colour and photo (taken with the camera or
+picked from the phone, then cropped to a square on the phone).
+
+How it fits together:
+
+- gamepadd keeps the session (`gamepadd/src/phone_setup.rs`): the
+  profile, a random 128-bit token (in the QR code's URL fragment, which
+  browsers never send in a request line), the six-digit code, and the
+  stage: waiting, paired, approved, ended.
+- `StartPhoneSetup` starts **gamepad-setupd** (`snapctl start
+  gamepad-shell.setupd`; the app is `install-mode: disable`, so it never
+  runs otherwise). It drops to `snap_daemon` and listens only on the
+  device's own address on the default-route network, port **8137**, plain
+  HTTP.
+- The phone pairs with the token or the code. Five wrong tries end the
+  session. Only one phone can pair.
+- The device then asks **Allow / Block**. Until Allow, the phone can read
+  and change nothing.
+- Every change goes through gamepadd (`PhoneSetupApply`,
+  `PhoneSetupAvatar`), which only accepts them from the `snap_daemon`
+  uid while the session is approved. setupd decodes the photo and writes
+  a fresh 512x512 PNG; the bytes the phone sent never reach the shell.
+- Requests must carry `Host: <address>:8137` (stops DNS rebinding) and,
+  for changes, the session cookie handed out at pairing.
+- It ends when the device leaves the page, locks or switches player,
+  when the phone presses Done, after 5 minutes without a request, or
+  after 20 minutes in all.
+
+Logs: `journalctl -u snap.gamepad-shell.setupd` and
+`journalctl -u snap.gamepad-shell.gamepadd`.
+
+The phone page is English only for now, and phone setup is snap-only: the
+classic .deb does not install gamepad-setupd (outside the snap gamepadd
+runs whatever $GAMEPADD_SETUPD_BIN names, which is how it is tested).

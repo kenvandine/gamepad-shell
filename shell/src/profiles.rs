@@ -151,6 +151,45 @@ pub fn consume_unlock() -> bool {
         .is_some_and(|(unlocked,)| unlocked)
 }
 
+/// Opens a phone setup session for `id`: `(url, code)`, the URL for the
+/// QR code and the code to type ("123 456"). The error "no-network"
+/// means the device isn't on a network a phone could reach.
+pub fn start_phone_setup(id: &str) -> Result<(String, String), String> {
+    let reply = call("StartPhoneSetup", (id,).to_variant())?;
+    reply.get::<(String, String)>().ok_or_else(|| "unexpected reply".to_string())
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PhoneStatus {
+    /// "waiting", "paired", "approved", "ended", or "" for none.
+    pub stage: String,
+    pub profile: String,
+    /// What kind of phone paired ("iPhone", "Android phone", ...).
+    pub phone: String,
+    /// The last thing it changed: "name", "colour" or "photo".
+    pub last_change: String,
+    pub ended_because: String,
+}
+
+pub fn phone_status() -> PhoneStatus {
+    daemon_call("PhoneSetupStatus", ().to_variant())
+        .ok()
+        .and_then(|reply| reply.get::<(String, String, String, String, String)>())
+        .map(|(stage, profile, phone, last_change, ended_because)| PhoneStatus { stage, profile, phone, last_change, ended_because })
+        .unwrap_or_default()
+}
+
+/// The device's Allow (true) or Block answer to a paired phone.
+pub fn approve_phone(allow: bool) -> Result<(), String> {
+    call("ApprovePhone", (allow,).to_variant()).map(|_| ())
+}
+
+pub fn stop_phone_setup() {
+    if let Err(error) = call("StopPhoneSetup", ().to_variant()) {
+        tracing::debug!(%error, "StopPhoneSetup");
+    }
+}
+
 /// Calls `handler` on the main loop whenever gamepadd's profiles change.
 /// The subscription lasts for the life of the process.
 pub fn connect_changed(handler: impl Fn() + 'static) {
@@ -184,18 +223,24 @@ pub fn avatar(profile: &ProfileInfo, size: i32) -> gtk::Widget {
     frame.set_halign(gtk::Align::Center);
     frame.set_valign(gtk::Align::Center);
     frame.set_overflow(gtk::Overflow::Hidden);
+    // Explicitly not expanding: the initial's label expands inside the
+    // frame to centre itself, which must not make every row that holds
+    // an avatar soak up the page's spare space.
+    frame.set_hexpand(false);
+    frame.set_vexpand(false);
     let photo = profile.avatar.as_ref().and_then(|path| {
         // Loaded now, at the size shown, rather than left to Picture:
         // a missing or broken file falls back to the initial.
-        gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, size * 2, size * 2, true).ok()
+        gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, size, size, true).ok()
     });
     match photo {
         Some(pixbuf) => {
+            // Loaded at the size shown; photos are square (gamepad-setupd
+            // makes them 512x512).
             let picture = gtk::Picture::for_paintable(&gtk::gdk::Texture::for_pixbuf(&pixbuf));
             picture.set_content_fit(gtk::ContentFit::Cover);
+            picture.set_can_shrink(true);
             picture.set_size_request(size, size);
-            picture.set_hexpand(true);
-            picture.set_vexpand(true);
             frame.append(&picture);
         }
         None => {

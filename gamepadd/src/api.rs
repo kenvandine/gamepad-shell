@@ -32,6 +32,7 @@ use crate::gpu::{GpuProfile, XeGpu};
 use crate::platform_profile::PlatformProfile;
 use crate::snapd_client;
 use gamepadd::device_settings::DeviceSettings;
+use gamepadd::phone_setup;
 use gamepadd::pins::{self, PinState, PinStore};
 use gamepadd::profiles::{self, Profile, ProfileError, Registry, Role, Session};
 
@@ -118,6 +119,16 @@ pub struct PowerApi {
     /// up, takes this with ConsumeUnlock instead of asking for the PIN
     /// the player already gave on the old player's lock screen.
     pending_unlock: Arc<Mutex<Option<(String, Instant)>>>,
+    /// The phone setup session, if one was opened (see phone_setup.rs).
+    phone: Arc<Mutex<Option<phone_setup::Session>>>,
+    setupd: phone_setup::Service,
+}
+
+/// The account gamepad-setupd runs as (snapd's shared snap_daemon).
+const SNAP_DAEMON_UID: u32 = 584788;
+
+fn setupd_uid() -> u32 {
+    std::env::var("GAMEPADD_SETUPD_UID").ok().and_then(|uid| uid.parse().ok()).unwrap_or(SNAP_DAEMON_UID)
 }
 
 /// How long a SwitchTo's unlock waits for the new player's shell.
@@ -236,6 +247,38 @@ impl PowerApi {
         .await
         .map_err(panicked)?
         .map_err(profile_error)
+    }
+
+    /// Only gamepad-setupd (or root) may speak for the phone.
+    async fn check_setupd(&self, header: &zbus::message::Header<'_>) -> zbus::fdo::Result<()> {
+        let caller = self.caller(header).await?;
+        if caller.is_root() || caller.uid == setupd_uid() {
+            Ok(())
+        } else {
+            Err(denied("only the phone setup service"))
+        }
+    }
+
+    /// The profile of an open, approved phone session, for gamepad-setupd.
+    async fn approved_phone_profile(&self, header: &zbus::message::Header<'_>) -> zbus::fdo::Result<String> {
+        self.check_setupd(header).await?;
+        let phone = self.phone.lock().unwrap_or_else(|e| e.into_inner());
+        match phone.as_ref() {
+            Some(s) if s.is_open() && s.stage == phone_setup::Stage::Approved => Ok(s.profile.clone()),
+            _ => Err(denied("the device hasn't allowed this phone")),
+        }
+    }
+
+    fn note_phone_change(&self, what: &str) {
+        if let Some(session) = self.phone.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            session.last_change = what.to_string();
+        }
+        tracing::info!(what, "phone setup: profile changed from the phone");
+    }
+
+    async fn stop_setupd(&self) {
+        let service = self.setupd.clone();
+        let _ = tokio::task::spawn_blocking(move || service.stop()).await;
     }
 
     /// Whether `sender` gave `profile`'s right PIN within PIN_GRANT. Used
@@ -1036,6 +1079,10 @@ impl PowerApi {
             return Err(denied("give this player's PIN to CheckPin first"));
         }
         *self.pending_unlock.lock().unwrap_or_else(|e| e.into_inner()) = Some((profile.account.clone(), Instant::now()));
+        // A phone setup session belongs to the player leaving.
+        if let Some(session) = self.phone.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            session.end("switched");
+        }
         let (session, account) = (self.session.clone(), profile.account.clone());
         tokio::task::spawn_blocking(move || session.request_switch(&account))
             .await
@@ -1064,6 +1111,206 @@ impl PowerApi {
     /// Sent after any change to the profiles or who is playing.
     #[zbus(signal)]
     async fn profiles_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
+    // ------------------------------------------------------------------
+    // Phone setup (see phone_setup.rs): the device's shell opens and
+    // closes a session and answers the Allow prompt; gamepad-setupd, the
+    // web server the phone talks to, passes the phone's requests on.
+
+    /// Opens a phone setup session for player `id` (the caller's own
+    /// profile, or anyone's for the owner) and starts the web server.
+    /// Returns the URL for the QR code and the code to type, "123 456".
+    async fn start_phone_setup(
+        &self,
+        id: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> zbus::fdo::Result<(String, String)> {
+        if !self.caller(&header).await?.may_edit(&self.profile(&id).await?) {
+            return Err(denied("not your profile"));
+        }
+        let address = tokio::task::spawn_blocking(phone_setup::local_address)
+            .await
+            .map_err(panicked)?
+            .ok_or_else(|| zbus::fdo::Error::Failed("no-network".to_string()))?;
+        let session = phone_setup::Session::new(&id, address)
+            .map_err(|error| zbus::fdo::Error::Failed(format!("could not make a code: {error}")))?;
+        let reply = (session.url(), session.code_for_display());
+        *self.phone.lock().unwrap_or_else(|e| e.into_inner()) = Some(session);
+        let service = self.setupd.clone();
+        tokio::task::spawn_blocking(move || service.start())
+            .await
+            .map_err(panicked)?
+            .map_err(|error| {
+                tracing::warn!(%error, "could not start gamepad-setupd");
+                zbus::fdo::Error::Failed(format!("could not start the phone setup service: {error}"))
+            })?;
+        tracing::info!(profile = id.as_str(), %address, "phone setup started");
+        Ok(reply)
+    }
+
+    /// `(stage, profile, phone, last_change, ended_because)`; stage is
+    /// "waiting", "paired" (show the Allow prompt), "approved", "ended",
+    /// or "" when no session was ever opened.
+    async fn phone_setup_status(&self) -> (String, String, String, String, String) {
+        let mut phone = self.phone.lock().unwrap_or_else(|e| e.into_inner());
+        match phone.as_mut() {
+            Some(session) => {
+                if !session.is_open() {
+                    session.end("timeout");
+                }
+                (
+                    session.stage.name().to_string(),
+                    session.profile.clone(),
+                    session.phone.clone(),
+                    session.last_change.clone(),
+                    session.ended_because.clone(),
+                )
+            }
+            None => Default::default(),
+        }
+    }
+
+    /// The device's Allow / Block answer for the phone that paired.
+    async fn approve_phone(&self, allow: bool, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<()> {
+        let profile = self.phone.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| s.profile.clone());
+        let Some(profile) = profile else { return Err(denied("no phone setup session")) };
+        if !self.caller(&header).await?.may_edit(&self.profile(&profile).await?) {
+            return Err(denied("not your profile"));
+        }
+        let done = self.phone.lock().unwrap_or_else(|e| e.into_inner()).as_mut().is_some_and(|s| s.approve(allow));
+        if !done {
+            return Err(denied("no phone is waiting"));
+        }
+        tracing::info!(allow, "phone setup: device answered the Allow prompt");
+        if !allow {
+            self.stop_setupd().await;
+        }
+        Ok(())
+    }
+
+    /// Ends the session (the device left the page, locked, or switched
+    /// player) and stops the web server.
+    async fn stop_phone_setup(&self) {
+        if let Some(session) = self.phone.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            session.end("closed");
+        }
+        self.stop_setupd().await;
+    }
+
+    /// gamepad-setupd: where to listen, `(address, port, open)`.
+    async fn phone_setup_address(&self, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<(String, u16, bool)> {
+        self.check_setupd(&header).await?;
+        let phone = self.phone.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(match phone.as_ref() {
+            Some(s) if s.is_open() => (s.address.to_string(), phone_setup::PORT, true),
+            _ => (String::new(), 0, false),
+        })
+    }
+
+    /// gamepad-setupd: the phone's pairing attempt, with the token from
+    /// the QR code or the typed code. `(result, tries_left)`; result
+    /// "paired", "wrong" or "closed".
+    async fn phone_setup_pair(
+        &self,
+        secret: String,
+        phone_name: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> zbus::fdo::Result<(String, u32)> {
+        self.check_setupd(&header).await?;
+        if secret.len() > 128 || phone_name.len() > 512 {
+            return Err(zbus::fdo::Error::InvalidArgs("too long".to_string()));
+        }
+        let result = match self.phone.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            Some(session) => session.pair(&secret, &phone_name),
+            None => phone_setup::PairResult::Closed,
+        };
+        Ok(match result {
+            phone_setup::PairResult::Paired => {
+                tracing::info!("phone setup: a phone paired, waiting for Allow");
+                ("paired".to_string(), 0)
+            }
+            phone_setup::PairResult::Wrong { left } => {
+                tracing::warn!(left, "phone setup: wrong code");
+                ("wrong".to_string(), left)
+            }
+            phone_setup::PairResult::Closed => ("closed".to_string(), 0),
+        })
+    }
+
+    /// gamepad-setupd: the session's stage (see PhoneSetupStatus).
+    async fn phone_setup_state(&self, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<String> {
+        self.check_setupd(&header).await?;
+        let mut phone = self.phone.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(match phone.as_mut() {
+            Some(session) => {
+                if !session.is_open() {
+                    session.end("timeout");
+                }
+                session.stage.name().to_string()
+            }
+            None => phone_setup::Stage::Ended.name().to_string(),
+        })
+    }
+
+    /// gamepad-setupd: the player the phone may now change - name,
+    /// colour, colours (comma-separated), avatar ("true"/"false").
+    async fn phone_setup_profile(&self, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<HashMap<String, String>> {
+        let id = self.approved_phone_profile(&header).await?;
+        let profile = self.profile(&id).await?;
+        let mut map = HashMap::new();
+        map.insert("name".to_string(), profile.name.clone());
+        map.insert("colour".to_string(), profile.colour.clone());
+        map.insert("colours".to_string(), profiles::COLOURS.join(","));
+        map.insert("avatar".to_string(), profile.avatar.is_some().to_string());
+        Ok(map)
+    }
+
+    /// gamepad-setupd: a change from the phone, `key` "name" or "colour".
+    async fn phone_setup_apply(
+        &self,
+        key: String,
+        value: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        let id = self.approved_phone_profile(&header).await?;
+        let change = key.clone();
+        match key.as_str() {
+            "name" => self.change_profiles(move |r| r.rename(&id, &value)).await.map(|_| ())?,
+            "colour" => self.change_profiles(move |r| r.set_colour(&id, &value)).await.map(|_| ())?,
+            _ => return Err(zbus::fdo::Error::InvalidArgs(format!("can't change {key:?} from a phone"))),
+        }
+        self.note_phone_change(&change);
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(())
+    }
+
+    /// gamepad-setupd: the photo, already checked and re-encoded as a
+    /// 512x512 PNG.
+    async fn phone_setup_avatar(
+        &self,
+        png: Vec<u8>,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        let id = self.approved_phone_profile(&header).await?;
+        self.change_profiles(move |r| r.set_avatar(&id, &png)).await?;
+        self.note_phone_change("photo");
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(())
+    }
+
+    /// gamepad-setupd: the session is over ("done" from the phone,
+    /// "idle", "timeout", "error").
+    async fn phone_setup_end(&self, reason: String, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<()> {
+        self.check_setupd(&header).await?;
+        let reason: String = reason.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(32).collect();
+        if let Some(session) = self.phone.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            session.end(&reason);
+        }
+        tracing::info!(reason = reason.as_str(), "phone setup ended by the web server");
+        Ok(())
+    }
 
     // ------------------------------------------------------------------
     // Device-wide settings (see device_settings.rs): the shell reads the
@@ -1135,6 +1382,8 @@ pub async fn run(conn: zbus::Connection) {
     let session = Session::system();
     let profile_lock = Arc::new(Mutex::new(()));
     let pending_unlock = Arc::new(Mutex::new(None));
+    let phone = Arc::new(Mutex::new(None));
+    let setupd = phone_setup::Service::default();
 
     loop {
         let api = PowerApi {
@@ -1159,6 +1408,8 @@ pub async fn run(conn: zbus::Connection) {
             session: session.clone(),
             profile_lock: profile_lock.clone(),
             pending_unlock: pending_unlock.clone(),
+            phone: phone.clone(),
+            setupd: setupd.clone(),
         };
         match register(&conn, api).await {
             Ok(()) => break,

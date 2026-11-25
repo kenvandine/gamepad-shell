@@ -1781,6 +1781,15 @@ window.edge-gesture-overlay {
 button.profile-colour-button {
   color: #FFFFFF;
 }
+button.settings-option-row.profile-colour-button.profile-colour-blue { background-color: alpha(#3A7BD5, 0.75); }
+button.settings-option-row.profile-colour-button.profile-colour-green { background-color: alpha(#3E9B5F, 0.75); }
+button.settings-option-row.profile-colour-button.profile-colour-orange { background-color: alpha(#E95420, 0.75); }
+button.settings-option-row.profile-colour-button.profile-colour-purple { background-color: alpha(#8A4FBF, 0.75); }
+button.settings-option-row.profile-colour-button.profile-colour-red { background-color: alpha(#C7323B, 0.75); }
+button.settings-option-row.profile-colour-button.profile-colour-teal { background-color: alpha(#1F8C8C, 0.75); }
+button.settings-option-row.profile-colour-button.profile-colour-pink { background-color: alpha(#D2558F, 0.75); }
+button.settings-option-row.profile-colour-button.profile-colour-yellow { background-color: alpha(#C99A00, 0.75); }
+
 
 .profile-row-name {
   font-size: 18px;
@@ -1832,4 +1841,16 @@ button.lock-play-button:focus-visible {
   border-color: @ubuntu_orange_bright;
   background-color: alpha(@ubuntu_orange, 0.35);
   outline: none;
+}
+
+.phone-setup-url {
+  font-size: 18px;
+  font-family: monospace;
+  color: @shell_fg_dim;
+}
+
+.phone-setup-code {
+  font-size: 44px;
+  font-weight: 700;
+  letter-spacing: 6px;
 }

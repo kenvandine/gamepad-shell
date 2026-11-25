@@ -2322,3 +2322,77 @@ msgstr "Spieler entfernen"
 #: shell/src/settings_players_ui.rs
 msgid "Save"
 msgstr "Speichern"
+
+#: shell/src/settings_players_ui.rs
+msgid "Set up on a phone"
+msgstr "Per Smartphone einrichten"
+
+#: shell/src/settings_players_ui.rs
+msgid "On a phone connected to the same Wi-Fi, scan this code with the camera. Or open the address below and type the code."
+msgstr "Diesen Code mit der Kamera eines Smartphones im selben WLAN scannen. Oder die Adresse unten öffnen und den Code eingeben."
+
+#: shell/src/settings_players_ui.rs
+msgid "Allow"
+msgstr "Erlauben"
+
+#: shell/src/settings_players_ui.rs
+msgid "Block"
+msgstr "Blockieren"
+
+#: shell/src/settings_players_ui.rs
+msgid "Start again"
+msgstr "Neu starten"
+
+#: shell/src/settings_players_ui.rs
+msgid "Stop"
+msgstr "Beenden"
+
+#: shell/src/settings_players_ui.rs
+msgid "Connect the device to Wi-Fi first. The phone needs to be on the same network."
+msgstr "Zuerst das Gerät mit dem WLAN verbinden. Das Smartphone muss im selben Netzwerk sein."
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "Couldn't start phone setup: {name}"
+msgstr "Einrichtung per Smartphone konnte nicht gestartet werden: {name}"
+
+#: shell/src/settings_players_ui.rs
+msgid "Waiting for a phone…"
+msgstr "Warten auf ein Smartphone …"
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "A phone ({phone}) wants to change {name}'s profile. Allow it?"
+msgstr "Ein Gerät ({phone}) möchte das Profil von {name} ändern. Erlauben?"
+
+#: shell/src/settings_players_ui.rs
+msgid "Photo updated. Anything else changed on the phone shows up here."
+msgstr "Foto aktualisiert. Weitere Änderungen auf dem Smartphone erscheinen hier."
+
+#: shell/src/settings_players_ui.rs
+msgid "Profile updated. Anything else changed on the phone shows up here."
+msgstr "Profil aktualisiert. Weitere Änderungen auf dem Smartphone erscheinen hier."
+
+#: shell/src/settings_players_ui.rs
+msgid "Connected. Changes made on the phone show up here."
+msgstr "Verbunden. Änderungen auf dem Smartphone erscheinen hier."
+
+#: shell/src/settings_players_ui.rs
+msgid "All done."
+msgstr "Fertig."
+
+#: shell/src/settings_players_ui.rs
+msgid "Stopped after too many wrong codes."
+msgstr "Nach zu vielen falschen Codes beendet."
+
+#: shell/src/settings_players_ui.rs
+msgid "Blocked. The phone can't change anything."
+msgstr "Blockiert. Das Smartphone kann nichts ändern."
+
+#: shell/src/settings_players_ui.rs
+msgid "Phone setup stopped after a while with nothing to do."
+msgstr "Die Einrichtung per Smartphone wurde nach längerer Untätigkeit beendet."
+
+#: shell/src/settings_players_ui.rs
+msgid "Phone setup has ended."
+msgstr "Die Einrichtung per Smartphone ist beendet."

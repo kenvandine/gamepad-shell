@@ -798,6 +798,23 @@ apps:
     slots:
       - dbus-gamepadd
 
+  # The phone setup web server (gamepadd/src/bin/gamepad-setupd.rs, see
+  # docs/player-profiles.md). Never runs on its own: install-mode:
+  # disable keeps it off at install and boot, and gamepadd starts it with
+  # `snapctl start` only while the device shows a phone setup code; it
+  # exits by itself when that session ends. Dropped to snap_daemon by its
+  # launch wrapper; network-bind to listen on the device's own address,
+  # dbus-gamepadd-client to pass every request to gamepadd.
+  setupd:
+    command: bin/gamepad-setupd-launch
+    daemon: simple
+    install-mode: disable
+    restart-condition: never
+    plugs:
+      - network
+      - network-bind
+      - dbus-gamepadd-client
+
   # `sudo snap run gamepad-shell.msi-mode-reset` - a plain SSH/CLI
   # equivalent of gamepadd's FixControllerMode D-Bus method, for when the
   # controller is dead enough that the shell's own chord
@@ -1038,6 +1055,10 @@ parts:
       # package by default, not just the one matching the package name).
       install -D -m0755 gamepadd/target/release/msi-mode-reset \
           "$CRAFT_PART_INSTALL/usr/libexec/msi-mode-reset"
+      # setupd app - the phone setup web server, a third bin target in
+      # gamepadd/ (src/bin/gamepad-setupd.rs).
+      install -D -m0755 gamepadd/target/release/gamepad-setupd \
+          "$CRAFT_PART_INSTALL/usr/libexec/gamepad-setupd"
       install -D -m0755 target/release/gamepad-shell \
           "$CRAFT_PART_INSTALL/usr/bin/gamepad-shell"
       install -D -m0755 target/release/gp-shot \
@@ -1131,8 +1152,10 @@ parts:
     source: snap/local
     organize:
       gamepad-btinputd-launch: bin/gamepad-btinputd-launch
+      gamepad-setupd-launch: bin/gamepad-setupd-launch
     stage:
       - bin/gamepad-btinputd-launch
+      - bin/gamepad-setupd-launch
 
   # apps.screenshot/apps.record's command - see
   # snap/local/gamepad-wayland-client-launch's own comment for why this

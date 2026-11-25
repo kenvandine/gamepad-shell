@@ -582,7 +582,3 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     })
 }
 
-/// The Players page, for main.rs to hook up the phone setup page.
-pub fn players(state: &SettingsPageState) -> Rc<PlayersPageState> {
-    state.players.clone()
-}

@@ -20,3 +20,4 @@ pub mod pins;
 /// Device-wide settings every player's shell shares (device_settings.rs).
 pub mod device_settings;
 pub mod profiles;
+pub mod phone_setup;

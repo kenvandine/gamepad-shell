@@ -2322,3 +2322,77 @@ msgstr "Quitar jugador"
 #: shell/src/settings_players_ui.rs
 msgid "Save"
 msgstr "Guardar"
+
+#: shell/src/settings_players_ui.rs
+msgid "Set up on a phone"
+msgstr "Configurar desde un móvil"
+
+#: shell/src/settings_players_ui.rs
+msgid "On a phone connected to the same Wi-Fi, scan this code with the camera. Or open the address below and type the code."
+msgstr "En un móvil conectado a la misma Wi-Fi, escanea este código con la cámara. O abre la dirección de abajo y escribe el código."
+
+#: shell/src/settings_players_ui.rs
+msgid "Allow"
+msgstr "Permitir"
+
+#: shell/src/settings_players_ui.rs
+msgid "Block"
+msgstr "Bloquear"
+
+#: shell/src/settings_players_ui.rs
+msgid "Start again"
+msgstr "Empezar de nuevo"
+
+#: shell/src/settings_players_ui.rs
+msgid "Stop"
+msgstr "Detener"
+
+#: shell/src/settings_players_ui.rs
+msgid "Connect the device to Wi-Fi first. The phone needs to be on the same network."
+msgstr "Conecta primero el dispositivo a la Wi-Fi. El móvil tiene que estar en la misma red."
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "Couldn't start phone setup: {name}"
+msgstr "No se pudo iniciar la configuración desde el móvil: {name}"
+
+#: shell/src/settings_players_ui.rs
+msgid "Waiting for a phone…"
+msgstr "Esperando un móvil…"
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "A phone ({phone}) wants to change {name}'s profile. Allow it?"
+msgstr "Un móvil ({phone}) quiere cambiar el perfil de {name}. ¿Lo permites?"
+
+#: shell/src/settings_players_ui.rs
+msgid "Photo updated. Anything else changed on the phone shows up here."
+msgstr "Foto actualizada. Lo demás que cambies en el móvil aparecerá aquí."
+
+#: shell/src/settings_players_ui.rs
+msgid "Profile updated. Anything else changed on the phone shows up here."
+msgstr "Perfil actualizado. Lo demás que cambies en el móvil aparecerá aquí."
+
+#: shell/src/settings_players_ui.rs
+msgid "Connected. Changes made on the phone show up here."
+msgstr "Conectado. Los cambios hechos en el móvil aparecen aquí."
+
+#: shell/src/settings_players_ui.rs
+msgid "All done."
+msgstr "Listo."
+
+#: shell/src/settings_players_ui.rs
+msgid "Stopped after too many wrong codes."
+msgstr "Detenido tras demasiados códigos incorrectos."
+
+#: shell/src/settings_players_ui.rs
+msgid "Blocked. The phone can't change anything."
+msgstr "Bloqueado. El móvil no puede cambiar nada."
+
+#: shell/src/settings_players_ui.rs
+msgid "Phone setup stopped after a while with nothing to do."
+msgstr "La configuración desde el móvil se detuvo tras un rato sin actividad."
+
+#: shell/src/settings_players_ui.rs
+msgid "Phone setup has ended."
+msgstr "La configuración desde el móvil ha terminado."

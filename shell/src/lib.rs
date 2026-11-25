@@ -45,6 +45,7 @@ pub mod osk;
 pub mod pin_pad_ui;
 pub mod power;
 pub mod profiles;
+pub mod qr;
 pub mod seeding_gate;
 pub mod settings_about_ui;
 pub mod settings_audio_ui;

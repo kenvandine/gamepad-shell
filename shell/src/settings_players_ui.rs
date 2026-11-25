@@ -7,8 +7,12 @@
 // deletes everything in that player's account). gamepadd enforces all of
 // that; this page only hides what the caller can't do.
 //
-// Four views in a stack: the list, one player's details, the name and
-// colour editor (for a new player too), and the "remove?" confirmation.
+// Five views in a stack: the list, one player's details, the name and
+// colour editor (for a new player too), the "remove?" confirmation, and
+// phone setup: a QR code and a code for a phone on the same Wi-Fi to
+// open a page that changes this player's name, colour and photo (see
+// gamepadd's phone_setup.rs). The phone can change nothing until Allow
+// is pressed here, and leaving the view ends the session.
 // settings_ui.rs forwards gamepad presses to `handle_button()` first, so
 // B steps back through them before it leaves the page. The editor's
 // name field types on the page's own on-screen keyboard.
@@ -16,7 +20,7 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4 as gtk;
@@ -26,6 +30,7 @@ use crate::gamepad::PadButton;
 use crate::i18n::{gettext, pgettext};
 use crate::osk::EmbeddedOsk;
 use crate::profiles::{self, ProfileInfo, COLOURS, MAX_PROFILES};
+use crate::qr::{self, QrCode};
 
 /// What the editor is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,13 +58,25 @@ pub struct PlayersPageState {
     confirm_text: gtk::Label,
     confirm_button: gtk::Button,
     confirm_cancel: gtk::Button,
+    phone_qr: gtk::DrawingArea,
+    phone_code: gtk::Label,
+    phone_url: gtk::Label,
+    phone_status: gtk::Label,
+    allow_button: gtk::Button,
+    block_button: gtk::Button,
+    restart_button: gtk::Button,
+    phone_stop: gtk::Button,
+    qr_code: RefCell<Option<QrCode>>,
+    phone_poll: RefCell<Option<gtk::glib::SourceId>>,
+    /// The stage last shown, so focus moves only when it changes.
+    phone_stage: RefCell<String>,
+    phone_open: Cell<bool>,
     osk: EmbeddedOsk,
     profiles: RefCell<Vec<ProfileInfo>>,
     /// The player the details view shows.
     current: RefCell<Option<String>>,
     editing: RefCell<Option<Editing>>,
     colour: RefCell<String>,
-    on_phone_setup: RefCell<Option<Rc<dyn Fn(String)>>>,
 }
 
 fn section_title(text: &str) -> gtk::Label {
@@ -214,7 +231,7 @@ fn show_detail(state: &Rc<PlayersPageState>, id: &str) {
     let owner = i_am_owner(state);
     let mine = profile.is_me();
     state.edit_button.set_visible(owner || mine);
-    state.phone_button.set_visible((owner || mine) && state.on_phone_setup.borrow().is_some());
+    state.phone_button.set_visible(owner || mine);
     state.reset_pin_button.set_visible(owner && !mine && !profile.owner && profile.has_pin());
     state.remove_button.set_visible(owner && !profile.owner && !profile.active);
     state.remove_button.set_label(&gettext("Remove {name}").replace("{name}", &profile.name));
@@ -389,12 +406,46 @@ pub fn build_players_settings_page() -> (gtk::Widget, Rc<PlayersPageState>, Embe
     confirm.append(&confirm_cancel);
     confirm.append(&confirm_button);
 
+    // Phone setup.
+    let phone = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    phone.append(&section_title(&gettext("Set up on a phone")));
+    phone.append(&description(&gettext(
+        "On a phone connected to the same Wi-Fi, scan this code with the camera. Or open the address below and type the code.",
+    )));
+    let phone_qr = gtk::DrawingArea::new();
+    phone_qr.set_content_width(260);
+    phone_qr.set_content_height(260);
+    phone_qr.set_halign(gtk::Align::Center);
+    phone.append(&phone_qr);
+    let phone_url = gtk::Label::new(None);
+    phone_url.add_css_class("phone-setup-url");
+    phone_url.set_selectable(false);
+    phone_url.set_wrap(true);
+    phone_url.set_wrap_mode(gtk::pango::WrapMode::Char);
+    phone.append(&phone_url);
+    let phone_code = gtk::Label::new(None);
+    phone_code.add_css_class("phone-setup-code");
+    phone.append(&phone_code);
+    let phone_status = description("");
+    phone_status.set_halign(gtk::Align::Center);
+    phone_status.set_xalign(0.5);
+    phone.append(&phone_status);
+    let allow_button = option_button(&gettext("Allow"));
+    let block_button = option_button(&gettext("Block"));
+    block_button.add_css_class("destructive-row");
+    let restart_button = option_button(&gettext("Start again"));
+    let phone_stop = option_button(&gettext("Stop"));
+    for button in [&allow_button, &block_button, &restart_button, &phone_stop] {
+        phone.append(button);
+    }
+
     let stack = gtk::Stack::new();
     stack.set_transition_type(gtk::StackTransitionType::Crossfade);
     stack.add_named(&list, Some("list"));
     stack.add_named(&detail, Some("detail"));
     stack.add_named(&edit, Some("edit"));
     stack.add_named(&confirm, Some("confirm"));
+    stack.add_named(&phone, Some("phone"));
 
     let scroller = gtk::ScrolledWindow::new();
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -429,12 +480,23 @@ pub fn build_players_settings_page() -> (gtk::Widget, Rc<PlayersPageState>, Embe
         confirm_text,
         confirm_button,
         confirm_cancel,
+        phone_qr,
+        phone_code,
+        phone_url,
+        phone_status,
+        allow_button,
+        block_button,
+        restart_button,
+        phone_stop,
+        qr_code: RefCell::new(None),
+        phone_poll: RefCell::new(None),
+        phone_stage: RefCell::new(String::new()),
+        phone_open: Cell::new(false),
         osk: osk.clone(),
         profiles: RefCell::new(Vec::new()),
         current: RefCell::new(None),
         editing: RefCell::new(None),
         colour: RefCell::new(COLOURS[0].to_string()),
-        on_phone_setup: RefCell::new(None),
     });
 
     let connect = |button: &gtk::Button, action: fn(&Rc<PlayersPageState>)| {
@@ -451,13 +513,18 @@ pub fn build_players_settings_page() -> (gtk::Widget, Rc<PlayersPageState>, Embe
             show_editor(state, Editing::Existing(id));
         }
     });
-    connect(&state.phone_button, |state| {
-        let id = state.current.borrow().clone();
-        let hook = state.on_phone_setup.borrow().clone();
-        if let (Some(id), Some(hook)) = (id, hook) {
-            hook(id);
-        }
-    });
+    connect(&state.phone_button, start_phone);
+    connect(&state.restart_button, start_phone);
+    connect(&state.allow_button, |state| answer_phone(state, true));
+    connect(&state.block_button, |state| answer_phone(state, false));
+    connect(&state.phone_stop, back);
+    {
+        let weak = Rc::downgrade(&state);
+        state.phone_qr.set_draw_func(move |_, cr, width, height| {
+            let Some(state) = weak.upgrade() else { return };
+            draw_qr(state.qr_code.borrow().as_ref(), cr, width, height);
+        });
+    }
     connect(&state.reset_pin_button, reset_pin);
     connect(&state.remove_button, show_confirm);
     connect(&state.colour_button, |state| next_colour(state));
@@ -489,6 +556,7 @@ pub fn build_players_settings_page() -> (gtk::Widget, Rc<PlayersPageState>, Embe
         root.connect_unmap(move |_| {
             if let Some(state) = weak.upgrade() {
                 state.osk.hide();
+                end_phone(&state);
                 *state.current.borrow_mut() = None;
                 *state.editing.borrow_mut() = None;
                 state.stack.set_visible_child_name("list");
@@ -516,21 +584,17 @@ pub fn build_players_settings_page() -> (gtk::Widget, Rc<PlayersPageState>, Embe
     (root.upcast(), state, osk)
 }
 
-impl PlayersPageState {
-    /// What "Add a photo and more from a phone" opens (the phone setup
-    /// page), given the player's profile id. The button stays hidden
-    /// until this is set.
-    pub fn set_on_phone_setup(&self, handler: impl Fn(String) + 'static) {
-        *self.on_phone_setup.borrow_mut() = Some(Rc::new(handler));
-    }
-}
-
 /// One step back: confirmation and editor to the details (or the list
 /// for a new player), details to the list.
 fn back(state: &Rc<PlayersPageState>) {
+    end_phone(state);
     let current = state.current.borrow().clone();
     match (state.stack.visible_child_name().as_deref(), current) {
-        (Some("confirm") | Some("edit"), Some(id)) => show_detail(state, &id),
+        (Some("confirm") | Some("edit") | Some("phone"), Some(id)) => {
+            // The phone may have changed this player meanwhile.
+            refresh(state);
+            show_detail(state, &id);
+        }
         _ => show_list(state),
     }
 }
@@ -542,10 +606,229 @@ pub fn handle_button(state: &Rc<PlayersPageState>, button: PadButton) -> bool {
         return false;
     }
     match (button, state.stack.visible_child_name().as_deref()) {
-        (PadButton::B, Some("detail") | Some("edit") | Some("confirm")) => {
+        (PadButton::B, Some("detail") | Some("edit") | Some("confirm") | Some("phone")) => {
             back(state);
             true
         }
         _ => false,
+    }
+}
+
+// ------------------------------------------------------------ phone setup
+
+fn draw_qr(code: Option<&QrCode>, cr: &gtk::cairo::Context, width: i32, height: i32) {
+    let Some(code) = code else { return };
+    // Four modules of light all round, as the standard asks.
+    let modules = code.size + 8;
+    let side = width.min(height) as f64;
+    let module = (side / modules as f64).floor().max(1.0);
+    let offset_x = ((width as f64 - module * modules as f64) / 2.0).floor();
+    let offset_y = ((height as f64 - module * modules as f64) / 2.0).floor();
+    cr.set_source_rgb(1.0, 1.0, 1.0);
+    cr.rectangle(offset_x, offset_y, module * modules as f64, module * modules as f64);
+    let _ = cr.fill();
+    cr.set_source_rgb(0.0, 0.0, 0.0);
+    for y in 0..code.size {
+        for x in 0..code.size {
+            if code.get(x, y) {
+                cr.rectangle(offset_x + (x + 4) as f64 * module, offset_y + (y + 4) as f64 * module, module, module);
+            }
+        }
+    }
+    let _ = cr.fill();
+}
+
+fn start_phone(state: &Rc<PlayersPageState>) {
+    let Some(id) = state.current.borrow().clone() else { return };
+    state.stack.set_visible_child_name("phone");
+    state.phone_stage.replace(String::new());
+    for button in [&state.allow_button, &state.block_button, &state.restart_button] {
+        button.set_visible(false);
+    }
+    match profiles::start_phone_setup(&id) {
+        Ok((url, code)) => {
+            state.phone_open.set(true);
+            *state.qr_code.borrow_mut() = qr::encode(url.as_bytes());
+            // The address without the secret token: typing it leads to
+            // the page that asks for the code.
+            let address = url.split('#').next().unwrap_or(&url).to_string();
+            state.phone_url.set_text(&address);
+            state.phone_code.set_text(&code);
+            state.phone_qr.set_visible(true);
+            state.phone_qr.queue_draw();
+            update_phone(state);
+            let weak = Rc::downgrade(state);
+            let source = gtk::glib::timeout_add_seconds_local(1, move || {
+                let Some(state) = weak.upgrade() else { return gtk::glib::ControlFlow::Break };
+                if !state.phone_open.get() {
+                    state.phone_poll.take();
+                    return gtk::glib::ControlFlow::Break;
+                }
+                update_phone(&state);
+                gtk::glib::ControlFlow::Continue
+            });
+            if let Some(old) = state.phone_poll.replace(Some(source)) {
+                old.remove();
+            }
+        }
+        Err(error) => {
+            *state.qr_code.borrow_mut() = None;
+            state.phone_qr.set_visible(false);
+            state.phone_url.set_text("");
+            state.phone_code.set_text("");
+            state.phone_status.set_text(&if error == "no-network" {
+                gettext("Connect the device to Wi-Fi first. The phone needs to be on the same network.")
+            } else {
+                gettext("Couldn't start phone setup: {name}").replace("{name}", &error)
+            });
+            state.restart_button.set_visible(true);
+        }
+    }
+    let focus = if state.restart_button.is_visible() { &state.restart_button } else { &state.phone_stop };
+    focus.grab_focus();
+}
+
+fn update_phone(state: &Rc<PlayersPageState>) {
+    let status = profiles::phone_status();
+    let stage = status.stage.clone();
+    let changed = *state.phone_stage.borrow() != stage;
+    state.phone_stage.replace(stage.clone());
+    let name = state.current.borrow().as_deref().and_then(|id| find(state, id)).map(|p| p.name).unwrap_or_default();
+    let ended = stage == "ended" || stage.is_empty();
+    state.allow_button.set_visible(stage == "paired");
+    state.block_button.set_visible(stage == "paired");
+    state.restart_button.set_visible(ended);
+    state.phone_qr.set_visible(stage == "waiting");
+    state.phone_url.set_visible(stage == "waiting");
+    state.phone_code.set_visible(stage == "waiting");
+    let text = match stage.as_str() {
+        "waiting" => gettext("Waiting for a phone\u{2026}"),
+        "paired" => gettext("A phone ({phone}) wants to change {name}'s profile. Allow it?")
+            .replace("{phone}", &status.phone)
+            .replace("{name}", &name),
+        "approved" => match status.last_change.as_str() {
+            "photo" => gettext("Photo updated. Anything else changed on the phone shows up here."),
+            "name" | "colour" => gettext("Profile updated. Anything else changed on the phone shows up here."),
+            _ => gettext("Connected. Changes made on the phone show up here."),
+        },
+        _ => match status.ended_because.as_str() {
+            "done" => gettext("All done."),
+            "too-many-tries" => gettext("Stopped after too many wrong codes."),
+            "blocked" => gettext("Blocked. The phone can't change anything."),
+            "idle" | "timeout" => gettext("Phone setup stopped after a while with nothing to do."),
+            _ => gettext("Phone setup has ended."),
+        },
+    };
+    state.phone_status.set_text(&text);
+    if ended {
+        state.phone_open.set(false);
+    }
+    if changed {
+        // The photo and name changed under us: redraw the list's copy.
+        refresh(state);
+        match stage.as_str() {
+            "paired" => state.allow_button.grab_focus(),
+            _ if ended => state.restart_button.grab_focus(),
+            _ => state.phone_stop.grab_focus(),
+        };
+    }
+}
+
+fn answer_phone(state: &Rc<PlayersPageState>, allow: bool) {
+    if let Err(error) = profiles::approve_phone(allow) {
+        tracing::warn!(%error, "could not answer the phone's request");
+    }
+    update_phone(state);
+}
+
+/// Ends any phone session this page opened.
+fn end_phone(state: &PlayersPageState) {
+    if state.phone_open.replace(false) {
+        profiles::stop_phone_setup();
+    }
+    if let Some(source) = state.phone_poll.take() {
+        source.remove();
+    }
+    *state.qr_code.borrow_mut() = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pump(ms: u64) {
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        let context = gtk::glib::MainContext::default();
+        while std::time::Instant::now() < end {
+            context.iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn shot(window: &gtk::Window, path: &str) {
+        pump(400);
+        let paintable = gtk::WidgetPaintable::new(Some(window));
+        let snapshot = gtk::Snapshot::new();
+        paintable.snapshot(&snapshot, window.width() as f64, window.height() as f64);
+        let node = snapshot.to_node().expect("something drawn");
+        let renderer = window.renderer().expect("realized");
+        renderer.render_texture(&node, None).save_to_png(path).unwrap();
+    }
+
+    /// Screenshots of the page against a live gamepadd (running as root,
+    /// with GAMEPADD_SETUPD_BIN set), under Xvfb:
+    /// `PLAYERS_SHOTS=dir xvfb-run cargo test -p gamepad-shell
+    /// players_page_screenshots -- --ignored`.
+    #[test]
+    #[ignore]
+    fn players_page_screenshots() {
+        let dir = std::env::var("PLAYERS_SHOTS").expect("PLAYERS_SHOTS");
+        gtk::init().unwrap();
+        let css = gtk::CssProvider::new();
+        css.load_from_path(concat!(env!("CARGO_MANIFEST_DIR"), "/style.css"));
+        // The shell's overlay window's colours, which this page sits on.
+        let backdrop = gtk::CssProvider::new();
+        backdrop.load_from_data("window { background: #2C001E; color: #FFFFFF; } .players-page { padding: 24px; }");
+        gtk::style_context_add_provider_for_display(&gtk::gdk::Display::default().unwrap(), &backdrop, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+        gtk::style_context_add_provider_for_display(&gtk::gdk::Display::default().unwrap(), &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        let (page, state, osk) = build_players_settings_page();
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&page));
+        overlay.add_overlay(&osk.widget());
+        let window = gtk::Window::new();
+        window.add_css_class("overlay-window");
+        window.set_default_size(1000, 760);
+        window.set_child(Some(&overlay));
+        window.present();
+        pump(300);
+        if profiles::list().len() < 2 {
+            profiles::create("Ana", "purple").unwrap();
+        }
+        show_list(&state);
+        shot(&window, &format!("{dir}/players-1-list.png"));
+        let ana = profiles::list().into_iter().find(|p| !p.owner).unwrap();
+        show_detail(&state, &ana.id);
+        shot(&window, &format!("{dir}/players-2-detail.png"));
+        show_editor(&state, Editing::New);
+        state.name_entry.set_text("Sam");
+        shot(&window, &format!("{dir}/players-3-add.png"));
+        show_detail(&state, &ana.id);
+        start_phone(&state);
+        shot(&window, &format!("{dir}/players-4-phone.png"));
+        // A phone pairs with the code.
+        let code = state.phone_code.text().replace(' ', "");
+        let address = state.phone_url.text().trim_start_matches("http://").trim_end_matches('/').to_string();
+        let out = std::process::Command::new("curl")
+            .args(["-s", "-A", "Mozilla/5.0 (iPhone)", "-X", "POST", "-d", &format!("{{\"secret\":\"{code}\"}}"), &format!("http://{address}/api/pair")])
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).contains("paired"));
+        pump(1500);
+        shot(&window, &format!("{dir}/players-5-allow.png"));
+        answer_phone(&state, true);
+        shot(&window, &format!("{dir}/players-6-connected.png"));
+        back(&state);
+        show_confirm(&state);
+        shot(&window, &format!("{dir}/players-7-remove.png"));
     }
 }
