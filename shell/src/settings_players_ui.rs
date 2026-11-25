@@ -95,6 +95,9 @@ fn description(text: &str) -> gtk::Label {
     label
 }
 
+/// The QR code's side, in pixels; the phone page's buttons are no wider.
+const PHONE_QR_SIZE: i32 = 260;
+
 fn option_button(text: &str) -> gtk::Button {
     let button = gtk::Button::with_label(text);
     button.add_css_class("settings-option-row");
@@ -413,8 +416,8 @@ pub fn build_players_settings_page() -> (gtk::Widget, Rc<PlayersPageState>, Embe
         "On a phone connected to the same Wi-Fi, scan this code with the camera. Or open the address below and type the code.",
     )));
     let phone_qr = gtk::DrawingArea::new();
-    phone_qr.set_content_width(260);
-    phone_qr.set_content_height(260);
+    phone_qr.set_content_width(PHONE_QR_SIZE);
+    phone_qr.set_content_height(PHONE_QR_SIZE);
     phone_qr.set_halign(gtk::Align::Center);
     phone.append(&phone_qr);
     let phone_url = gtk::Label::new(None);
@@ -435,7 +438,15 @@ pub fn build_players_settings_page() -> (gtk::Widget, Rc<PlayersPageState>, Embe
     block_button.add_css_class("destructive-row");
     let restart_button = option_button(&gettext("Start again"));
     let phone_stop = option_button(&gettext("Stop"));
+    // Keep these no wider than the QR code above them.
     for button in [&allow_button, &block_button, &restart_button, &phone_stop] {
+        button.set_hexpand(false);
+        button.set_halign(gtk::Align::Center);
+        button.set_size_request(PHONE_QR_SIZE, -1);
+        if let Some(label) = button.child().and_downcast::<gtk::Label>() {
+            label.set_halign(gtk::Align::Center);
+            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        }
         phone.append(button);
     }
 
