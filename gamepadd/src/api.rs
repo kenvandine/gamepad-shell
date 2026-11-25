@@ -19,6 +19,7 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,7 @@ use crate::battery::Battery;
 use crate::gpu::{GpuProfile, XeGpu};
 use crate::platform_profile::PlatformProfile;
 use crate::snapd_client;
+use gamepadd::pins::{self, PinState, PinStore};
 
 const BUS_NAME: &str = "com.ubuntu.Gamepad.Daemon";
 const OBJECT_PATH: &str = "/com/ubuntu/Gamepad/Daemon";
@@ -57,6 +59,11 @@ const MIN_SET_INTERVAL: Duration = Duration::from_millis(500);
 /// pattern most likely to turn a real drift into another live incident,
 /// not a benign rapid-click the way `MIN_SET_INTERVAL` guards against.
 const MIN_AUTO_FIX_INTERVAL: Duration = Duration::from_secs(300);
+
+/// How long a correct CheckPin lets the same caller (by its unique bus
+/// name) change or remove that profile's PIN - Settings > Security asks
+/// for the current PIN first, then the new one twice.
+const PIN_GRANT: Duration = Duration::from_secs(120);
 
 pub struct PowerApi {
     backend: Arc<Backend>,
@@ -91,6 +98,38 @@ pub struct PowerApi {
     /// directly rather than opening a second connection just for that.
     conn: zbus::Connection,
     last_locale_set: Arc<Mutex<Option<Instant>>>,
+    pins: PinStore,
+    /// Serialises every PIN check and change, so parallel guesses cannot
+    /// race the wrong-guess counter.
+    pin_lock: Arc<Mutex<()>>,
+    /// (caller's unique name, profile) -> when it last gave the right PIN.
+    pin_grants: Arc<Mutex<HashMap<(String, String), Instant>>>,
+}
+
+fn check_profile(profile: &str) -> zbus::fdo::Result<()> {
+    if pins::is_valid_profile(profile) {
+        Ok(())
+    } else {
+        Err(zbus::fdo::Error::InvalidArgs(format!("invalid profile id {profile:?}")))
+    }
+}
+
+fn sender_name(header: &zbus::message::Header<'_>) -> zbus::fdo::Result<String> {
+    header.sender().map(|s| s.to_string()).ok_or_else(|| zbus::fdo::Error::Failed("no sender".to_string()))
+}
+
+fn panicked(error: tokio::task::JoinError) -> zbus::fdo::Error {
+    zbus::fdo::Error::Failed(format!("PIN worker panicked: {error}"))
+}
+
+impl PowerApi {
+    /// Whether `sender` gave `profile`'s right PIN within PIN_GRANT. Used
+    /// up by the change it allows.
+    fn take_pin_grant(&self, sender: &str, profile: &str) -> bool {
+        let mut grants = self.pin_grants.lock().unwrap_or_else(|e| e.into_inner());
+        grants.retain(|_, at| at.elapsed() < PIN_GRANT);
+        grants.remove(&(sender.to_string(), profile.to_string())).is_some()
+    }
 }
 
 #[interface(name = "com.ubuntu.Gamepad.Daemon1")]
@@ -515,6 +554,145 @@ impl PowerApi {
         .map_err(|error| zbus::fdo::Error::Failed(format!("snapd request panicked: {error}")))?
         .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
     }
+    // ------------------------------------------------------------------
+    // Player PINs (see pins.rs). The shell never reads a PIN record; it
+    // asks here. Profile "owner" is today's single player account.
+
+    /// `(state, wait_secs)`: state is "none", "set" or "damaged";
+    /// wait_secs is how long before the next guess is accepted.
+    async fn pin_status(&self, profile: String) -> zbus::fdo::Result<(String, u64)> {
+        check_profile(&profile)?;
+        let store = self.pins.clone();
+        tokio::task::spawn_blocking(move || {
+            (store.state(&profile).name().to_string(), store.wait_secs(&profile, pins::now_secs()))
+        })
+        .await
+        .map_err(panicked)
+    }
+
+    /// One guess at `profile`'s PIN, counted against the backoff.
+    /// Returns `(result, failures, wait_secs)`, result one of "correct",
+    /// "wrong", "too-soon", "no-pin", "damaged". A correct guess lets the
+    /// same caller change or remove that PIN for the next two minutes.
+    async fn check_pin(
+        &self,
+        profile: String,
+        pin: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> zbus::fdo::Result<(String, u32, u64)> {
+        check_profile(&profile)?;
+        let sender = sender_name(&header)?;
+        let (store, lock) = (self.pins.clone(), self.pin_lock.clone());
+        let attempt_profile = profile.clone();
+        let attempt = tokio::task::spawn_blocking(move || {
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            store.attempt(&attempt_profile, &pin, pins::now_secs())
+        })
+        .await
+        .map_err(panicked)?;
+        match attempt {
+            pins::Attempt::Correct => {
+                self.pin_grants.lock().unwrap_or_else(|e| e.into_inner()).insert((sender, profile), Instant::now());
+            }
+            pins::Attempt::Wrong { failures, .. } => {
+                tracing::warn!(profile = profile.as_str(), failures, "wrong PIN");
+            }
+            _ => {}
+        }
+        Ok(attempt.to_wire())
+    }
+
+    /// Sets `profile`'s PIN. Allowed when it has none yet (first-boot
+    /// setup), or right after the same caller gave the current one to
+    /// CheckPin. A damaged record can only be cleared with
+    /// `gamepadd --reset-pin`.
+    async fn set_pin(
+        &self,
+        profile: String,
+        pin: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> zbus::fdo::Result<()> {
+        check_profile(&profile)?;
+        if !pins::is_valid_pin(&pin) {
+            return Err(zbus::fdo::Error::InvalidArgs("a PIN is 4-8 digits".to_string()));
+        }
+        let sender = sender_name(&header)?;
+        let (store, lock) = (self.pins.clone(), self.pin_lock.clone());
+        let state = {
+            let (store, profile) = (store.clone(), profile.clone());
+            tokio::task::spawn_blocking(move || store.state(&profile)).await.map_err(panicked)?
+        };
+        let allowed = match state {
+            PinState::NotSet => true,
+            PinState::Set(_) => self.take_pin_grant(&sender, &profile),
+            PinState::Damaged => false,
+        };
+        if !allowed {
+            return Err(zbus::fdo::Error::AccessDenied("give the current PIN to CheckPin first".to_string()));
+        }
+        tracing::info!(profile = profile.as_str(), "setting PIN");
+        tokio::task::spawn_blocking(move || {
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            store.set(&profile, &pin)
+        })
+        .await
+        .map_err(panicked)?
+        .map_err(|error| zbus::fdo::Error::Failed(format!("could not save the PIN: {error}")))
+    }
+
+    /// Removes `profile`'s PIN, right after the same caller gave it to
+    /// CheckPin. A profile with no PIN is left as it is.
+    async fn clear_pin(&self, profile: String, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<()> {
+        check_profile(&profile)?;
+        let sender = sender_name(&header)?;
+        let (store, lock) = (self.pins.clone(), self.pin_lock.clone());
+        let state = {
+            let (store, profile) = (store.clone(), profile.clone());
+            tokio::task::spawn_blocking(move || store.state(&profile)).await.map_err(panicked)?
+        };
+        match state {
+            PinState::NotSet => return Ok(()),
+            PinState::Set(_) if self.take_pin_grant(&sender, &profile) => {}
+            _ => return Err(zbus::fdo::Error::AccessDenied("give the current PIN to CheckPin first".to_string())),
+        }
+        tracing::info!(profile = profile.as_str(), "removing PIN");
+        tokio::task::spawn_blocking(move || {
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            store.remove(&profile)
+        })
+        .await
+        .map_err(panicked)?
+        .map_err(|error| zbus::fdo::Error::Failed(format!("could not remove the PIN: {error}")))
+    }
+
+    /// Takes over a PIN record and lockout the shell's old per-user store
+    /// wrote (device_pin.rs), so nobody has to choose their PIN again.
+    /// Only into a profile with no PIN here: returns false, changing
+    /// nothing, when one is already set (the caller should then drop its
+    /// old copy anyway).
+    async fn import_pin(&self, profile: String, record: String, lockout: String) -> zbus::fdo::Result<bool> {
+        check_profile(&profile)?;
+        if record.len() > 4096 || lockout.len() > 4096 {
+            return Err(zbus::fdo::Error::InvalidArgs("record too long".to_string()));
+        }
+        let (store, lock) = (self.pins.clone(), self.pin_lock.clone());
+        let log_profile = profile.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            store.import(&profile, &record, &lockout)
+        })
+        .await
+        .map_err(panicked)?;
+        match result {
+            Ok(()) => {
+                tracing::info!(profile = log_profile.as_str(), "imported PIN from the shell's old store");
+                Ok(true)
+            }
+            Err(pins::ImportError::AlreadySet) => Ok(false),
+            Err(pins::ImportError::Invalid) => Err(zbus::fdo::Error::InvalidArgs("not a valid PIN record".to_string())),
+            Err(pins::ImportError::Io(error)) => Err(zbus::fdo::Error::Failed(format!("could not save the PIN: {error}"))),
+        }
+    }
 }
 
 async fn register(conn: &zbus::Connection, api: PowerApi) -> zbus::Result<()> {
@@ -547,6 +725,10 @@ pub async fn run(conn: zbus::Connection) {
     tracing::info!(platform_profile_available = platform_profile.is_some(), "platform_profile backend detected");
     let last_platform_profile_set = Arc::new(Mutex::new(None));
     let last_locale_set = Arc::new(Mutex::new(None));
+    let pins = PinStore::system();
+    tracing::info!(dir = %pins.dir().display(), "player PIN store");
+    let pin_lock = Arc::new(Mutex::new(()));
+    let pin_grants = Arc::new(Mutex::new(HashMap::new()));
 
     loop {
         let api = PowerApi {
@@ -562,6 +744,9 @@ pub async fn run(conn: zbus::Connection) {
             last_auto_fix: last_auto_fix.clone(),
             conn: conn.clone(),
             last_locale_set: last_locale_set.clone(),
+            pins: pins.clone(),
+            pin_lock: pin_lock.clone(),
+            pin_grants: pin_grants.clone(),
         };
         match register(&conn, api).await {
             Ok(()) => break,

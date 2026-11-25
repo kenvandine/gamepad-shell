@@ -649,14 +649,23 @@ apps:
   # resolve to, producing an immediate "Broken pipe"/"Malformed Wayland
   # message" instead of a screenshot.
   reset-pin:
-    # Forgotten device PIN (see docs/device-pin.md): run as the device's
-    # own user - over SSH, say - never with sudo, which would look in
-    # root's snap data instead. Removes the PIN hash and the wrong-guess
-    # lockout; the lock screen then lets the next attempt through.
+    # Forgotten device PIN (see docs/device-pin.md): `sudo gamepad-shell.
+    # reset-pin [profile]`, over SSH say. The PINs now live in gamepadd's
+    # root-only store under $SNAP_COMMON/pins (gamepadd/src/pins.rs), so
+    # this runs gamepadd's own --reset-pin and needs root. Removes the
+    # PIN hash and the wrong-guess lockout; the lock screen then lets the
+    # next attempt through. Profile defaults to "owner".
+    command: usr/libexec/gamepadd --reset-pin
+    plugs: []
+  reset-local-pin:
+    # The pre-gamepadd copy of the PIN, in the player's own snap state.
+    # Only needed if that copy is damaged and so was never handed over
+    # to gamepadd (the lock screen then keeps using it). Run as the
+    # device's own user, never with sudo.
     command: usr/bin/gamepad-shell --reset-pin
     environment:
       # Must match the gamepad-shell app's own XDG_STATE_HOME above:
-      # the PIN lives under glib::user_state_dir().
+      # the old PIN lives under glib::user_state_dir().
       XDG_STATE_HOME: $SNAP_USER_COMMON/.local/state
     plugs: []
   screenshot:

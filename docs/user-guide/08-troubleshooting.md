@@ -132,16 +132,14 @@ that overrides the system language.
 ## I forgot my device PIN
 
 The PIN can be removed from a terminal on the device — over SSH from
-another computer, logged in as the device's own user (not with `sudo`):
+another computer, logged in as the device's own user:
 
 ```sh
-gamepad-shell.reset-pin
+sudo gamepad-shell.reset-pin
 ```
 
-(Or delete the file directly:
-`rm ~/snap/gamepad-shell/common/.local/state/gamepad-shell/device-pin`;
-on a non-snap install run `gamepad-shell --reset-pin`, or delete
-`~/.local/state/gamepad-shell/device-pin`.) This also clears any wait
+(On a non-snap install run `sudo /usr/libexec/gamepadd --reset-pin`.)
+This also clears any wait
 from wrong guesses. Then enter any four digits on the lock screen and
 select **OK** — with no PIN set, it unlocks. Set a new PIN in
 **Settings > Security** if you want one.

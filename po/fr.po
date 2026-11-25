@@ -1135,6 +1135,10 @@ msgstr "PIN incorrect"
 msgid "The saved PIN is damaged, so it can't be checked. See \"I forgot my device PIN\" in the user guide."
 msgstr "Le PIN enregistré est endommagé et ne peut pas être vérifié. Consultez « I forgot my device PIN » dans le guide d’utilisation."
 
+#: shell/src/pin_pad_ui.rs:461
+msgid "Can't check the PIN right now. Try again in a moment."
+msgstr "Impossible de vérifier le PIN pour le moment. Réessayez dans un instant."
+
 #: shell/src/pin_pad_ui.rs:481
 msgid "Checking…"
 msgstr "Vérification…"

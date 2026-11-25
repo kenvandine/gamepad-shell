@@ -1136,6 +1136,10 @@ msgstr "Wrong PIN"
 msgid "The saved PIN is damaged, so it can't be checked. See \"I forgot my device PIN\" in the user guide."
 msgstr "The saved PIN is damaged, so it can't be checked. See \"I forgot my device PIN\" in the user guide."
 
+#: shell/src/pin_pad_ui.rs:461
+msgid "Can't check the PIN right now. Try again in a moment."
+msgstr "Can't check the PIN right now. Try again in a moment."
+
 #: shell/src/pin_pad_ui.rs:481
 msgid "Checking…"
 msgstr "Checking…"

@@ -13,3 +13,6 @@
 //! two that could drift.
 
 pub mod msi_claw;
+
+/// Player PINs (pins.rs): also used by main.rs's `--reset-pin`.
+pub mod pins;

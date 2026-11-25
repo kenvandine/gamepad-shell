@@ -458,6 +458,7 @@ pub fn attempt_message(attempt: device_pin::Attempt) -> Option<String> {
         device_pin::Attempt::Damaged => Some(gettext(
             "The saved PIN is damaged, so it can't be checked. See \"I forgot my device PIN\" in the user guide.",
         )),
+        device_pin::Attempt::Unavailable => Some(gettext("Can't check the PIN right now. Try again in a moment.")),
         device_pin::Attempt::Correct | device_pin::Attempt::NoPin => None,
     }
 }

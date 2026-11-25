@@ -28,10 +28,28 @@
 // Forgotten PIN: delete both files (or run `gamepad-shell --reset-pin` as
 // the device's user) - see docs/device-pin.md.
 //
+// Where the PIN lives now: gamepadd. With player profiles every player is
+// a separate account, and one player's shell can't read another's 0600
+// file, so the PIN record and its backoff moved into gamepadd
+// (gamepadd/src/pins.rs, same file format) and this store now only asks
+// it over D-Bus (CheckPin, SetPin, ClearPin, PinStatus). On the first
+// start with a gamepadd that has those methods, `migrate_to_daemon()`
+// hands the existing record over unchanged (ImportPin) and deletes the
+// local files. The local files are still used, exactly as before, when
+// there is no such gamepadd (a desktop or nested run) - and whenever a
+// local PIN file still exists, e.g. one too damaged to import, so a
+// failed migration fails closed rather than dropping the lock. Once a
+// PIN has been handed over, a `pin-in-gamepadd` marker file is left
+// behind: if gamepadd is then unreachable (early at boot, or crashed),
+// the device stays locked (`Attempt::Unavailable`) instead of looking
+// as if no PIN were set.
+//
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::fs;
+
+use glib::prelude::ToVariant;
 use std::io::{Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -320,6 +338,9 @@ pub enum Attempt {
     /// The PIN file exists but can't be read or makes no sense. Nothing
     /// unlocks the device; see the forgotten-PIN recovery in the docs.
     Damaged,
+    /// The PIN is held by gamepadd, which can't be reached right now.
+    /// Nothing unlocks until it can.
+    Unavailable,
 }
 
 /// What the PIN file holds.
@@ -329,6 +350,80 @@ pub enum PinState {
     Set(PinRecord),
     /// Present but unreadable or invalid - treated as set (fail closed).
     Damaged,
+    /// Set, and held by gamepadd (no local record).
+    Held,
+    /// Held by gamepadd, which can't be reached - treated as set.
+    Unavailable,
+}
+
+// ----------------------------------------------------------- gamepadd
+
+const DAEMON_BUS_NAME: &str = "com.ubuntu.Gamepad.Daemon";
+const DAEMON_PATH: &str = "/com/ubuntu/Gamepad/Daemon";
+const DAEMON_IFACE: &str = "com.ubuntu.Gamepad.Daemon1";
+/// gamepadd's profile id for today's single player account.
+const OWNER_PROFILE: &str = "owner";
+const DAEMON_MARKER: &str = "pin-in-gamepadd";
+/// A PBKDF2 check takes about a quarter of a second; leave room.
+const DAEMON_TIMEOUT_MS: i32 = 10_000;
+
+/// One synchronous call to gamepadd's Daemon1. Safe off the main thread
+/// (the PIN checks run on a worker thread).
+fn daemon_call(method: &str, args: glib::Variant) -> Result<glib::Variant, glib::Error> {
+    daemon_connection()?.call_sync(
+        Some(DAEMON_BUS_NAME),
+        DAEMON_PATH,
+        DAEMON_IFACE,
+        method,
+        Some(&args),
+        None,
+        gio::DBusCallFlags::NO_AUTO_START,
+        DAEMON_TIMEOUT_MS,
+        gio::Cancellable::NONE,
+    )
+}
+
+/// The system bus connection, held for the life of the process. Held on
+/// purpose: GIO keeps only a weak reference to its shared bus connection,
+/// and gamepadd lets a caller change a PIN only from the same bus name
+/// that just gave the current one to CheckPin - a connection dropped and
+/// reopened in between would be a different name.
+fn daemon_connection() -> Result<gio::DBusConnection, glib::Error> {
+    static CONNECTION: std::sync::Mutex<Option<gio::DBusConnection>> = std::sync::Mutex::new(None);
+    let mut held = CONNECTION.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(connection) = held.as_ref().filter(|c| !c.is_closed()) {
+        return Ok(connection.clone());
+    }
+    let connection = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)?;
+    *held = Some(connection.clone());
+    Ok(connection)
+}
+
+/// gamepadd's `(state, wait_secs)` for the owner, or `None` if it can't
+/// be reached or predates the PIN methods.
+fn daemon_status() -> Option<(String, u64)> {
+    daemon_call("PinStatus", (OWNER_PROFILE,).to_variant())
+        .inspect_err(|error| tracing::debug!(%error, "gamepadd PinStatus unavailable"))
+        .ok()?
+        .get::<(String, u64)>()
+}
+
+fn daemon_error(error: glib::Error) -> std::io::Error {
+    std::io::Error::other(error.to_string())
+}
+
+/// Moves a PIN kept in this player's own state directory into gamepadd,
+/// once. Run at shell start, before the lock screen is first raised.
+/// Does nothing when there is no gamepadd with PIN support. A local
+/// record gamepadd refuses (damaged) is left in place, so the lock still
+/// holds; see this module's doc comment.
+pub fn migrate_to_daemon() {
+    let store = PinStore::default();
+    store.migrate_with(daemon_status, |record, lockout| {
+        daemon_call("ImportPin", (OWNER_PROFILE, record, lockout).to_variant())
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    });
 }
 
 /// The in-process copy of each store's wrong-attempt count, so a lockout
@@ -345,17 +440,81 @@ fn lockout_memory() -> &'static std::sync::Mutex<std::collections::HashMap<PathB
 #[derive(Debug, Clone)]
 pub struct PinStore {
     dir: PathBuf,
+    /// Whether gamepadd may hold the PIN. Only the real store; tests
+    /// pointed at a directory stay local.
+    daemon: bool,
 }
 
 impl Default for PinStore {
     fn default() -> Self {
-        Self { dir: glib::user_state_dir().join("gamepad-shell") }
+        Self { dir: glib::user_state_dir().join("gamepad-shell"), daemon: true }
     }
+}
+
+/// Where a call goes - see this module's doc comment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Route {
+    Local,
+    Daemon { state: String, wait_secs: u64 },
+    DaemonDown,
 }
 
 impl PinStore {
     pub fn in_dir(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self { dir: dir.into(), daemon: false }
+    }
+
+    fn marker_path(&self) -> PathBuf {
+        self.dir.join(DAEMON_MARKER)
+    }
+
+    fn route(&self) -> Route {
+        self.route_with(daemon_status)
+    }
+
+    fn route_with(&self, status: impl FnOnce() -> Option<(String, u64)>) -> Route {
+        // A local PIN file still present always wins: not migrated yet,
+        // or too damaged to migrate. Never fall through to "no PIN".
+        if !self.daemon || self.pin_path().symlink_metadata().is_ok() {
+            return Route::Local;
+        }
+        match status() {
+            Some((state, wait_secs)) => Route::Daemon { state, wait_secs },
+            None if self.marker_path().exists() => Route::DaemonDown,
+            None => Route::Local,
+        }
+    }
+
+    fn migrate_with(
+        &self,
+        status: impl FnOnce() -> Option<(String, u64)>,
+        import: impl FnOnce(&str, &str) -> Result<(), String>,
+    ) {
+        if !self.daemon || status().is_none() {
+            return;
+        }
+        match fs::read_to_string(self.pin_path()) {
+            Ok(record) => {
+                let lockout = fs::read_to_string(self.lockout_path()).unwrap_or_default();
+                if let Err(error) = import(&record, &lockout) {
+                    tracing::error!(%error, "could not hand the device PIN to gamepadd; keeping it here");
+                    return;
+                }
+                tracing::info!("device PIN handed over to gamepadd");
+                let _ = fs::remove_file(self.lockout_path());
+                if let Err(error) = fs::remove_file(self.pin_path()) {
+                    tracing::error!(%error, "could not delete the local copy of the device PIN");
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::error!(%error, "cannot read the device PIN file; keeping it here");
+                return;
+            }
+        }
+        if let Err(error) = write_private(&self.marker_path(), "gamepadd holds this device's PIN\n") {
+            tracing::warn!(%error, "could not write the pin-in-gamepadd marker");
+        }
     }
 
     pub fn pin_path(&self) -> PathBuf {
@@ -367,6 +526,18 @@ impl PinStore {
     }
 
     pub fn state(&self) -> PinState {
+        match self.route() {
+            Route::Local => self.local_state(),
+            Route::Daemon { state, .. } => match state.as_str() {
+                "none" => PinState::NotSet,
+                "set" => PinState::Held,
+                _ => PinState::Damaged,
+            },
+            Route::DaemonDown => PinState::Unavailable,
+        }
+    }
+
+    fn local_state(&self) -> PinState {
         let text = match fs::read_to_string(self.pin_path()) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return PinState::NotSet,
@@ -400,6 +571,18 @@ impl PinStore {
         if !is_valid_pin(pin) {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "a PIN is 4-8 digits"));
         }
+        match self.route() {
+            Route::Local => {}
+            Route::Daemon { .. } => {
+                // gamepadd allows this with no PIN set yet, or right after
+                // this process gave the current one to CheckPin (which
+                // Settings > Security always does first).
+                daemon_call("SetPin", (OWNER_PROFILE, pin).to_variant()).map_err(daemon_error)?;
+                let _ = write_private(&self.marker_path(), "gamepadd holds this device's PIN\n");
+                return Ok(());
+            }
+            Route::DaemonDown => return Err(std::io::Error::other("gamepadd is not running")),
+        }
         let record = PinRecord::new(pin, &random_salt()?, iterations);
         write_private(&self.pin_path(), &record.serialize())?;
         self.clear_lockout();
@@ -409,6 +592,15 @@ impl PinStore {
     /// Removes the PIN and the wrong-attempt count. Also what
     /// `gamepad-shell --reset-pin` does.
     pub fn remove(&self) -> std::io::Result<()> {
+        match self.route() {
+            Route::Local => self.remove_local(),
+            Route::Daemon { .. } => daemon_call("ClearPin", (OWNER_PROFILE,).to_variant()).map(|_| ()).map_err(daemon_error),
+            Route::DaemonDown => Err(std::io::Error::other("gamepadd is not running")),
+        }
+    }
+
+    /// Deletes the local files only - `gamepad-shell --reset-pin`.
+    pub fn remove_local(&self) -> std::io::Result<()> {
         self.clear_lockout();
         match fs::remove_file(self.pin_path()) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
@@ -428,6 +620,14 @@ impl PinStore {
     /// deadline a backwards clock jump left in the future (see
     /// `Lockout::rebase`).
     pub fn wait_secs(&self, now: u64) -> u64 {
+        match self.route() {
+            Route::Local => self.local_wait_secs(now),
+            Route::Daemon { wait_secs, .. } => wait_secs,
+            Route::DaemonDown => 0,
+        }
+    }
+
+    fn local_wait_secs(&self, now: u64) -> u64 {
         let mut lockout = self.lockout();
         if lockout.rebase(now) {
             self.save_lockout(&lockout);
@@ -456,12 +656,35 @@ impl PinStore {
     /// Checks `pin`, honouring and updating the persisted backoff. Slow
     /// on a real check - call it off the main thread.
     pub fn attempt(&self, pin: &str, now: u64) -> Attempt {
-        let record = match self.state() {
+        match self.route() {
+            Route::Local => self.local_attempt(pin, now),
+            Route::Daemon { .. } => match daemon_call("CheckPin", (OWNER_PROFILE, pin).to_variant()) {
+                Ok(reply) => match reply.get::<(String, u32, u64)>() {
+                    Some((result, failures, wait_secs)) => match result.as_str() {
+                        "correct" => Attempt::Correct,
+                        "wrong" => Attempt::Wrong { failures, wait_secs },
+                        "too-soon" => Attempt::TooSoon { wait_secs },
+                        "no-pin" => Attempt::NoPin,
+                        _ => Attempt::Damaged,
+                    },
+                    None => Attempt::Unavailable,
+                },
+                Err(error) => {
+                    tracing::warn!(%error, "gamepadd CheckPin failed");
+                    Attempt::Unavailable
+                }
+            },
+            Route::DaemonDown => Attempt::Unavailable,
+        }
+    }
+
+    fn local_attempt(&self, pin: &str, now: u64) -> Attempt {
+        let record = match self.local_state() {
             PinState::Set(record) => record,
             PinState::NotSet => return Attempt::NoPin,
-            PinState::Damaged => return Attempt::Damaged,
+            _ => return Attempt::Damaged,
         };
-        let wait_secs = self.wait_secs(now);
+        let wait_secs = self.local_wait_secs(now);
         let mut lockout = self.lockout();
         if wait_secs > 0 {
             return Attempt::TooSoon { wait_secs };
@@ -481,8 +704,9 @@ impl PinStore {
     /// A plain yes/no check with no backoff bookkeeping - for Settings,
     /// where the device is already unlocked and the current PIN is only
     /// confirming intent. Still slow.
+    /// Checks against the local record only, with no backoff (tests).
     pub fn verify(&self, pin: &str) -> bool {
-        matches!(self.state(), PinState::Set(record) if record.verify(pin))
+        matches!(self.local_state(), PinState::Set(record) if record.verify(pin))
     }
 }
 
@@ -801,6 +1025,89 @@ mod tests {
         assert!(!store.is_set());
     }
 
+    fn daemon_store(name: &str) -> PinStore {
+        PinStore { daemon: true, ..temp_store(name) }
+    }
+
+    fn up() -> Option<(String, u64)> {
+        Some(("set".into(), 7))
+    }
+
+    fn down() -> Option<(String, u64)> {
+        None
+    }
+
+    #[test]
+    fn route_prefers_a_local_pin_file() {
+        let store = daemon_store("route-local");
+        store.set_with_iterations("1234", 5).unwrap_or_else(|_| {
+            // No gamepadd in the test environment: this lands locally.
+            panic!("local set failed")
+        });
+        // Not migrated (or too damaged to migrate): stays local even
+        // with gamepadd up, so the lock never silently disappears.
+        assert_eq!(store.route_with(up), Route::Local);
+        fs::write(store.pin_path(), "garbage").unwrap();
+        assert_eq!(store.route_with(up), Route::Local);
+        assert_eq!(store.local_state(), PinState::Damaged);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn route_fails_closed_once_gamepadd_holds_the_pin() {
+        let store = daemon_store("route-marker");
+        // Never handed over, gamepadd absent: a desktop run, local store.
+        assert_eq!(store.route_with(down), Route::Local);
+        assert_eq!(store.route_with(up), Route::Daemon { state: "set".into(), wait_secs: 7 });
+        write_private(&store.marker_path(), "x").unwrap();
+        // Handed over, gamepadd absent (early boot, crash): locked.
+        assert_eq!(store.route_with(down), Route::DaemonDown);
+        // Test stores never go to gamepadd at all.
+        assert_eq!(PinStore::in_dir(store.dir.clone()).route_with(up), Route::Local);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn migration_hands_over_record_and_lockout_then_deletes_them() {
+        let store = daemon_store("migrate");
+        store.set_with_iterations("1234", 5).unwrap();
+        store.attempt("0000", 100);
+        store.forget_memory();
+        let record = fs::read_to_string(store.pin_path()).unwrap();
+        let sent = std::cell::RefCell::new(None);
+        store.migrate_with(up, |r, l| {
+            *sent.borrow_mut() = Some((r.to_string(), l.to_string()));
+            Ok(())
+        });
+        let (sent_record, sent_lockout) = sent.into_inner().expect("imported");
+        assert_eq!(sent_record, record);
+        assert!(sent_lockout.contains("failures=1"));
+        assert!(!store.pin_path().exists());
+        assert!(!store.lockout_path().exists());
+        assert!(store.marker_path().exists());
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn migration_keeps_local_pin_when_gamepadd_refuses_or_is_absent() {
+        let store = daemon_store("migrate-refused");
+        store.set_with_iterations("1234", 5).unwrap();
+        store.migrate_with(up, |_, _| Err("not a valid PIN record".into()));
+        assert!(store.pin_path().exists());
+        assert!(!store.marker_path().exists());
+        store.migrate_with(down, |_, _| panic!("must not import without gamepadd"));
+        assert!(store.pin_path().exists());
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn migration_with_no_local_pin_just_marks() {
+        let store = daemon_store("migrate-empty");
+        store.migrate_with(up, |_, _| panic!("nothing to import"));
+        assert!(store.marker_path().exists());
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
     #[test]
     fn setup_flow() {
         let mut flow = PinSetupFlow::default();
@@ -814,6 +1121,33 @@ mod tests {
         assert!(!flow.back());
         flow.submit("9876").unwrap();
         assert_eq!(flow.submit("9876").cloned(), Ok(SetupStage::Done { pin: "9876".into() }));
+    }
+
+    /// Against a real gamepadd with an empty PIN store, on whatever
+    /// DBUS_SYSTEM_BUS_ADDRESS points at: `cargo test -p gamepad-shell
+    /// daemon_round_trip -- --ignored`. Migrates a local PIN, checks it,
+    /// changes it, removes it.
+    #[test]
+    #[ignore]
+    fn daemon_round_trip() {
+        let store = daemon_store("daemon");
+        assert!(daemon_status().is_some(), "no gamepadd with PIN support on the system bus");
+        // An old local PIN gets handed over and checked by gamepadd.
+        store.set_with_iterations("1234", 5).unwrap();
+        store.migrate_with(daemon_status, |record, lockout| {
+            daemon_call("ImportPin", (OWNER_PROFILE, record, lockout).to_variant()).map(|_| ()).map_err(|e| e.to_string())
+        });
+        assert!(!store.pin_path().exists());
+        assert_eq!(store.state(), PinState::Held);
+        assert_eq!(store.attempt("0000", now_secs()), Attempt::Wrong { failures: 1, wait_secs: 0 });
+        // Changing needs the current PIN first.
+        assert!(store.set("5678").is_err());
+        assert_eq!(store.attempt("1234", now_secs()), Attempt::Correct);
+        store.set("5678").unwrap();
+        assert_eq!(store.attempt("5678", now_secs()), Attempt::Correct);
+        store.remove().unwrap();
+        assert_eq!(store.state(), PinState::NotSet);
+        let _ = fs::remove_dir_all(&store.dir);
     }
 
     /// Not a correctness test - prints how long DEFAULT_ITERATIONS takes

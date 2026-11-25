@@ -512,10 +512,14 @@ fn main() -> glib::ExitCode {
     // Forgotten-PIN recovery (see docs/device-pin.md): run as the device
     // user, e.g. over SSH, or through the snap's `reset-pin` app.
     if std::env::args().nth(1).as_deref() == Some("--reset-pin") {
+        // Only this account's own (pre-gamepadd) copy. Once gamepadd
+        // holds the PIN, resetting it needs root:
+        // `sudo gamepad-shell.reset-pin`.
         let store = gp_shell::device_pin::PinStore::default();
-        return match store.remove() {
+        return match store.remove_local() {
             Ok(()) => {
-                println!("Device PIN removed ({}).", store.pin_path().display());
+                println!("Local device PIN removed ({}).", store.pin_path().display());
+                println!("If the device still asks for a PIN, gamepadd holds it: run `sudo gamepad-shell.reset-pin` (snap) or `sudo /usr/libexec/gamepadd --reset-pin`.");
                 glib::ExitCode::SUCCESS
             }
             Err(error) => {
@@ -676,6 +680,10 @@ fn activate_main_ui(app: &adw::Application) {
     let hud = hud::build(app, ipc.clone());
     let volume_osd = volume_osd::build(app);
     let edge_gesture_overlay = edge_gesture_overlay::build(app);
+    // Hand a PIN kept in this account's own state over to gamepadd
+    // (device_pin.rs's doc comment), before anything asks whether one is
+    // set.
+    gp_shell::device_pin::migrate_to_daemon();
     let lock = lock_screen::build(app);
     let oobe = run_setup.then(|| oobe_ui::build(app));
 
