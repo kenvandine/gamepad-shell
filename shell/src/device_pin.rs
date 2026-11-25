@@ -361,15 +361,16 @@ pub enum PinState {
 const DAEMON_BUS_NAME: &str = "com.ubuntu.Gamepad.Daemon";
 const DAEMON_PATH: &str = "/com/ubuntu/Gamepad/Daemon";
 const DAEMON_IFACE: &str = "com.ubuntu.Gamepad.Daemon1";
-/// gamepadd's profile id for today's single player account.
-const OWNER_PROFILE: &str = "owner";
+/// gamepadd's profile id for the owner (the `player` account), and the
+/// one a shell uses when gamepadd can't say which profile it is.
+pub const OWNER_PROFILE: &str = "owner";
 const DAEMON_MARKER: &str = "pin-in-gamepadd";
 /// A PBKDF2 check takes about a quarter of a second; leave room.
 const DAEMON_TIMEOUT_MS: i32 = 10_000;
 
 /// One synchronous call to gamepadd's Daemon1. Safe off the main thread
 /// (the PIN checks run on a worker thread).
-fn daemon_call(method: &str, args: glib::Variant) -> Result<glib::Variant, glib::Error> {
+pub(crate) fn daemon_call(method: &str, args: glib::Variant) -> Result<glib::Variant, glib::Error> {
     daemon_connection()?.call_sync(
         Some(DAEMON_BUS_NAME),
         DAEMON_PATH,
@@ -388,7 +389,7 @@ fn daemon_call(method: &str, args: glib::Variant) -> Result<glib::Variant, glib:
 /// and gamepadd lets a caller change a PIN only from the same bus name
 /// that just gave the current one to CheckPin - a connection dropped and
 /// reopened in between would be a different name.
-fn daemon_connection() -> Result<gio::DBusConnection, glib::Error> {
+pub(crate) fn daemon_connection() -> Result<gio::DBusConnection, glib::Error> {
     static CONNECTION: std::sync::Mutex<Option<gio::DBusConnection>> = std::sync::Mutex::new(None);
     let mut held = CONNECTION.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(connection) = held.as_ref().filter(|c| !c.is_closed()) {
@@ -399,10 +400,29 @@ fn daemon_connection() -> Result<gio::DBusConnection, glib::Error> {
     Ok(connection)
 }
 
-/// gamepadd's `(state, wait_secs)` for the owner, or `None` if it can't
+/// This account's player profile id, from gamepadd (cached once it has
+/// answered). The owner's when gamepadd can't be reached, predates
+/// profiles, or this account isn't a player account (a desktop run).
+pub fn my_profile() -> String {
+    static CACHED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    let mut cached = CACHED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(id) = cached.as_ref() {
+        return id.clone();
+    }
+    match daemon_call("CallerProfile", ().to_variant()).ok().and_then(|reply| reply.get::<(String,)>()) {
+        Some((id,)) => {
+            let id = if id.is_empty() { OWNER_PROFILE.to_string() } else { id };
+            *cached = Some(id.clone());
+            id
+        }
+        None => OWNER_PROFILE.to_string(),
+    }
+}
+
+/// gamepadd's `(state, wait_secs)` for `profile`, or `None` if it can't
 /// be reached or predates the PIN methods.
-fn daemon_status() -> Option<(String, u64)> {
-    daemon_call("PinStatus", (OWNER_PROFILE,).to_variant())
+fn daemon_status(profile: &str) -> Option<(String, u64)> {
+    daemon_call("PinStatus", (profile,).to_variant())
         .inspect_err(|error| tracing::debug!(%error, "gamepadd PinStatus unavailable"))
         .ok()?
         .get::<(String, u64)>()
@@ -419,8 +439,9 @@ fn daemon_error(error: glib::Error) -> std::io::Error {
 /// holds; see this module's doc comment.
 pub fn migrate_to_daemon() {
     let store = PinStore::default();
-    store.migrate_with(daemon_status, |record, lockout| {
-        daemon_call("ImportPin", (OWNER_PROFILE, record, lockout).to_variant())
+    let profile = my_profile();
+    store.migrate_with(|| daemon_status(&profile), |record, lockout| {
+        daemon_call("ImportPin", (profile.as_str(), record, lockout).to_variant())
             .map(|_| ())
             .map_err(|error| error.to_string())
     });
@@ -443,11 +464,14 @@ pub struct PinStore {
     /// Whether gamepadd may hold the PIN. Only the real store; tests
     /// pointed at a directory stay local.
     daemon: bool,
+    /// Another player's profile (the lock screen's picker), held only by
+    /// gamepadd. `None`: this account's own.
+    profile: Option<String>,
 }
 
 impl Default for PinStore {
     fn default() -> Self {
-        Self { dir: glib::user_state_dir().join("gamepad-shell"), daemon: true }
+        Self { dir: glib::user_state_dir().join("gamepad-shell"), daemon: true, profile: None }
     }
 }
 
@@ -461,7 +485,21 @@ enum Route {
 
 impl PinStore {
     pub fn in_dir(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into(), daemon: false }
+        Self { dir: dir.into(), daemon: false, profile: None }
+    }
+
+    /// The PIN of player profile `id`, which only gamepadd holds. For
+    /// this account's own profile, the same as `default()`.
+    pub fn for_profile(id: &str) -> Self {
+        if id == my_profile() {
+            return Self::default();
+        }
+        Self { profile: Some(id.to_string()), ..Self::default() }
+    }
+
+    /// The gamepadd profile id this store's PIN belongs to.
+    pub fn profile_id(&self) -> String {
+        self.profile.clone().unwrap_or_else(my_profile)
     }
 
     fn marker_path(&self) -> PathBuf {
@@ -469,10 +507,18 @@ impl PinStore {
     }
 
     fn route(&self) -> Route {
-        self.route_with(daemon_status)
+        let profile = self.profile_id();
+        self.route_with(|| daemon_status(&profile))
     }
 
     fn route_with(&self, status: impl FnOnce() -> Option<(String, u64)>) -> Route {
+        // Another player's PIN is only ever in gamepadd.
+        if self.profile.is_some() {
+            return match status() {
+                Some((state, wait_secs)) => Route::Daemon { state, wait_secs },
+                None => Route::DaemonDown,
+            };
+        }
         // A local PIN file still present always wins: not migrated yet,
         // or too damaged to migrate. Never fall through to "no PIN".
         if !self.daemon || self.pin_path().symlink_metadata().is_ok() {
@@ -577,7 +623,7 @@ impl PinStore {
                 // gamepadd allows this with no PIN set yet, or right after
                 // this process gave the current one to CheckPin (which
                 // Settings > Security always does first).
-                daemon_call("SetPin", (OWNER_PROFILE, pin).to_variant()).map_err(daemon_error)?;
+                daemon_call("SetPin", (self.profile_id().as_str(), pin).to_variant()).map_err(daemon_error)?;
                 let _ = write_private(&self.marker_path(), "gamepadd holds this device's PIN\n");
                 return Ok(());
             }
@@ -594,7 +640,7 @@ impl PinStore {
     pub fn remove(&self) -> std::io::Result<()> {
         match self.route() {
             Route::Local => self.remove_local(),
-            Route::Daemon { .. } => daemon_call("ClearPin", (OWNER_PROFILE,).to_variant()).map(|_| ()).map_err(daemon_error),
+            Route::Daemon { .. } => daemon_call("ClearPin", (self.profile_id().as_str(),).to_variant()).map(|_| ()).map_err(daemon_error),
             Route::DaemonDown => Err(std::io::Error::other("gamepadd is not running")),
         }
     }
@@ -658,7 +704,7 @@ impl PinStore {
     pub fn attempt(&self, pin: &str, now: u64) -> Attempt {
         match self.route() {
             Route::Local => self.local_attempt(pin, now),
-            Route::Daemon { .. } => match daemon_call("CheckPin", (OWNER_PROFILE, pin).to_variant()) {
+            Route::Daemon { .. } => match daemon_call("CheckPin", (self.profile_id().as_str(), pin).to_variant()) {
                 Ok(reply) => match reply.get::<(String, u32, u64)>() {
                     Some((result, failures, wait_secs)) => match result.as_str() {
                         "correct" => Attempt::Correct,
@@ -1131,10 +1177,10 @@ mod tests {
     #[ignore]
     fn daemon_round_trip() {
         let store = daemon_store("daemon");
-        assert!(daemon_status().is_some(), "no gamepadd with PIN support on the system bus");
+        assert!(daemon_status(OWNER_PROFILE).is_some(), "no gamepadd with PIN support on the system bus");
         // An old local PIN gets handed over and checked by gamepadd.
         store.set_with_iterations("1234", 5).unwrap();
-        store.migrate_with(daemon_status, |record, lockout| {
+        store.migrate_with(|| daemon_status(OWNER_PROFILE), |record, lockout| {
             daemon_call("ImportPin", (OWNER_PROFILE, record, lockout).to_variant()).map(|_| ()).map_err(|e| e.to_string())
         });
         assert!(!store.pin_path().exists());

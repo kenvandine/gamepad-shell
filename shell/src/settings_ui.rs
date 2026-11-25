@@ -38,10 +38,11 @@ use crate::build_hint_bar;
 use gp_shell::osk::EmbeddedOsk;
 use gp_shell::settings_display_ui::DisplayPageState;
 use gp_shell::settings_perf_ui::PerfPageState;
+use gp_shell::settings_players_ui::PlayersPageState;
 use gp_shell::settings_security_ui::SecurityPageState;
 use gp_shell::{
     settings_about_ui, settings_audio_ui, settings_bluetooth_ui, settings_display_ui, settings_keyboard_ui, settings_language_ui, settings_network_ui,
-    settings_perf_ui, settings_security_ui, settings_time_ui,
+    settings_perf_ui, settings_players_ui, settings_security_ui, settings_time_ui,
 };
 
 struct Category {
@@ -59,6 +60,7 @@ const CATEGORIES: &[Category] = &[
     Category { name: "time", label: N_("Time"), icon: "preferences-system-time-symbolic" },
     Category { name: "language", label: N_("Language"), icon: "preferences-desktop-locale-symbolic" },
     Category { name: "keyboard", label: N_("Keyboard"), icon: "input-keyboard-symbolic" },
+    Category { name: "players", label: N_("Players"), icon: "avatar-default-symbolic" },
     Category { name: "security", label: N_("Security"), icon: "system-lock-screen-symbolic" },
     // Not speedometer-symbolic: that's Yaru/breeze-specific, absent from
     // Adwaita - confirmed broken (missing-image glyph) live on the
@@ -89,6 +91,7 @@ pub struct SettingsPageState {
     display: Rc<DisplayPageState>,
     perf: Rc<PerfPageState>,
     security: Rc<SecurityPageState>,
+    players: Rc<PlayersPageState>,
     /// This page's own hint bar glyphs, folded into main.rs's
     /// `ShellState::hint_glyphs` at overlay construction (see
     /// `hint_glyphs()` below) so `refresh_hint_glyphs()` relabels them
@@ -232,6 +235,9 @@ fn handle_button_inner(state: &Rc<SettingsPageState>, root_window: &gtk::Window,
         return SettingsAction::Handled;
     }
     if CATEGORIES[current_category_index(state)].name == "security" && settings_security_ui::handle_button(&state.security, button) {
+        return SettingsAction::Handled;
+    }
+    if CATEGORIES[current_category_index(state)].name == "players" && settings_players_ui::handle_button(&state.players, button) {
         return SettingsAction::Handled;
     }
     let osk = state.page_osks[current_category_index(state)].clone();
@@ -428,6 +434,9 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
     let (keyboard_page, keyboard_osk) = settings_keyboard_ui::build_keyboard_settings_page();
     content.add_named(&keyboard_page, Some("keyboard"));
 
+    let (players_page, players_state, players_osk) = settings_players_ui::build_players_settings_page();
+    content.add_named(&players_page, Some("players"));
+
     let (security_page, security_state) = settings_security_ui::build_security_settings_page();
     content.add_named(&security_page, Some("security"));
 
@@ -444,6 +453,7 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         Some(time_osk),
         None, // language
         Some(keyboard_osk),
+        Some(players_osk),
         None, // security
         None, // performance
     ];
@@ -457,6 +467,7 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         None,                 // time
         None,                 // language
         None,                 // keyboard
+        None,                 // players
         None,                 // security
         None,                 // performance
     ];
@@ -565,7 +576,13 @@ pub fn build_settings_page(ipc: IpcHandle) -> Rc<SettingsPageState> {
         display: display_state,
         perf: perf_state,
         security: security_state,
+        players: players_state,
         hint_glyphs: hint_bar.glyphs,
         a_hint_label,
     })
+}
+
+/// The Players page, for main.rs to hook up the phone setup page.
+pub fn players(state: &SettingsPageState) -> Rc<PlayersPageState> {
+    state.players.clone()
 }

@@ -478,11 +478,23 @@ pub fn check_pin_if(
     still_current: impl FnOnce() -> bool + 'static,
     done: impl FnOnce(device_pin::Attempt) + 'static,
 ) {
+    check_pin_with(pad, PinStore::default(), pin, still_current, done);
+}
+
+/// `check_pin_if()` against `store` - another player's PIN, on the lock
+/// screen's player picker.
+pub fn check_pin_with(
+    pad: &Rc<PinPad>,
+    store: PinStore,
+    pin: String,
+    still_current: impl FnOnce() -> bool + 'static,
+    done: impl FnOnce(device_pin::Attempt) + 'static,
+) {
     pad.set_busy(true);
     pad.set_message(&gettext("Checking\u{2026}"), false);
     let pad = pad.clone();
     device_pin::run_in_background(
-        move || PinStore::default().attempt(&pin, device_pin::now_secs()),
+        move || store.attempt(&pin, device_pin::now_secs()),
         move |attempt| {
             if !still_current() {
                 return;

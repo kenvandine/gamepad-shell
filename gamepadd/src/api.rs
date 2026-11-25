@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use zbus::interface;
+use zbus::object_server::SignalEmitter;
 
 use crate::backend::{Backend, Vendor};
 use crate::battery::Battery;
@@ -32,6 +33,7 @@ use crate::platform_profile::PlatformProfile;
 use crate::snapd_client;
 use gamepadd::device_settings::DeviceSettings;
 use gamepadd::pins::{self, PinState, PinStore};
+use gamepadd::profiles::{self, Profile, ProfileError, Registry, Role, Session};
 
 const BUS_NAME: &str = "com.ubuntu.Gamepad.Daemon";
 const OBJECT_PATH: &str = "/com/ubuntu/Gamepad/Daemon";
@@ -108,6 +110,79 @@ pub struct PowerApi {
     device_settings: DeviceSettings,
     /// Serialises read-modify-write of the device settings file.
     device_settings_lock: Arc<Mutex<()>>,
+    profiles: Registry,
+    session: Session,
+    /// Serialises every change to the profile registry.
+    profile_lock: Arc<Mutex<()>>,
+    /// The account a SwitchTo just unlocked, and when: its shell, starting
+    /// up, takes this with ConsumeUnlock instead of asking for the PIN
+    /// the player already gave on the old player's lock screen.
+    pending_unlock: Arc<Mutex<Option<(String, Instant)>>>,
+}
+
+/// How long a SwitchTo's unlock waits for the new player's shell.
+const UNLOCK_HANDOVER: Duration = Duration::from_secs(120);
+
+fn profile_error(error: ProfileError) -> zbus::fdo::Error {
+    match error {
+        ProfileError::NotFound => zbus::fdo::Error::InvalidArgs("no such profile".to_string()),
+        ProfileError::Io(error) => zbus::fdo::Error::Failed(format!("could not save the profile: {error}")),
+        ProfileError::IsOwner => zbus::fdo::Error::AccessDenied(error.to_string()),
+        other => zbus::fdo::Error::InvalidArgs(other.to_string()),
+    }
+}
+
+fn denied(what: &str) -> zbus::fdo::Error {
+    zbus::fdo::Error::AccessDenied(what.to_string())
+}
+
+/// A profile as ListProfiles sends it.
+fn profile_wire(profile: &Profile, pin: &str, active: bool) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    map.insert("id".to_string(), profile.id.clone());
+    map.insert("account".to_string(), profile.account.clone());
+    map.insert("name".to_string(), profile.name.clone());
+    map.insert("colour".to_string(), profile.colour.clone());
+    map.insert("role".to_string(), profile.role.name().to_string());
+    map.insert("created".to_string(), profile.created.to_string());
+    map.insert("avatar".to_string(), profile.avatar.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
+    map.insert("pin".to_string(), pin.to_string());
+    map.insert("active".to_string(), active.to_string());
+    map
+}
+
+/// Who is calling, as far as profiles are concerned.
+#[derive(Debug, Clone)]
+struct Caller {
+    uid: u32,
+    /// The player account, when the caller runs as one.
+    account: Option<String>,
+}
+
+impl Caller {
+    fn is_root(&self) -> bool {
+        self.uid == 0
+    }
+
+    /// The device owner (or root, for the command-line tools).
+    fn is_owner(&self) -> bool {
+        self.is_root() || self.account.as_deref() == Some(profiles::OWNER_ACCOUNT)
+    }
+
+    fn is_player(&self) -> bool {
+        self.is_root() || self.account.is_some()
+    }
+
+    /// A player may change their own profile; the owner may change anyone's.
+    fn may_edit(&self, profile: &Profile) -> bool {
+        self.is_owner() || self.account.as_deref() == Some(profile.account.as_str())
+    }
+
+    /// Only the profile's own player sets or removes its PIN (the owner
+    /// can clear it with ResetProfilePin).
+    fn owns(&self, profile: &Profile) -> bool {
+        self.is_root() || self.account.as_deref() == Some(profile.account.as_str())
+    }
 }
 
 fn check_profile(profile: &str) -> zbus::fdo::Result<()> {
@@ -127,6 +202,42 @@ fn panicked(error: tokio::task::JoinError) -> zbus::fdo::Error {
 }
 
 impl PowerApi {
+    async fn caller(&self, header: &zbus::message::Header<'_>) -> zbus::fdo::Result<Caller> {
+        let sender = header.sender().ok_or_else(|| zbus::fdo::Error::Failed("no sender".to_string()))?.to_owned();
+        let uid = zbus::fdo::DBusProxy::new(&self.conn)
+            .await
+            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?
+            .get_connection_unix_user(sender.into())
+            .await?;
+        let registry = self.profiles.clone();
+        let account = tokio::task::spawn_blocking(move || registry.account_for_uid(uid)).await.map_err(panicked)?;
+        Ok(Caller { uid, account })
+    }
+
+    async fn profile(&self, id: &str) -> zbus::fdo::Result<Profile> {
+        check_profile(id)?;
+        let (registry, id) = (self.profiles.clone(), id.to_string());
+        tokio::task::spawn_blocking(move || registry.get(&id))
+            .await
+            .map_err(panicked)?
+            .ok_or_else(|| zbus::fdo::Error::InvalidArgs("no such profile".to_string()))
+    }
+
+    /// Runs one registry change under the profile lock, off the executor.
+    async fn change_profiles<T: Send + 'static>(
+        &self,
+        change: impl FnOnce(&Registry) -> Result<T, ProfileError> + Send + 'static,
+    ) -> zbus::fdo::Result<T> {
+        let (registry, lock) = (self.profiles.clone(), self.profile_lock.clone());
+        tokio::task::spawn_blocking(move || {
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            change(&registry)
+        })
+        .await
+        .map_err(panicked)?
+        .map_err(profile_error)
+    }
+
     /// Whether `sender` gave `profile`'s right PIN within PIN_GRANT. Used
     /// up by the change it allows.
     fn take_pin_grant(&self, sender: &str, profile: &str) -> bool {
@@ -517,7 +628,12 @@ impl PowerApi {
     /// `app_store::is_removable()` before ever offering this; nothing
     /// here re-checks that, matching snapd_client::start_remove()'s own
     /// doc comment on where that policy boundary lives.
-    async fn remove_snap(&self, name: String) -> zbus::fdo::Result<String> {
+    ///
+    /// Player profiles: everyone may install, only the owner removes.
+    async fn remove_snap(&self, name: String, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<String> {
+        if !self.caller(&header).await?.is_owner() {
+            return Err(denied("only the device owner can remove apps"));
+        }
         tracing::info!(snap = name.as_str(), "Store: removing snap");
         tokio::task::spawn_blocking(move || snapd_client::start_remove(&name))
             .await
@@ -621,6 +737,9 @@ impl PowerApi {
             return Err(zbus::fdo::Error::InvalidArgs("a PIN is 4-8 digits".to_string()));
         }
         let sender = sender_name(&header)?;
+        if !self.caller(&header).await?.owns(&self.profile(&profile).await?) {
+            return Err(denied("only that player can set their PIN"));
+        }
         let (store, lock) = (self.pins.clone(), self.pin_lock.clone());
         let state = {
             let (store, profile) = (store.clone(), profile.clone());
@@ -649,6 +768,9 @@ impl PowerApi {
     async fn clear_pin(&self, profile: String, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<()> {
         check_profile(&profile)?;
         let sender = sender_name(&header)?;
+        if !self.caller(&header).await?.owns(&self.profile(&profile).await?) {
+            return Err(denied("only that player can remove their PIN"));
+        }
         let (store, lock) = (self.pins.clone(), self.pin_lock.clone());
         let state = {
             let (store, profile) = (store.clone(), profile.clone());
@@ -674,8 +796,17 @@ impl PowerApi {
     /// Only into a profile with no PIN here: returns false, changing
     /// nothing, when one is already set (the caller should then drop its
     /// old copy anyway).
-    async fn import_pin(&self, profile: String, record: String, lockout: String) -> zbus::fdo::Result<bool> {
+    async fn import_pin(
+        &self,
+        profile: String,
+        record: String,
+        lockout: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> zbus::fdo::Result<bool> {
         check_profile(&profile)?;
+        if !self.caller(&header).await?.owns(&self.profile(&profile).await?) {
+            return Err(denied("only that player's shell can hand over their PIN"));
+        }
         if record.len() > 4096 || lockout.len() > 4096 {
             return Err(zbus::fdo::Error::InvalidArgs("record too long".to_string()));
         }
@@ -697,6 +828,243 @@ impl PowerApi {
             Err(pins::ImportError::Io(error)) => Err(zbus::fdo::Error::Failed(format!("could not save the PIN: {error}"))),
         }
     }
+    // ------------------------------------------------------------------
+    // Player profiles (see profiles.rs). Everyone's shell may list them;
+    // a player edits their own profile, the owner edits anyone's and is
+    // the only one who adds or removes them.
+
+    /// Every profile, owner first. Each is a dict with: id, account,
+    /// name, colour, role ("owner"/"player"), created, avatar (a path,
+    /// or "" for none), pin ("none"/"set"/"damaged") and active
+    /// ("true" for whoever is playing now).
+    async fn list_profiles(&self) -> zbus::fdo::Result<Vec<HashMap<String, String>>> {
+        let (registry, store, session) = (self.profiles.clone(), self.pins.clone(), self.session.clone());
+        tokio::task::spawn_blocking(move || {
+            let active = session.active_account();
+            registry
+                .list()
+                .iter()
+                .map(|p| profile_wire(p, store.state(&p.id).name(), p.account == active))
+                .collect()
+        })
+        .await
+        .map_err(panicked)
+    }
+
+    /// The calling account's profile id, or "" when it has none.
+    async fn caller_profile(&self, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<String> {
+        let Some(account) = self.caller(&header).await?.account else { return Ok(String::new()) };
+        let registry = self.profiles.clone();
+        Ok(tokio::task::spawn_blocking(move || registry.by_account(&account).map(|p| p.id))
+            .await
+            .map_err(panicked)?
+            .unwrap_or_default())
+    }
+
+    /// The colours a profile can have.
+    #[zbus(property)]
+    fn profile_colours(&self) -> Vec<String> {
+        profiles::COLOURS.iter().map(|c| c.to_string()).collect()
+    }
+
+    /// Adds a player in the next free account. Owner only. Returns the
+    /// new profile's id.
+    async fn create_profile(
+        &self,
+        name: String,
+        colour: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<String> {
+        if !self.caller(&header).await?.is_owner() {
+            return Err(denied("only the device owner can add players"));
+        }
+        let profile = self.change_profiles(move |r| r.create(&name, &colour)).await?;
+        tracing::info!(id = profile.id.as_str(), account = profile.account.as_str(), "added a player profile");
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(profile.id)
+    }
+
+    async fn rename_profile(
+        &self,
+        id: String,
+        name: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        if !self.caller(&header).await?.may_edit(&self.profile(&id).await?) {
+            return Err(denied("not your profile"));
+        }
+        self.change_profiles(move |r| r.rename(&id, &name)).await?;
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(())
+    }
+
+    async fn set_profile_colour(
+        &self,
+        id: String,
+        colour: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        if !self.caller(&header).await?.may_edit(&self.profile(&id).await?) {
+            return Err(denied("not your profile"));
+        }
+        self.change_profiles(move |r| r.set_colour(&id, &colour)).await?;
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(())
+    }
+
+    /// Sets the profile's photo: PNG bytes, at most 2 MB. Empty clears it.
+    async fn set_profile_avatar(
+        &self,
+        id: String,
+        png: Vec<u8>,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        if !self.caller(&header).await?.may_edit(&self.profile(&id).await?) {
+            return Err(denied("not your profile"));
+        }
+        if png.is_empty() {
+            self.change_profiles(move |r| r.clear_avatar(&id)).await?;
+        } else {
+            self.change_profiles(move |r| r.set_avatar(&id, &png)).await?;
+        }
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(())
+    }
+
+    /// Removes a player: their profile, PIN, and everything in their
+    /// account (games' saves, sign-ins, settings). Owner only; never the
+    /// owner's own profile, nor whoever is playing right now.
+    async fn delete_profile(
+        &self,
+        id: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        if !self.caller(&header).await?.is_owner() {
+            return Err(denied("only the device owner can remove players"));
+        }
+        let profile = self.profile(&id).await?;
+        if profile.role == Role::Owner {
+            return Err(denied("the owner's profile can't be removed"));
+        }
+        let session = self.session.clone();
+        if profile.account == session.active_account() || session.pending_switch().as_deref() == Some(profile.account.as_str()) {
+            return Err(denied("switch to another player first"));
+        }
+        let store = self.pins.clone();
+        let account = self
+            .change_profiles(move |r| {
+                let gone = r.delete(&id)?;
+                if let Err(error) = store.remove(&gone.id) {
+                    tracing::warn!(%error, "could not remove the PIN of a removed profile");
+                }
+                session.request_wipe(&gone.account)?;
+                Ok(gone.account)
+            })
+            .await?;
+        tracing::info!(account = account.as_str(), "removed a player profile; wiping its account");
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(())
+    }
+
+    /// Clears another player's PIN, for when they've forgotten it. Owner
+    /// only, and not the owner's own (that needs the current PIN, or
+    /// `sudo gamepad-shell.reset-pin`).
+    async fn reset_profile_pin(
+        &self,
+        id: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        if !self.caller(&header).await?.is_owner() {
+            return Err(denied("only the device owner can reset a player's PIN"));
+        }
+        let profile = self.profile(&id).await?;
+        if profile.role == Role::Owner {
+            return Err(denied("the owner's own PIN can't be reset this way"));
+        }
+        let (store, lock) = (self.pins.clone(), self.pin_lock.clone());
+        tokio::task::spawn_blocking(move || {
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            store.remove(&id)
+        })
+        .await
+        .map_err(panicked)?
+        .map_err(|error| zbus::fdo::Error::Failed(format!("could not remove the PIN: {error}")))?;
+        tracing::info!(profile = profile.id.as_str(), "owner reset a player's PIN");
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(())
+    }
+
+    /// The profile playing now.
+    async fn active_profile(&self) -> zbus::fdo::Result<String> {
+        let (registry, session) = (self.profiles.clone(), self.session.clone());
+        tokio::task::spawn_blocking(move || registry.by_account(&session.active_account()).map(|p| p.id).unwrap_or_default())
+            .await
+            .map_err(panicked)
+    }
+
+    /// Hands the device to another player: ends the current player's
+    /// session and starts theirs. A profile with a PIN needs it given
+    /// to CheckPin by the same caller first. The new player's shell
+    /// starts unlocked (see ConsumeUnlock).
+    async fn switch_to(
+        &self,
+        id: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        let sender = sender_name(&header)?;
+        if !self.caller(&header).await?.is_player() {
+            return Err(denied("not a player account"));
+        }
+        let profile = self.profile(&id).await?;
+        let state = {
+            let (store, id) = (self.pins.clone(), id.clone());
+            tokio::task::spawn_blocking(move || store.state(&id)).await.map_err(panicked)?
+        };
+        let allowed = match state {
+            PinState::NotSet => true,
+            PinState::Set(_) => self.take_pin_grant(&sender, &id),
+            PinState::Damaged => false,
+        };
+        if !allowed {
+            return Err(denied("give this player's PIN to CheckPin first"));
+        }
+        *self.pending_unlock.lock().unwrap_or_else(|e| e.into_inner()) = Some((profile.account.clone(), Instant::now()));
+        let (session, account) = (self.session.clone(), profile.account.clone());
+        tokio::task::spawn_blocking(move || session.request_switch(&account))
+            .await
+            .map_err(panicked)?
+            .map_err(|error| zbus::fdo::Error::Failed(format!("could not ask for the switch: {error}")))?;
+        tracing::info!(profile = id.as_str(), account = profile.account.as_str(), "switching player");
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(())
+    }
+
+    /// Asked once by a shell as it starts: true when a SwitchTo in the
+    /// last two minutes unlocked this caller's account, so it can skip
+    /// its lock screen. Used up by the asking.
+    async fn consume_unlock(&self, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<bool> {
+        let Some(account) = self.caller(&header).await?.account else { return Ok(false) };
+        let mut pending = self.pending_unlock.lock().unwrap_or_else(|e| e.into_inner());
+        match pending.as_ref() {
+            Some((unlocked, at)) if *unlocked == account && at.elapsed() < UNLOCK_HANDOVER => {
+                *pending = None;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// Sent after any change to the profiles or who is playing.
+    #[zbus(signal)]
+    async fn profiles_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
     // ------------------------------------------------------------------
     // Device-wide settings (see device_settings.rs): the shell reads the
     // file itself; writes come through here, since it is root's.
@@ -762,6 +1130,11 @@ pub async fn run(conn: zbus::Connection) {
     let device_settings = DeviceSettings::system();
     tracing::info!(path = %device_settings.path().display(), "device settings");
     let device_settings_lock = Arc::new(Mutex::new(()));
+    let profile_registry = Registry::system();
+    tracing::info!(dir = %profile_registry.dir().display(), "player profiles");
+    let session = Session::system();
+    let profile_lock = Arc::new(Mutex::new(()));
+    let pending_unlock = Arc::new(Mutex::new(None));
 
     loop {
         let api = PowerApi {
@@ -782,6 +1155,10 @@ pub async fn run(conn: zbus::Connection) {
             pin_grants: pin_grants.clone(),
             device_settings: device_settings.clone(),
             device_settings_lock: device_settings_lock.clone(),
+            profiles: profile_registry.clone(),
+            session: session.clone(),
+            profile_lock: profile_lock.clone(),
+            pending_unlock: pending_unlock.clone(),
         };
         match register(&conn, api).await {
             Ok(()) => break,

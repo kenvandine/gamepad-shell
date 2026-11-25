@@ -1757,3 +1757,79 @@ window.volume-osd {
 window.edge-gesture-overlay {
   background-color: transparent;
 }
+
+/* ------------------------------------------------------ player profiles */
+
+.profile-avatar {
+  border-radius: 999px;
+  color: #FFFFFF;
+}
+
+.profile-avatar-initial {
+  font-weight: 700;
+}
+
+.profile-colour-blue { background-color: #3A7BD5; }
+.profile-colour-green { background-color: #3E9B5F; }
+.profile-colour-orange { background-color: #E95420; }
+.profile-colour-purple { background-color: #8A4FBF; }
+.profile-colour-red { background-color: #C7323B; }
+.profile-colour-teal { background-color: #1F8C8C; }
+.profile-colour-pink { background-color: #D2558F; }
+.profile-colour-yellow { background-color: #C99A00; }
+
+button.profile-colour-button {
+  color: #FFFFFF;
+}
+
+.profile-row-name {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.profile-detail-name {
+  font-size: 26px;
+  font-weight: 600;
+}
+
+button.destructive-row label {
+  color: @ubuntu_orange_bright;
+}
+
+.lock-players {
+  margin-bottom: 6px;
+}
+
+.lock-player {
+  padding: 8px;
+  border-radius: 16px;
+  border: 3px solid transparent;
+  opacity: 0.55;
+}
+
+.lock-player.selected {
+  border-color: @ubuntu_orange_bright;
+  background-color: alpha(@ubuntu_orange, 0.20);
+  opacity: 1;
+}
+
+.lock-player-name {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+button.lock-play-button {
+  font-size: 22px;
+  font-weight: 600;
+  padding: 14px 36px;
+  border-radius: 14px;
+  border: 3px solid transparent;
+  background-color: alpha(#FFFFFF, 0.10);
+}
+
+button.lock-play-button:focus,
+button.lock-play-button:focus-visible {
+  border-color: @ubuntu_orange_bright;
+  background-color: alpha(@ubuntu_orange, 0.35);
+  outline: none;
+}

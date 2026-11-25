@@ -2136,3 +2136,189 @@ msgstr "{timezone} — {state}"
 #, rust-format
 msgid "Network Time: {state}"
 msgstr "Hora de red: {state}"
+
+#: shell/src/lock_screen.rs
+msgctxt "hint bar"
+msgid "Next player"
+msgstr "Siguiente jugador"
+
+#: shell/src/lock_screen.rs
+msgid "Keep playing"
+msgstr "Seguir jugando"
+
+#: shell/src/lock_screen.rs
+#, rust-format
+msgid "Play as {name}"
+msgstr "Jugar como {name}"
+
+#: shell/src/lock_screen.rs
+#, rust-format
+msgid "Enter {name}'s PIN"
+msgstr "Introduce el PIN de {name}"
+
+#: shell/src/lock_screen.rs
+msgid "This player's PIN can't be read. The device owner can remove it in Settings > Players."
+msgstr "No se puede leer el PIN de este jugador. El propietario del dispositivo puede quitarlo en Ajustes > Jugadores."
+
+#: shell/src/lock_screen.rs
+#, rust-format
+msgid "Switching to {name}…"
+msgstr "Cambiando a {name}…"
+
+#: shell/src/lock_screen.rs
+msgid "Couldn't switch players. Try again in a moment."
+msgstr "No se pudo cambiar de jugador. Inténtalo de nuevo en un momento."
+
+#: shell/src/main.rs
+msgid "Switch Player"
+msgstr "Cambiar de jugador"
+
+#: shell/src/settings_ui.rs
+msgid "Players"
+msgstr "Jugadores"
+
+#: shell/src/settings_players_ui.rs
+msgctxt "profile colour"
+msgid "Blue"
+msgstr "Azul"
+
+#: shell/src/settings_players_ui.rs
+msgctxt "profile colour"
+msgid "Green"
+msgstr "Verde"
+
+#: shell/src/settings_players_ui.rs
+msgctxt "profile colour"
+msgid "Orange"
+msgstr "Naranja"
+
+#: shell/src/settings_players_ui.rs
+msgctxt "profile colour"
+msgid "Purple"
+msgstr "Morado"
+
+#: shell/src/settings_players_ui.rs
+msgctxt "profile colour"
+msgid "Red"
+msgstr "Rojo"
+
+#: shell/src/settings_players_ui.rs
+msgctxt "profile colour"
+msgid "Teal"
+msgstr "Verde azulado"
+
+#: shell/src/settings_players_ui.rs
+msgctxt "profile colour"
+msgid "Pink"
+msgstr "Rosa"
+
+#: shell/src/settings_players_ui.rs
+msgctxt "profile colour"
+msgid "Yellow"
+msgstr "Amarillo"
+
+#: shell/src/settings_players_ui.rs
+msgid "Owner"
+msgstr "Propietario"
+
+#: shell/src/settings_players_ui.rs
+msgid "You"
+msgstr "Tú"
+
+#: shell/src/settings_players_ui.rs
+msgid "Playing now"
+msgstr "Jugando ahora"
+
+#: shell/src/settings_players_ui.rs
+msgid "No PIN"
+msgstr "Sin PIN"
+
+#: shell/src/settings_players_ui.rs
+msgid "PIN set"
+msgstr "PIN configurado"
+
+#: shell/src/settings_players_ui.rs
+msgid "Players aren't available right now."
+msgstr "Los jugadores no están disponibles ahora."
+
+#: shell/src/settings_players_ui.rs
+msgid "Each player has their own games' saves, sign-ins and settings, and their own PIN. Switch players from the power menu or the lock screen."
+msgstr "Cada jugador tiene sus propias partidas guardadas, inicios de sesión, ajustes y su propio PIN. Cambia de jugador desde el menú de apagado o la pantalla de bloqueo."
+
+#: shell/src/settings_players_ui.rs
+msgid "Each player has their own games' saves, sign-ins and settings, and their own PIN. Only the device owner can add or remove players."
+msgstr "Cada jugador tiene sus propias partidas guardadas, inicios de sesión, ajustes y su propio PIN. Solo el propietario del dispositivo puede añadir o quitar jugadores."
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "Remove {name}"
+msgstr "Quitar a {name}"
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "Color: {name}"
+msgstr "Color: {name}"
+
+#: shell/src/settings_players_ui.rs
+msgid "Add a player"
+msgstr "Añadir un jugador"
+
+#: shell/src/settings_players_ui.rs
+msgid "Edit player"
+msgstr "Editar jugador"
+
+#: shell/src/settings_players_ui.rs
+msgid "Add player"
+msgstr "Añadir jugador"
+
+#: shell/src/settings_players_ui.rs
+msgid "Type a name first."
+msgstr "Escribe primero un nombre."
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "Couldn't save: {name}"
+msgstr "No se pudo guardar: {name}"
+
+#: shell/src/settings_players_ui.rs
+msgid "PIN removed. They can choose a new one in Settings > Security."
+msgstr "PIN quitado. Puede elegir uno nuevo en Ajustes > Seguridad."
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "Couldn't remove the PIN: {name}"
+msgstr "No se pudo quitar el PIN: {name}"
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "Remove {name} from this device? Everything in their account goes with them: games' saves, sign-ins and settings. Games everyone shares stay installed."
+msgstr "¿Quitar a {name} de este dispositivo? Se borra todo lo de su cuenta: partidas guardadas, inicios de sesión y ajustes. Los juegos compartidos siguen instalados."
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "Couldn't remove this player: {name}"
+msgstr "No se pudo quitar a este jugador: {name}"
+
+#: shell/src/settings_players_ui.rs
+msgid "Change name and color"
+msgstr "Cambiar nombre y color"
+
+#: shell/src/settings_players_ui.rs
+msgid "Add a photo and more from a phone"
+msgstr "Añadir una foto y más desde un móvil"
+
+#: shell/src/settings_players_ui.rs
+msgid "Remove their PIN"
+msgstr "Quitar su PIN"
+
+#: shell/src/settings_players_ui.rs
+msgid "Name"
+msgstr "Nombre"
+
+#: shell/src/settings_players_ui.rs
+msgid "Remove player"
+msgstr "Quitar jugador"
+
+#: shell/src/settings_players_ui.rs
+msgid "Save"
+msgstr "Guardar"

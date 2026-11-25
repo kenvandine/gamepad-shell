@@ -22,6 +22,7 @@ shell/src/settings_keyboard_ui.rs
 shell/src/settings_language_ui.rs
 shell/src/settings_network_ui.rs
 shell/src/settings_perf_ui.rs
+shell/src/settings_players_ui.rs
 shell/src/settings_security_ui.rs
 shell/src/settings_time_ui.rs
 shell/src/settings_ui.rs

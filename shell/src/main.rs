@@ -223,6 +223,7 @@ struct ShellState {
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     lock_button: gtk::Button,
+    switch_button: gtk::Button,
     reboot_button: gtk::Button,
     switcher_strip: gtk::Box,
     switcher_scroller: gtk::Widget,
@@ -754,6 +755,7 @@ fn activate_main_ui(app: &adw::Application) {
         power_button: overlay.power_button,
         power_popover: overlay.power_popover,
         lock_button: overlay.lock_button,
+        switch_button: overlay.switch_button,
         reboot_button: overlay.reboot_button,
         switcher_strip: overlay.switcher_strip,
         switcher_scroller: overlay.switcher_scroller,
@@ -872,6 +874,18 @@ fn activate_main_ui(app: &adw::Application) {
             lock_device(&lock_state);
         });
     }
+    {
+        let switch_state = state.clone();
+        state.switch_button.connect_clicked(move |_| {
+            switch_state.power_popover.popdown();
+            if switch_state.lock.open_switcher() {
+                if let Some(oobe) = switch_state.oobe.borrow().as_ref() {
+                    oobe.set_suspended(true);
+                }
+                enter_modal(&switch_state);
+            }
+        });
+    }
 
     {
         let power_popover = state.power_popover.clone();
@@ -971,7 +985,13 @@ fn wire_modals(state: &Rc<ShellState>) {
         oobe.start();
     }
 
-    lock_device(state);
+    // Just handed the device over from another player's lock screen,
+    // with this player's PIN: start unlocked (see profiles.rs).
+    if gp_shell::profiles::consume_unlock() {
+        tracing::info!("started by a player switch; skipping the lock screen");
+    } else {
+        lock_device(state);
+    }
 
     let weak = Rc::downgrade(state);
     let watcher = power::SleepWatcher::new(move |going_down| {
@@ -1013,6 +1033,7 @@ fn lock_device(state: &Rc<ShellState>) -> bool {
 fn open_power_popover(state: &Rc<ShellState>) {
     let can_lock = gp_shell::device_pin::PinStore::default().is_set();
     state.lock_button.set_visible(can_lock);
+    state.switch_button.set_visible(lock_screen::LockScreen::can_switch());
     state.power_popover.popup();
     if can_lock {
         state.lock_button.grab_focus();
@@ -4364,6 +4385,7 @@ struct TopBar {
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     lock_button: gtk::Button,
+    switch_button: gtk::Button,
     reboot_button: gtk::Button,
 }
 
@@ -4471,6 +4493,12 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     let lock_button = build_power_option_button("system-lock-screen-symbolic", &gettext("Lock Device"));
     lock_button.set_visible(false);
     popover_box.append(&lock_button);
+
+    // Only shown with more than one player profile; wired up next to
+    // lock_button.
+    let switch_button = build_power_option_button("avatar-default-symbolic", &gettext("Switch Player"));
+    switch_button.set_visible(false);
+    popover_box.append(&switch_button);
 
     let reboot_button = build_power_option_button("system-reboot-symbolic", &gettext("Restart"));
     popover_box.append(&reboot_button);
@@ -4630,6 +4658,7 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
         power_button,
         power_popover,
         lock_button,
+        switch_button,
         reboot_button,
     }
 }
@@ -4727,6 +4756,7 @@ struct OverlayWindow {
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     lock_button: gtk::Button,
+    switch_button: gtk::Button,
     reboot_button: gtk::Button,
     app_buttons: Vec<(gtk::Button, String, gtk::Label)>,
     switcher_strip: gtk::Box,
@@ -4894,6 +4924,7 @@ fn build_overlay_window(
         power_button: top_bar.power_button,
         power_popover: top_bar.power_popover,
         lock_button: top_bar.lock_button,
+        switch_button: top_bar.switch_button,
         reboot_button: top_bar.reboot_button,
         app_buttons: home.app_buttons,
         switcher_strip: switcher.strip,
