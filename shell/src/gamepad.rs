@@ -24,6 +24,11 @@ use crate::device_profile::{self, DeviceProfile, LayoutFamily};
 
 const DEVICE_DIR: &str = "/dev/input";
 
+/// How often, and how many times, a hotplugged node that is not openable
+/// yet is retried - see `Runtime::unopenable`. About 10 seconds in total.
+const OPEN_RETRY_INTERVAL: Duration = Duration::from_millis(250);
+const MAX_OPEN_RETRIES: u32 = 40;
+
 /// Directional auto-repeat, tuned to feel like a console UI rather than a
 /// text cursor: deliberate first step, brisk once you are holding it.
 const REPEAT_DELAY: Duration = Duration::from_millis(380);
@@ -809,6 +814,12 @@ struct Runtime {
     /// or CREATE events so that a device replugged at the same path is
     /// retried without invalidating the whole cache.
     skipped: HashSet<PathBuf>,
+    /// Paths that could not be opened yet, with the number of scans that
+    /// failed. A freshly created node is briefly unopenable until udev has
+    /// applied its permissions and snapd its device-cgroup rules; treating
+    /// that as "not a gamepad" would drop a hotplugged controller for good,
+    /// so these are retried (see `OPEN_RETRY_INTERVAL`) before giving up.
+    unopenable: HashMap<PathBuf, u32>,
     /// Every loaded device profile - see `device_profile::load_profiles()`.
     profiles: Vec<Arc<DeviceProfile>>,
     /// The host machine's own DMI strings, read once at startup - a
@@ -830,6 +841,7 @@ impl Runtime {
             keyboards: HashMap::new(),
             aux_hid: HashMap::new(),
             skipped: HashSet::new(),
+            unopenable: HashMap::new(),
             profiles,
             dmi_vendor,
             dmi_product,
@@ -884,6 +896,18 @@ impl Runtime {
                 continue;
             }
 
+            if let Err(error) = std::fs::File::open(&path) {
+                let attempts = self.unopenable.entry(path.clone()).or_insert(0);
+                *attempts += 1;
+                if *attempts > MAX_OPEN_RETRIES {
+                    tracing::warn!(path = %path.display(), %error, "input device never became openable; ignoring it");
+                    self.unopenable.remove(&path);
+                    self.skipped.insert(path);
+                }
+                continue;
+            }
+            self.unopenable.remove(&path);
+
             if let Some(mut state) = try_open_device(&path, &self.profiles, self.dmi_vendor.as_deref(), self.dmi_product.as_deref()) {
                 if self.grabbed {
                     let _ = state.device.grab();
@@ -929,6 +953,7 @@ impl Runtime {
         // Remove from skipped too: if the device reconnects at the same
         // path we want to re-check it rather than permanently ignoring it.
         self.skipped.remove(path);
+        self.unopenable.remove(path);
 
         if self.devices.remove(path).is_none() {
             return;
@@ -1219,6 +1244,7 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
     }
 
     let mut last_pump_tick = Instant::now();
+    let mut last_open_retry = Instant::now();
 
     loop {
         while let Ok(command) = commands.try_recv() {
@@ -1298,6 +1324,7 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
                         // device reconnected at the same eventN number is
                         // retried on the next scan.
                         runtime.skipped.remove(path);
+                        runtime.unopenable.remove(path);
                         // For DELETE events on tracked devices, proactively
                         // clean up rather than waiting for the fd to signal
                         // disconnect on the next readable wakeup.
@@ -1306,8 +1333,14 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
                         }
                     }
                     runtime.scan(&events);
+                    last_open_retry = Instant::now();
                 }
             }
+        }
+
+        if !runtime.unopenable.is_empty() && last_open_retry.elapsed() >= OPEN_RETRY_INTERVAL {
+            last_open_retry = Instant::now();
+            runtime.scan(&events);
         }
 
         // Handle keyboard (volume-key) events before gamepad events so
