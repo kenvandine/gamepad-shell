@@ -20,14 +20,9 @@
 
 # --- Games and game stores -------------------------------------------
 steam_steam
-steam
-com.valvesoftware.Steam
-net.lutris.Lutris
-com.heroicgameslauncher.hgl
-org.libretro.RetroArch
-io.github.hmlendea.geforcenow-electron
-gamepad-2048_gamepad-2048
-org.gnome.TwentyFortyEight
+potluck_potluck
+graveyard-hollow_graveyard-hollow
+verdigris-protocol_verdigris-protocol
 
 # --- Media -----------------------------------------------------------
 org.gnome.Totem

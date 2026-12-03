@@ -291,7 +291,9 @@ cat > /target/etc/xdg/gamepad-shell/apps.list <<'EOF'
 # Gamepad Shell - curated application list
 # OEM default library. Edit and the launcher reloads on the fly.
 steam_steam
-org.gnome.TwentyFortyEight
+potluck_potluck
+graveyard-hollow_graveyard-hollow
+verdigris-protocol_verdigris-protocol
 EOF
 
 # Override Steam desktop file for Deck mode.
