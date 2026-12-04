@@ -1037,6 +1037,18 @@ fn wire_modals(state: &Rc<ShellState>) {
             // Covers a suspend the lock screen somehow missed going
             // down (e.g. no inhibitor could be taken).
             lock_device(&state);
+            // A controller wake-up press is consumed by the resume itself
+            // (and the pad re-enumerates), so no input event ever reaches
+            // Mir to un-blank the display. Nudge it ourselves, repeating
+            // briefly since the outputs may still be coming back.
+            for delay_ms in [0, 400, 1200] {
+                let weak = Rc::downgrade(&state);
+                glib::source::timeout_add_local_once(Duration::from_millis(delay_ms), move || {
+                    if let Some(state) = weak.upgrade() {
+                        wake_display(&state);
+                    }
+                });
+            }
             return;
         }
         lock_device(&state);
