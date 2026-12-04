@@ -4292,23 +4292,7 @@ fn build_app_card(
     card_box.append(&pin_badge);
     card_box.append(&running_badge);
 
-    // Focus tip: a small name pill pinned to the top of the tile, shown
-    // only while the card is focused (see button.app-card .app-tip in
-    // style.css). Replaces the native GTK tooltip, which appeared late
-    // and landed on top of the icon.
-    let tip = gtk::Label::new(Some(&app.name()));
-    tip.add_css_class("app-tip");
-    tip.set_halign(gtk::Align::Center);
-    tip.set_valign(gtk::Align::Start);
-    tip.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    tip.set_max_width_chars(24);
-    tip.set_can_target(false);
-
-    let overlay = gtk::Overlay::new();
-    overlay.set_child(Some(&card_box));
-    overlay.add_overlay(&tip);
-
-    button.set_child(Some(&overlay));
+    button.set_child(Some(&card_box));
     button.add_css_class("app-card");
     button.set_size_request(metrics.card_width, -1);
 
