@@ -24,7 +24,7 @@
 // the right PIN for another player (or A on "Play as ..." for a player
 // with no PIN) asks gamepadd to hand the device over, which ends this
 // session and starts theirs, already unlocked. main.rs also opens it
-// from the power menu's "Switch player", where B goes back.
+// from the top bar's player button, where B goes back.
 //
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -232,7 +232,7 @@ impl LockScreen {
         true
     }
 
-    /// The power menu's "Switch player": the same screen, with the next
+    /// The top bar's player button: the same screen, with the next
     /// player picked and B to go back. `false` with only one player.
     pub fn open_switcher(self: &Rc<Self>) -> bool {
         if profiles::list().len() < 2 {
@@ -241,11 +241,6 @@ impl LockScreen {
         self.cancellable.set(true);
         self.show(Some(1));
         true
-    }
-
-    /// Whether to offer "Switch player" at all.
-    pub fn can_switch() -> bool {
-        profiles::list().len() >= 2
     }
 
     /// `offset`: which player to pick, counted on from this account's own.

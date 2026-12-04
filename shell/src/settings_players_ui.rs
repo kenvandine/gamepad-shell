@@ -185,7 +185,7 @@ fn refresh(state: &Rc<PlayersPageState>) {
     }
     let owner = i_am_owner(state);
     state.list_status.set_text(&if owner {
-        gettext("Each player has their own games' saves, sign-ins and settings, and their own PIN. Switch players from the power menu or the lock screen.")
+        gettext("Each player has their own games' saves, sign-ins and settings, and their own PIN. Switch players from the player button in the top bar or the lock screen.")
     } else {
         gettext("Each player has their own games' saves, sign-ins and settings, and their own PIN. Only the device owner can add or remove players.")
     });

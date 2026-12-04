@@ -57,8 +57,8 @@ gamepadd checks the caller's uid on every call:
 
 On the lock screen, LB/RB picks a player. The right PIN for your own
 player unlocks as before; the right PIN for someone else, or A on "Play
-as ..." for a player with no PIN, calls `SwitchTo`. The power menu's
-**Switch Player** opens the same screen with B to go back.
+as ..." for a player with no PIN, calls `SwitchTo`. The player
+button in the top bar (avatar and name, shown with several players) opens the same screen with B to go back.
 
 `SwitchTo` writes the account name to
 `/var/snap/gamepad-shell/common/session/switch-request`. A `.path` unit

@@ -226,7 +226,7 @@ struct ShellState {
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     lock_button: gtk::Button,
-    switch_button: gtk::Button,
+    player_button: gtk::Button,
     reboot_button: gtk::Button,
     switcher_strip: gtk::Box,
     switcher_scroller: gtk::Widget,
@@ -770,7 +770,7 @@ fn activate_main_ui(app: &adw::Application) {
         power_button: overlay.power_button,
         power_popover: overlay.power_popover,
         lock_button: overlay.lock_button,
-        switch_button: overlay.switch_button,
+        player_button: overlay.player_button,
         reboot_button: overlay.reboot_button,
         switcher_strip: overlay.switcher_strip,
         switcher_scroller: overlay.switcher_scroller,
@@ -894,8 +894,7 @@ fn activate_main_ui(app: &adw::Application) {
     }
     {
         let switch_state = state.clone();
-        state.switch_button.connect_clicked(move |_| {
-            switch_state.power_popover.popdown();
+        state.player_button.connect_clicked(move |_| {
             if switch_state.lock.open_switcher() {
                 if let Some(oobe) = switch_state.oobe.borrow().as_ref() {
                     oobe.set_suspended(true);
@@ -1072,7 +1071,6 @@ fn lock_device(state: &Rc<ShellState>) -> bool {
 fn open_power_popover(state: &Rc<ShellState>) {
     let can_lock = gp_shell::device_pin::PinStore::default().is_set();
     state.lock_button.set_visible(can_lock);
-    state.switch_button.set_visible(lock_screen::LockScreen::can_switch());
     state.power_popover.popup();
     if can_lock {
         state.lock_button.grab_focus();
@@ -2240,11 +2238,27 @@ fn navigate(state: &Rc<ShellState>, direction: gtk::DirectionType) {
 
     let focus = gtk::prelude::GtkWindowExt::focus(&state.overlay_window);
 
-    // Left-to-right chain across the whole top bar: Volume, Settings,
-    // Power - matching their visual order (Volume sits in the status
-    // area, to the left of Settings/Power).
-    if same_widget(focus.as_ref(), Some(state.volume_button.upcast_ref())) {
+    // Left-to-right chain across the whole top bar: Player, Volume,
+    // Settings, Power - matching their visual order (Volume sits in the
+    // status area, to the left of Settings/Power; Player is hidden with
+    // a single player, like Volume without PipeWire).
+    if same_widget(focus.as_ref(), Some(state.player_button.upcast_ref())) {
         if direction == gtk::DirectionType::Right {
+            if state.volume_button.is_visible() {
+                state.volume_button.grab_focus();
+            } else {
+                state.settings_button.grab_focus();
+            }
+        } else if direction == gtk::DirectionType::Down {
+            focus_first_app(state);
+        }
+        return;
+    }
+
+    if same_widget(focus.as_ref(), Some(state.volume_button.upcast_ref())) {
+        if direction == gtk::DirectionType::Left && state.player_button.is_visible() {
+            state.player_button.grab_focus();
+        } else if direction == gtk::DirectionType::Right {
             state.settings_button.grab_focus();
         } else if direction == gtk::DirectionType::Down {
             focus_first_app(state);
@@ -2260,6 +2274,8 @@ fn navigate(state: &Rc<ShellState>, direction: gtk::DirectionType) {
         // would silently strand focus on the very first Left press.
         if direction == gtk::DirectionType::Left && state.volume_button.is_visible() {
             state.volume_button.grab_focus();
+        } else if direction == gtk::DirectionType::Left && state.player_button.is_visible() {
+            state.player_button.grab_focus();
         } else if direction == gtk::DirectionType::Right {
             state.power_button.grab_focus();
         } else if direction == gtk::DirectionType::Down {
@@ -4480,7 +4496,7 @@ struct TopBar {
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     lock_button: gtk::Button,
-    switch_button: gtk::Button,
+    player_button: gtk::Button,
     reboot_button: gtk::Button,
 }
 
@@ -4513,16 +4529,14 @@ fn build_volume_step_button(icon_name: &str, tooltip: &str) -> gtk::Button {
     button
 }
 
-/// Fills the top bar's player chip with this account's avatar and name,
-/// or hides it on a single-player device.
-fn refresh_player_chip(chip: &gtk::Box) {
-    while let Some(child) = chip.first_child() {
-        chip.remove(&child);
-    }
+/// Fills the top bar's player button with this account's avatar and
+/// name, or hides it on a single-player device.
+fn refresh_player_button(button: &gtk::Button) {
+    let chip = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let all = gp_shell::profiles::list();
     let me = all.iter().find(|p| p.is_me());
     let Some(me) = me.filter(|_| all.len() > 1) else {
-        chip.set_visible(false);
+        button.set_visible(false);
         return;
     };
     chip.append(&gp_shell::profiles::avatar(me, 28));
@@ -4531,8 +4545,9 @@ fn refresh_player_chip(chip: &gtk::Box) {
     name.set_max_width_chars(12);
     name.set_ellipsize(gtk::pango::EllipsizeMode::End);
     chip.append(&name);
-    chip.set_tooltip_text(Some(&gettext("Playing as {name}").replace("{name}", &me.name)));
-    chip.set_visible(true);
+    button.set_child(Some(&chip));
+    button.set_tooltip_text(Some(&gettext("Playing as {name}. Switch player").replace("{name}", &me.name)));
+    button.set_visible(true);
 }
 
 fn build_top_bar(catalog: &AppCatalog) -> TopBar {
@@ -4568,15 +4583,17 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     let end_box = gtk::Box::new(gtk::Orientation::Horizontal, 16);
 
     // Who is playing, shown only while there is more than one player.
-    let player_chip = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    player_chip.add_css_class("top-bar-player");
-    player_chip.set_valign(gtk::Align::Center);
-    refresh_player_chip(&player_chip);
+    // Activating it opens the player switcher (wired up in
+    // activate_main_ui(), since that needs ShellState).
+    let player_button = gtk::Button::new();
+    player_button.add_css_class("top-bar-player");
+    player_button.set_valign(gtk::Align::Center);
+    refresh_player_button(&player_button);
     {
-        let chip = player_chip.clone();
-        gp_shell::profiles::connect_changed(move || refresh_player_chip(&chip));
+        let button = player_button.clone();
+        gp_shell::profiles::connect_changed(move || refresh_player_button(&button));
     }
-    end_box.append(&player_chip);
+    end_box.append(&player_button);
 
     let status = status_ui::build_status_widget();
     end_box.append(&status.widget);
@@ -4621,12 +4638,6 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     let lock_button = build_power_option_button("system-lock-screen-symbolic", &gettext("Lock Device"));
     lock_button.set_visible(false);
     popover_box.append(&lock_button);
-
-    // Only shown with more than one player profile; wired up next to
-    // lock_button.
-    let switch_button = build_power_option_button("avatar-default-symbolic", &gettext("Switch Player"));
-    switch_button.set_visible(false);
-    popover_box.append(&switch_button);
 
     let reboot_button = build_power_option_button("system-reboot-symbolic", &gettext("Restart"));
     popover_box.append(&reboot_button);
@@ -4786,7 +4797,7 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
         power_button,
         power_popover,
         lock_button,
-        switch_button,
+        player_button,
         reboot_button,
     }
 }
@@ -4884,7 +4895,7 @@ struct OverlayWindow {
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     lock_button: gtk::Button,
-    switch_button: gtk::Button,
+    player_button: gtk::Button,
     reboot_button: gtk::Button,
     app_buttons: Vec<(gtk::Button, String, gtk::Label)>,
     switcher_strip: gtk::Box,
@@ -5052,7 +5063,7 @@ fn build_overlay_window(
         power_button: top_bar.power_button,
         power_popover: top_bar.power_popover,
         lock_button: top_bar.lock_button,
-        switch_button: top_bar.switch_button,
+        player_button: top_bar.player_button,
         reboot_button: top_bar.reboot_button,
         app_buttons: home.app_buttons,
         switcher_strip: switcher.strip,
