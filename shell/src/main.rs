@@ -405,6 +405,11 @@ struct ShellState {
     /// button) can tell "this press is part of a Guide chord" apart from
     /// its own normal tap/hold meaning - see handle_guide_button().
     guide_down: Cell<bool>,
+    /// Whether Select is currently held, so the Guide+Select chord also
+    /// fires when Select lands first (or in the same poll as) Guide - the
+    /// Legion Go S's Guide arrives on a separate raw-HID channel, so the
+    /// two events have no guaranteed order.
+    select_down: Cell<bool>,
     /// Set when a chord fires while Guide is down, so Guide's own release
     /// handler skips its normal tap/hold action instead of *also* toggling
     /// Home or opening the switcher immediately after.
@@ -818,6 +823,7 @@ fn activate_main_ui(app: &adw::Application) {
         volume_osd,
         edge_gesture_overlay,
         guide_down: Cell::new(false),
+        select_down: Cell::new(false),
         guide_chord_consumed: Cell::new(false),
         lock,
         oobe: RefCell::new(oobe),
@@ -1508,6 +1514,10 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
 
     track_controller_fix_chord(state, button, pressed);
 
+    if button == PadButton::Select {
+        state.select_down.set(pressed);
+    }
+
     if modal_active(state) && button == PadButton::Guide {
         // Keep Guide's state true while a modal owns the buttons, and
         // make sure a hold or tap that straddles it opens nothing.
@@ -1544,7 +1554,10 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     // same chord-detection shape as the existing Guide+Y/Guide+A ones
     // further down (cancels Guide's own pending hold-timer so releasing
     // Guide afterward does not also toggle Home).
-    if button == PadButton::Select && pressed && state.guide_down.get() {
+    if pressed
+        && ((button == PadButton::Select && state.guide_down.get())
+            || (button == PadButton::Guide && state.select_down.get()))
+    {
         state.guide_chord_consumed.set(true);
         if let Some(source) = state.guide_hold_source.borrow_mut().take() {
             source.remove();
