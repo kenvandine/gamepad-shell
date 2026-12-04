@@ -1015,6 +1015,12 @@ fn wire_modals(state: &Rc<ShellState>) {
     // with this player's PIN: start unlocked (see profiles.rs).
     if gp_shell::profiles::consume_unlock() {
         tracing::info!("started by a player switch; skipping the lock screen");
+    } else if state.lock.show_player_picker() {
+        // Several players: choose who is playing before anything else.
+        if let Some(oobe) = state.oobe.borrow().as_ref() {
+            oobe.set_suspended(true);
+        }
+        enter_modal(state);
     } else {
         lock_device(state);
     }
@@ -4491,6 +4497,28 @@ fn build_volume_step_button(icon_name: &str, tooltip: &str) -> gtk::Button {
     button
 }
 
+/// Fills the top bar's player chip with this account's avatar and name,
+/// or hides it on a single-player device.
+fn refresh_player_chip(chip: &gtk::Box) {
+    while let Some(child) = chip.first_child() {
+        chip.remove(&child);
+    }
+    let all = gp_shell::profiles::list();
+    let me = all.iter().find(|p| p.is_me());
+    let Some(me) = me.filter(|_| all.len() > 1) else {
+        chip.set_visible(false);
+        return;
+    };
+    chip.append(&gp_shell::profiles::avatar(me, 28));
+    let name = gtk::Label::new(Some(&me.name));
+    name.add_css_class("top-bar-player-name");
+    name.set_max_width_chars(12);
+    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    chip.append(&name);
+    chip.set_tooltip_text(Some(&gettext("Playing as {name}").replace("{name}", &me.name)));
+    chip.set_visible(true);
+}
+
 fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     let top_bar = gtk::CenterBox::new();
     top_bar.add_css_class("top-bar");
@@ -4522,6 +4550,17 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     }
 
     let end_box = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+
+    // Who is playing, shown only while there is more than one player.
+    let player_chip = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    player_chip.add_css_class("top-bar-player");
+    player_chip.set_valign(gtk::Align::Center);
+    refresh_player_chip(&player_chip);
+    {
+        let chip = player_chip.clone();
+        gp_shell::profiles::connect_changed(move || refresh_player_chip(&chip));
+    }
+    end_box.append(&player_chip);
 
     let status = status_ui::build_status_widget();
     end_box.append(&status.widget);
