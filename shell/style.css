@@ -1822,6 +1822,32 @@ button.destructive-row label {
   opacity: 1;
 }
 
+button.top-bar-player {
+  padding: 4px 14px 4px 6px;
+  border-radius: 999px;
+  border: 1px solid alpha(#FFFFFF, 0.15);
+  background-image: none;
+  background-color: alpha(#FFFFFF, 0.08);
+  color: @shell_fg;
+  min-height: 44px;
+  margin-left: 10px;
+  transition: background-color 140ms ease-out,
+              border-color 140ms ease-out,
+              box-shadow 140ms ease-out;
+}
+
+button.top-bar-player:hover {
+  background-color: alpha(#FFFFFF, 0.14);
+}
+
+button.top-bar-player:focus,
+button.top-bar-player:focus:hover {
+  background-color: alpha(@ubuntu_orange, 0.35);
+  border-color: @ubuntu_orange;
+  box-shadow: 0 0 0 2px alpha(@ubuntu_orange, 0.4);
+  outline: none;
+}
+
 .top-bar-player-name {
   font-size: 15px;
   font-weight: 600;
