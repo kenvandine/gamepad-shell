@@ -4295,7 +4295,6 @@ fn build_app_card(
     button.set_child(Some(&card_box));
     button.add_css_class("app-card");
     button.set_size_request(metrics.card_width, -1);
-    button.set_tooltip_text(Some(&app.name()));
 
     (button, app.id().to_string(), running_badge)
 }
