@@ -54,6 +54,12 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// The *-multiple-sessions and *-ignore-inhibit variants are what logind
+// asks for instead of the plain action when another user (any other
+// profile's lingering session) is logged in or an inhibitor is held -
+// without them a second profile's Reboot/Power Off is refused with
+// InteractiveAuthorizationRequired.
+
 polkit.addRule(function(action, subject) {
     var noPromptActions = [
         "org.freedesktop.timedate1.set-time",
@@ -63,6 +69,12 @@ polkit.addRule(function(action, subject) {
         "org.freedesktop.login1.reboot",
         "org.freedesktop.login1.power-off",
         "org.freedesktop.login1.suspend",
+        "org.freedesktop.login1.reboot-multiple-sessions",
+        "org.freedesktop.login1.reboot-ignore-inhibit",
+        "org.freedesktop.login1.power-off-multiple-sessions",
+        "org.freedesktop.login1.power-off-ignore-inhibit",
+        "org.freedesktop.login1.suspend-multiple-sessions",
+        "org.freedesktop.login1.suspend-ignore-inhibit",
         "org.freedesktop.login1.inhibit-handle-power-key"
     ];
 
