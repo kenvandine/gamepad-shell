@@ -520,7 +520,8 @@ pub fn build_players_settings_page() -> (gtk::Widget, Rc<PlayersPageState>, Embe
     };
     connect(&state.add_button, |state| show_editor(state, Editing::New));
     connect(&state.edit_button, |state| {
-        if let Some(id) = state.current.borrow().clone() {
+        let current = state.current.borrow().clone();
+        if let Some(id) = current {
             show_editor(state, Editing::Existing(id));
         }
     });
@@ -583,7 +584,8 @@ pub fn build_players_settings_page() -> (gtk::Widget, Rc<PlayersPageState>, Embe
             match state.stack.visible_child_name().as_deref() {
                 Some("list") => refresh(&state),
                 Some("detail") => {
-                    if let Some(id) = state.current.borrow().clone() {
+                    let current = state.current.borrow().clone();
+                    if let Some(id) = current {
                         refresh(&state);
                         show_detail(&state, &id);
                     }

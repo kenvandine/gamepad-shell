@@ -221,6 +221,17 @@ impl LockScreen {
         true
     }
 
+    /// At startup with several players: the player tiles first, even
+    /// where no PIN is set. `false` with a single player.
+    pub fn show_player_picker(self: &Rc<Self>) -> bool {
+        if profiles::list().len() < 2 {
+            return false;
+        }
+        self.cancellable.set(false);
+        self.show(None);
+        true
+    }
+
     /// The power menu's "Switch player": the same screen, with the next
     /// player picked and B to go back. `false` with only one player.
     pub fn open_switcher(self: &Rc<Self>) -> bool {
@@ -391,9 +402,11 @@ impl LockScreen {
                 match result {
                     Ok(()) => {
                         tracing::info!("handing the device to another player");
-                        lock.pad.widget().set_visible(true);
-                        lock.play_button.set_visible(false);
-                        lock.pad.set_message(&gettext("Switching to {name}\u{2026}").replace("{name}", &name), false);
+                        // No PIN pad left on screen while the session changes
+                        // over, whether or not a PIN was involved.
+                        lock.pad.widget().set_visible(false);
+                        lock.play_button.set_label(&gettext("Switching to {name}\u{2026}").replace("{name}", &name));
+                        lock.play_button.set_visible(true);
                     }
                     Err(error) => {
                         tracing::warn!(%error, "could not switch player");
