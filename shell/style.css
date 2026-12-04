@@ -534,6 +534,24 @@ button.app-card:focus .app-name {
   color: #FFFFFF;
 }
 
+/* Name tip pinned to the top of the focused tile (an overlay child, so
+ * it floats over the top of the icon area and never shifts the layout). */
+button.app-card .app-tip {
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: @shell_fg;
+  background-color: alpha(#1B0D16, 0.96);
+  border-radius: 10px;
+  padding: 3px 12px;
+  opacity: 0;
+}
+
+button.app-card.selected .app-tip,
+button.app-card:focus .app-tip {
+  opacity: 1;
+}
+
 /* .app-icon-frame's size (and button.app-card's width) are set directly
  * on the widgets in main.rs's build_app_card(), scaled from the panel's
  * height by compute_tile_metrics() - not fixed pixel values here, since
