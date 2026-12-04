@@ -135,6 +135,9 @@ const BLANK_LOCK_IDLE: Duration = Duration::from_secs(300);
 /// How long the lock screen gets to reach the display before the sleep
 /// inhibitor is released - see `wire_modals()`.
 const LOCK_BEFORE_SLEEP: Duration = Duration::from_millis(250);
+/// How long a display just woken by `wake_display()` gets to come back
+/// before a new lock surface is mapped - see `lock_after_display_wake()`.
+const LOCK_AFTER_WAKE: Duration = Duration::from_millis(1000);
 /// How long to wait for a launched app's first window (or dialog - see
 /// compositor/window_manager.cpp's overlay-hide-transient) before giving
 /// up and clearing the "Starting..." banner - see PLAN.md's "Launch
@@ -369,6 +372,13 @@ struct ShellState {
     /// `auto_suspend_source` above, just shorter - see that function's own
     /// doc comment.
     blank_lock_source: RefCell<Option<glib::SourceId>>,
+    /// The idle-lock timer fired, but the display is most likely blank
+    /// and a lock surface mapped onto a powered-off output is rejected by
+    /// Mir (see `lock_after_display_wake()`), so the lock waits for the
+    /// first input, which wakes the display first.
+    lock_pending: Cell<bool>,
+    /// The short wait between waking the display and mapping the lock.
+    lock_wake_source: RefCell<Option<glib::SourceId>>,
     /// Desktop-file ids of apps that handle raw gamepad input natively
     /// and should not receive keyboard/pointer emulation - see
     /// `gp_shell::native_gamepad`.
@@ -809,6 +819,8 @@ fn activate_main_ui(app: &adw::Application) {
         pointer_idle_source: RefCell::new(None),
         auto_suspend_source: RefCell::new(None),
         blank_lock_source: RefCell::new(None),
+        lock_pending: Cell::new(false),
+        lock_wake_source: RefCell::new(None),
         native_gamepad_ids,
         joystick_snaps: RefCell::new(HashSet::new()),
         toplevel_count: Cell::new(0),
@@ -930,10 +942,24 @@ fn activate_main_ui(app: &adw::Application) {
         let overlay_window = state.overlay_window.clone();
         let keys = gtk::EventControllerKey::new();
         let state = state.clone();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let key_state = state.clone();
         keys.connect_key_pressed(move |_controller, keyval, _keycode, _modifiers| {
-            on_overlay_key(&state, keyval)
+            if lock_if_pending(&key_state) {
+                return glib::Propagation::Stop;
+            }
+            on_overlay_key(&key_state, keyval)
         });
         overlay_window.add_controller(keys);
+
+        // A mouse or touch wakes the display on its own too.
+        let motion = gtk::EventControllerMotion::new();
+        motion.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let motion_state = state.clone();
+        motion.connect_motion(move |_controller, _x, _y| {
+            lock_if_pending(&motion_state);
+        });
+        state.overlay_window.add_controller(motion);
     }
 
     wire_focus_highlight(&state);
@@ -1018,6 +1044,7 @@ fn wire_modals(state: &Rc<ShellState>) {
 
 /// Shows the lock screen if a PIN is set; `false` if there is none.
 fn lock_device(state: &Rc<ShellState>) -> bool {
+    state.lock_pending.set(false);
     if !state.lock.lock() {
         return false;
     }
@@ -1125,9 +1152,12 @@ fn reset_auto_suspend_timer(state: &Rc<ShellState>) {
     let timer_state = state.clone();
     let source = glib::source::timeout_add_local_once(AUTO_SUSPEND_IDLE, move || {
         timer_state.auto_suspend_source.borrow_mut().take();
-        lock_device(&timer_state);
-        power::suspend();
-        reset_auto_suspend_timer(&timer_state);
+        let suspend_state = timer_state.clone();
+        lock_after_display_wake(&timer_state, move || {
+            lock_device(&suspend_state);
+            power::suspend();
+            reset_auto_suspend_timer(&suspend_state);
+        });
     });
     *state.auto_suspend_source.borrow_mut() = Some(source);
 }
@@ -1147,15 +1177,55 @@ fn reset_blank_lock_timer(state: &Rc<ShellState>) {
     if let Some(source) = state.blank_lock_source.borrow_mut().take() {
         source.remove();
     }
+    state.lock_pending.set(false);
     if state.apps_running.get() {
         return;
     }
     let timer_state = state.clone();
     let source = glib::source::timeout_add_local_once(BLANK_LOCK_IDLE, move || {
         timer_state.blank_lock_source.borrow_mut().take();
-        lock_device(&timer_state);
+        // Mapping the lock surface now would land on an output Mir has
+        // just powered off (the same 300s as `MIR_SERVER_IDLE_TIMEOUT`):
+        // Mir configures it 0x0, rejects the first commit and drops the
+        // whole shell, and with the shell gone nothing wakes the
+        // display from a gamepad any more. Seen on an HDMI monitor
+        // (handheld panels don't go through that state). Wait for input.
+        if gp_shell::device_pin::PinStore::default().is_set() {
+            timer_state.lock_pending.set(true);
+        }
     });
     *state.blank_lock_source.borrow_mut() = Some(source);
+}
+
+/// Runs `then` (which maps the lock surface) a moment after waking the
+/// display, so the output is powered on and has its real size by then -
+/// see `reset_blank_lock_timer()`. Calls arriving in the meantime are
+/// dropped: the first one already has a lock on its way.
+fn lock_after_display_wake(state: &Rc<ShellState>, then: impl FnOnce() + 'static) {
+    if state.lock_wake_source.borrow().is_some() {
+        return;
+    }
+    wake_display(state);
+    let wake_state = state.clone();
+    let source = glib::source::timeout_add_local_once(LOCK_AFTER_WAKE, move || {
+        wake_state.lock_wake_source.borrow_mut().take();
+        then();
+    });
+    *state.lock_wake_source.borrow_mut() = Some(source);
+}
+
+/// First input after the idle-lock timer fired: lock now that the display
+/// is coming back. `true` if the input was taken for that and should go
+/// no further.
+fn lock_if_pending(state: &Rc<ShellState>) -> bool {
+    if !state.lock_pending.get() {
+        return false;
+    }
+    let lock_state = state.clone();
+    lock_after_display_wake(state, move || {
+        lock_device(&lock_state);
+    });
+    true
 }
 
 /// Polls the ipc/gamepad background threads' channels on the GTK main
@@ -1393,6 +1463,9 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
     // (see `record_msi_claw_drift_signal()`), not a second, independent
     // one - counting it again here would just double-reset the timer.
     if !matches!(event, GamepadEvent::KindChanged | GamepadEvent::DevicesChanged | GamepadEvent::MsiClawDriftDetected) {
+        if lock_if_pending(state) {
+            return;
+        }
         reset_auto_suspend_timer(state);
         reset_blank_lock_timer(state);
     }
