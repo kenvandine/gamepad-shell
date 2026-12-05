@@ -29,6 +29,7 @@ use zbus::object_server::{InterfaceRef, SignalEmitter};
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, Type};
 
 use crate::bluez::{self, Adapter1Proxy, Device1Proxy};
+use crate::formfactor::FormFactor;
 
 const BUS_NAME: &str = "com.ubuntu.Gamepad.BtInput";
 const OBJECT_PATH: &str = "/com/ubuntu/Gamepad/BtInput";
@@ -484,7 +485,7 @@ async fn register(conn: &zbus::Connection, state: Arc<RwLock<SharedState>>) -> z
 /// left Settings > Bluetooth permanently unusable for the rest of that
 /// boot even once the policy file landed moments later, since nothing
 /// else in this process ever calls `register()` again.
-pub async fn run(conn: zbus::Connection) {
+pub async fn run(conn: zbus::Connection, form_factor: FormFactor) {
     let state = Arc::new(RwLock::new(SharedState::default()));
 
     let iface = loop {
@@ -497,7 +498,11 @@ pub async fn run(conn: zbus::Connection) {
         }
     };
 
-    tokio::spawn(autopair_loop(conn.clone(), state.clone(), iface.clone()));
+    if form_factor.autopair() {
+        tokio::spawn(autopair_loop(conn.clone(), state.clone(), iface.clone()));
+    } else {
+        tracing::info!("auto-pair disabled: this form factor has a built-in controller");
+    }
 
     loop {
         if let Err(error) = bluez::wait_for_bluez(&conn).await {

@@ -12,7 +12,8 @@
 //! lifecycle. Three jobs, run concurrently for as long as the process is
 //! alive:
 //!
-//!   - `adapter`: power the radio on and make it connectable (necessary,
+//!   - `adapter`: power the radio on (console form factor only, see
+//!     `formfactor`; a handheld defaults to off) and make it connectable (necessary,
 //!     but confirmed on real hardware NOT sufficient on its own: a Sony
 //!     DualShock 4 does not page the host on wake at all - waking it with
 //!     no host-side Connect() produces zero trace in bluetoothd's log,
@@ -39,6 +40,7 @@ mod adapter;
 mod agent;
 mod api;
 mod bluez;
+mod formfactor;
 mod reconnect;
 
 fn init_logging() {
@@ -62,10 +64,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let conn = zbus::Connection::system().await?;
 
-    let adapter_task = tokio::spawn(adapter::run(conn.clone()));
+    let form_factor = formfactor::detect();
+    tracing::info!(?form_factor, "detected form factor");
+
+    let adapter_task = tokio::spawn(adapter::run(conn.clone(), form_factor));
     let agent_task = tokio::spawn(agent::run(conn.clone()));
     let reconnect_task = tokio::spawn(reconnect::run(conn.clone()));
-    let api_task = tokio::spawn(api::run(conn.clone()));
+    let api_task = tokio::spawn(api::run(conn.clone(), form_factor));
 
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
 

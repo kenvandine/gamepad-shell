@@ -11,7 +11,8 @@
 //! that never reconnected on wake after a reboot, no matter how long it
 //! kept trying, with zero HCI events logged host-side the whole time.
 //!
-//! `Powered` is bootstrapped once per adapter appearance, same one-shot
+//! `Powered` is bootstrapped once per adapter appearance (on for a console,
+//! off for a handheld - see `formfactor`), same one-shot
 //! semantics as the shell's old `ensure_adapter_ready()` - so a user
 //! manually turning Bluetooth off from Settings still sticks for the rest
 //! of that boot. `Connectable` is enforced reactively instead: whenever
@@ -23,6 +24,7 @@
 use tokio_stream::StreamExt;
 
 use crate::bluez::{self, Adapter1Proxy};
+use crate::formfactor::FormFactor;
 
 async fn ensure_connectable(adapter: &Adapter1Proxy<'_>) {
     match adapter.connectable().await {
@@ -37,7 +39,7 @@ async fn ensure_connectable(adapter: &Adapter1Proxy<'_>) {
 
 /// Runs until `org.bluez` drops off the bus (`bluetoothd` restarting), so
 /// the caller knows to wait and call this again.
-async fn watch_generation(conn: &zbus::Connection) -> zbus::Result<()> {
+async fn watch_generation(conn: &zbus::Connection, form_factor: FormFactor) -> zbus::Result<()> {
     let manager = bluez::object_manager(conn).await?;
     let mut powered_once = false;
 
@@ -62,9 +64,10 @@ async fn watch_generation(conn: &zbus::Connection) -> zbus::Result<()> {
 
         if !powered_once {
             powered_once = true;
-            match adapter.set_powered(true).await {
-                Ok(()) => tracing::info!(adapter = %path, "adapter powered on"),
-                Err(error) => tracing::warn!(%error, "failed to power on adapter"),
+            let on = form_factor.bluetooth_default_on();
+            match adapter.set_powered(on).await {
+                Ok(()) => tracing::info!(adapter = %path, on, "adapter default power state applied"),
+                Err(error) => tracing::warn!(%error, on, "failed to apply default adapter power state"),
             }
         }
 
@@ -89,14 +92,14 @@ async fn watch_generation(conn: &zbus::Connection) -> zbus::Result<()> {
     }
 }
 
-pub async fn run(conn: zbus::Connection) {
+pub async fn run(conn: zbus::Connection, form_factor: FormFactor) {
     loop {
         if let Err(error) = bluez::wait_for_bluez(&conn).await {
             tracing::warn!(%error, "lost track of org.bluez, retrying");
             continue;
         }
 
-        if let Err(error) = watch_generation(&conn).await {
+        if let Err(error) = watch_generation(&conn, form_factor).await {
             tracing::warn!(%error, "adapter watch failed, will re-arm once org.bluez is back");
         }
     }
