@@ -18,6 +18,7 @@ User=gamepad-btinputd
 Group=gamepad-btinputd
 NoNewPrivileges=yes
 ProtectSystem=strict
+StateDirectory=gamepad-btinputd
 ProtectHome=yes
 PrivateTmp=yes
 CapabilityBoundingSet=

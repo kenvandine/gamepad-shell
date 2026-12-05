@@ -42,6 +42,7 @@ mod api;
 mod bluez;
 mod formfactor;
 mod reconnect;
+mod state;
 
 fn init_logging() {
     use tracing_subscriber::prelude::*;

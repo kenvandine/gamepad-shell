@@ -729,6 +729,9 @@ apps:
     restart-condition: on-failure
     plugs:
       - bluez
+      # formfactor.rs reads DMI (/sys/class/dmi/id/*) to tell a handheld
+      # from a console/PC.
+      - hardware-observe
     slots:
       - dbus-btinput
   # Unlike btinputd, no gamepad-btinputd-launch-style setpriv wrapper:
