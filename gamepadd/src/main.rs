@@ -50,8 +50,38 @@ fn init_logging() {
     }
 }
 
+fn reset_pin(profile: Option<&str>) -> i32 {
+    let profile = profile.unwrap_or(gamepadd::pins::OWNER_PROFILE);
+    if !gamepadd::pins::is_valid_profile(profile) {
+        eprintln!("Not a profile id: {profile:?}");
+        return 2;
+    }
+    let store = gamepadd::pins::PinStore::system();
+    match store.remove(profile) {
+        Ok(()) => {
+            println!("PIN for profile {profile:?} removed ({}).", store.dir().display());
+            0
+        }
+        Err(error) => {
+            eprintln!("Could not remove the PIN for profile {profile:?} ({}): {error}", store.dir().display());
+            if error.kind() == std::io::ErrorKind::PermissionDenied {
+                eprintln!("Run this with sudo.");
+            }
+            1
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Forgotten-PIN recovery (docs/device-pin.md): `sudo gamepad-shell.
+    // reset-pin [profile]` under the snap, `sudo /usr/libexec/gamepadd
+    // --reset-pin [profile]` otherwise. Root only, since the PINs are.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--reset-pin") {
+        std::process::exit(reset_pin(args.get(1).map(String::as_str)));
+    }
+
     init_logging();
     tracing::info!("gamepadd starting");
 

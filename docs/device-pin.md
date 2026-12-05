@@ -17,19 +17,54 @@ and [08-troubleshooting.md](user-guide/08-troubleshooting.md#i-forgot-my-device-
 
 ## Storage
 
-This lives in `shell/src/device_pin.rs`.
+The PIN is held by `gamepadd`, the root daemon, not by the shell. With
+player profiles every player is a separate account, and one player's shell
+can't read another player's private files, so the record lives in a
+root-only store and the shell only asks over D-Bus whether a PIN is right.
+The store is `gamepadd/src/pins.rs`; the shell side is
+`shell/src/device_pin.rs`.
 
 | | |
 | --- | --- |
-| File | `$XDG_STATE_HOME/gamepad-shell/device-pin`. Under the snap that is `~/snap/gamepad-shell/common/.local/state/gamepad-shell/device-pin`. |
-| Permissions | `0600`, written atomically (temp file, then rename) |
+| File | `$SNAP_COMMON/pins/<profile>` (`/var/snap/gamepad-shell/common/pins/owner`), or `/var/lib/gamepadd/pins/<profile>` outside the snap. The directory is `0700` root |
+| Permissions | `0600` root, written atomically (temp file, then rename) |
 | Contents | Format version, `pbkdf2-sha256`, iteration count, salt (16 random bytes) and hash (32 bytes), all hex encoded |
-| KDF | PBKDF2-HMAC-SHA256 at 400,000 iterations. This takes about 0.25 s on a desktop and runs off the main thread. |
+| KDF | PBKDF2-HMAC-SHA256 at 400,000 iterations, off the D-Bus thread |
 | Comparison | Constant time |
 
-The PIN is never stored in plain text or in GSettings. While a new PIN is
-being chosen it is held in memory only until the hash has been written; the
-setup flow drops its copy as soon as the PIN is confirmed.
+Profile `owner` is the device's single `player` account until player profiles
+land.
+
+### D-Bus methods (`com.ubuntu.Gamepad.Daemon1`)
+
+| Method | Does |
+| --- | --- |
+| `PinStatus(profile) -> (state, wait_secs)` | `state` is `none`, `set` or `damaged` |
+| `CheckPin(profile, pin) -> (result, failures, wait_secs)` | One guess, counted against the backoff. `result` is `correct`, `wrong`, `too-soon`, `no-pin` or `damaged` |
+| `SetPin(profile, pin)` | Allowed when no PIN is set, or within 2 minutes of a correct `CheckPin` from the same bus connection |
+| `ClearPin(profile)` | Same rule as `SetPin` |
+| `ImportPin(profile, record, lockout) -> imported` | Takes over a record from the shell's old per-user store. Only into a profile with no PIN; returns false otherwise |
+
+Every check and change is serialised, so parallel guesses can't race the
+wrong-guess counter.
+
+### Moving an existing PIN over
+
+Before this change the record lived in the player's own snap state,
+`~/snap/gamepad-shell/common/.local/state/gamepad-shell/device-pin`. When the
+shell starts and finds `gamepadd` with the methods above, it sends that
+record and its lockout to `ImportPin` unchanged, then deletes its local copy
+and writes a `pin-in-gamepadd` marker next to where it was. Nobody has to
+choose their PIN again.
+
+- If `gamepadd` refuses the record (it is damaged), the local file stays and
+  the shell keeps using it, so the lock still holds.
+- Whenever a local PIN file exists, the shell uses it rather than `gamepadd`.
+- With no `gamepadd` and no marker (a desktop or nested run), the shell uses
+  the local files exactly as before.
+- With the marker but no reachable `gamepadd` (early at boot, or after a
+  crash), the device stays locked and the lock screen says it can't check the
+  PIN right now.
 
 A stored record is only accepted if it has the expected salt and hash
 lengths and an iteration count between 1 and 10,000,000. If the file exists
@@ -38,14 +73,16 @@ as having a PIN, the lock screen stays up and says the saved PIN is damaged,
 and nothing unlocks it. The fix is the same as for a forgotten PIN (below).
 
 No crypto crate is vendored, so HMAC (RFC 2104) and PBKDF2 (RFC 8018) are
-implemented over GLib's SHA-256 (`glib::Checksum`). The unit tests check them
-against the published PBKDF2-HMAC-SHA256 test vectors. The iteration count is
+implemented by hand: in the shell over GLib's SHA-256 (`glib::Checksum`), and
+in `gamepadd`, which has no GLib, over its own SHA-256 (FIPS 180-4). The unit
+tests check both against the published SHA-256, HMAC and PBKDF2-HMAC-SHA256
+test vectors. The iteration count is
 stored with each hash, so raising `DEFAULT_ITERATIONS` only affects PINs set
 from then on.
 
 A 4–8 digit PIN has at most 10⁸ possible values. Offline, the hash only slows
-down someone who already has a copy of the file. The file therefore sits in
-the user's private state directory, not in the settings keyfile. The real
+down someone who already has a copy of the file. The file therefore sits in a
+root-only directory, not in the settings keyfile. The real
 protection against guessing on the device is the backoff below.
 
 ## Wrong guesses
@@ -55,14 +92,15 @@ the lock screen refuse attempts for a while. The wait starts at 30 s, doubles
 each time, and is capped at 1 hour.
 
 The failure count and the time of the last failure are kept in a second
-`0600` file, `device-pin-lockout`, so restarting the shell or the device
-doesn't reset them. A correct PIN resets them, and so does removing the PIN.
+`0600` file, `<profile>.lockout` next to the PIN record, so restarting the
+shell, `gamepadd` or the device doesn't reset them. A player can't reset
+them either, since they are root's. A correct PIN resets them, and so does removing the PIN.
 If the clock is set backwards, the wait is re-anchored to the current time
 (never longer than the backoff for the current failure count) and saved, so it
 keeps counting down instead of stretching.
 
-The shell also keeps the counters in memory. If the lockout file can't be
-written, the backoff still applies until the shell restarts, and the error is
+`gamepadd` also keeps the counters in memory. If the lockout file can't be
+written, the backoff still applies until `gamepadd` restarts, and the error is
 logged.
 
 ## Input while locked
@@ -108,17 +146,20 @@ suspend. The snap's `login-session-control` plug covers the inhibitor.
 
 ## Forgotten PIN
 
-As the device's own user, for example over SSH, **not** with `sudo`, which
-would look in root's snap data:
+As root on the device, for example over SSH:
 
 ```sh
-gamepad-shell.reset-pin          # snap
-gamepad-shell --reset-pin        # .deb / non-snap
+sudo gamepad-shell.reset-pin [profile]          # snap
+sudo /usr/libexec/gamepadd --reset-pin [profile] # .deb / non-snap
 ```
 
-Both commands delete the PIN and the lockout file. The next OK on the lock
-screen then unlocks (with no PIN set there is nothing to check), and the lock
-screen no longer appears. Deleting the two files by hand does the same.
+Both delete the PIN and the lockout file for that profile (default `owner`).
+The next OK on the lock screen then unlocks (with no PIN set there is nothing
+to check), and the lock screen no longer appears.
+
+If an old local copy was too damaged to hand over, the lock screen keeps using
+it. Remove that one as the device's own user, not with `sudo`:
+`gamepad-shell.reset-local-pin` (snap) or `gamepad-shell --reset-pin`.
 
 There is deliberately no on-device recovery. Anything reachable from the lock
 screen itself would be a way around it.

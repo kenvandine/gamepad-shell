@@ -1,0 +1,19 @@
+#!/bin/sh
+#
+# Gamepad Shell - snap-only launch wrapper for gamepad-setupd, the phone
+# setup web server (gamepadd/src/bin/gamepad-setupd.rs). Same drop to
+# snap_daemon as gamepad-btinputd-launch, for the same reasons (see that
+# file): a system daemon app starts as root under snapd, and this one
+# talks to phones on the network, so it must not stay root.
+#
+# Copyright (C) 2026 Canonical Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+set -eu
+
+if [ "$(id -u)" -eq 0 ] && command -v setpriv >/dev/null 2>&1; then
+    exec setpriv --reuid=snap_daemon --regid=snap_daemon --clear-groups -- \
+        "$SNAP/usr/libexec/gamepad-setupd"
+fi
+
+exec "$SNAP/usr/libexec/gamepad-setupd"

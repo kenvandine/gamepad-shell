@@ -19,16 +19,22 @@
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use zbus::interface;
+use zbus::object_server::SignalEmitter;
 
 use crate::backend::{Backend, Vendor};
 use crate::battery::Battery;
 use crate::gpu::{GpuProfile, XeGpu};
 use crate::platform_profile::PlatformProfile;
 use crate::snapd_client;
+use gamepadd::device_settings::DeviceSettings;
+use gamepadd::phone_setup;
+use gamepadd::pins::{self, PinState, PinStore};
+use gamepadd::profiles::{self, Profile, ProfileError, Registry, Role, Session};
 
 const BUS_NAME: &str = "com.ubuntu.Gamepad.Daemon";
 const OBJECT_PATH: &str = "/com/ubuntu/Gamepad/Daemon";
@@ -57,6 +63,11 @@ const MIN_SET_INTERVAL: Duration = Duration::from_millis(500);
 /// pattern most likely to turn a real drift into another live incident,
 /// not a benign rapid-click the way `MIN_SET_INTERVAL` guards against.
 const MIN_AUTO_FIX_INTERVAL: Duration = Duration::from_secs(300);
+
+/// How long a correct CheckPin lets the same caller (by its unique bus
+/// name) change or remove that profile's PIN - Settings > Security asks
+/// for the current PIN first, then the new one twice.
+const PIN_GRANT: Duration = Duration::from_secs(120);
 
 pub struct PowerApi {
     backend: Arc<Backend>,
@@ -91,6 +102,192 @@ pub struct PowerApi {
     /// directly rather than opening a second connection just for that.
     conn: zbus::Connection,
     last_locale_set: Arc<Mutex<Option<Instant>>>,
+    pins: PinStore,
+    /// Serialises every PIN check and change, so parallel guesses cannot
+    /// race the wrong-guess counter.
+    pin_lock: Arc<Mutex<()>>,
+    /// (caller's unique name, profile) -> when it last gave the right PIN.
+    pin_grants: Arc<Mutex<HashMap<(String, String), Instant>>>,
+    device_settings: DeviceSettings,
+    /// Serialises read-modify-write of the device settings file.
+    device_settings_lock: Arc<Mutex<()>>,
+    profiles: Registry,
+    session: Session,
+    /// Serialises every change to the profile registry.
+    profile_lock: Arc<Mutex<()>>,
+    /// The account a SwitchTo just unlocked, and when: its shell, starting
+    /// up, takes this with ConsumeUnlock instead of asking for the PIN
+    /// the player already gave on the old player's lock screen.
+    pending_unlock: Arc<Mutex<Option<(String, Instant)>>>,
+    /// The phone setup session, if one was opened (see phone_setup.rs).
+    phone: Arc<Mutex<Option<phone_setup::Session>>>,
+    setupd: phone_setup::Service,
+}
+
+/// The account gamepad-setupd runs as (snapd's shared snap_daemon).
+const SNAP_DAEMON_UID: u32 = 584788;
+
+fn setupd_uid() -> u32 {
+    std::env::var("GAMEPADD_SETUPD_UID").ok().and_then(|uid| uid.parse().ok()).unwrap_or(SNAP_DAEMON_UID)
+}
+
+/// How long a SwitchTo's unlock waits for the new player's shell.
+const UNLOCK_HANDOVER: Duration = Duration::from_secs(120);
+
+fn profile_error(error: ProfileError) -> zbus::fdo::Error {
+    match error {
+        ProfileError::NotFound => zbus::fdo::Error::InvalidArgs("no such profile".to_string()),
+        ProfileError::Io(error) => zbus::fdo::Error::Failed(format!("could not save the profile: {error}")),
+        ProfileError::IsOwner => zbus::fdo::Error::AccessDenied(error.to_string()),
+        other => zbus::fdo::Error::InvalidArgs(other.to_string()),
+    }
+}
+
+fn denied(what: &str) -> zbus::fdo::Error {
+    zbus::fdo::Error::AccessDenied(what.to_string())
+}
+
+/// A profile as ListProfiles sends it.
+fn profile_wire(profile: &Profile, pin: &str, active: bool) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    map.insert("id".to_string(), profile.id.clone());
+    map.insert("account".to_string(), profile.account.clone());
+    map.insert("name".to_string(), profile.name.clone());
+    map.insert("colour".to_string(), profile.colour.clone());
+    map.insert("role".to_string(), profile.role.name().to_string());
+    map.insert("created".to_string(), profile.created.to_string());
+    map.insert("avatar".to_string(), profile.avatar.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
+    map.insert("pin".to_string(), pin.to_string());
+    map.insert("active".to_string(), active.to_string());
+    map
+}
+
+/// Who is calling, as far as profiles are concerned.
+#[derive(Debug, Clone)]
+struct Caller {
+    uid: u32,
+    /// The player account, when the caller runs as one.
+    account: Option<String>,
+}
+
+impl Caller {
+    fn is_root(&self) -> bool {
+        self.uid == 0
+    }
+
+    /// The device owner (or root, for the command-line tools).
+    fn is_owner(&self) -> bool {
+        self.is_root() || self.account.as_deref() == Some(profiles::OWNER_ACCOUNT)
+    }
+
+    fn is_player(&self) -> bool {
+        self.is_root() || self.account.is_some()
+    }
+
+    /// A player may change their own profile; the owner may change anyone's.
+    fn may_edit(&self, profile: &Profile) -> bool {
+        self.is_owner() || self.account.as_deref() == Some(profile.account.as_str())
+    }
+
+    /// Only the profile's own player sets or removes its PIN (the owner
+    /// can clear it with ResetProfilePin).
+    fn owns(&self, profile: &Profile) -> bool {
+        self.is_root() || self.account.as_deref() == Some(profile.account.as_str())
+    }
+}
+
+fn check_profile(profile: &str) -> zbus::fdo::Result<()> {
+    if pins::is_valid_profile(profile) {
+        Ok(())
+    } else {
+        Err(zbus::fdo::Error::InvalidArgs(format!("invalid profile id {profile:?}")))
+    }
+}
+
+fn sender_name(header: &zbus::message::Header<'_>) -> zbus::fdo::Result<String> {
+    header.sender().map(|s| s.to_string()).ok_or_else(|| zbus::fdo::Error::Failed("no sender".to_string()))
+}
+
+fn panicked(error: tokio::task::JoinError) -> zbus::fdo::Error {
+    zbus::fdo::Error::Failed(format!("PIN worker panicked: {error}"))
+}
+
+impl PowerApi {
+    async fn caller(&self, header: &zbus::message::Header<'_>) -> zbus::fdo::Result<Caller> {
+        let sender = header.sender().ok_or_else(|| zbus::fdo::Error::Failed("no sender".to_string()))?.to_owned();
+        let uid = zbus::fdo::DBusProxy::new(&self.conn)
+            .await
+            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?
+            .get_connection_unix_user(sender.into())
+            .await?;
+        let registry = self.profiles.clone();
+        let account = tokio::task::spawn_blocking(move || registry.account_for_uid(uid)).await.map_err(panicked)?;
+        Ok(Caller { uid, account })
+    }
+
+    async fn profile(&self, id: &str) -> zbus::fdo::Result<Profile> {
+        check_profile(id)?;
+        let (registry, id) = (self.profiles.clone(), id.to_string());
+        tokio::task::spawn_blocking(move || registry.get(&id))
+            .await
+            .map_err(panicked)?
+            .ok_or_else(|| zbus::fdo::Error::InvalidArgs("no such profile".to_string()))
+    }
+
+    /// Runs one registry change under the profile lock, off the executor.
+    async fn change_profiles<T: Send + 'static>(
+        &self,
+        change: impl FnOnce(&Registry) -> Result<T, ProfileError> + Send + 'static,
+    ) -> zbus::fdo::Result<T> {
+        let (registry, lock) = (self.profiles.clone(), self.profile_lock.clone());
+        tokio::task::spawn_blocking(move || {
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            change(&registry)
+        })
+        .await
+        .map_err(panicked)?
+        .map_err(profile_error)
+    }
+
+    /// Only gamepad-setupd (or root) may speak for the phone.
+    async fn check_setupd(&self, header: &zbus::message::Header<'_>) -> zbus::fdo::Result<()> {
+        let caller = self.caller(header).await?;
+        if caller.is_root() || caller.uid == setupd_uid() {
+            Ok(())
+        } else {
+            Err(denied("only the phone setup service"))
+        }
+    }
+
+    /// The profile of an open, approved phone session, for gamepad-setupd.
+    async fn approved_phone_profile(&self, header: &zbus::message::Header<'_>) -> zbus::fdo::Result<String> {
+        self.check_setupd(header).await?;
+        let phone = self.phone.lock().unwrap_or_else(|e| e.into_inner());
+        match phone.as_ref() {
+            Some(s) if s.is_open() && s.stage == phone_setup::Stage::Approved => Ok(s.profile.clone()),
+            _ => Err(denied("the device hasn't allowed this phone")),
+        }
+    }
+
+    fn note_phone_change(&self, what: &str) {
+        if let Some(session) = self.phone.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            session.last_change = what.to_string();
+        }
+        tracing::info!(what, "phone setup: profile changed from the phone");
+    }
+
+    async fn stop_setupd(&self) {
+        let service = self.setupd.clone();
+        let _ = tokio::task::spawn_blocking(move || service.stop()).await;
+    }
+
+    /// Whether `sender` gave `profile`'s right PIN within PIN_GRANT. Used
+    /// up by the change it allows.
+    fn take_pin_grant(&self, sender: &str, profile: &str) -> bool {
+        let mut grants = self.pin_grants.lock().unwrap_or_else(|e| e.into_inner());
+        grants.retain(|_, at| at.elapsed() < PIN_GRANT);
+        grants.remove(&(sender.to_string(), profile.to_string())).is_some()
+    }
 }
 
 #[interface(name = "com.ubuntu.Gamepad.Daemon1")]
@@ -474,7 +671,12 @@ impl PowerApi {
     /// `app_store::is_removable()` before ever offering this; nothing
     /// here re-checks that, matching snapd_client::start_remove()'s own
     /// doc comment on where that policy boundary lives.
-    async fn remove_snap(&self, name: String) -> zbus::fdo::Result<String> {
+    ///
+    /// Player profiles: everyone may install, only the owner removes.
+    async fn remove_snap(&self, name: String, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<String> {
+        if !self.caller(&header).await?.is_owner() {
+            return Err(denied("only the device owner can remove apps"));
+        }
         tracing::info!(snap = name.as_str(), "Store: removing snap");
         tokio::task::spawn_blocking(move || snapd_client::start_remove(&name))
             .await
@@ -515,6 +717,627 @@ impl PowerApi {
         .map_err(|error| zbus::fdo::Error::Failed(format!("snapd request panicked: {error}")))?
         .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
     }
+    // ------------------------------------------------------------------
+    // Player PINs (see pins.rs). The shell never reads a PIN record; it
+    // asks here. Profile "owner" is today's single player account.
+
+    /// `(state, wait_secs)`: state is "none", "set" or "damaged";
+    /// wait_secs is how long before the next guess is accepted.
+    async fn pin_status(&self, profile: String) -> zbus::fdo::Result<(String, u64)> {
+        check_profile(&profile)?;
+        let store = self.pins.clone();
+        tokio::task::spawn_blocking(move || {
+            (store.state(&profile).name().to_string(), store.wait_secs(&profile, pins::now_secs()))
+        })
+        .await
+        .map_err(panicked)
+    }
+
+    /// One guess at `profile`'s PIN, counted against the backoff.
+    /// Returns `(result, failures, wait_secs)`, result one of "correct",
+    /// "wrong", "too-soon", "no-pin", "damaged". A correct guess lets the
+    /// same caller change or remove that PIN for the next two minutes.
+    async fn check_pin(
+        &self,
+        profile: String,
+        pin: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> zbus::fdo::Result<(String, u32, u64)> {
+        check_profile(&profile)?;
+        let sender = sender_name(&header)?;
+        let (store, lock) = (self.pins.clone(), self.pin_lock.clone());
+        let attempt_profile = profile.clone();
+        let attempt = tokio::task::spawn_blocking(move || {
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            store.attempt(&attempt_profile, &pin, pins::now_secs())
+        })
+        .await
+        .map_err(panicked)?;
+        match attempt {
+            pins::Attempt::Correct => {
+                self.pin_grants.lock().unwrap_or_else(|e| e.into_inner()).insert((sender, profile), Instant::now());
+            }
+            pins::Attempt::Wrong { failures, .. } => {
+                tracing::warn!(profile = profile.as_str(), failures, "wrong PIN");
+            }
+            _ => {}
+        }
+        Ok(attempt.to_wire())
+    }
+
+    /// Sets `profile`'s PIN. Allowed when it has none yet (first-boot
+    /// setup), or right after the same caller gave the current one to
+    /// CheckPin. A damaged record can only be cleared with
+    /// `gamepadd --reset-pin`.
+    async fn set_pin(
+        &self,
+        profile: String,
+        pin: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> zbus::fdo::Result<()> {
+        check_profile(&profile)?;
+        if !pins::is_valid_pin(&pin) {
+            return Err(zbus::fdo::Error::InvalidArgs("a PIN is 4-8 digits".to_string()));
+        }
+        let sender = sender_name(&header)?;
+        if !self.caller(&header).await?.owns(&self.profile(&profile).await?) {
+            return Err(denied("only that player can set their PIN"));
+        }
+        let (store, lock) = (self.pins.clone(), self.pin_lock.clone());
+        let state = {
+            let (store, profile) = (store.clone(), profile.clone());
+            tokio::task::spawn_blocking(move || store.state(&profile)).await.map_err(panicked)?
+        };
+        let allowed = match state {
+            PinState::NotSet => true,
+            PinState::Set(_) => self.take_pin_grant(&sender, &profile),
+            PinState::Damaged => false,
+        };
+        if !allowed {
+            return Err(zbus::fdo::Error::AccessDenied("give the current PIN to CheckPin first".to_string()));
+        }
+        tracing::info!(profile = profile.as_str(), "setting PIN");
+        tokio::task::spawn_blocking(move || {
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            store.set(&profile, &pin)
+        })
+        .await
+        .map_err(panicked)?
+        .map_err(|error| zbus::fdo::Error::Failed(format!("could not save the PIN: {error}")))
+    }
+
+    /// Removes `profile`'s PIN, right after the same caller gave it to
+    /// CheckPin. A profile with no PIN is left as it is.
+    async fn clear_pin(&self, profile: String, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<()> {
+        check_profile(&profile)?;
+        let sender = sender_name(&header)?;
+        if !self.caller(&header).await?.owns(&self.profile(&profile).await?) {
+            return Err(denied("only that player can remove their PIN"));
+        }
+        let (store, lock) = (self.pins.clone(), self.pin_lock.clone());
+        let state = {
+            let (store, profile) = (store.clone(), profile.clone());
+            tokio::task::spawn_blocking(move || store.state(&profile)).await.map_err(panicked)?
+        };
+        match state {
+            PinState::NotSet => return Ok(()),
+            PinState::Set(_) if self.take_pin_grant(&sender, &profile) => {}
+            _ => return Err(zbus::fdo::Error::AccessDenied("give the current PIN to CheckPin first".to_string())),
+        }
+        tracing::info!(profile = profile.as_str(), "removing PIN");
+        tokio::task::spawn_blocking(move || {
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            store.remove(&profile)
+        })
+        .await
+        .map_err(panicked)?
+        .map_err(|error| zbus::fdo::Error::Failed(format!("could not remove the PIN: {error}")))
+    }
+
+    /// Takes over a PIN record and lockout the shell's old per-user store
+    /// wrote (device_pin.rs), so nobody has to choose their PIN again.
+    /// Only into a profile with no PIN here: returns false, changing
+    /// nothing, when one is already set (the caller should then drop its
+    /// old copy anyway).
+    async fn import_pin(
+        &self,
+        profile: String,
+        record: String,
+        lockout: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> zbus::fdo::Result<bool> {
+        check_profile(&profile)?;
+        if !self.caller(&header).await?.owns(&self.profile(&profile).await?) {
+            return Err(denied("only that player's shell can hand over their PIN"));
+        }
+        if record.len() > 4096 || lockout.len() > 4096 {
+            return Err(zbus::fdo::Error::InvalidArgs("record too long".to_string()));
+        }
+        let (store, lock) = (self.pins.clone(), self.pin_lock.clone());
+        let log_profile = profile.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            store.import(&profile, &record, &lockout)
+        })
+        .await
+        .map_err(panicked)?;
+        match result {
+            Ok(()) => {
+                tracing::info!(profile = log_profile.as_str(), "imported PIN from the shell's old store");
+                Ok(true)
+            }
+            Err(pins::ImportError::AlreadySet) => Ok(false),
+            Err(pins::ImportError::Invalid) => Err(zbus::fdo::Error::InvalidArgs("not a valid PIN record".to_string())),
+            Err(pins::ImportError::Io(error)) => Err(zbus::fdo::Error::Failed(format!("could not save the PIN: {error}"))),
+        }
+    }
+    // ------------------------------------------------------------------
+    // Player profiles (see profiles.rs). Everyone's shell may list them;
+    // a player edits their own profile, the owner edits anyone's and is
+    // the only one who adds or removes them.
+
+    /// Every profile, owner first. Each is a dict with: id, account,
+    /// name, colour, role ("owner"/"player"), created, avatar (a path,
+    /// or "" for none), pin ("none"/"set"/"damaged") and active
+    /// ("true" for whoever is playing now).
+    async fn list_profiles(&self) -> zbus::fdo::Result<Vec<HashMap<String, String>>> {
+        let (registry, store, session) = (self.profiles.clone(), self.pins.clone(), self.session.clone());
+        tokio::task::spawn_blocking(move || {
+            let active = session.active_account();
+            registry
+                .list()
+                .iter()
+                .map(|p| profile_wire(p, store.state(&p.id).name(), p.account == active))
+                .collect()
+        })
+        .await
+        .map_err(panicked)
+    }
+
+    /// The calling account's profile id, or "" when it has none.
+    async fn caller_profile(&self, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<String> {
+        let Some(account) = self.caller(&header).await?.account else { return Ok(String::new()) };
+        let registry = self.profiles.clone();
+        Ok(tokio::task::spawn_blocking(move || registry.by_account(&account).map(|p| p.id))
+            .await
+            .map_err(panicked)?
+            .unwrap_or_default())
+    }
+
+    /// The colours a profile can have.
+    #[zbus(property)]
+    fn profile_colours(&self) -> Vec<String> {
+        profiles::COLOURS.iter().map(|c| c.to_string()).collect()
+    }
+
+    /// Adds a player in the next free account. Owner only. Returns the
+    /// new profile's id.
+    async fn create_profile(
+        &self,
+        name: String,
+        colour: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<String> {
+        if !self.caller(&header).await?.is_owner() {
+            return Err(denied("only the device owner can add players"));
+        }
+        let profile = self.change_profiles(move |r| r.create(&name, &colour)).await?;
+        tracing::info!(id = profile.id.as_str(), account = profile.account.as_str(), "added a player profile");
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(profile.id)
+    }
+
+    async fn rename_profile(
+        &self,
+        id: String,
+        name: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        if !self.caller(&header).await?.may_edit(&self.profile(&id).await?) {
+            return Err(denied("not your profile"));
+        }
+        self.change_profiles(move |r| r.rename(&id, &name)).await?;
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(())
+    }
+
+    async fn set_profile_colour(
+        &self,
+        id: String,
+        colour: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        if !self.caller(&header).await?.may_edit(&self.profile(&id).await?) {
+            return Err(denied("not your profile"));
+        }
+        self.change_profiles(move |r| r.set_colour(&id, &colour)).await?;
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(())
+    }
+
+    /// Sets the profile's photo: PNG bytes, at most 2 MB. Empty clears it.
+    async fn set_profile_avatar(
+        &self,
+        id: String,
+        png: Vec<u8>,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        if !self.caller(&header).await?.may_edit(&self.profile(&id).await?) {
+            return Err(denied("not your profile"));
+        }
+        if png.is_empty() {
+            self.change_profiles(move |r| r.clear_avatar(&id)).await?;
+        } else {
+            self.change_profiles(move |r| r.set_avatar(&id, &png)).await?;
+        }
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(())
+    }
+
+    /// Removes a player: their profile, PIN, and everything in their
+    /// account (games' saves, sign-ins, settings). Owner only; never the
+    /// owner's own profile, nor whoever is playing right now.
+    async fn delete_profile(
+        &self,
+        id: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        if !self.caller(&header).await?.is_owner() {
+            return Err(denied("only the device owner can remove players"));
+        }
+        let profile = self.profile(&id).await?;
+        if profile.role == Role::Owner {
+            return Err(denied("the owner's profile can't be removed"));
+        }
+        let session = self.session.clone();
+        if profile.account == session.active_account() || session.pending_switch().as_deref() == Some(profile.account.as_str()) {
+            return Err(denied("switch to another player first"));
+        }
+        let store = self.pins.clone();
+        let account = self
+            .change_profiles(move |r| {
+                let gone = r.delete(&id)?;
+                if let Err(error) = store.remove(&gone.id) {
+                    tracing::warn!(%error, "could not remove the PIN of a removed profile");
+                }
+                session.request_wipe(&gone.account)?;
+                Ok(gone.account)
+            })
+            .await?;
+        tracing::info!(account = account.as_str(), "removed a player profile; wiping its account");
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(())
+    }
+
+    /// Clears another player's PIN, for when they've forgotten it. Owner
+    /// only, and not the owner's own (that needs the current PIN, or
+    /// `sudo gamepad-shell.reset-pin`).
+    async fn reset_profile_pin(
+        &self,
+        id: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        if !self.caller(&header).await?.is_owner() {
+            return Err(denied("only the device owner can reset a player's PIN"));
+        }
+        let profile = self.profile(&id).await?;
+        if profile.role == Role::Owner {
+            return Err(denied("the owner's own PIN can't be reset this way"));
+        }
+        let (store, lock) = (self.pins.clone(), self.pin_lock.clone());
+        tokio::task::spawn_blocking(move || {
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            store.remove(&id)
+        })
+        .await
+        .map_err(panicked)?
+        .map_err(|error| zbus::fdo::Error::Failed(format!("could not remove the PIN: {error}")))?;
+        tracing::info!(profile = profile.id.as_str(), "owner reset a player's PIN");
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(())
+    }
+
+    /// The profile playing now.
+    async fn active_profile(&self) -> zbus::fdo::Result<String> {
+        let (registry, session) = (self.profiles.clone(), self.session.clone());
+        tokio::task::spawn_blocking(move || registry.by_account(&session.active_account()).map(|p| p.id).unwrap_or_default())
+            .await
+            .map_err(panicked)
+    }
+
+    /// Hands the device to another player: ends the current player's
+    /// session and starts theirs. A profile with a PIN needs it given
+    /// to CheckPin by the same caller first. The new player's shell
+    /// starts unlocked (see ConsumeUnlock).
+    async fn switch_to(
+        &self,
+        id: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        let sender = sender_name(&header)?;
+        if !self.caller(&header).await?.is_player() {
+            return Err(denied("not a player account"));
+        }
+        let profile = self.profile(&id).await?;
+        let state = {
+            let (store, id) = (self.pins.clone(), id.clone());
+            tokio::task::spawn_blocking(move || store.state(&id)).await.map_err(panicked)?
+        };
+        let allowed = match state {
+            PinState::NotSet => true,
+            PinState::Set(_) => self.take_pin_grant(&sender, &id),
+            PinState::Damaged => false,
+        };
+        if !allowed {
+            return Err(denied("give this player's PIN to CheckPin first"));
+        }
+        *self.pending_unlock.lock().unwrap_or_else(|e| e.into_inner()) = Some((profile.account.clone(), Instant::now()));
+        // A phone setup session belongs to the player leaving.
+        if let Some(session) = self.phone.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            session.end("switched");
+        }
+        let (session, account) = (self.session.clone(), profile.account.clone());
+        tokio::task::spawn_blocking(move || session.request_switch(&account))
+            .await
+            .map_err(panicked)?
+            .map_err(|error| zbus::fdo::Error::Failed(format!("could not ask for the switch: {error}")))?;
+        tracing::info!(profile = id.as_str(), account = profile.account.as_str(), "switching player");
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(())
+    }
+
+    /// Asked once by a shell as it starts: true when a SwitchTo in the
+    /// last two minutes unlocked this caller's account, so it can skip
+    /// its lock screen. Used up by the asking.
+    async fn consume_unlock(&self, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<bool> {
+        let Some(account) = self.caller(&header).await?.account else { return Ok(false) };
+        let mut pending = self.pending_unlock.lock().unwrap_or_else(|e| e.into_inner());
+        match pending.as_ref() {
+            Some((unlocked, at)) if *unlocked == account && at.elapsed() < UNLOCK_HANDOVER => {
+                *pending = None;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// Sent after any change to the profiles or who is playing.
+    #[zbus(signal)]
+    async fn profiles_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
+    // ------------------------------------------------------------------
+    // Phone setup (see phone_setup.rs): the device's shell opens and
+    // closes a session and answers the Allow prompt; gamepad-setupd, the
+    // web server the phone talks to, passes the phone's requests on.
+
+    /// Opens a phone setup session for player `id` (the caller's own
+    /// profile, or anyone's for the owner) and starts the web server.
+    /// Returns the URL for the QR code and the code to type, "123 456".
+    async fn start_phone_setup(
+        &self,
+        id: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> zbus::fdo::Result<(String, String)> {
+        if !self.caller(&header).await?.may_edit(&self.profile(&id).await?) {
+            return Err(denied("not your profile"));
+        }
+        let address = tokio::task::spawn_blocking(phone_setup::local_address)
+            .await
+            .map_err(panicked)?
+            .ok_or_else(|| zbus::fdo::Error::Failed("no-network".to_string()))?;
+        let session = phone_setup::Session::new(&id, address)
+            .map_err(|error| zbus::fdo::Error::Failed(format!("could not make a code: {error}")))?;
+        let reply = (session.url(), session.code_for_display());
+        *self.phone.lock().unwrap_or_else(|e| e.into_inner()) = Some(session);
+        let service = self.setupd.clone();
+        tokio::task::spawn_blocking(move || service.start())
+            .await
+            .map_err(panicked)?
+            .map_err(|error| {
+                tracing::warn!(%error, "could not start gamepad-setupd");
+                zbus::fdo::Error::Failed(format!("could not start the phone setup service: {error}"))
+            })?;
+        tracing::info!(profile = id.as_str(), %address, "phone setup started");
+        Ok(reply)
+    }
+
+    /// `(stage, profile, phone, last_change, ended_because)`; stage is
+    /// "waiting", "paired" (show the Allow prompt), "approved", "ended",
+    /// or "" when no session was ever opened.
+    async fn phone_setup_status(&self) -> (String, String, String, String, String) {
+        let mut phone = self.phone.lock().unwrap_or_else(|e| e.into_inner());
+        match phone.as_mut() {
+            Some(session) => {
+                if !session.is_open() {
+                    session.end("timeout");
+                }
+                (
+                    session.stage.name().to_string(),
+                    session.profile.clone(),
+                    session.phone.clone(),
+                    session.last_change.clone(),
+                    session.ended_because.clone(),
+                )
+            }
+            None => Default::default(),
+        }
+    }
+
+    /// The device's Allow / Block answer for the phone that paired.
+    async fn approve_phone(&self, allow: bool, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<()> {
+        let profile = self.phone.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| s.profile.clone());
+        let Some(profile) = profile else { return Err(denied("no phone setup session")) };
+        if !self.caller(&header).await?.may_edit(&self.profile(&profile).await?) {
+            return Err(denied("not your profile"));
+        }
+        let done = self.phone.lock().unwrap_or_else(|e| e.into_inner()).as_mut().is_some_and(|s| s.approve(allow));
+        if !done {
+            return Err(denied("no phone is waiting"));
+        }
+        tracing::info!(allow, "phone setup: device answered the Allow prompt");
+        if !allow {
+            self.stop_setupd().await;
+        }
+        Ok(())
+    }
+
+    /// Ends the session (the device left the page, locked, or switched
+    /// player) and stops the web server.
+    async fn stop_phone_setup(&self) {
+        if let Some(session) = self.phone.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            session.end("closed");
+        }
+        self.stop_setupd().await;
+    }
+
+    /// gamepad-setupd: where to listen, `(address, port, open)`.
+    async fn phone_setup_address(&self, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<(String, u16, bool)> {
+        self.check_setupd(&header).await?;
+        let phone = self.phone.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(match phone.as_ref() {
+            Some(s) if s.is_open() => (s.address.to_string(), phone_setup::PORT, true),
+            _ => (String::new(), 0, false),
+        })
+    }
+
+    /// gamepad-setupd: the phone's pairing attempt, with the token from
+    /// the QR code or the typed code. `(result, tries_left)`; result
+    /// "paired", "wrong" or "closed".
+    async fn phone_setup_pair(
+        &self,
+        secret: String,
+        phone_name: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> zbus::fdo::Result<(String, u32)> {
+        self.check_setupd(&header).await?;
+        if secret.len() > 128 || phone_name.len() > 512 {
+            return Err(zbus::fdo::Error::InvalidArgs("too long".to_string()));
+        }
+        let result = match self.phone.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            Some(session) => session.pair(&secret, &phone_name),
+            None => phone_setup::PairResult::Closed,
+        };
+        Ok(match result {
+            phone_setup::PairResult::Paired => {
+                tracing::info!("phone setup: a phone paired, waiting for Allow");
+                ("paired".to_string(), 0)
+            }
+            phone_setup::PairResult::Wrong { left } => {
+                tracing::warn!(left, "phone setup: wrong code");
+                ("wrong".to_string(), left)
+            }
+            phone_setup::PairResult::Closed => ("closed".to_string(), 0),
+        })
+    }
+
+    /// gamepad-setupd: the session's stage (see PhoneSetupStatus).
+    async fn phone_setup_state(&self, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<String> {
+        self.check_setupd(&header).await?;
+        let mut phone = self.phone.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(match phone.as_mut() {
+            Some(session) => {
+                if !session.is_open() {
+                    session.end("timeout");
+                }
+                session.stage.name().to_string()
+            }
+            None => phone_setup::Stage::Ended.name().to_string(),
+        })
+    }
+
+    /// gamepad-setupd: the player the phone may now change - name,
+    /// colour, colours (comma-separated), avatar ("true"/"false").
+    async fn phone_setup_profile(&self, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<HashMap<String, String>> {
+        let id = self.approved_phone_profile(&header).await?;
+        let profile = self.profile(&id).await?;
+        let mut map = HashMap::new();
+        map.insert("name".to_string(), profile.name.clone());
+        map.insert("colour".to_string(), profile.colour.clone());
+        map.insert("colours".to_string(), profiles::COLOURS.join(","));
+        map.insert("avatar".to_string(), profile.avatar.is_some().to_string());
+        Ok(map)
+    }
+
+    /// gamepad-setupd: a change from the phone, `key` "name" or "colour".
+    async fn phone_setup_apply(
+        &self,
+        key: String,
+        value: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        let id = self.approved_phone_profile(&header).await?;
+        let change = key.clone();
+        match key.as_str() {
+            "name" => self.change_profiles(move |r| r.rename(&id, &value)).await.map(|_| ())?,
+            "colour" => self.change_profiles(move |r| r.set_colour(&id, &value)).await.map(|_| ())?,
+            _ => return Err(zbus::fdo::Error::InvalidArgs(format!("can't change {key:?} from a phone"))),
+        }
+        self.note_phone_change(&change);
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(())
+    }
+
+    /// gamepad-setupd: the photo, already checked and re-encoded as a
+    /// 512x512 PNG.
+    async fn phone_setup_avatar(
+        &self,
+        png: Vec<u8>,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        let id = self.approved_phone_profile(&header).await?;
+        self.change_profiles(move |r| r.set_avatar(&id, &png)).await?;
+        self.note_phone_change("photo");
+        let _ = Self::profiles_changed(&emitter).await;
+        Ok(())
+    }
+
+    /// gamepad-setupd: the session is over ("done" from the phone,
+    /// "idle", "timeout", "error").
+    async fn phone_setup_end(&self, reason: String, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<()> {
+        self.check_setupd(&header).await?;
+        let reason: String = reason.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(32).collect();
+        if let Some(session) = self.phone.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            session.end(&reason);
+        }
+        tracing::info!(reason = reason.as_str(), "phone setup ended by the web server");
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Device-wide settings (see device_settings.rs): the shell reads the
+    // file itself; writes come through here, since it is root's.
+
+    /// Every device-wide setting that has been set, as `key -> value`.
+    async fn device_settings(&self) -> HashMap<String, String> {
+        let store = self.device_settings.clone();
+        tokio::task::spawn_blocking(move || store.load().into_iter().collect()).await.unwrap_or_default()
+    }
+
+    /// Sets one device-wide setting. Only the keys and values
+    /// device_settings::KEYS allows.
+    async fn set_device_setting(&self, key: String, value: String) -> zbus::fdo::Result<()> {
+        if !gamepadd::device_settings::is_valid(&key, &value) {
+            return Err(zbus::fdo::Error::InvalidArgs(format!("not a device setting: {key:?}={value:?}")));
+        }
+        tracing::info!(key = key.as_str(), value = value.as_str(), "SetDeviceSetting");
+        let (store, lock) = (self.device_settings.clone(), self.device_settings_lock.clone());
+        tokio::task::spawn_blocking(move || {
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            store.set(&key, &value)
+        })
+        .await
+        .map_err(|error| zbus::fdo::Error::Failed(format!("settings worker panicked: {error}")))?
+        .map_err(|error| zbus::fdo::Error::Failed(format!("could not save the device setting: {error}")))
+    }
 }
 
 async fn register(conn: &zbus::Connection, api: PowerApi) -> zbus::Result<()> {
@@ -547,6 +1370,20 @@ pub async fn run(conn: zbus::Connection) {
     tracing::info!(platform_profile_available = platform_profile.is_some(), "platform_profile backend detected");
     let last_platform_profile_set = Arc::new(Mutex::new(None));
     let last_locale_set = Arc::new(Mutex::new(None));
+    let pins = PinStore::system();
+    tracing::info!(dir = %pins.dir().display(), "player PIN store");
+    let pin_lock = Arc::new(Mutex::new(()));
+    let pin_grants = Arc::new(Mutex::new(HashMap::new()));
+    let device_settings = DeviceSettings::system();
+    tracing::info!(path = %device_settings.path().display(), "device settings");
+    let device_settings_lock = Arc::new(Mutex::new(()));
+    let profile_registry = Registry::system();
+    tracing::info!(dir = %profile_registry.dir().display(), "player profiles");
+    let session = Session::system();
+    let profile_lock = Arc::new(Mutex::new(()));
+    let pending_unlock = Arc::new(Mutex::new(None));
+    let phone = Arc::new(Mutex::new(None));
+    let setupd = phone_setup::Service::default();
 
     loop {
         let api = PowerApi {
@@ -562,6 +1399,17 @@ pub async fn run(conn: zbus::Connection) {
             last_auto_fix: last_auto_fix.clone(),
             conn: conn.clone(),
             last_locale_set: last_locale_set.clone(),
+            pins: pins.clone(),
+            pin_lock: pin_lock.clone(),
+            pin_grants: pin_grants.clone(),
+            device_settings: device_settings.clone(),
+            device_settings_lock: device_settings_lock.clone(),
+            profiles: profile_registry.clone(),
+            session: session.clone(),
+            profile_lock: profile_lock.clone(),
+            pending_unlock: pending_unlock.clone(),
+            phone: phone.clone(),
+            setupd: setupd.clone(),
         };
         match register(&conn, api).await {
             Ok(()) => break,

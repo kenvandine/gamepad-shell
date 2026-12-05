@@ -45,6 +45,12 @@
 // expressed the way that makes sense for a single-user appliance with no
 // separate admin account on either launch path.
 //
+// gamepad-players: with player profiles each player is a separate
+// account, all members of this group (created by pc-gamepad-gadget's
+// install-device hook and gamepad-model's provisioning script), so the
+// rule trusts the group. "player" stays listed for devices provisioned
+// before the group existed. Keep pc-gamepad-gadget's copy in sync.
+//
 // Copyright (C) 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -60,7 +66,8 @@ polkit.addRule(function(action, subject) {
         "org.freedesktop.login1.inhibit-handle-power-key"
     ];
 
-    var trusted = (subject.active && subject.local) || subject.user == "player";
+    var trusted = (subject.active && subject.local) || subject.user == "player" ||
+        subject.isInGroup("gamepad-players");
 
     if (trusted && noPromptActions.indexOf(action.id) !== -1) {
         return polkit.Result.YES;

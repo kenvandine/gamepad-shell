@@ -1135,6 +1135,10 @@ msgstr "PIN incorrecto"
 msgid "The saved PIN is damaged, so it can't be checked. See \"I forgot my device PIN\" in the user guide."
 msgstr "El PIN guardado está dañado y no se puede comprobar. Consulta «I forgot my device PIN» en la guía de usuario."
 
+#: shell/src/pin_pad_ui.rs:461
+msgid "Can't check the PIN right now. Try again in a moment."
+msgstr "No se puede comprobar el PIN ahora mismo. Inténtalo de nuevo en un momento."
+
 #: shell/src/pin_pad_ui.rs:481
 msgid "Checking…"
 msgstr "Comprobando…"
@@ -2132,3 +2136,263 @@ msgstr "{timezone} — {state}"
 #, rust-format
 msgid "Network Time: {state}"
 msgstr "Hora de red: {state}"
+
+#: shell/src/lock_screen.rs
+msgctxt "hint bar"
+msgid "Next player"
+msgstr "Siguiente jugador"
+
+#: shell/src/lock_screen.rs
+msgid "Keep playing"
+msgstr "Seguir jugando"
+
+#: shell/src/lock_screen.rs
+#, rust-format
+msgid "Play as {name}"
+msgstr "Jugar como {name}"
+
+#: shell/src/lock_screen.rs
+#, rust-format
+msgid "Enter {name}'s PIN"
+msgstr "Introduce el PIN de {name}"
+
+#: shell/src/lock_screen.rs
+msgid "This player's PIN can't be read. The device owner can remove it in Settings > Players."
+msgstr "No se puede leer el PIN de este jugador. El propietario del dispositivo puede quitarlo en Ajustes > Jugadores."
+
+#: shell/src/lock_screen.rs
+#, rust-format
+msgid "Switching to {name}…"
+msgstr "Cambiando a {name}…"
+
+#: shell/src/lock_screen.rs
+msgid "Couldn't switch players. Try again in a moment."
+msgstr "No se pudo cambiar de jugador. Inténtalo de nuevo en un momento."
+
+#: shell/src/main.rs
+msgid "Switch Player"
+msgstr "Cambiar de jugador"
+
+#: shell/src/settings_ui.rs
+msgid "Players"
+msgstr "Jugadores"
+
+#: shell/src/settings_players_ui.rs
+msgctxt "profile colour"
+msgid "Blue"
+msgstr "Azul"
+
+#: shell/src/settings_players_ui.rs
+msgctxt "profile colour"
+msgid "Green"
+msgstr "Verde"
+
+#: shell/src/settings_players_ui.rs
+msgctxt "profile colour"
+msgid "Orange"
+msgstr "Naranja"
+
+#: shell/src/settings_players_ui.rs
+msgctxt "profile colour"
+msgid "Purple"
+msgstr "Morado"
+
+#: shell/src/settings_players_ui.rs
+msgctxt "profile colour"
+msgid "Red"
+msgstr "Rojo"
+
+#: shell/src/settings_players_ui.rs
+msgctxt "profile colour"
+msgid "Teal"
+msgstr "Verde azulado"
+
+#: shell/src/settings_players_ui.rs
+msgctxt "profile colour"
+msgid "Pink"
+msgstr "Rosa"
+
+#: shell/src/settings_players_ui.rs
+msgctxt "profile colour"
+msgid "Yellow"
+msgstr "Amarillo"
+
+#: shell/src/settings_players_ui.rs
+msgid "Owner"
+msgstr "Propietario"
+
+#: shell/src/settings_players_ui.rs
+msgid "You"
+msgstr "Tú"
+
+#: shell/src/settings_players_ui.rs
+msgid "Playing now"
+msgstr "Jugando ahora"
+
+#: shell/src/settings_players_ui.rs
+msgid "No PIN"
+msgstr "Sin PIN"
+
+#: shell/src/settings_players_ui.rs
+msgid "PIN set"
+msgstr "PIN configurado"
+
+#: shell/src/settings_players_ui.rs
+msgid "Players aren't available right now."
+msgstr "Los jugadores no están disponibles ahora."
+
+#: shell/src/settings_players_ui.rs
+msgid "Each player has their own games' saves, sign-ins and settings, and their own PIN. Switch players from the power menu or the lock screen."
+msgstr "Cada jugador tiene sus propias partidas guardadas, inicios de sesión, ajustes y su propio PIN. Cambia de jugador desde el menú de apagado o la pantalla de bloqueo."
+
+#: shell/src/settings_players_ui.rs
+msgid "Each player has their own games' saves, sign-ins and settings, and their own PIN. Only the device owner can add or remove players."
+msgstr "Cada jugador tiene sus propias partidas guardadas, inicios de sesión, ajustes y su propio PIN. Solo el propietario del dispositivo puede añadir o quitar jugadores."
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "Remove {name}"
+msgstr "Quitar a {name}"
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "Color: {name}"
+msgstr "Color: {name}"
+
+#: shell/src/settings_players_ui.rs
+msgid "Add a player"
+msgstr "Añadir un jugador"
+
+#: shell/src/settings_players_ui.rs
+msgid "Edit player"
+msgstr "Editar jugador"
+
+#: shell/src/settings_players_ui.rs
+msgid "Add player"
+msgstr "Añadir jugador"
+
+#: shell/src/settings_players_ui.rs
+msgid "Type a name first."
+msgstr "Escribe primero un nombre."
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "Couldn't save: {name}"
+msgstr "No se pudo guardar: {name}"
+
+#: shell/src/settings_players_ui.rs
+msgid "PIN removed. They can choose a new one in Settings > Security."
+msgstr "PIN quitado. Puede elegir uno nuevo en Ajustes > Seguridad."
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "Couldn't remove the PIN: {name}"
+msgstr "No se pudo quitar el PIN: {name}"
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "Remove {name} from this device? Everything in their account goes with them: games' saves, sign-ins and settings. Games everyone shares stay installed."
+msgstr "¿Quitar a {name} de este dispositivo? Se borra todo lo de su cuenta: partidas guardadas, inicios de sesión y ajustes. Los juegos compartidos siguen instalados."
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "Couldn't remove this player: {name}"
+msgstr "No se pudo quitar a este jugador: {name}"
+
+#: shell/src/settings_players_ui.rs
+msgid "Change name and color"
+msgstr "Cambiar nombre y color"
+
+#: shell/src/settings_players_ui.rs
+msgid "Add a photo and more from a phone"
+msgstr "Añadir una foto y más desde un móvil"
+
+#: shell/src/settings_players_ui.rs
+msgid "Remove their PIN"
+msgstr "Quitar su PIN"
+
+#: shell/src/settings_players_ui.rs
+msgid "Name"
+msgstr "Nombre"
+
+#: shell/src/settings_players_ui.rs
+msgid "Remove player"
+msgstr "Quitar jugador"
+
+#: shell/src/settings_players_ui.rs
+msgid "Save"
+msgstr "Guardar"
+
+#: shell/src/settings_players_ui.rs
+msgid "Set up on a phone"
+msgstr "Configurar desde un móvil"
+
+#: shell/src/settings_players_ui.rs
+msgid "On a phone connected to the same Wi-Fi, scan this code with the camera. Or open the address below and type the code."
+msgstr "En un móvil conectado a la misma Wi-Fi, escanea este código con la cámara. O abre la dirección de abajo y escribe el código."
+
+#: shell/src/settings_players_ui.rs
+msgid "Allow"
+msgstr "Permitir"
+
+#: shell/src/settings_players_ui.rs
+msgid "Block"
+msgstr "Bloquear"
+
+#: shell/src/settings_players_ui.rs
+msgid "Start again"
+msgstr "Empezar de nuevo"
+
+#: shell/src/settings_players_ui.rs
+msgid "Stop"
+msgstr "Detener"
+
+#: shell/src/settings_players_ui.rs
+msgid "Connect the device to Wi-Fi first. The phone needs to be on the same network."
+msgstr "Conecta primero el dispositivo a la Wi-Fi. El móvil tiene que estar en la misma red."
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "Couldn't start phone setup: {name}"
+msgstr "No se pudo iniciar la configuración desde el móvil: {name}"
+
+#: shell/src/settings_players_ui.rs
+msgid "Waiting for a phone…"
+msgstr "Esperando un móvil…"
+
+#: shell/src/settings_players_ui.rs
+#, rust-format
+msgid "A phone ({phone}) wants to change {name}'s profile. Allow it?"
+msgstr "Un móvil ({phone}) quiere cambiar el perfil de {name}. ¿Lo permites?"
+
+#: shell/src/settings_players_ui.rs
+msgid "Photo updated. Anything else changed on the phone shows up here."
+msgstr "Foto actualizada. Lo demás que cambies en el móvil aparecerá aquí."
+
+#: shell/src/settings_players_ui.rs
+msgid "Profile updated. Anything else changed on the phone shows up here."
+msgstr "Perfil actualizado. Lo demás que cambies en el móvil aparecerá aquí."
+
+#: shell/src/settings_players_ui.rs
+msgid "Connected. Changes made on the phone show up here."
+msgstr "Conectado. Los cambios hechos en el móvil aparecen aquí."
+
+#: shell/src/settings_players_ui.rs
+msgid "All done."
+msgstr "Listo."
+
+#: shell/src/settings_players_ui.rs
+msgid "Stopped after too many wrong codes."
+msgstr "Detenido tras demasiados códigos incorrectos."
+
+#: shell/src/settings_players_ui.rs
+msgid "Blocked. The phone can't change anything."
+msgstr "Bloqueado. El móvil no puede cambiar nada."
+
+#: shell/src/settings_players_ui.rs
+msgid "Phone setup stopped after a while with nothing to do."
+msgstr "La configuración desde el móvil se detuvo tras un rato sin actividad."
+
+#: shell/src/settings_players_ui.rs
+msgid "Phone setup has ended."
+msgstr "La configuración desde el móvil ha terminado."

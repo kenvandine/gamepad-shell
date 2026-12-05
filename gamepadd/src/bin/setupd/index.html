@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Player setup</title>
+<style>
+  :root { color-scheme: dark; --bg: #2C001E; --card: #46102F; --fg: #fff; --dim: rgba(255,255,255,.65); --accent: #E95420; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 17px/1.4 system-ui, -apple-system, "Ubuntu", sans-serif; background: var(--bg); color: var(--fg); }
+  main { max-width: 460px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 24px; margin: 8px 0 4px; }
+  p { color: var(--dim); margin: 6px 0 18px; }
+  .card { background: var(--card); border-radius: 18px; padding: 18px; margin-bottom: 16px; }
+  label { display: block; font-weight: 600; margin-bottom: 8px; }
+  input[type=text], input[inputmode=numeric] { width: 100%; font-size: 20px; padding: 12px 14px; border-radius: 12px; border: 2px solid rgba(255,255,255,.2); background: rgba(0,0,0,.25); color: var(--fg); }
+  input[inputmode=numeric] { letter-spacing: 6px; text-align: center; font-size: 28px; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 12px; padding: 13px 18px; background: var(--accent); color: #fff; width: 100%; margin-top: 12px; }
+  button.secondary { background: rgba(255,255,255,.12); }
+  button:disabled { opacity: .5; }
+  .row { display: flex; gap: 10px; }
+  .row button { margin-top: 0; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 10px; }
+  .swatch { width: 44px; height: 44px; border-radius: 999px; border: 3px solid transparent; padding: 0; margin: 0; }
+  .swatch[aria-pressed=true] { border-color: #fff; }
+  .avatar { width: 160px; height: 160px; border-radius: 999px; margin: 0 auto 14px; overflow: hidden; display: flex; align-items: center; justify-content: center; font-size: 64px; font-weight: 700; }
+  canvas { width: 100%; max-width: 320px; aspect-ratio: 1; border-radius: 999px; display: block; margin: 0 auto 12px; touch-action: none; background: #000; }
+  input[type=range] { width: 100%; }
+  .status { min-height: 24px; color: var(--dim); text-align: center; }
+  .status.error { color: #F4703C; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <section id="pair" hidden>
+    <h1>Connect to the device</h1>
+    <p>Type the code shown on the device's screen.</p>
+    <div class="card">
+      <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000" aria-label="Code">
+      <button id="pair-button">Connect</button>
+    </div>
+  </section>
+
+  <section id="wait" hidden>
+    <h1>Almost there</h1>
+    <p>Press <strong>Allow</strong> on the device to let this phone change the player.</p>
+  </section>
+
+  <section id="profile" hidden>
+    <h1>Player setup</h1>
+    <p>Changes show up on the device right away.</p>
+    <div class="card">
+      <div id="avatar" class="avatar"></div>
+      <div class="row">
+        <button id="take" class="secondary">Take a photo</button>
+        <button id="choose" class="secondary">Choose a photo</button>
+      </div>
+      <input id="camera" type="file" accept="image/*" capture="user" hidden>
+      <input id="library" type="file" accept="image/*" hidden>
+    </div>
+    <div class="card" id="crop" hidden>
+      <label>Move and zoom</label>
+      <canvas id="canvas" width="512" height="512"></canvas>
+      <input id="zoom" type="range" min="1" max="4" step="0.01" value="1" aria-label="Zoom">
+      <div class="row" style="margin-top:12px">
+        <button id="crop-cancel" class="secondary">Cancel</button>
+        <button id="crop-save">Use photo</button>
+      </div>
+    </div>
+    <div class="card">
+      <label for="name">Name</label>
+      <input id="name" type="text" maxlength="32" autocomplete="nickname">
+      <label style="margin-top:16px">Color</label>
+      <div id="swatches" class="swatches"></div>
+      <button id="save">Save</button>
+    </div>
+    <button id="done" class="secondary">Done</button>
+  </section>
+
+  <section id="ended" hidden>
+    <h1>All done</h1>
+    <p id="ended-text">You can close this page.</p>
+  </section>
+
+  <div id="status" class="status" role="status"></div>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

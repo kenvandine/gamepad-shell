@@ -168,7 +168,23 @@ fn used_before(settings: &gio::Settings) -> bool {
             .any(|key| key != COMPLETE_KEY && key != STEP_KEY && settings.user_value(key).is_some())
     });
     let dir = state_dir();
-    customised || USE_MARKERS.iter().any(|name| Path::new(&dir.join(name)).exists())
+    let device_used = std::fs::read_to_string(crate::device_settings::device_file()).is_ok_and(|text| !text.trim().is_empty());
+    customised || device_used || USE_MARKERS.iter().any(|name| Path::new(&dir.join(name)).exists())
+}
+
+/// Whether the device's first-boot setup is done. Device-wide since
+/// player profiles (device_settings.rs): a later player's account starts
+/// with its own fresh settings, but the device is already set up. The
+/// per-account key still counts, for runs without gamepadd.
+fn complete(settings: &gio::Settings) -> bool {
+    crate::device_settings::flag(crate::device_settings::SETUP_COMPLETE) || settings.boolean(COMPLETE_KEY)
+}
+
+fn record_complete(settings: &gio::Settings) {
+    crate::gamepad_settings::logged(settings.set_boolean(COMPLETE_KEY, true));
+    if let Err(error) = crate::device_settings::set_device_value(crate::device_settings::SETUP_COMPLETE, "true") {
+        tracing::debug!(%error, "could not record setup as done device-wide");
+    }
 }
 
 /// Decides, once at startup and before the shell writes any setting of
@@ -178,17 +194,22 @@ fn used_before(settings: &gio::Settings) -> bool {
 /// stuck in setup it can never record finishing.
 pub fn migrate_existing_install() -> bool {
     let Some(settings) = settings() else { return false };
-    let complete = settings.boolean(COMPLETE_KEY);
     let step_saved = settings.user_value(STEP_KEY).is_some();
-    if complete {
+    if complete(&settings) {
+        // Done device-wide, or only in this account: make sure both say
+        // so (an install from before device-wide settings).
+        if !settings.boolean(COMPLETE_KEY) || !crate::device_settings::flag(crate::device_settings::SETUP_COMPLETE) {
+            record_complete(&settings);
+        }
         return false;
     }
+    let complete = false;
     let used = !step_saved && used_before(&settings);
     if should_run(complete, step_saved, used) {
         return true;
     }
     tracing::info!("existing install: marking first-boot setup as already done");
-    crate::gamepad_settings::logged(settings.set_boolean(COMPLETE_KEY, true));
+    record_complete(&settings);
     false
 }
 
@@ -211,7 +232,7 @@ pub fn save_step(step: Step) -> bool {
 
 pub fn mark_complete() {
     if let Some(settings) = settings() {
-        crate::gamepad_settings::logged(settings.set_boolean(COMPLETE_KEY, true));
+        record_complete(&settings);
         settings.reset(STEP_KEY);
     }
     // Finishing setup for real, screenshot run or not, is exactly when

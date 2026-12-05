@@ -223,6 +223,7 @@ struct ShellState {
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     lock_button: gtk::Button,
+    switch_button: gtk::Button,
     reboot_button: gtk::Button,
     switcher_strip: gtk::Box,
     switcher_scroller: gtk::Widget,
@@ -512,10 +513,14 @@ fn main() -> glib::ExitCode {
     // Forgotten-PIN recovery (see docs/device-pin.md): run as the device
     // user, e.g. over SSH, or through the snap's `reset-pin` app.
     if std::env::args().nth(1).as_deref() == Some("--reset-pin") {
+        // Only this account's own (pre-gamepadd) copy. Once gamepadd
+        // holds the PIN, resetting it needs root:
+        // `sudo gamepad-shell.reset-pin`.
         let store = gp_shell::device_pin::PinStore::default();
-        return match store.remove() {
+        return match store.remove_local() {
             Ok(()) => {
-                println!("Device PIN removed ({}).", store.pin_path().display());
+                println!("Local device PIN removed ({}).", store.pin_path().display());
+                println!("If the device still asks for a PIN, gamepadd holds it: run `sudo gamepad-shell.reset-pin` (snap) or `sudo /usr/libexec/gamepadd --reset-pin`.");
                 glib::ExitCode::SUCCESS
             }
             Err(error) => {
@@ -640,6 +645,10 @@ fn build_setting_up_window(app: &adw::Application) -> gtk::Window {
 fn activate_main_ui(app: &adw::Application) {
     // Before anything below gets a chance to write a setting of its own
     // - see oobe::migrate_existing_install().
+    // Device-wide settings (display layout, manual time zone and network
+    // time, setup done) move from this account to gamepadd once - see
+    // device_settings.rs. Before migrate_existing_install() reads them.
+    gp_shell::device_settings::migrate_to_daemon();
     let run_setup = gp_shell::oobe::migrate_existing_install();
     if run_setup && gp_shell::oobe::saved_step().is_none() {
         gp_shell::oobe::save_step(gp_shell::oobe::Step::Language);
@@ -676,6 +685,10 @@ fn activate_main_ui(app: &adw::Application) {
     let hud = hud::build(app, ipc.clone());
     let volume_osd = volume_osd::build(app);
     let edge_gesture_overlay = edge_gesture_overlay::build(app);
+    // Hand a PIN kept in this account's own state over to gamepadd
+    // (device_pin.rs's doc comment), before anything asks whether one is
+    // set.
+    gp_shell::device_pin::migrate_to_daemon();
     let lock = lock_screen::build(app);
     let oobe = run_setup.then(|| oobe_ui::build(app));
 
@@ -742,6 +755,7 @@ fn activate_main_ui(app: &adw::Application) {
         power_button: overlay.power_button,
         power_popover: overlay.power_popover,
         lock_button: overlay.lock_button,
+        switch_button: overlay.switch_button,
         reboot_button: overlay.reboot_button,
         switcher_strip: overlay.switcher_strip,
         switcher_scroller: overlay.switcher_scroller,
@@ -860,6 +874,18 @@ fn activate_main_ui(app: &adw::Application) {
             lock_device(&lock_state);
         });
     }
+    {
+        let switch_state = state.clone();
+        state.switch_button.connect_clicked(move |_| {
+            switch_state.power_popover.popdown();
+            if switch_state.lock.open_switcher() {
+                if let Some(oobe) = switch_state.oobe.borrow().as_ref() {
+                    oobe.set_suspended(true);
+                }
+                enter_modal(&switch_state);
+            }
+        });
+    }
 
     {
         let power_popover = state.power_popover.clone();
@@ -959,7 +985,13 @@ fn wire_modals(state: &Rc<ShellState>) {
         oobe.start();
     }
 
-    lock_device(state);
+    // Just handed the device over from another player's lock screen,
+    // with this player's PIN: start unlocked (see profiles.rs).
+    if gp_shell::profiles::consume_unlock() {
+        tracing::info!("started by a player switch; skipping the lock screen");
+    } else {
+        lock_device(state);
+    }
 
     let weak = Rc::downgrade(state);
     let watcher = power::SleepWatcher::new(move |going_down| {
@@ -1001,6 +1033,7 @@ fn lock_device(state: &Rc<ShellState>) -> bool {
 fn open_power_popover(state: &Rc<ShellState>) {
     let can_lock = gp_shell::device_pin::PinStore::default().is_set();
     state.lock_button.set_visible(can_lock);
+    state.switch_button.set_visible(lock_screen::LockScreen::can_switch());
     state.power_popover.popup();
     if can_lock {
         state.lock_button.grab_focus();
@@ -4351,6 +4384,7 @@ struct TopBar {
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     lock_button: gtk::Button,
+    switch_button: gtk::Button,
     reboot_button: gtk::Button,
 }
 
@@ -4458,6 +4492,12 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     let lock_button = build_power_option_button("system-lock-screen-symbolic", &gettext("Lock Device"));
     lock_button.set_visible(false);
     popover_box.append(&lock_button);
+
+    // Only shown with more than one player profile; wired up next to
+    // lock_button.
+    let switch_button = build_power_option_button("avatar-default-symbolic", &gettext("Switch Player"));
+    switch_button.set_visible(false);
+    popover_box.append(&switch_button);
 
     let reboot_button = build_power_option_button("system-reboot-symbolic", &gettext("Restart"));
     popover_box.append(&reboot_button);
@@ -4617,6 +4657,7 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
         power_button,
         power_popover,
         lock_button,
+        switch_button,
         reboot_button,
     }
 }
@@ -4714,6 +4755,7 @@ struct OverlayWindow {
     power_button: gtk::Button,
     power_popover: gtk::Popover,
     lock_button: gtk::Button,
+    switch_button: gtk::Button,
     reboot_button: gtk::Button,
     app_buttons: Vec<(gtk::Button, String, gtk::Label)>,
     switcher_strip: gtk::Box,
@@ -4881,6 +4923,7 @@ fn build_overlay_window(
         power_button: top_bar.power_button,
         power_popover: top_bar.power_popover,
         lock_button: top_bar.lock_button,
+        switch_button: top_bar.switch_button,
         reboot_button: top_bar.reboot_button,
         app_buttons: home.app_buttons,
         switcher_strip: switcher.strip,
