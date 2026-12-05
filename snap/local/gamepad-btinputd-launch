@@ -27,7 +27,14 @@
 
 set -eu
 
+# Where a handheld remembers that the user turned Bluetooth on (state.rs).
+# Made here, while still root, since snap_daemon cannot create it itself.
+BTINPUTD_STATE_DIR="${SNAP_COMMON:-/var/snap/gamepad-shell/common}/btinputd"
+export BTINPUTD_STATE_DIR
+
 if [ "$(id -u)" -eq 0 ] && command -v setpriv >/dev/null 2>&1; then
+    mkdir -p "$BTINPUTD_STATE_DIR"
+    chown snap_daemon:snap_daemon "$BTINPUTD_STATE_DIR"
     exec setpriv --reuid=snap_daemon --regid=snap_daemon --clear-groups -- \
         "$SNAP/usr/libexec/gamepad-btinputd"
 fi

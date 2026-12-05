@@ -33,7 +33,7 @@ use std::time::Duration;
 use tokio_stream::StreamExt;
 use zbus::zvariant::OwnedObjectPath;
 
-use crate::bluez::{self, Device1Proxy};
+use crate::bluez::{self, Adapter1Proxy, Device1Proxy};
 
 const ATTEMPT_DELAYS_SECS: [u64; 4] = [8, 20, 45, 90];
 
@@ -170,8 +170,37 @@ async fn watch_generation(conn: &zbus::Connection) -> zbus::Result<()> {
     let mut added = manager.receive_interfaces_added().await?;
     let mut removed = manager.receive_interfaces_removed().await?;
 
+    // The attempt budget can be spent while the radio is off (a handheld
+    // defaults to off), so powering it on starts every device's budget over.
+    let adapter = match bluez::find_adapter(&manager).await? {
+        Some(path) => Some(Adapter1Proxy::builder(conn).path(path)?.build().await?),
+        None => None,
+    };
+    let mut powered_changes = match &adapter {
+        Some(adapter) => Some(adapter.receive_powered_changed().await),
+        None => None,
+    };
+
     loop {
         tokio::select! {
+            change = async {
+                match powered_changes.as_mut() {
+                    Some(stream) => stream.next().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                let Some(change) = change else { powered_changes = None; continue };
+                if change.get().await.unwrap_or(false) {
+                    for (_, handle) in tasks.drain() {
+                        handle.abort();
+                    }
+                    for (path, ifaces) in manager.get_managed_objects().await? {
+                        if ifaces.contains_key("org.bluez.Device1") {
+                            spawn(&mut tasks, path);
+                        }
+                    }
+                }
+            }
             signal = added.next() => {
                 let Some(signal) = signal else { break };
                 let args = signal.args()?;
