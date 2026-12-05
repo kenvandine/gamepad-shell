@@ -360,7 +360,7 @@ pub fn build(app: &adw::Application) -> Rc<Oobe> {
     done_body.set_vexpand(true);
     done_body.append(&done_button);
     stack.add_named(
-        &page(&gettext("You're All Set"), &gettext("Your games and apps are on the Home screen. Install more from the Ubuntu Store."), &done_body),
+        &page(&gettext("You're All Set"), &gp_shell::theme::brand(&gettext("Your games and apps are on the Home screen. Install more from the Ubuntu Store.")), &done_body),
         Some(Step::Done.nick()),
     );
 
@@ -567,7 +567,7 @@ fn lesson_card(lesson: Lesson, kind: &PadKind) -> gtk::Box {
                 &gettext("The Guide Button"),
                 &text,
                 &[
-                    (chord(kind, &[Guide]), gettext("Open the Ubuntu Store")),
+                    (chord(kind, &[Guide]), gp_shell::theme::brand(&gettext("Open the Ubuntu Store"))),
                     (chord(kind, &[Guide, Y]), gettext("Show or hide the performance overlay")),
                 ],
             )
@@ -576,7 +576,7 @@ fn lesson_card(lesson: Lesson, kind: &PadKind) -> gtk::Box {
             let mut rows = vec![
                 (chord(kind, &[Guide]), gettext("Tap to show or hide the Home screen")),
                 (chord(kind, &[Guide, A]), gettext("Quick settings: brightness, volume, Wi-Fi and performance")),
-                (chord(kind, &[Guide, X]), gettext("Open the Ubuntu Store")),
+                (chord(kind, &[Guide, X]), gp_shell::theme::brand(&gettext("Open the Ubuntu Store"))),
                 (chord(kind, &[Guide, Y]), gettext("Show or hide the performance overlay")),
             ];
             if multi_app::enabled() {
@@ -607,9 +607,9 @@ fn lesson_card(lesson: Lesson, kind: &PadKind) -> gtk::Box {
         ),
         Lesson::Store => tutorial_card(
             &gettext("Getting Games"),
-            &gettext("The Ubuntu Store has games from the Snap Store that have been tested on this device. Installing needs an internet connection."),
+            &gp_shell::theme::brand(&gettext("The Ubuntu Store has games from the Snap Store that have been tested on this device. Installing needs an internet connection.")),
             &[
-                (store_chord, gettext("Open the Ubuntu Store")),
+                (store_chord, gp_shell::theme::brand(&gettext("Open the Ubuntu Store"))),
                 (chord(kind, &[A]), gettext("On the search box, type to find a game; on a game, see its details")),
                 (chord(kind, &[A]), gettext("On Install, download and install the game - no password needed")),
                 (chord(kind, &[Y]), gettext("Installed games appear on the Home screen - hold Y on one to pin it to your library")),

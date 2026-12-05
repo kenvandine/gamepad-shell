@@ -453,7 +453,7 @@ fn show_detail(state: &Rc<StorePageState>, game: CatalogGame) {
     close_screenshot_popover(state);
     state.detail_title.set_text(&game.title);
     let publisher = if game.publisher.is_empty() {
-        gettext("Ubuntu Store")
+        gp_shell::theme::brand(&gettext("Ubuntu Store"))
     } else {
         game.publisher.clone()
     };

@@ -6,6 +6,10 @@
 # may run at once, with a task switcher to move between them. Read by
 # gamepad-session at startup, so a change applies on the next session start.
 #
+# The hook also exists so `snap set gamepad-shell theme=<name>` is accepted
+# (snapd rejects options on snaps without a configure hook). The theme is read
+# by the shell at startup via `snapctl get theme`, so nothing is applied here.
+#
 # Copyright (C) 2026 Canonical Ltd.
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -eu

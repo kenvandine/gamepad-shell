@@ -36,6 +36,10 @@ install_subdir('osk/dict', install_dir: pkgdatadir / 'osk', exclude_files: ['REA
 # function's comment for the installed-vs-source-tree fallback.
 install_data('../shell/style.css', install_dir: pkgdatadir)
 
+# OEM themes (shell/src/theme.rs); the active one is picked by the snap's
+# `theme` option / GAMEPAD_THEME, default "ubuntu".
+install_subdir('themes', install_dir: pkgdatadir)
+
 install_data(
   'gamepad-install-snaps.sh',
   install_dir: pkgdatadir,
