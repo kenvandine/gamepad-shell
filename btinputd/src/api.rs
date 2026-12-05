@@ -30,6 +30,7 @@ use zbus::zvariant::{ObjectPath, OwnedObjectPath, Type};
 
 use crate::bluez::{self, Adapter1Proxy, Device1Proxy};
 use crate::formfactor::FormFactor;
+use crate::state;
 
 const BUS_NAME: &str = "com.ubuntu.Gamepad.BtInput";
 const OBJECT_PATH: &str = "/com/ubuntu/Gamepad/BtInput";
@@ -85,6 +86,8 @@ struct SharedState {
     powered: bool,
     discovering: bool,
     autopairing: bool,
+    /// Handheld: a user's power choice is saved so it survives a reboot.
+    remember_power: bool,
     adapter_path: Option<OwnedObjectPath>,
     devices: Vec<DeviceInfo>,
 }
@@ -109,7 +112,13 @@ impl BtInputApi {
     #[zbus(property)]
     async fn set_powered(&self, value: bool) -> zbus::fdo::Result<()> {
         let adapter = self.adapter_proxy().await?;
-        adapter.set_powered(value).await.map_err(proxy_error)
+        adapter.set_powered(value).await.map_err(proxy_error)?;
+        // Saved right away rather than waiting out adapter.rs's debounce,
+        // so a reboot just after toggling still keeps the choice.
+        if self.state.read().await.remember_power {
+            state::save_powered(value);
+        }
+        Ok(())
     }
 
     #[zbus(property)]
@@ -486,7 +495,10 @@ async fn register(conn: &zbus::Connection, state: Arc<RwLock<SharedState>>) -> z
 /// boot even once the policy file landed moments later, since nothing
 /// else in this process ever calls `register()` again.
 pub async fn run(conn: zbus::Connection, form_factor: FormFactor) {
-    let state = Arc::new(RwLock::new(SharedState::default()));
+    let state = Arc::new(RwLock::new(SharedState {
+        remember_power: !form_factor.bluetooth_default_on(),
+        ..SharedState::default()
+    }));
 
     let iface = loop {
         match register(&conn, state.clone()).await {

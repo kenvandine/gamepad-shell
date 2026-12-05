@@ -299,6 +299,7 @@ pub fn build_bluetooth_settings_page() -> (gtk::Widget, EmbeddedOsk) {
 
     {
         let state = state.clone();
+        let mut was_powered = state.bt.powered();
         glib::source::timeout_add_local(CHANNEL_POLL, move || {
             // Rate-limited internally (see try_reconnect()'s doc comment)
             // - safe to poll every tick, and means a startup race against
@@ -332,6 +333,14 @@ pub fn build_bluetooth_settings_page() -> (gtk::Widget, EmbeddedOsk) {
             if changed {
                 refresh_power_button(&state);
                 rebuild_devices(&state);
+                // Turning the radio on with this page open (the usual case
+                // on a handheld, where it starts off) is not a page-map, so
+                // start the scan here or new devices would not show up.
+                let powered = state.bt.powered();
+                if powered && !was_powered && state.power_button.is_mapped() {
+                    state.bt.start_discovery();
+                }
+                was_powered = powered;
             }
             glib::ControlFlow::Continue
         });
