@@ -356,6 +356,15 @@ plugs:
     interface: dbus
     bus: system
     name: com.ubuntu.Gamepad.Daemon
+  # Optional theme (brand name, wallpaper, colours) from a content snap such
+  # as gamepad-shell-<name>, whose slot (interface: content, content:
+  # gamepad-shell-theme) exposes a directory with theme.conf at its root.
+  # Read by shell/src/theme.rs at startup; keep the target in sync with
+  # CONTENT_THEME_SUBDIR there.
+  theme:
+    interface: content
+    content: gamepad-shell-theme
+    target: $SNAP/gamepad-theme
 
 apps:
   gamepad-shell:

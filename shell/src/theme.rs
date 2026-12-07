@@ -1,16 +1,16 @@
 // Gamepad Shell - OEM theming
 //
-// A theme is a directory <pkgdatadir>/themes/<name>/ holding a theme.conf
-// (and optionally a wallpaper). The active theme is chosen at startup, never
-// from the running shell, so an OEM can pick it from the gadget snap:
+// A theme is a directory holding a theme.conf (and optionally a wallpaper).
+// Themes are provided by a content snap, e.g. gamepad-shell-acme, whose
+// content slot (interface: content, content: gamepad-shell-theme) exposes a
+// directory with theme.conf at its root. It is mounted at runtime at
+// $SNAP/gamepad-theme through gamepad-shell's `theme` content plug, so there
+// is no theme option to set: the theme is whatever the connected snap
+// provides. Without one the built-in "ubuntu" theme applies.
 //
-//   defaults:
-//     <gamepad-shell snap id>:
-//       theme: acme
-//
-// (or `snap set gamepad-shell theme=acme`). Outside a snap, or for
-// development, the GAMEPAD_THEME environment variable takes precedence.
-// Unknown/invalid names fall back to the "ubuntu" default.
+// For development, GAMEPAD_THEME=<name> selects <pkgdatadir>/themes/<name>
+// (or data/themes/<name> in the source tree) and GAMEPAD_THEME_DIR=<dir>
+// selects an arbitrary theme directory. Both are read at startup only.
 //
 // theme.conf is a minimal INI-style file:
 //
@@ -33,6 +33,10 @@ use std::sync::OnceLock;
 
 const PKGDATADIR: &str = "/usr/share/gamepad-shell";
 pub const DEFAULT_THEME: &str = "ubuntu";
+/// Mount point of the theme content snap, relative to $SNAP; keep in sync
+/// with the `theme` plug in snap/snapcraft.yaml.
+const CONTENT_THEME_SUBDIR: &str = "gamepad-theme";
+const CONTENT_THEME_NAME: &str = "content";
 const DEFAULT_BRAND: &str = "Ubuntu";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -137,20 +141,13 @@ fn themes_dirs() -> Vec<PathBuf> {
     ]
 }
 
-/// GAMEPAD_THEME, else the snap's `theme` config option.
-fn requested_name() -> Option<String> {
-    if let Ok(name) = std::env::var("GAMEPAD_THEME") {
-        if !name.trim().is_empty() {
-            return Some(name.trim().to_string());
-        }
+/// Directory a content snap's theme is mounted at inside this snap.
+fn content_theme_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("GAMEPAD_THEME_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(dir));
     }
-    std::env::var_os("SNAP_NAME")?;
-    let output = std::process::Command::new("snapctl").args(["get", "theme"]).output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    (!name.is_empty()).then_some(name)
+    let snap = std::env::var_os("SNAP")?;
+    Some(PathBuf::from(snap).join(CONTENT_THEME_SUBDIR))
 }
 
 fn load_named(name: &str) -> Option<Theme> {
@@ -166,12 +163,24 @@ fn load_named(name: &str) -> Option<Theme> {
     None
 }
 
+fn load_dir(dir: &Path) -> Option<Theme> {
+    let text = std::fs::read_to_string(dir.join("theme.conf")).ok()?;
+    let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or(CONTENT_THEME_NAME);
+    Some(parse(name, &text, dir))
+}
+
 fn load() -> Theme {
-    let Some(name) = requested_name() else { return load_named(DEFAULT_THEME).unwrap_or_default() };
-    load_named(&name).unwrap_or_else(|| {
-        eprintln!("gamepad-shell: unknown theme {name:?}, using {DEFAULT_THEME}");
-        load_named(DEFAULT_THEME).unwrap_or_default()
-    })
+    let default = || load_named(DEFAULT_THEME).unwrap_or_default();
+    if let Ok(name) = std::env::var("GAMEPAD_THEME") {
+        let name = name.trim();
+        if !name.is_empty() {
+            return load_named(name).unwrap_or_else(|| {
+                eprintln!("gamepad-shell: unknown theme {name:?}, using {DEFAULT_THEME}");
+                default()
+            });
+        }
+    }
+    content_theme_dir().and_then(|dir| load_dir(&dir)).unwrap_or_else(default)
 }
 
 /// The active theme, resolved once per process.
@@ -216,6 +225,17 @@ mod tests {
             apply_colors(css, &colors),
             "a { color: #0076CE; b: #E954201; c: #FFFFFF; } #id { }"
         );
+    }
+
+    #[test]
+    fn loads_theme_from_directory() {
+        let dir = std::env::temp_dir().join(format!("gp-theme-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("theme.conf"), "brand = Acme\n").unwrap();
+        let t = load_dir(&dir).unwrap();
+        assert_eq!(t.brand, "Acme");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(load_dir(&dir).is_none());
     }
 
     #[test]
