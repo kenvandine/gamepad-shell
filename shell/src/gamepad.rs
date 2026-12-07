@@ -746,13 +746,26 @@ fn try_open_device(
 /// `try_open_device()` to capture the dedicated volume rocker and power button
 /// found on handheld gaming PCs (these live on separate evdev nodes from the
 /// controller proper).
-fn try_open_keyboard(path: &Path, profiles: &[Arc<DeviceProfile>]) -> Option<(Device, Vec<(KeyCode, PadButton)>)> {
+fn try_open_keyboard(
+    path: &Path,
+    profiles: &[Arc<DeviceProfile>],
+    dmi_vendor: Option<&str>,
+    dmi_product: Option<&str>,
+) -> Option<(Device, Vec<(KeyCode, PadButton)>)> {
     let device = Device::open(path).ok()?;
     let id = device.input_id();
+    let name = device.name().unwrap_or("");
     let key_buttons: Vec<(KeyCode, PadButton)> = profiles
         .iter()
-        .filter(|p| p.usb_matches.iter().any(|m| m.vendor == id.vendor() && m.product.is_none_or(|prod| prod == id.product())))
-        .flat_map(|p| p.key_buttons.iter().copied())
+        .flat_map(|p| {
+            let usb_device = p.usb_matches.iter().any(|m| m.vendor == id.vendor() && m.product.is_none_or(|prod| prod == id.product()));
+            let host = p.host_matches(dmi_vendor, dmi_product);
+            p.key_buttons.iter().filter(move |k| match &k.device {
+                Some(want) => host && want == name,
+                None => usb_device,
+            })
+        })
+        .map(|k| (k.key, k.button))
         .collect();
     let keys = device.supported_keys()?;
     let has_relevant_key = keys.contains(KeyCode::KEY_VOLUMEUP)
@@ -951,7 +964,7 @@ impl Runtime {
             // A device that is not a gamepad might still carry hardware
             // volume keys or a power key - open it as a keyboard-only
             // listener.
-            if let Some((kbd, key_buttons)) = try_open_keyboard(&path, &self.profiles) {
+            if let Some((kbd, key_buttons)) = try_open_keyboard(&path, &self.profiles, self.dmi_vendor.as_deref(), self.dmi_product.as_deref()) {
                 self.keyboard_buttons.insert(path.clone(), key_buttons);
                 self.keyboards.insert(path.clone(), kbd);
                 continue;
