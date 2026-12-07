@@ -22,6 +22,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use evdev::KeyCode;
 use serde::Deserialize;
 
 use crate::gamepad::PadButton;
@@ -117,6 +118,12 @@ struct RawAuxHidButton {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+struct RawKeyButton {
+    key: String,
+    button: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 struct RawAuxHidSpec {
     vendor: u16,
     product: Vec<u16>,
@@ -151,6 +158,8 @@ struct RawDeviceProfile {
     button_remap: HashMap<String, String>,
     #[serde(default)]
     aux_hid: Option<RawAuxHidSpec>,
+    #[serde(default)]
+    key_buttons: Vec<RawKeyButton>,
 }
 
 /// A raw-HID auxiliary button, resolved from its TOML `name` into a real
@@ -186,6 +195,10 @@ pub struct DeviceProfile {
     pub quirks: Quirks,
     pub button_remap: HashMap<PadButton, PadButton>,
     pub aux_hid: Option<AuxHidSpec>,
+    /// Buttons this device reports as keys on its own keyboard-style evdev
+    /// interface (matched by `usb_matches`) rather than on the gamepad
+    /// node - e.g. the MSI Claw's M1/M2, which hid-msi emits as bracket keys.
+    pub key_buttons: Vec<(KeyCode, PadButton)>,
 }
 
 impl DeviceProfile {
@@ -205,6 +218,7 @@ impl DeviceProfile {
             quirks: Quirks::default(),
             button_remap: HashMap::new(),
             aux_hid: None,
+            key_buttons: Vec::new(),
         })
     }
 
@@ -221,6 +235,17 @@ fn finalize(raw: RawDeviceProfile) -> Result<DeviceProfile, String> {
         let to_button = PadButton::from_name(&to)
             .ok_or_else(|| format!("unknown button name '{to}' in button_remap"))?;
         button_remap.insert(from_button, to_button);
+    }
+
+    let mut key_buttons = Vec::new();
+    for kb in raw.key_buttons {
+        let key = kb
+            .key
+            .parse::<KeyCode>()
+            .map_err(|_| format!("unknown key name '{}' in key_buttons", kb.key))?;
+        let button = PadButton::from_name(&kb.button)
+            .ok_or_else(|| format!("unknown button name '{}' in key_buttons", kb.button))?;
+        key_buttons.push((key, button));
     }
 
     let aux_hid = raw
@@ -256,6 +281,7 @@ fn finalize(raw: RawDeviceProfile) -> Result<DeviceProfile, String> {
         quirks: raw.quirks,
         button_remap,
         aux_hid,
+        key_buttons,
     })
 }
 
@@ -425,6 +451,8 @@ mod tests {
         assert_eq!(resolved.correct(PadButton::X), PadButton::Y);
         assert_eq!(resolved.correct(PadButton::Start), PadButton::Guide);
         assert_eq!(resolved.correct(PadButton::A), PadButton::A);
+        assert!(resolved.key_buttons.contains(&(KeyCode::KEY_RIGHTBRACE, PadButton::M1)));
+        assert!(resolved.key_buttons.contains(&(KeyCode::KEY_LEFTBRACE, PadButton::M2)));
     }
 
     #[test]
