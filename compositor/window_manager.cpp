@@ -803,6 +803,15 @@ bool gp::WindowManager::handle_global_event(MirEvent const* raw_event)
     auto const keysym = mir_keyboard_event_keysym(event);
     auto const modifiers = mir_keyboard_event_modifiers(event) & modifier_mask;
 
+    // The Claw 8 EX's Share button is sent as the chord F15+G (shell side:
+    // shell/profiles/msi-claw-8.toml). The shell reads it from evdev itself;
+    // here the G is swallowed so it doesn't also type into the focused app.
+    static bool share_chord_f15_down = false;
+    if (keysym == XKB_KEY_XF86Launch6)
+        share_chord_f15_down = action != mir_keyboard_action_up;
+    else if (share_chord_f15_down && (keysym == XKB_KEY_g || keysym == XKB_KEY_G))
+        return true;
+
     // Shortcut handling is invisible when it goes wrong: the key simply
     // reaches the application instead. GAMEPAD_DEBUG_KEYS=1 logs what
     // the compositor received, and adds function-key aliases for the

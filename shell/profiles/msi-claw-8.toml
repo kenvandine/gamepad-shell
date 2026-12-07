@@ -42,6 +42,14 @@ key = "KEY_F15"
 button = "guide"
 device = "MSI WMI hotkeys"
 
+# The fourth button (Share) sends the chord F15+G on the built-in keyboard
+# node - confirmed live. Guide's own F15 comes from the WMI device above.
+[[key_buttons]]
+key = "KEY_G"
+button = "share"
+device = "AT Translated Set 2 keyboard"
+while_held = "KEY_F15"
+
 [[key_buttons]]
 key = "KEY_RIGHTBRACE"
 button = "m1"

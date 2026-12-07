@@ -20,7 +20,7 @@ use gio::prelude::*;
 use inotify::{EventMask, Inotify, WatchMask};
 use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
 
-use crate::device_profile::{self, DeviceProfile, LayoutFamily};
+use crate::device_profile::{self, DeviceProfile, KeyButton, LayoutFamily};
 
 const DEVICE_DIR: &str = "/dev/input";
 
@@ -746,16 +746,25 @@ fn try_open_device(
 /// `try_open_device()` to capture the dedicated volume rocker and power button
 /// found on handheld gaming PCs (these live on separate evdev nodes from the
 /// controller proper).
+/// A keyboard device's profile `key_buttons` plus the key state the chord
+/// rules (`KeyButton::while_held`) need between reads.
+#[derive(Default)]
+struct KeyboardRules {
+    rules: Vec<KeyButton>,
+    held: std::collections::HashSet<KeyCode>,
+    active: std::collections::HashSet<KeyCode>,
+}
+
 fn try_open_keyboard(
     path: &Path,
     profiles: &[Arc<DeviceProfile>],
     dmi_vendor: Option<&str>,
     dmi_product: Option<&str>,
-) -> Option<(Device, Vec<(KeyCode, PadButton)>)> {
+) -> Option<(Device, KeyboardRules)> {
     let device = Device::open(path).ok()?;
     let id = device.input_id();
     let name = device.name().unwrap_or("");
-    let key_buttons: Vec<(KeyCode, PadButton)> = profiles
+    let key_buttons: Vec<KeyButton> = profiles
         .iter()
         .flat_map(|p| {
             let usb_device = p.usb_matches.iter().any(|m| m.vendor == id.vendor() && m.product.is_none_or(|prod| prod == id.product()));
@@ -765,17 +774,17 @@ fn try_open_keyboard(
                 None => usb_device,
             })
         })
-        .map(|k| (k.key, k.button))
+        .cloned()
         .collect();
     let keys = device.supported_keys()?;
     let has_relevant_key = keys.contains(KeyCode::KEY_VOLUMEUP)
         || keys.contains(KeyCode::KEY_VOLUMEDOWN)
         || keys.contains(KeyCode::KEY_MUTE)
         || keys.contains(KeyCode::KEY_POWER)
-        || key_buttons.iter().any(|(key, _)| keys.contains(*key));
+        || key_buttons.iter().any(|k| keys.contains(k.key));
     if has_relevant_key {
         tracing::info!(name = device.name().unwrap_or("unknown"), path = %path.display(), "volume/power-key device opened");
-        Some((device, key_buttons))
+        Some((device, KeyboardRules { rules: key_buttons, ..Default::default() }))
     } else {
         None
     }
@@ -785,7 +794,7 @@ fn try_open_keyboard(
 /// plus profile-declared `key_buttons` (e.g. the Claw's M1/M2) as pad
 /// buttons. Returns `true` if the device appears to have been
 /// disconnected and should be removed.
-fn handle_keyboard_readable(device: &mut Device, key_buttons: &[(KeyCode, PadButton)], events: &Sender<GamepadEvent>) -> bool {
+fn handle_keyboard_readable(device: &mut Device, rules: &mut KeyboardRules, events: &Sender<GamepadEvent>) -> bool {
     let summaries = match device.fetch_events() {
         Ok(iter) => iter.map(EventSummary::from).collect::<Vec<_>>(),
         Err(_) => return true, // disconnected
@@ -793,12 +802,30 @@ fn handle_keyboard_readable(device: &mut Device, key_buttons: &[(KeyCode, PadBut
 
     for summary in summaries {
         if let EventSummary::Key(_, code, value) = summary {
-            if let Some((_, button)) = key_buttons.iter().find(|(key, _)| *key == code) {
-                // Press/release only; ignore autorepeat (2).
-                if value != 2 {
-                    let _ = events.send(GamepadEvent::Button { button: *button, pressed: value == 1 });
+            match value {
+                1 => {
+                    rules.held.insert(code);
                 }
-                continue;
+                0 => {
+                    rules.held.remove(&code);
+                }
+                _ => {}
+            }
+            if let Some(rule) = rules.rules.iter().find(|r| r.key == code) {
+                let chord_ok = rule.while_held.is_none_or(|k| rules.held.contains(&k));
+                if value == 1 && chord_ok {
+                    rules.active.insert(code);
+                    let _ = events.send(GamepadEvent::Button { button: rule.button, pressed: true });
+                    continue;
+                }
+                if value == 0 && rules.active.remove(&code) {
+                    let _ = events.send(GamepadEvent::Button { button: rule.button, pressed: false });
+                    continue;
+                }
+                // Autorepeat, or a plain press of a chord's key without the chord.
+                if value == 2 && rules.active.contains(&code) || rule.while_held.is_none() {
+                    continue;
+                }
             }
             // Only react to key-down (value 1); ignore repeat (2) and up (0).
             if value != 1 {
@@ -830,7 +857,7 @@ struct Runtime {
     /// (e.g. the dedicated key row on MSI Claw, Legion Go S, ROG Ally).
     keyboards: HashMap<PathBuf, Device>,
     /// Per-keyboard `key_buttons` from the matching device profile.
-    keyboard_buttons: HashMap<PathBuf, Vec<(KeyCode, PadButton)>>,
+    keyboard_buttons: HashMap<PathBuf, KeyboardRules>,
     /// Raw-HID auxiliary button channels (see `crate::aux_hid`), keyed by
     /// the *joystick* device's path they were opened alongside - so
     /// `remove()` can drop the matching entry using the same key
@@ -1382,8 +1409,8 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
         for (path, ready) in keyboard_paths.iter().zip(keyboard_ready) {
             if ready {
                 if let Some(dev) = runtime.keyboards.get_mut(path) {
-                    let key_buttons = runtime.keyboard_buttons.get(path).map(Vec::as_slice).unwrap_or(&[]);
-                    if handle_keyboard_readable(dev, key_buttons, &events) {
+                    let rules = runtime.keyboard_buttons.entry(path.clone()).or_default();
+                    if handle_keyboard_readable(dev, rules, &events) {
                         disconnected_keyboards.push(path.clone());
                     }
                 }

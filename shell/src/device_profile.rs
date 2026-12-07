@@ -128,6 +128,8 @@ struct RawKeyButton {
     button: String,
     #[serde(default)]
     device: Option<String>,
+    #[serde(default)]
+    while_held: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -218,6 +220,9 @@ pub struct KeyButton {
     /// the profile's DMI match fits the host; unset means the profile's USB
     /// IDs identify the device.
     pub device: Option<String>,
+    /// Only counts while this other key is already down - for buttons the
+    /// firmware sends as a chord (the Claw 8's Share is F15+G).
+    pub while_held: Option<KeyCode>,
 }
 
 impl DeviceProfile {
@@ -285,7 +290,12 @@ fn finalize(raw: RawDeviceProfile) -> Result<DeviceProfile, String> {
             .map_err(|_| format!("unknown key name '{}' in key_buttons", kb.key))?;
         let button = PadButton::from_name(&kb.button)
             .ok_or_else(|| format!("unknown button name '{}' in key_buttons", kb.button))?;
-        key_buttons.push(KeyButton { key, button, device: kb.device });
+        let while_held = kb
+            .while_held
+            .as_deref()
+            .map(|name| name.parse::<KeyCode>().map_err(|_| format!("unknown key name '{name}' in key_buttons")))
+            .transpose()?;
+        key_buttons.push(KeyButton { key, button, device: kb.device, while_held });
     }
 
     let aux_hid = raw
@@ -495,6 +505,7 @@ mod tests {
         assert_eq!(claw8.correct(PadButton::Start), PadButton::Start);
         assert_eq!(claw8.correct(PadButton::X), PadButton::Y);
         assert!(claw8.host_matches(Some("Micro-Star International Co., Ltd."), Some("Claw 8 EX AI+ CG3EM")));
+        assert!(claw8.key_buttons.iter().any(|k| k.key == KeyCode::KEY_G && k.button == PadButton::Share && k.while_held == Some(KeyCode::KEY_F15)));
         assert!(claw8.key_buttons.iter().any(|k| k.key == KeyCode::KEY_F15 && k.button == PadButton::Guide && k.device.as_deref() == Some("MSI WMI hotkeys")));
         let older = resolve(&profiles, 0x0db0, 0x1901, true, Some("Micro-Star International Co., Ltd."), Some("Claw A1M")).unwrap();
         assert_eq!(older.id, "msi-claw");
