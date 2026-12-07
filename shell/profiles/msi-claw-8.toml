@@ -1,0 +1,46 @@
+# MSI Claw 8 EX AI+. Same USB IDs as the older Claws (see msi-claw.toml),
+# so it is selected by DMI model (`require_with_usb`) ahead of that profile.
+#
+# Unlike the older Claws, the physical Menu (≡) button reports BTN_START
+# here - confirmed live - so the Start -> Guide remap is dropped; keeping
+# it turned Menu into a Guide press. The View (⧉) button reports Select.
+# The X/Y swap and M1/M2 keys are carried over from msi-claw.toml.
+
+id = "msi-claw-8"
+display_name = "MSI Claw 8"
+layout_family = "xbox"
+guide_glyph = "MSI"
+
+[[match.usb]]
+vendor = 0x0db0
+product = 0x1901
+[[match.usb]]
+vendor = 0x0db0
+product = 0x1902
+
+[match.dmi]
+sys_vendor_contains = "micro-star"
+product_name_prefixes = ["Claw 8 EX"]
+require_with_usb = true
+
+[quirks]
+clear_stuck_ff_effects = true
+controller_fix_chord = true
+msi_drift_signal = true
+disable_button_overlay_shortcuts = true
+
+# Rear paddles. The kernel's hid-msi driver (xinput mode, default
+# `mkeys_function = macro`) emits M1/M2 as keys on the controller's
+# keyboard interface, not as gamepad buttons - confirmed live on a Claw 8
+# EX AI+ (M1 = KEY_RIGHTBRACE, M2 = KEY_LEFTBRACE). Both are the sysfs
+# defaults of `button_m1`/`button_m2`.
+[[key_buttons]]
+key = "KEY_RIGHTBRACE"
+button = "m1"
+[[key_buttons]]
+key = "KEY_LEFTBRACE"
+button = "m2"
+
+[button_remap]
+X = "Y"
+Y = "X"

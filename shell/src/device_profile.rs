@@ -101,6 +101,11 @@ pub struct DmiMatch {
     /// for those.
     #[serde(default)]
     pub allow_usb_bus: bool,
+    /// Also require this DMI match for the profile's `[[match.usb]]`
+    /// entries, so one USB ID shared across hardware generations (the MSI
+    /// Claw family) can resolve to different profiles by model.
+    #[serde(default)]
+    pub require_with_usb: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -305,6 +310,7 @@ fn parse_profile(contents: &str) -> Result<DeviceProfile, String> {
 /// here and one line below - see docs/adding-device-support.md.
 const BUNDLED: &[(&str, &str)] = &[
     ("msi-claw.toml", include_str!("../profiles/msi-claw.toml")),
+    ("msi-claw-8.toml", include_str!("../profiles/msi-claw-8.toml")),
     ("legion-go-s.toml", include_str!("../profiles/legion-go-s.toml")),
     ("rog-ally.toml", include_str!("../profiles/rog-ally.toml")),
     ("playstation.toml", include_str!("../profiles/playstation.toml")),
@@ -380,33 +386,9 @@ pub fn resolve(
     dmi_vendor: Option<&str>,
     dmi_product: Option<&str>,
 ) -> Option<Arc<DeviceProfile>> {
-    for profile in profiles {
-        if profile
-            .usb_matches
-            .iter()
-            .any(|m| m.vendor == vendor && m.product == Some(product))
-        {
-            return Some(profile.clone());
-        }
-    }
-
-    for profile in profiles {
-        if profile
-            .usb_matches
-            .iter()
-            .any(|m| m.vendor == vendor && m.product.is_none())
-        {
-            return Some(profile.clone());
-        }
-    }
-
     let dmi_vendor = dmi_vendor.unwrap_or("").to_ascii_lowercase();
     let dmi_product = dmi_product.unwrap_or("").to_ascii_lowercase();
-    for profile in profiles {
-        let Some(dmi) = &profile.dmi_match else { continue };
-        if is_external_bus && !dmi.allow_usb_bus {
-            continue;
-        }
+    let dmi_ok = |dmi: &DmiMatch| {
         let vendor_ok = dmi
             .sys_vendor_contains
             .as_deref()
@@ -417,7 +399,36 @@ pub fn resolve(
                 .product_name_prefixes
                 .iter()
                 .any(|prefix| dmi_product.starts_with(&prefix.to_ascii_lowercase()));
-        if vendor_ok && product_ok {
+        vendor_ok && product_ok
+    };
+    // A USB match on a profile that demands its DMI match too only counts
+    // when the DMI agrees; DMI-gated profiles are tried before ungated ones.
+    let usb_ok = |profile: &DeviceProfile, exact: bool| {
+        profile.usb_matches.iter().any(|m| {
+            m.vendor == vendor && if exact { m.product == Some(product) } else { m.product.is_none() }
+        }) && profile.dmi_match.as_ref().is_none_or(|d| !d.require_with_usb || dmi_ok(d))
+    };
+    let gated = |profile: &DeviceProfile| profile.dmi_match.as_ref().is_some_and(|d| d.require_with_usb);
+
+    for exact in [true, false] {
+        for profile in profiles.iter().filter(|p| gated(p)) {
+            if usb_ok(profile, exact) {
+                return Some(profile.clone());
+            }
+        }
+        for profile in profiles.iter().filter(|p| !gated(p)) {
+            if usb_ok(profile, exact) {
+                return Some(profile.clone());
+            }
+        }
+    }
+
+    for profile in profiles {
+        let Some(dmi) = &profile.dmi_match else { continue };
+        if dmi.require_with_usb || (is_external_bus && !dmi.allow_usb_bus) {
+            continue;
+        }
+        if dmi_ok(dmi) {
             return Some(profile.clone());
         }
     }
@@ -453,6 +464,17 @@ mod tests {
         assert_eq!(resolved.correct(PadButton::A), PadButton::A);
         assert!(resolved.key_buttons.contains(&(KeyCode::KEY_RIGHTBRACE, PadButton::M1)));
         assert!(resolved.key_buttons.contains(&(KeyCode::KEY_LEFTBRACE, PadButton::M2)));
+    }
+
+    #[test]
+    fn claw_8_ex_keeps_start_and_older_claws_remap_it() {
+        let profiles = bundled();
+        let claw8 = resolve(&profiles, 0x0db0, 0x1901, true, Some("Micro-Star International Co., Ltd."), Some("Claw 8 EX AI+ CG3EM")).unwrap();
+        assert_eq!(claw8.id, "msi-claw-8");
+        assert_eq!(claw8.correct(PadButton::Start), PadButton::Start);
+        assert_eq!(claw8.correct(PadButton::X), PadButton::Y);
+        let older = resolve(&profiles, 0x0db0, 0x1901, true, Some("Micro-Star International Co., Ltd."), Some("Claw A1M")).unwrap();
+        assert_eq!(older.id, "msi-claw");
     }
 
     #[test]
