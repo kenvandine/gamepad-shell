@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "gamepadd"
-version = "2026.42.0"
+version = "2026.50.0"
 dependencies = [
  "png",
  "serde",

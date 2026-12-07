@@ -1,3 +1,22 @@
+gamepad-shell (2026.50.0) resolute; urgency=medium
+
+  * Players: add player profiles and switching, set up a profile from a
+    phone, switch players from the top bar, show who is playing.
+  * Settings: device PIN (exactly 4 digits) and device-wide settings now
+    live in gamepadd; multi-app snap setting, single-app by default.
+  * Power: per-device power limits table (MSI Claw A1M, 8 AI+), TDP
+    profiles replace the +/- steppers, Legion Go S tweaks; any profile can
+    reboot/power off with other sessions or inhibitors present.
+  * Bluetooth: btinputd picks defaults by form factor and remembers a
+    handheld's setting.
+  * Shell: OEM theming with a default Ubuntu theme, app-name tip on the
+    focused launcher tile, curated default home games, top-bar player
+    button focus highlight, wake the display on resume from suspend.
+  * Input: order-independent Guide+Select Controller Test chord; retry
+    hotplugged input nodes that are not openable yet.
+
+ -- Ken VanDine <ken.vandine@canonical.com>  Mon, 07 Dec 2026 15:10:00 -0500
+
 gamepad-shell (2026.42.0) resolute; urgency=medium
 
   * Shell: Home, Switcher, Settings and Store are now opaque over running

@@ -1,6 +1,6 @@
 [package]
 name = "gamepadd"
-version = "2026.42.0"
+version = "2026.50.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
