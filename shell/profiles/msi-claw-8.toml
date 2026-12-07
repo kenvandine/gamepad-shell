@@ -34,6 +34,22 @@ disable_button_overlay_shortcuts = true
 # keyboard interface, not as gamepad buttons - confirmed live on a Claw 8
 # EX AI+ (M1 = KEY_RIGHTBRACE, M2 = KEY_LEFTBRACE). Both are the sysfs
 # defaults of `button_m1`/`button_m2`.
+# The centre "M" button is not on the pad at all: each press sends KEY_F15
+# from the "MSI WMI hotkeys" device (and KEY_F16 from the built-in keyboard)
+# - confirmed live. It is the Guide button.
+[[key_buttons]]
+key = "KEY_F15"
+button = "guide"
+device = "MSI WMI hotkeys"
+
+# The fourth button (Share) sends the chord F15+G on the built-in keyboard
+# node - confirmed live. Guide's own F15 comes from the WMI device above.
+[[key_buttons]]
+key = "KEY_G"
+button = "share"
+device = "AT Translated Set 2 keyboard"
+while_held = "KEY_F15"
+
 [[key_buttons]]
 key = "KEY_RIGHTBRACE"
 button = "m1"

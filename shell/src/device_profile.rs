@@ -126,6 +126,10 @@ struct RawAuxHidButton {
 struct RawKeyButton {
     key: String,
     button: String,
+    #[serde(default)]
+    device: Option<String>,
+    #[serde(default)]
+    while_held: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -203,7 +207,43 @@ pub struct DeviceProfile {
     /// Buttons this device reports as keys on its own keyboard-style evdev
     /// interface (matched by `usb_matches`) rather than on the gamepad
     /// node - e.g. the MSI Claw's M1/M2, which hid-msi emits as bracket keys.
-    pub key_buttons: Vec<(KeyCode, PadButton)>,
+    pub key_buttons: Vec<KeyButton>,
+}
+
+/// A button reported as a key - see `DeviceProfile::key_buttons`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyButton {
+    pub key: KeyCode,
+    pub button: PadButton,
+    /// Exact evdev device name to read the key from, for keys that come from
+    /// a non-USB node (e.g. "MSI WMI hotkeys"). Such entries only apply when
+    /// the profile's DMI match fits the host; unset means the profile's USB
+    /// IDs identify the device.
+    pub device: Option<String>,
+    /// Only counts while this other key is already down - for buttons the
+    /// firmware sends as a chord (the Claw 8's Share is F15+G).
+    pub while_held: Option<KeyCode>,
+}
+
+impl DeviceProfile {
+    /// Whether this profile's `[match.dmi]` fits the host machine.
+    pub fn host_matches(&self, dmi_vendor: Option<&str>, dmi_product: Option<&str>) -> bool {
+        let Some(dmi) = &self.dmi_match else { return false };
+        dmi_matches(dmi, dmi_vendor.unwrap_or(""), dmi_product.unwrap_or(""))
+    }
+}
+
+fn dmi_matches(dmi: &DmiMatch, vendor: &str, product: &str) -> bool {
+    let vendor = vendor.to_ascii_lowercase();
+    let product = product.to_ascii_lowercase();
+    let vendor_ok = dmi
+        .sys_vendor_contains
+        .as_deref()
+        .map(|want| vendor.contains(&want.to_ascii_lowercase()))
+        .unwrap_or(true);
+    let product_ok = dmi.product_name_prefixes.is_empty()
+        || dmi.product_name_prefixes.iter().any(|prefix| product.starts_with(&prefix.to_ascii_lowercase()));
+    vendor_ok && product_ok
 }
 
 impl DeviceProfile {
@@ -250,7 +290,12 @@ fn finalize(raw: RawDeviceProfile) -> Result<DeviceProfile, String> {
             .map_err(|_| format!("unknown key name '{}' in key_buttons", kb.key))?;
         let button = PadButton::from_name(&kb.button)
             .ok_or_else(|| format!("unknown button name '{}' in key_buttons", kb.button))?;
-        key_buttons.push((key, button));
+        let while_held = kb
+            .while_held
+            .as_deref()
+            .map(|name| name.parse::<KeyCode>().map_err(|_| format!("unknown key name '{name}' in key_buttons")))
+            .transpose()?;
+        key_buttons.push(KeyButton { key, button, device: kb.device, while_held });
     }
 
     let aux_hid = raw
@@ -386,21 +431,7 @@ pub fn resolve(
     dmi_vendor: Option<&str>,
     dmi_product: Option<&str>,
 ) -> Option<Arc<DeviceProfile>> {
-    let dmi_vendor = dmi_vendor.unwrap_or("").to_ascii_lowercase();
-    let dmi_product = dmi_product.unwrap_or("").to_ascii_lowercase();
-    let dmi_ok = |dmi: &DmiMatch| {
-        let vendor_ok = dmi
-            .sys_vendor_contains
-            .as_deref()
-            .map(|want| dmi_vendor.contains(&want.to_ascii_lowercase()))
-            .unwrap_or(true);
-        let product_ok = dmi.product_name_prefixes.is_empty()
-            || dmi
-                .product_name_prefixes
-                .iter()
-                .any(|prefix| dmi_product.starts_with(&prefix.to_ascii_lowercase()));
-        vendor_ok && product_ok
-    };
+    let dmi_ok = |dmi: &DmiMatch| dmi_matches(dmi, dmi_vendor.unwrap_or(""), dmi_product.unwrap_or(""));
     // A USB match on a profile that demands its DMI match too only counts
     // when the DMI agrees; DMI-gated profiles are tried before ungated ones.
     let usb_ok = |profile: &DeviceProfile, exact: bool| {
@@ -462,8 +493,8 @@ mod tests {
         assert_eq!(resolved.correct(PadButton::X), PadButton::Y);
         assert_eq!(resolved.correct(PadButton::Start), PadButton::Guide);
         assert_eq!(resolved.correct(PadButton::A), PadButton::A);
-        assert!(resolved.key_buttons.contains(&(KeyCode::KEY_RIGHTBRACE, PadButton::M1)));
-        assert!(resolved.key_buttons.contains(&(KeyCode::KEY_LEFTBRACE, PadButton::M2)));
+        assert!(resolved.key_buttons.iter().any(|k| k.key == KeyCode::KEY_RIGHTBRACE && k.button == PadButton::M1));
+        assert!(resolved.key_buttons.iter().any(|k| k.key == KeyCode::KEY_LEFTBRACE && k.button == PadButton::M2));
     }
 
     #[test]
@@ -473,6 +504,9 @@ mod tests {
         assert_eq!(claw8.id, "msi-claw-8");
         assert_eq!(claw8.correct(PadButton::Start), PadButton::Start);
         assert_eq!(claw8.correct(PadButton::X), PadButton::Y);
+        assert!(claw8.host_matches(Some("Micro-Star International Co., Ltd."), Some("Claw 8 EX AI+ CG3EM")));
+        assert!(claw8.key_buttons.iter().any(|k| k.key == KeyCode::KEY_G && k.button == PadButton::Share && k.while_held == Some(KeyCode::KEY_F15)));
+        assert!(claw8.key_buttons.iter().any(|k| k.key == KeyCode::KEY_F15 && k.button == PadButton::Guide && k.device.as_deref() == Some("MSI WMI hotkeys")));
         let older = resolve(&profiles, 0x0db0, 0x1901, true, Some("Micro-Star International Co., Ltd."), Some("Claw A1M")).unwrap();
         assert_eq!(older.id, "msi-claw");
     }

@@ -803,6 +803,15 @@ bool gp::WindowManager::handle_global_event(MirEvent const* raw_event)
     auto const keysym = mir_keyboard_event_keysym(event);
     auto const modifiers = mir_keyboard_event_modifiers(event) & modifier_mask;
 
+    // The Claw 8 EX's Share button is sent as the chord F15+G (shell side:
+    // shell/profiles/msi-claw-8.toml). The shell reads it from evdev itself;
+    // here the G is swallowed so it doesn't also type into the focused app.
+    static bool share_chord_f15_down = false;
+    if (keysym == XKB_KEY_XF86Launch6)
+        share_chord_f15_down = action != mir_keyboard_action_up;
+    else if (share_chord_f15_down && (keysym == XKB_KEY_g || keysym == XKB_KEY_G))
+        return true;
+
     // Shortcut handling is invisible when it goes wrong: the key simply
     // reaches the application instead. GAMEPAD_DEBUG_KEYS=1 logs what
     // the compositor received, and adds function-key aliases for the
@@ -882,18 +891,12 @@ bool gp::WindowManager::handle_global_event(MirEvent const* raw_event)
         }
     }
 
-    // The Claw's own second "Menu/View"-style button (not the one already
-    // wired to Alt-Tab above) - confirmed live with GAMEPAD_DEBUG_KEYS=1
-    // while the controller is in its "Desktop Mode" (see
-    // DPAD_DEBUG_NOTES.md): sends this single vendor key, unclaimed by
-    // anything else here, no modifier needed. A real button beats
-    // Ctrl-Tab above for this controller specifically, since Desktop Mode
-    // has no way to hold two keys from one physical press.
-    if (keysym == XKB_KEY_XF86Launch6)
-    {
-        ipc.send("qam-toggle");
-        return true;
-    }
+    // Deliberately no binding for XF86Launch6 (KEY_F15) here any more: it
+    // used to open the QAM for the Claw's extra button in "Desktop Mode",
+    // but the pad runs in XInput mode now, and on the Claw 8 that key is the
+    // centre M button, which gamepad-shell reads itself as Guide (see
+    // shell/profiles/msi-claw-8.toml). Handling it here as well made every
+    // M press open the QAM.
 
     // The Super key is "home" on a desktop keyboard, mirroring the guide
     // button on a controller.
