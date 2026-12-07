@@ -36,8 +36,8 @@ install_subdir('osk/dict', install_dir: pkgdatadir / 'osk', exclude_files: ['REA
 # function's comment for the installed-vs-source-tree fallback.
 install_data('../shell/style.css', install_dir: pkgdatadir)
 
-# OEM themes (shell/src/theme.rs); the active one is picked by the snap's
-# `theme` option / GAMEPAD_THEME, default "ubuntu".
+# OEM themes (shell/src/theme.rs); the built-in default is "ubuntu"; others come
+# from a content snap (snapcraft.yaml's `theme` plug) or GAMEPAD_THEME.
 install_subdir('themes', install_dir: pkgdatadir)
 
 install_data(
