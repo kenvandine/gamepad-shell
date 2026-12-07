@@ -35,6 +35,18 @@ controller_fix_chord = true
 msi_drift_signal = true
 disable_button_overlay_shortcuts = true
 
+# Rear paddles. The kernel's hid-msi driver (xinput mode, default
+# `mkeys_function = macro`) emits M1/M2 as keys on the controller's
+# keyboard interface, not as gamepad buttons - confirmed live on a Claw 8
+# EX AI+ (M1 = KEY_RIGHTBRACE, M2 = KEY_LEFTBRACE). Both are the sysfs
+# defaults of `button_m1`/`button_m2`.
+[[key_buttons]]
+key = "KEY_RIGHTBRACE"
+button = "m1"
+[[key_buttons]]
+key = "KEY_LEFTBRACE"
+button = "m2"
+
 [button_remap]
 X = "Y"
 Y = "X"

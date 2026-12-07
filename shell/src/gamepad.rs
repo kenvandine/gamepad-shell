@@ -746,25 +746,33 @@ fn try_open_device(
 /// `try_open_device()` to capture the dedicated volume rocker and power button
 /// found on handheld gaming PCs (these live on separate evdev nodes from the
 /// controller proper).
-fn try_open_keyboard(path: &Path) -> Option<Device> {
+fn try_open_keyboard(path: &Path, profiles: &[Arc<DeviceProfile>]) -> Option<(Device, Vec<(KeyCode, PadButton)>)> {
     let device = Device::open(path).ok()?;
+    let id = device.input_id();
+    let key_buttons: Vec<(KeyCode, PadButton)> = profiles
+        .iter()
+        .filter(|p| p.usb_matches.iter().any(|m| m.vendor == id.vendor() && m.product.is_none_or(|prod| prod == id.product())))
+        .flat_map(|p| p.key_buttons.iter().copied())
+        .collect();
     let keys = device.supported_keys()?;
     let has_relevant_key = keys.contains(KeyCode::KEY_VOLUMEUP)
         || keys.contains(KeyCode::KEY_VOLUMEDOWN)
         || keys.contains(KeyCode::KEY_MUTE)
-        || keys.contains(KeyCode::KEY_POWER);
+        || keys.contains(KeyCode::KEY_POWER)
+        || key_buttons.iter().any(|(key, _)| keys.contains(*key));
     if has_relevant_key {
         tracing::info!(name = device.name().unwrap_or("unknown"), path = %path.display(), "volume/power-key device opened");
-        Some(device)
+        Some((device, key_buttons))
     } else {
         None
     }
 }
 
-/// Drains one keyboard device's pending events and emits volume events.
-/// Returns `true` if the device appears to have been disconnected and
-/// should be removed.
-fn handle_keyboard_readable(device: &mut Device, events: &Sender<GamepadEvent>) -> bool {
+/// Drains one keyboard device's pending events and emits volume events,
+/// plus profile-declared `key_buttons` (e.g. the Claw's M1/M2) as pad
+/// buttons. Returns `true` if the device appears to have been
+/// disconnected and should be removed.
+fn handle_keyboard_readable(device: &mut Device, key_buttons: &[(KeyCode, PadButton)], events: &Sender<GamepadEvent>) -> bool {
     let summaries = match device.fetch_events() {
         Ok(iter) => iter.map(EventSummary::from).collect::<Vec<_>>(),
         Err(_) => return true, // disconnected
@@ -772,6 +780,13 @@ fn handle_keyboard_readable(device: &mut Device, events: &Sender<GamepadEvent>) 
 
     for summary in summaries {
         if let EventSummary::Key(_, code, value) = summary {
+            if let Some((_, button)) = key_buttons.iter().find(|(key, _)| *key == code) {
+                // Press/release only; ignore autorepeat (2).
+                if value != 2 {
+                    let _ = events.send(GamepadEvent::Button { button: *button, pressed: value == 1 });
+                }
+                continue;
+            }
             // Only react to key-down (value 1); ignore repeat (2) and up (0).
             if value != 1 {
                 continue;
@@ -801,6 +816,8 @@ struct Runtime {
     /// Non-gamepad keyboard devices that carry hardware volume/mute keys
     /// (e.g. the dedicated key row on MSI Claw, Legion Go S, ROG Ally).
     keyboards: HashMap<PathBuf, Device>,
+    /// Per-keyboard `key_buttons` from the matching device profile.
+    keyboard_buttons: HashMap<PathBuf, Vec<(KeyCode, PadButton)>>,
     /// Raw-HID auxiliary button channels (see `crate::aux_hid`), keyed by
     /// the *joystick* device's path they were opened alongside - so
     /// `remove()` can drop the matching entry using the same key
@@ -839,6 +856,7 @@ impl Runtime {
             grabbed: false,
             shared_kind,
             keyboards: HashMap::new(),
+            keyboard_buttons: HashMap::new(),
             aux_hid: HashMap::new(),
             skipped: HashSet::new(),
             unopenable: HashMap::new(),
@@ -933,7 +951,8 @@ impl Runtime {
             // A device that is not a gamepad might still carry hardware
             // volume keys or a power key - open it as a keyboard-only
             // listener.
-            if let Some(kbd) = try_open_keyboard(&path) {
+            if let Some((kbd, key_buttons)) = try_open_keyboard(&path, &self.profiles) {
+                self.keyboard_buttons.insert(path.clone(), key_buttons);
                 self.keyboards.insert(path.clone(), kbd);
                 continue;
             }
@@ -949,6 +968,7 @@ impl Runtime {
 
     fn remove(&mut self, path: &Path, events: &Sender<GamepadEvent>) {
         self.keyboards.remove(path);
+        self.keyboard_buttons.remove(path);
         self.aux_hid.remove(path);
         // Remove from skipped too: if the device reconnects at the same
         // path we want to re-check it rather than permanently ignoring it.
@@ -1349,7 +1369,8 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
         for (path, ready) in keyboard_paths.iter().zip(keyboard_ready) {
             if ready {
                 if let Some(dev) = runtime.keyboards.get_mut(path) {
-                    if handle_keyboard_readable(dev, &events) {
+                    let key_buttons = runtime.keyboard_buttons.get(path).map(Vec::as_slice).unwrap_or(&[]);
+                    if handle_keyboard_readable(dev, key_buttons, &events) {
                         disconnected_keyboards.push(path.clone());
                     }
                 }
