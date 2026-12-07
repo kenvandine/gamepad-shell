@@ -882,18 +882,12 @@ bool gp::WindowManager::handle_global_event(MirEvent const* raw_event)
         }
     }
 
-    // The Claw's own second "Menu/View"-style button (not the one already
-    // wired to Alt-Tab above) - confirmed live with GAMEPAD_DEBUG_KEYS=1
-    // while the controller is in its "Desktop Mode" (see
-    // DPAD_DEBUG_NOTES.md): sends this single vendor key, unclaimed by
-    // anything else here, no modifier needed. A real button beats
-    // Ctrl-Tab above for this controller specifically, since Desktop Mode
-    // has no way to hold two keys from one physical press.
-    if (keysym == XKB_KEY_XF86Launch6)
-    {
-        ipc.send("qam-toggle");
-        return true;
-    }
+    // Deliberately no binding for XF86Launch6 (KEY_F15) here any more: it
+    // used to open the QAM for the Claw's extra button in "Desktop Mode",
+    // but the pad runs in XInput mode now, and on the Claw 8 that key is the
+    // centre M button, which gamepad-shell reads itself as Guide (see
+    // shell/profiles/msi-claw-8.toml). Handling it here as well made every
+    // M press open the QAM.
 
     // The Super key is "home" on a desktop keyboard, mirroring the guide
     // button on a controller.
