@@ -216,6 +216,7 @@ struct ShellState {
     /// to be confused with its *glyph*, which is in `hint_glyphs` like
     /// every other hint and changes only with controller kind.
     y_hint_label: gtk::Label,
+    store_button: gtk::Button,
     settings_button: gtk::Button,
     settings: Rc<settings_ui::SettingsPageState>,
     qam: Rc<qam_ui::QamPageState>,
@@ -760,6 +761,7 @@ fn activate_main_ui(app: &adw::Application) {
         grid_scroller: overlay.grid_scroller,
         source_label: overlay.source_label,
         y_hint_label: overlay.y_hint_label,
+        store_button: overlay.store_button,
         settings_button: overlay.settings_button,
         settings: overlay.settings,
         qam,
@@ -865,6 +867,12 @@ fn activate_main_ui(app: &adw::Application) {
     for (button, id, _) in overlay.app_buttons {
         let state = state.clone();
         button.connect_clicked(move |_| launch_app(&state, &id));
+    }
+
+    {
+        let store_button = state.store_button.clone();
+        let state = state.clone();
+        store_button.connect_clicked(move |_| toggle_store(&state));
     }
 
     {
@@ -2259,7 +2267,7 @@ fn navigate(state: &Rc<ShellState>, direction: gtk::DirectionType) {
             if state.volume_button.is_visible() {
                 state.volume_button.grab_focus();
             } else {
-                state.settings_button.grab_focus();
+                state.store_button.grab_focus();
             }
         } else if direction == gtk::DirectionType::Down {
             focus_first_app(state);
@@ -2269,6 +2277,19 @@ fn navigate(state: &Rc<ShellState>, direction: gtk::DirectionType) {
 
     if same_widget(focus.as_ref(), Some(state.volume_button.upcast_ref())) {
         if direction == gtk::DirectionType::Left && state.player_button.is_visible() {
+            state.player_button.grab_focus();
+        } else if direction == gtk::DirectionType::Right {
+            state.store_button.grab_focus();
+        } else if direction == gtk::DirectionType::Down {
+            focus_first_app(state);
+        }
+        return;
+    }
+
+    if same_widget(focus.as_ref(), Some(state.store_button.upcast_ref())) {
+        if direction == gtk::DirectionType::Left && state.volume_button.is_visible() {
+            state.volume_button.grab_focus();
+        } else if direction == gtk::DirectionType::Left && state.player_button.is_visible() {
             state.player_button.grab_focus();
         } else if direction == gtk::DirectionType::Right {
             state.settings_button.grab_focus();
@@ -2284,10 +2305,8 @@ fn navigate(state: &Rc<ShellState>, direction: gtk::DirectionType) {
         // just calling grab_focus() unconditionally: GTK will not
         // actually focus a hidden widget, so an unguarded call here
         // would silently strand focus on the very first Left press.
-        if direction == gtk::DirectionType::Left && state.volume_button.is_visible() {
-            state.volume_button.grab_focus();
-        } else if direction == gtk::DirectionType::Left && state.player_button.is_visible() {
-            state.player_button.grab_focus();
+        if direction == gtk::DirectionType::Left {
+            state.store_button.grab_focus();
         } else if direction == gtk::DirectionType::Right {
             state.power_button.grab_focus();
         } else if direction == gtk::DirectionType::Down {
@@ -4502,6 +4521,7 @@ fn build_app_grid(
 struct TopBar {
     widget: gtk::Widget,
     source_label: gtk::Label,
+    store_button: gtk::Button,
     settings_button: gtk::Button,
     volume_button: gtk::Button,
     volume_popover: gtk::Popover,
@@ -4617,6 +4637,14 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     // popover the same way).
     let volume_button = status.volume_button.clone();
     status_ui::start(status);
+
+    // Gives the Store an on-screen entry point for pads without a
+    // dedicated chord-free route to it (any external Xbox/DualShock pad).
+    let store_button = gtk::Button::from_icon_name("system-software-install-symbolic");
+    store_button.add_css_class("store-button");
+    store_button.set_tooltip_text(Some(&gettext("Store")));
+    store_button.set_valign(gtk::Align::Center);
+    end_box.append(&store_button);
 
     let settings_button = gtk::Button::from_icon_name("emblem-system-symbolic");
     settings_button.add_css_class("settings-button");
@@ -4803,6 +4831,7 @@ fn build_top_bar(catalog: &AppCatalog) -> TopBar {
     TopBar {
         widget: top_bar.into(),
         source_label,
+        store_button,
         settings_button,
         volume_button,
         volume_popover,
@@ -4900,6 +4929,7 @@ struct OverlayWindow {
     grid_scroller: gtk::Widget,
     source_label: gtk::Label,
     y_hint_label: gtk::Label,
+    store_button: gtk::Button,
     settings_button: gtk::Button,
     settings: Rc<settings_ui::SettingsPageState>,
     volume_button: gtk::Button,
@@ -5068,6 +5098,7 @@ fn build_overlay_window(
         grid_scroller: home.grid_scroller,
         source_label: top_bar.source_label,
         y_hint_label: home.y_hint_label,
+        store_button: top_bar.store_button,
         settings_button: top_bar.settings_button,
         settings,
         volume_button: top_bar.volume_button,
