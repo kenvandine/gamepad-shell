@@ -84,6 +84,22 @@ avoid it — open the Quick Access Menu by **swiping in from the right
 edge** of the screen instead. See
 [Touchscreen edge swipes](03-navigating-the-shell.md#touchscreen-edge-swipes).
 
+## The sticks do nothing or drift (ONEXPLAYER 3)
+
+If the buttons work in **Controller Test** but both sticks sit at zero or
+drift badly, the controller's own firmware needs its stick calibration
+run. It takes about a minute and doesn't need Windows or OneXConsole:
+
+1. Hold **Start + Select (Back)** together for about 5 seconds, until the
+   controller lighting flashes or turns off. This starts calibration mode.
+2. Rotate both thumbsticks all the way around their outer edges **3 full
+   times**.
+3. Fully press and quickly release both triggers **3 times**.
+4. Press **Y** to save and leave calibration mode.
+
+The lighting turns steady again, and the sticks now move smoothly in
+**Controller Test** (hold **Guide + Select** to open it).
+
 ## The on-screen keyboard won't open
 
 - Over a game or app, **swipe up from the bottom edge** of the screen. On

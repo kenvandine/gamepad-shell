@@ -15,6 +15,9 @@
 #                                 pad-button equivalent; the OSK is on Start)
 #   Rear paddles                  vendor frames on hidraw (see [aux_hid]) -> M1 / M2
 # Guide + Back (Select) opens Controller Test.
+# Dead/drifting sticks: run the controller's onboard calibration (hold Start +
+# Back ~5s, rotate sticks 3x, triggers 3x, press Y) - see
+# docs/user-guide/08-troubleshooting.md.
 
 id = "onexplayer-3"
 display_name = "ONEXPLAYER 3"
