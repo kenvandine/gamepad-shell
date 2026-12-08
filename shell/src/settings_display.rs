@@ -81,28 +81,17 @@ pub const SCALE_PRESETS: &[(&str, &str)] = &[("1", "100%"), ("1.5", "150%"), ("1
 /// from what the compositor-scale default used to give for free.
 const DEFAULT_UI_SCALE: &str = "1.5";
 
-fn ui_scale_path() -> std::path::PathBuf {
-    glib::user_state_dir().join("gamepad-shell").join("ui-scale")
-}
-
 /// The shell's own persisted CSS scale factor, or `DEFAULT_UI_SCALE` if
-/// none has been picked yet or the state file is unreadable.
+/// none has been picked yet. Device-wide (device_settings.rs): it suits
+/// the screen, so every player's shell must agree on it.
 pub fn current_ui_scale() -> String {
-    std::fs::read_to_string(ui_scale_path())
-        .ok()
-        .map(|content| content.trim().to_string())
-        .filter(|content| !content.is_empty())
-        .unwrap_or_else(|| DEFAULT_UI_SCALE.to_string())
+    crate::device_settings::ui_scale().unwrap_or_else(|| DEFAULT_UI_SCALE.to_string())
 }
 
 /// Persists `scale` as the shell's own CSS scale factor - takes effect
 /// once the caller also re-runs main.rs's load_style().
 pub fn persist_ui_scale(scale: &str) -> std::io::Result<()> {
-    let path = ui_scale_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, scale)
+    crate::device_settings::set_ui_scale(scale)
 }
 
 #[cfg(test)]
