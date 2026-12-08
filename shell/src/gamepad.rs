@@ -847,7 +847,7 @@ fn handle_keyboard_readable(device: &mut Device, rules: &mut KeyboardRules, even
 
 struct Runtime {
     devices: HashMap<PathBuf, DeviceState>,
-    /// Order devices were opened in, newest last - drives "newest wins" primary selection.
+    /// Order devices were opened in, oldest first - drives primary failover.
     order: Vec<PathBuf>,
     primary: Option<PathBuf>,
     grabbed: bool,
@@ -914,8 +914,9 @@ impl Runtime {
             .unwrap_or_else(PadKind::fallback)
     }
 
-    /// Newest-connected wins immediately; whichever device is actually
-    /// used next then wins back over it if more than one stays connected.
+    /// The primary is the only pad that drives the shell. The first pad
+    /// connected takes the role and keeps it; when it goes away the
+    /// longest-connected remaining pad takes over (see `remove()`).
     fn set_primary(&mut self, path: Option<PathBuf>, events: &Sender<GamepadEvent>) {
         let old_kind = self.current_kind();
         self.primary = path;
@@ -933,8 +934,12 @@ impl Runtime {
 
         let mut any_new = false;
 
-        for entry in read_dir.flatten() {
-            let path = entry.path();
+        // Deterministic order so the pad with the lowest eventN becomes
+        // primary when several are already present at startup.
+        let mut paths: Vec<PathBuf> = read_dir.flatten().map(|entry| entry.path()).collect();
+        paths.sort_by_key(|path| event_sort_key(path));
+
+        for path in paths {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
@@ -983,7 +988,9 @@ impl Runtime {
                         self.aux_hid.insert(path.clone(), aux);
                     }
                 }
-                self.set_primary(Some(path), events);
+                if self.primary.is_none() {
+                    self.set_primary(Some(path), events);
+                }
                 any_new = true;
                 continue;
             }
@@ -1021,7 +1028,7 @@ impl Runtime {
         self.order.retain(|p| p != path);
 
         if self.primary.as_deref() == Some(path) {
-            let next = self.order.last().cloned();
+            let next = self.order.first().cloned();
             self.set_primary(next, events);
         }
 
@@ -1097,6 +1104,13 @@ fn update_direction(path: &Path, state: &mut DeviceState, events: &Sender<Gamepa
     let _ = path; // kept for symmetry/debugging; not otherwise needed here
 }
 
+/// Sorts `eventN` nodes numerically (event2 before event10); anything else last.
+fn event_sort_key(path: &Path) -> (u32, String) {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let number = name.strip_prefix("event").and_then(|n| n.parse::<u32>().ok()).unwrap_or(u32::MAX);
+    (number, name.to_string())
+}
+
 fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<GamepadEvent>) {
     let fetched = {
         let Some(state) = runtime.devices.get_mut(path) else { return };
@@ -1115,8 +1129,10 @@ fn handle_device_readable(path: &Path, runtime: &mut Runtime, events: &Sender<Ga
         }
     };
 
-    if runtime.primary.as_deref() != Some(path) && !summaries.is_empty() {
-        runtime.set_primary(Some(path.to_path_buf()), events);
+    // Only the primary pad drives the shell; events from any other
+    // connected pad are read (so its queue drains) and dropped.
+    if runtime.primary.as_deref() != Some(path) {
+        return;
     }
 
     let Some(state) = runtime.devices.get_mut(path) else { return };
@@ -1469,6 +1485,14 @@ fn run(events: Sender<GamepadEvent>, commands: Receiver<GamepadCommand>, shared_
 mod tests {
     use super::*;
     use evdev::AbsInfo;
+
+    #[test]
+    fn event_nodes_sort_numerically() {
+        let mut paths: Vec<PathBuf> = ["event10", "event2", "js0", "event9"].iter().map(|n| PathBuf::from("/dev/input").join(n)).collect();
+        paths.sort_by_key(|path| event_sort_key(path));
+        let names: Vec<_> = paths.iter().filter_map(|p| p.file_name()?.to_str()).collect();
+        assert_eq!(names, ["event2", "event9", "event10", "js0"]);
+    }
 
     fn absinfo(minimum: i32, maximum: i32) -> AbsInfo {
         AbsInfo::new(0, minimum, maximum, 0, 0, 0)
