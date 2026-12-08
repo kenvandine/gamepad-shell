@@ -357,6 +357,7 @@ const BUNDLED: &[(&str, &str)] = &[
     ("msi-claw.toml", include_str!("../profiles/msi-claw.toml")),
     ("msi-claw-8.toml", include_str!("../profiles/msi-claw-8.toml")),
     ("legion-go-s.toml", include_str!("../profiles/legion-go-s.toml")),
+    ("onexplayer-3.toml", include_str!("../profiles/onexplayer-3.toml")),
     ("rog-ally.toml", include_str!("../profiles/rog-ally.toml")),
     ("playstation.toml", include_str!("../profiles/playstation.toml")),
 ];
@@ -545,6 +546,17 @@ mod tests {
         // needs `allow_usb_bus` to still match.
         let resolved = resolve(&profiles, 0x9999, 0x9999, true, Some("LENOVO"), Some("83L3 Legion Go S")).unwrap();
         assert_eq!(resolved.id, "legion-go-s");
+    }
+
+    #[test]
+    fn resolves_onexplayer_3_pad_by_dmi_over_usb() {
+        let profiles = bundled();
+        let resolved = resolve(&profiles, 0x045e, 0x028e, true, Some("ONE-NETBOOK"), Some("ONEXPLAYER 3")).unwrap();
+        assert_eq!(resolved.id, "onexplayer-3");
+        assert!(resolved.key_buttons.iter().any(|k| k.key == KeyCode::KEY_G && k.button == PadButton::Guide));
+        assert!(resolved.key_buttons.iter().any(|k| k.key == KeyCode::KEY_F15 && k.button == PadButton::M1));
+        assert!(resolved.key_buttons.iter().any(|k| k.key == KeyCode::KEY_F16 && k.button == PadButton::M2));
+        assert!(resolve(&profiles, 0x045e, 0x028e, true, Some("ONE-NETBOOK"), Some("ONEXPLAYER X1")).is_none());
     }
 
     #[test]

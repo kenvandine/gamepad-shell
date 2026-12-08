@@ -1,0 +1,58 @@
+# ONEXPLAYER 3 (ONE-NETBOOK). The sticks, D-pad, face buttons, triggers and
+# Back/Start are a plain USB "Microsoft X-Box 360 pad" (045e:028e) - a
+# generic ID shared with real external pads - so it is selected by DMI
+# (`allow_usb_bus`, since the built-in pad reports over USB).
+#
+# The four extra buttons come from a separate WCH MCU (1a86:fe00) that
+# presents a keyboard, which sends fixed key combos. Key names follow
+# ShadowBlip/InputPlumber's 50-onexplayer_3.yaml and hhd-dev/hhd's
+# oxp/const.py (BTN_MAPPINGS_OXP3). NOT yet confirmed on real hardware -
+# verify with docs/adding-device-support.md §4 before trusting:
+#   Home (bottom-left)            KEY_G                     -> Guide
+#   Orange OXP logo (bottom-left) KEY_D + KEY_LEFTMETA      -> Share
+#   "onex" Turbo (bottom-right)   KEY_LEFTCTRL+LEFTALT+META -> Share (via LEFTALT)
+#   Keyboard (bottom-right)       raw HID report only        -> unmapped (no
+#                                 pad-button equivalent; the OSK is on Start)
+#   Rear paddles                  KEY_F15 / KEY_F16 (hid-oxp)   -> M1 / M2
+# Guide + Back (Select) opens Controller Test.
+
+id = "onexplayer-3"
+display_name = "ONEXPLAYER 3"
+layout_family = "xbox"
+guide_glyph = "Home"
+
+[[match.usb]]
+vendor = 0x1a86
+product = 0xfe00
+
+[match.dmi]
+sys_vendor_contains = "one-netbook"
+product_name_prefixes = ["ONEXPLAYER 3"]
+allow_usb_bus = true
+
+[quirks]
+disable_button_overlay_shortcuts = true
+
+[[key_buttons]]
+key = "KEY_G"
+button = "guide"
+[[key_buttons]]
+key = "KEY_D"
+button = "share"
+[[key_buttons]]
+key = "KEY_LEFTALT"
+button = "share"
+# Rear paddles: KEY_F15 (M1) / KEY_F16 (M2) from the MCU keyboard node once
+# hid-oxp programs the OXP3 button map correctly (X2 format + third page).
+[[key_buttons]]
+key = "KEY_F15"
+button = "m1"
+[[key_buttons]]
+key = "KEY_F16"
+button = "m2"
+
+# The pad reports the physical X button as BTN_NORTH (0x133) and Y as
+# BTN_WEST (0x134) - confirmed by capture - so swap them back.
+[button_remap]
+X = "Y"
+Y = "X"
