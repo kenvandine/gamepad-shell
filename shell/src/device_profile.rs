@@ -119,7 +119,17 @@ struct RawMatch {
 #[derive(Debug, Clone, Deserialize)]
 struct RawAuxHidButton {
     name: String,
+    #[serde(default)]
     bit_loc: u16,
+    /// ID-coded frames (ONEXPLAYER 3 paddles): the button is the frame
+    /// whose byte `id_byte` equals `id`, and byte `state_byte` is 1 on
+    /// press / 2 on release - `bit_loc` is ignored.
+    #[serde(default)]
+    id_byte: Option<u16>,
+    #[serde(default)]
+    id: Option<u8>,
+    #[serde(default)]
+    state_byte: Option<u16>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -178,6 +188,15 @@ struct RawDeviceProfile {
 pub struct AuxHidButton {
     pub button: PadButton,
     pub bit_loc: u16,
+    pub frame: Option<AuxHidFrame>,
+}
+
+/// An ID-coded press/release frame - see `RawAuxHidButton::id_byte`.
+#[derive(Debug, Clone, Copy)]
+pub struct AuxHidFrame {
+    pub id_byte: u16,
+    pub id: u8,
+    pub state_byte: u16,
 }
 
 #[derive(Debug, Clone)]
@@ -305,7 +324,12 @@ fn finalize(raw: RawDeviceProfile) -> Result<DeviceProfile, String> {
             for b in raw_aux.buttons {
                 let button = PadButton::from_name(&b.name)
                     .ok_or_else(|| format!("unknown button name '{}' in aux_hid.buttons", b.name))?;
-                buttons.push(AuxHidButton { button, bit_loc: b.bit_loc });
+                let frame = match (b.id_byte, b.id, b.state_byte) {
+                    (Some(id_byte), Some(id), Some(state_byte)) => Some(AuxHidFrame { id_byte, id, state_byte }),
+                    (None, None, None) => None,
+                    _ => return Err(format!("aux_hid button '{}' needs id_byte, id and state_byte together", b.name)),
+                };
+                buttons.push(AuxHidButton { button, bit_loc: b.bit_loc, frame });
             }
             Ok(AuxHidSpec {
                 vendor: raw_aux.vendor,
@@ -554,8 +578,10 @@ mod tests {
         let resolved = resolve(&profiles, 0x045e, 0x028e, true, Some("ONE-NETBOOK"), Some("ONEXPLAYER 3")).unwrap();
         assert_eq!(resolved.id, "onexplayer-3");
         assert!(resolved.key_buttons.iter().any(|k| k.key == KeyCode::KEY_G && k.button == PadButton::Guide));
-        assert!(resolved.key_buttons.iter().any(|k| k.key == KeyCode::KEY_F15 && k.button == PadButton::M1));
-        assert!(resolved.key_buttons.iter().any(|k| k.key == KeyCode::KEY_F16 && k.button == PadButton::M2));
+        let aux = resolved.aux_hid.as_ref().expect("onexplayer-3 has aux_hid");
+        assert_eq!(aux.interface, 2);
+        let m2 = aux.buttons.iter().find(|b| b.button == PadButton::M2).unwrap();
+        assert_eq!(m2.frame.unwrap().id, 0x23);
         assert!(resolve(&profiles, 0x045e, 0x028e, true, Some("ONE-NETBOOK"), Some("ONEXPLAYER X1")).is_none());
     }
 

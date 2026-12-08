@@ -13,7 +13,7 @@
 #   "onex" Turbo (bottom-right)   KEY_LEFTCTRL+LEFTALT+META -> Share (via LEFTALT)
 #   Keyboard (bottom-right)       raw HID report only        -> unmapped (no
 #                                 pad-button equivalent; the OSK is on Start)
-#   Rear paddles                  KEY_F15 / KEY_F16 (hid-oxp)   -> M1 / M2
+#   Rear paddles                  vendor frames on hidraw (see [aux_hid]) -> M1 / M2
 # Guide + Back (Select) opens Controller Test.
 
 id = "onexplayer-3"
@@ -42,14 +42,28 @@ button = "share"
 [[key_buttons]]
 key = "KEY_LEFTALT"
 button = "share"
-# Rear paddles: KEY_F15 (M1) / KEY_F16 (M2) from the MCU keyboard node once
-# hid-oxp programs the OXP3 button map correctly (X2 format + third page).
-[[key_buttons]]
-key = "KEY_F15"
-button = "m1"
-[[key_buttons]]
-key = "KEY_F16"
-button = "m2"
+# Rear paddles (M1/M2) never produce key events: the MCU sends them as
+# ID-coded vendor frames on USB interface 2's hidraw node, confirmed by
+# capture: b2 3f 01 01 1f 80 <22 = M1 | 23 = M2> 02 01 <key> 00 00 <01 press
+# | 02 release>. hid-oxp only needs to have the map written (default).
+[aux_hid]
+vendor = 0x1a86
+product = [0xfe00]
+usage_page = 0xff00
+usage = 0x0001
+interface = 2
+report_size = 64
+
+[[aux_hid.buttons]]
+name = "m1"
+id_byte = 6
+id = 0x22
+state_byte = 12
+[[aux_hid.buttons]]
+name = "m2"
+id_byte = 6
+id = 0x23
+state_byte = 12
 
 # The pad reports the physical X button as BTN_NORTH (0x133) and Y as
 # BTN_WEST (0x134) - confirmed by capture - so swap them back.

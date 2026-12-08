@@ -330,6 +330,11 @@ plugs:
   # still works via its normal joystick interface either way).
   hidraw-legion-go-s:
     interface: hidraw
+  # Same `aux_hid.rs` reader, for the ONEXPLAYER 3's rear paddles (M1/M2),
+  # which the MCU (1a86:fe00) only sends as vendor frames on its USB
+  # interface 2 hidraw node - see `shell/profiles/onexplayer-3.toml`.
+  hidraw-onexplayer-3:
+    interface: hidraw
   # A plug and a slot cannot share a bare interface name within one snap
   # (`snapcraft pack` refuses to validate it: "cannot have plug and slot
   # with the same name: wayland" - confirmed live) - the `screenshot`/

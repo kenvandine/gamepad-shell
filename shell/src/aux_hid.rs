@@ -27,7 +27,7 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
-use crate::device_profile::AuxHidSpec;
+use crate::device_profile::{AuxHidFrame, AuxHidSpec};
 use crate::gamepad::GamepadEvent;
 
 pub struct AuxHidState {
@@ -64,7 +64,13 @@ impl AuxHidState {
         }
 
         for (i, button) in self.spec.buttons.iter().enumerate() {
-            let value = decode_bit(&report, button.bit_loc);
+            let value = match button.frame {
+                Some(frame) => match decode_frame(&report, frame) {
+                    Some(value) => value,
+                    None => continue,
+                },
+                None => decode_bit(&report, button.bit_loc),
+            };
             if self.prev[i] != value {
                 self.prev[i] = value;
                 let _ = events.send(GamepadEvent::Button { button: button.button, pressed: value });
@@ -85,6 +91,20 @@ fn decode_bit(report: &[u8], bit_loc: u16) -> bool {
     let Some(&b) = report.get(byte) else { return false };
     let bit = 7 - (bit_loc % 8);
     b & (1 << bit) != 0
+}
+
+/// `Some(pressed)` when `report` is this button's own frame (state byte
+/// 1 = press, 2 = release), `None` for other buttons' frames and anything
+/// else on the channel so they don't disturb this button's state.
+fn decode_frame(report: &[u8], frame: AuxHidFrame) -> Option<bool> {
+    if *report.get(frame.id_byte as usize)? != frame.id {
+        return None;
+    }
+    match *report.get(frame.state_byte as usize)? {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    }
 }
 
 /// Finds the `/dev/hidraw*` node matching `spec`'s vendor/product/
@@ -180,6 +200,18 @@ mod tests {
         // byte 1, bit_loc 8 is byte1's MSB.
         let report = [0, 0b1000_0000, 0, 0];
         assert!(decode_bit(&report, 8));
+    }
+
+    #[test]
+    fn decode_frame_matches_oxp3_paddle_reports() {
+        let frame = AuxHidFrame { id_byte: 6, id: 0x22, state_byte: 12 };
+        let mut report = [0u8; 64];
+        report[..13].copy_from_slice(&[0xb2, 0x3f, 1, 1, 0x1f, 0x80, 0x22, 2, 1, 0x68, 0, 0, 1]);
+        assert_eq!(decode_frame(&report, frame), Some(true));
+        report[12] = 2;
+        assert_eq!(decode_frame(&report, frame), Some(false));
+        report[6] = 0x23;
+        assert_eq!(decode_frame(&report, frame), None);
     }
 
     #[test]
