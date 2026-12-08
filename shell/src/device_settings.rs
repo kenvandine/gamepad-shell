@@ -1,7 +1,7 @@
 // Gamepad Shell - device-wide settings
 //
 // The few settings that belong to the device rather than to whichever
-// player is on it: the display layout, whether the time zone and network
+// player is on it: the display layout, the UI scale, whether the time zone and network
 // time were set by hand, and whether first-boot setup is done. With
 // player profiles each player is a separate account with its own state
 // directory, so these can no longer live there. gamepadd keeps them in
@@ -31,6 +31,7 @@ const DAEMON_PATH: &str = "/com/ubuntu/Gamepad/Daemon";
 const DAEMON_IFACE: &str = "com.ubuntu.Gamepad.Daemon1";
 
 pub const DISPLAY_LAYOUT: &str = "display-layout";
+pub const UI_SCALE: &str = "ui-scale";
 pub const TIMEZONE_SET_MANUALLY: &str = "timezone-set-manually";
 pub const NTP_SET_MANUALLY: &str = "ntp-set-manually";
 pub const SETUP_COMPLETE: &str = "setup-complete";
@@ -143,6 +144,26 @@ pub fn set_display_layout(name: &str) -> std::io::Result<()> {
     }
 }
 
+/// The UI scale picked in Settings > Display, if any.
+pub fn ui_scale() -> Option<String> {
+    device_value(UI_SCALE).or_else(|| {
+        std::fs::read_to_string(legacy_dir().join(UI_SCALE))
+            .ok()
+            .map(|text| text.trim().to_string())
+            .filter(|text| !text.is_empty())
+    })
+}
+
+pub fn set_ui_scale(scale: &str) -> std::io::Result<()> {
+    match set_device_value(UI_SCALE, scale) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            tracing::debug!(%error, "gamepadd SetDeviceSetting unavailable; using the per-user file");
+            write_legacy(UI_SCALE, scale)
+        }
+    }
+}
+
 /// What `migrate_to_daemon()` should copy: old per-user values the
 /// device file doesn't have yet.
 fn pending_migration(device: &BTreeMap<String, String>, legacy: &std::path::Path) -> Vec<(&'static str, String)> {
@@ -152,11 +173,13 @@ fn pending_migration(device: &BTreeMap<String, String>, legacy: &std::path::Path
             pending.push((*key, "true".to_string()));
         }
     }
-    if !device.contains_key(DISPLAY_LAYOUT) {
-        if let Ok(text) = std::fs::read_to_string(legacy.join(DISPLAY_LAYOUT)) {
-            let name = text.trim();
-            if !name.is_empty() {
-                pending.push((DISPLAY_LAYOUT, name.to_string()));
+    for key in [DISPLAY_LAYOUT, UI_SCALE] {
+        if !device.contains_key(key) {
+            if let Ok(text) = std::fs::read_to_string(legacy.join(key)) {
+                let value = text.trim();
+                if !value.is_empty() {
+                    pending.push((key, value.to_string()));
+                }
             }
         }
     }
@@ -191,12 +214,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(TIMEZONE_SET_MANUALLY), "").unwrap();
         std::fs::write(dir.join(DISPLAY_LAYOUT), "performance\n").unwrap();
+        std::fs::write(dir.join(UI_SCALE), "1\n").unwrap();
         let empty = BTreeMap::new();
         assert_eq!(
             pending_migration(&empty, &dir),
-            vec![(TIMEZONE_SET_MANUALLY, "true".to_string()), (DISPLAY_LAYOUT, "performance".to_string())]
+            vec![(TIMEZONE_SET_MANUALLY, "true".to_string()), (DISPLAY_LAYOUT, "performance".to_string()), (UI_SCALE, "1".to_string())]
         );
-        let device = parse("timezone-set-manually=false\ndisplay-layout=default\n");
+        let device = parse("timezone-set-manually=false\ndisplay-layout=default\nui-scale=1.5\n");
         assert!(pending_migration(&device, &dir).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }

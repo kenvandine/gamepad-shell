@@ -9,11 +9,12 @@ describe the device itself are kept once, for everybody, by `gamepadd`:
 | Key | Meaning | Old per-user file |
 | --- | --- | --- |
 | `display-layout` | Layout picked in Settings > Display, read by `gamepad-session` at session start | `display-layout` |
+| `ui-scale` | The shell's UI scale picked in Settings > Display (it suits the screen, so it follows the device across players) | `ui-scale` |
 | `timezone-set-manually` | The time zone was picked by hand, so the network guess no longer applies | `timezone-set-manually` |
 | `ntp-set-manually` | Network time was switched by hand, so it is no longer forced on | `ntp-set-manually` |
 | `setup-complete` | First-boot setup is done for the device | the `setup-complete` GSettings key |
 
-Everything else (language, on-screen keyboard, pinned apps, UI scale, the
+Everything else (language, on-screen keyboard, pinned apps, the
 PIN's owner profile...) stays per player.
 
 ## Where it lives

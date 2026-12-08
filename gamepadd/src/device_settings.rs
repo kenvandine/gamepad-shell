@@ -4,7 +4,8 @@
 // keeps its settings in that account's own state directory. A few of
 // them are not a player's to have, though: they describe the device, and
 // must not change, or come undone, when a different player is on it -
-// the display layout the compositor starts with, whether the time zone
+// the display layout the compositor starts with, the shell's UI scale
+// (it suits the screen, not the player), whether the time zone
 // and network time were set by hand (they gate writes to the system
 // clock settings), and whether the device's first-boot setup has been
 // done. Those live here instead, in one small file that this root daemon
@@ -29,6 +30,11 @@ use std::path::{Path, PathBuf};
 
 pub const FILE_NAME: &str = "device-settings";
 
+/// The shell's CSS scale factor: a plain decimal in a sane range.
+fn is_scale(value: &str) -> bool {
+    value.len() <= 6 && value.bytes().all(|b| b.is_ascii_digit() || b == b'.') && value.parse::<f64>().is_ok_and(|v| (0.5..=4.0).contains(&v))
+}
+
 fn is_flag(value: &str) -> bool {
     value == "true" || value == "false"
 }
@@ -41,6 +47,8 @@ fn is_slug(value: &str) -> bool {
 pub const KEYS: &[(&str, fn(&str) -> bool)] = &[
     // A layout name from the compositor's display config.
     ("display-layout", is_slug),
+    // The shell's own CSS scale (Settings > Display), e.g. "1.5".
+    ("ui-scale", is_scale),
     ("timezone-set-manually", is_flag),
     ("ntp-set-manually", is_flag),
     // The device's first-boot setup (language, network, time zone...).
@@ -124,6 +132,12 @@ mod tests {
         assert!(!is_valid("display-layout", ""));
         assert!(!is_valid("display-layout", "a b"));
         assert!(!is_valid("display-layout", "../../etc"));
+        assert!(is_valid("ui-scale", "1.75"));
+        assert!(is_valid("ui-scale", "2"));
+        assert!(!is_valid("ui-scale", "0"));
+        assert!(!is_valid("ui-scale", "9"));
+        assert!(!is_valid("ui-scale", "1.5x"));
+        assert!(!is_valid("ui-scale", ""));
         assert!(is_valid("setup-complete", "true"));
         assert!(!is_valid("setup-complete", "yes"));
         assert!(!is_valid("language", "fr"));
