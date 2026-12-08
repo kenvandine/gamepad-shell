@@ -229,13 +229,41 @@ pub fn memory_usage() -> Option<MemoryUsage> {
     Some(MemoryUsage { percent, summary: format_memory_summary(total, available) })
 }
 
-/// Best-effort GPU load, straight from the `amdgpu` driver's own sysfs
-/// counter - other drivers (i915, virtio_gpu, ...) do not expose an
-/// equivalent file, so this returns `None` on anything but an amdgpu
-/// card, same as [`gpu_driver`]'s "Unknown" fallback for the model name.
+/// Best-effort GPU load. amdgpu exposes `gpu_busy_percent` directly; Intel
+/// (xe and i915) has no such counter, so load is derived as the share of
+/// wall time the GT was *not* in RC6 (render-idle) between two samples.
+/// Returns `None` on other drivers, and on the first Intel sample (needs a
+/// previous reading to diff against).
 pub fn gpu_usage_percent() -> Option<f64> {
     let dir = primary_gpu_device_dir()?;
-    read_trimmed(dir.join("gpu_busy_percent").to_str()?).and_then(|s| s.parse::<f64>().ok())
+    if let Some(v) = read_trimmed(dir.join("gpu_busy_percent").to_str()?).and_then(|s| s.parse::<f64>().ok()) {
+        return Some(v);
+    }
+    let residency_ms = intel_rc6_residency_ms(&dir)?;
+    static PREVIOUS: std::sync::Mutex<Option<(std::time::Instant, u64)>> = std::sync::Mutex::new(None);
+    let now = std::time::Instant::now();
+    let mut previous = PREVIOUS.lock().ok()?;
+    let result = previous.and_then(|(then, prev_ms)| {
+        let wall_ms = now.duration_since(then).as_secs_f64() * 1000.0;
+        (wall_ms > 0.0 && residency_ms >= prev_ms)
+            .then(|| (100.0 - (residency_ms - prev_ms) as f64 / wall_ms * 100.0).clamp(0.0, 100.0))
+    });
+    *previous = Some((now, residency_ms));
+    result
+}
+
+/// Cumulative milliseconds the primary GT has spent idle: xe's
+/// `tile0/gt0/gtidle/idle_residency_ms`, or i915's `power/rc6_residency_ms`
+/// (older kernels) / `gt/gt0/rc6_residency_ms`.
+fn intel_rc6_residency_ms(device_dir: &std::path::Path) -> Option<u64> {
+    let card_dir = device_dir.parent()?;
+    [
+        device_dir.join("tile0/gt0/gtidle/idle_residency_ms"),
+        card_dir.join("gt/gt0/rc6_residency_ms"),
+        card_dir.join("power/rc6_residency_ms"),
+    ]
+    .iter()
+    .find_map(|p| read_trimmed(p.to_str()?).and_then(|s| s.parse::<u64>().ok()))
 }
 
 // ---------------------------------------------------- thermal (System tab)
