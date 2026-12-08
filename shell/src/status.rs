@@ -56,7 +56,7 @@ pub fn compute_battery_display(
         percentage.is_some()
     };
 
-    let Some(level) = percentage.filter(|_| is_battery_device) else {
+    let Some(level) = percentage.filter(|_| is_battery_device).map(|p| p.clamp(0.0, 100.0)) else {
         // A desktop or a dev laptop on AC with no battery: show nothing
         // rather than a permanently wrong icon.
         return BatteryDisplay::HIDDEN;
@@ -185,6 +185,13 @@ mod tests {
     #[test]
     fn battery_percentage_only_fallback_is_shown() {
         assert!(compute_battery_display(None, None, Some(33.0), None).visible);
+    }
+
+    #[test]
+    fn battery_level_is_clamped_to_100() {
+        // Some firmware (ONEXPLAYER 3) reports 101-104% while full.
+        let display = compute_battery_display(Some(true), None, Some(104.0), Some(UPOWER_STATE_FULLY_CHARGED));
+        assert_eq!(display.level, 100.0);
     }
 
     #[test]
