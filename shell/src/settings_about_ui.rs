@@ -31,7 +31,11 @@ use gp_shell::network_manager::{DeviceState, NetworkManagerClient, NetworkSnapsh
 use gp_shell::system_info;
 use gp_shell::CHANNEL_POLL;
 
-const SHELL_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The snap's version (`git describe`, set by snapd as $SNAP_VERSION),
+/// falling back to the crate version outside a snap.
+fn shell_version() -> String {
+    std::env::var("SNAP_VERSION").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+}
 
 /// Matches settings_perf_ui.rs's REFRESH_INTERVAL - a full second is
 /// plenty for a glanceable usage gauge, not a real-time profiler.
@@ -309,7 +313,7 @@ pub fn build_about_settings_page() -> (gtk::Widget, gtk::ScrolledWindow) {
         (gettext("Operating System"), system_info::os_pretty_name()),
         (gettext("Kernel"), system_info::kernel_version()),
         (gettext("Storage"), system_info::storage_summary()),
-        (gettext("Shell Version"), SHELL_VERSION.to_string()),
+        (gettext("Shell Version"), shell_version()),
     ] {
         let (widget, _value_label) = build_info_tile(&label, &value);
         info_grid.append(&widget);
