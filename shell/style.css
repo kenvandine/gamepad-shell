@@ -328,6 +328,7 @@ button.volume-button:focus:hover {
   font-feature-settings: "tnum";
 }
 
+button.store-button,
 button.settings-button,
 button.power-button {
   padding: 5px;
@@ -345,11 +346,15 @@ button.power-button {
 }
 
 /* See button.volume-button's :hover comment just above - same fix. */
+button.store-button:hover,
 button.settings-button:hover,
 button.power-button:hover {
   background-color: alpha(#FFFFFF, 0.14);
 }
 
+button.store-button.selected,
+button.store-button:focus,
+button.store-button:focus:hover,
 button.settings-button.selected,
 button.settings-button:focus,
 button.settings-button:focus:hover,
@@ -368,6 +373,7 @@ button.power-button:focus:hover {
  * length, with a comfortable ring left around it.  Left at GTK's default 16px
  * the emblems looked lost in the middle of a lot of empty ring. */
 button.volume-button image,
+button.store-button image,
 button.settings-button image,
 button.power-button image {
   -gtk-icon-size: 26px;
