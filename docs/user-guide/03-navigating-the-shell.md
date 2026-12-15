@@ -44,7 +44,7 @@ everywhere:
 | **Guide + X** | Open the **Ubuntu Store** — see below |
 
 > On the MSI Claw and Legion Go S, the Guide button's tap and hold
-> meanings above — and and the **Guide + A** shortcut — are
+> meanings above, and the **Guide + A** shortcut — are
 > handled by touchscreen edge-swipes instead (see
 > [Touchscreen edge swipes](#touchscreen-edge-swipes) below), which
 > leaves those buttons free for games. The Guide button itself does just
@@ -106,7 +106,7 @@ browsing, searching, installing, and pinning a game to your Home library.
 
 If your device has a touchscreen, you can reach Home, the Task Switcher, the
 Quick Access Menu, and the on-screen keyboard with a swipe instead of the
-Guide button or **Start**, any time a game or app is running full-screen.
+Guide button, any time a game or app is running full-screen.
 On the MSI Claw and Legion Go S these swipes are how you reach all four:
 
 | Gesture | Action |
@@ -116,7 +116,7 @@ On the MSI Claw and Legion Go S these swipes are how you reach all four:
 | Swipe down from the **top edge** | Show the Home screen |
 | Swipe up from the **bottom edge** | Open the on-screen keyboard |
 
-These work exactly like their Guide-button (or **Start**) equivalents above
+These work exactly like their Guide-button equivalents above
 — they're just a second way to reach the same destinations, handy since a
 game running full-screen can occasionally end up fighting the controller
 for the Guide button. They only respond while a game or app owns the
@@ -152,10 +152,8 @@ changed from the Quick Access Menu's Performance tab or from
 
 Whenever you need to type — a Steam login, a chat message, a game's
 console — **swipe up from the bottom edge** of the screen while an app is
-running to summon the on-screen keyboard. On a Bluetooth controller you
-can press **Start** instead. (On the MSI Claw and Legion Go S, the
-built-in **Start** button is left for games' own menus, so use the
-swipe.) In the shell's own text fields — a Wi-Fi password, the Store's
+running to summon the on-screen keyboard. The **Start** button is
+always left for games' own menus. In the shell's own text fields — a Wi-Fi password, the Store's
 search box — just press **A** on the field, or tap it.
 
 It's a full PC keyboard: Esc, Tab, Ctrl, Alt, the arrow keys and F1–F12

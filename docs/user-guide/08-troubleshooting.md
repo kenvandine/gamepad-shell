@@ -102,10 +102,9 @@ The lighting turns steady again, and the sticks now move smoothly in
 
 ## The on-screen keyboard won't open
 
-- Over a game or app, **swipe up from the bottom edge** of the screen. On
-  the MSI Claw and Legion Go S the built-in **Start** button doesn't open
-  it (games use that button for their own menus); on a Bluetooth
-  controller, **Start** works too.
+- Over a game or app, **swipe up from the bottom edge** of the screen. The
+  **Start** button doesn't open it (games use that button for their own
+  menus).
 - In Settings or the Store, highlight the text field and press **A**, or
   tap the field.
 - Edge swipes only respond while a game or app is on screen, not while
