@@ -1,0 +1,56 @@
+# Microsoft Xbox controllers (Xbox One/Series, Bluetooth and USB).
+#
+# The kernel reports the physical X button as BTN_X (== BTN_NORTH) and
+# the physical Y button as BTN_Y (== BTN_WEST) - confirmed from the Xbox
+# Wireless Controller's (045e:0b13) HID descriptor, where X is usage 4
+# and Y is usage 5 - whereas the shell's evdev mapping reads BTN_WEST
+# as X and BTN_NORTH as Y. Left uncorrected, X and Y are inverted in
+# the shell (games read the raw codes themselves and are unaffected).
+
+id = "xbox"
+display_name = "Xbox Controller"
+layout_family = "xbox"
+
+# Genuine Xbox One/Series controllers (USB and Bluetooth). Not the whole
+# vendor: 045e:028e is the Xbox360 ID that built-in handheld pads spoof,
+# and those are matched by their own profiles.
+[[match.usb]]
+vendor = 0x045e
+product = 0x02d1
+[[match.usb]]
+vendor = 0x045e
+product = 0x02dd
+[[match.usb]]
+vendor = 0x045e
+product = 0x02e3
+[[match.usb]]
+vendor = 0x045e
+product = 0x02ea
+[[match.usb]]
+vendor = 0x045e
+product = 0x02fd
+[[match.usb]]
+vendor = 0x045e
+product = 0x0b00
+[[match.usb]]
+vendor = 0x045e
+product = 0x0b05
+[[match.usb]]
+vendor = 0x045e
+product = 0x0b12
+[[match.usb]]
+vendor = 0x045e
+product = 0x0b13
+[[match.usb]]
+vendor = 0x045e
+product = 0x0b20
+[[match.usb]]
+vendor = 0x045e
+product = 0x0b21
+[[match.usb]]
+vendor = 0x045e
+product = 0x0b22
+
+[button_remap]
+X = "Y"
+Y = "X"

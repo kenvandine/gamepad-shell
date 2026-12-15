@@ -383,6 +383,7 @@ const BUNDLED: &[(&str, &str)] = &[
     ("onexplayer-3.toml", include_str!("../profiles/onexplayer-3.toml")),
     ("rog-ally.toml", include_str!("../profiles/rog-ally.toml")),
     ("playstation.toml", include_str!("../profiles/playstation.toml")),
+    ("xbox.toml", include_str!("../profiles/xbox.toml")),
 ];
 
 /// Runtime override directories, checked after the bundled set (a later
@@ -590,6 +591,15 @@ mod tests {
         let resolved = resolve(&profiles, 0x054c, 0x0ce6, true, None, None).unwrap();
         assert_eq!(resolved.id, "playstation");
         assert_eq!(resolved.layout_family, LayoutFamily::Playstation);
+    }
+
+    #[test]
+    fn xbox_wireless_controller_swaps_x_and_y() {
+        let profiles = bundled();
+        let resolved = resolve(&profiles, 0x045e, 0x0b13, true, None, None).unwrap();
+        assert_eq!(resolved.id, "xbox");
+        assert_eq!(resolved.correct(PadButton::X), PadButton::Y);
+        assert_eq!(resolved.correct(PadButton::Y), PadButton::X);
     }
 
     #[test]
