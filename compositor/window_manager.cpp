@@ -375,7 +375,11 @@ void gp::WindowManager::advise_new_window(WindowInfo const& window_info)
     // nothing is running, because that would strand the user on the
     // wallpaper. Tell it an app exists before asking it to get out of the way.
     if (was_empty)
+    {
         ipc.send("apps-present");
+        if (apps_present_callback)
+            apps_present_callback(true);
+    }
 
     ipc.send("overlay-hide");
 }
@@ -406,7 +410,14 @@ void gp::WindowManager::advise_delete_window(WindowInfo const& window_info)
         // leaving the user staring at the wallpaper with no way back.
         ipc.send("apps-empty");
         ipc.send("home-show");
+        if (apps_present_callback)
+            apps_present_callback(false);
     }
+}
+
+void gp::WindowManager::set_apps_present_callback(std::function<void(bool)> callback)
+{
+    apps_present_callback = std::move(callback);
 }
 
 void gp::WindowManager::advise_focus_gained(WindowInfo const& window_info)

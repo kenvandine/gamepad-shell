@@ -217,7 +217,8 @@ MIR_SERVER_CURSOR="${MIR_SERVER_CURSOR:-software}"
 export MIR_SERVER_CURSOR
 
 # Blank the screen after 5 minutes of no input; games inhibit this through
-# the idle-inhibit protocol.
+# the idle-inhibit protocol, and the compositor also disables the timeout
+# entirely while any application window is open (see compositor/main.cpp).
 MIR_SERVER_IDLE_TIMEOUT="${MIR_SERVER_IDLE_TIMEOUT:-300}"
 export MIR_SERVER_IDLE_TIMEOUT
 

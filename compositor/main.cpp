@@ -25,6 +25,8 @@
 
 #include <mir/graphics/platform.h>
 #include <mir/renderer/gl/gl_surface.h>
+#include <mir/server.h>
+#include <mir/shell/idle_handler.h>
 #include <mir/renderers/gl/renderer.h>
 #include <mir/thread_name.h>
 
@@ -37,6 +39,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -256,11 +260,35 @@ int main(int argc, char const* argv[])
     // the IPC callback reach it without taking ownership.
     gp::WindowManager* window_manager = nullptr;
 
+    // Mir's idle timer only counts input and wayland idle-inhibit requests,
+    // so a game that is running but driven by nothing we see (or that never
+    // inhibits) would have the display blanked under it. While any
+    // application window is mapped, turn the display-off timeout off.
+    std::shared_ptr<mir::shell::IdleHandler> idle_handler;
+    std::optional<std::chrono::seconds> idle_timeout;
+    if (auto const env = getenv("MIR_SERVER_IDLE_TIMEOUT"))
+    {
+        if (auto const seconds = std::atoi(env); seconds > 0)
+            idle_timeout = std::chrono::seconds{seconds};
+    }
+
+    auto const capture_idle_handler = [&](mir::Server& server)
+    {
+        server.add_init_callback([&server, &idle_handler] { idle_handler = server.the_idle_handler(); });
+    };
+
     miral::SetWindowManagementPolicy const set_policy{
         [&](miral::WindowManagerTools const& tools) -> std::unique_ptr<miral::WindowManagementPolicy>
         {
             auto policy = std::make_unique<gp::WindowManager>(tools, ipc);
             window_manager = policy.get();
+            policy->set_apps_present_callback([&idle_handler, &idle_timeout](bool present)
+            {
+                if (!idle_handler)
+                    return;
+                idle_handler->set_display_off_timeout(
+                    present ? std::nullopt : std::optional<mir::time::Duration>{idle_timeout});
+            });
             return policy;
         }};
 
@@ -424,6 +452,7 @@ int main(int argc, char const* argv[])
         }};
 
     auto const result = runner.run_with({
+        capture_idle_handler,
         set_policy,
         global_shortcuts,
         extensions,

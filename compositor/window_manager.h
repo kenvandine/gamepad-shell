@@ -13,6 +13,7 @@
 #include <mir/geometry/forward.h>
 
 #include <cstdint>
+#include <functional>
 #include <set>
 
 typedef struct MirEvent MirEvent;
@@ -69,8 +70,15 @@ public:
     /// True when at least one application (non-shell) window is mapped.
     bool has_application_windows() const;
 
+    /// Called with whether any application window is mapped, each time that
+    /// changes. Used to keep the display awake while a game is running even
+    /// when it never sends an idle-inhibit request (and the user is not
+    /// touching the controller).
+    void set_apps_present_callback(std::function<void(bool)> callback);
+
 private:
     ShellIpc& ipc;
+    std::function<void(bool)> apps_present_callback;
 
     /// Application windows currently mapped, most recently added last.
     std::set<miral::Window> app_windows;
