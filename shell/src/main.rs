@@ -1167,6 +1167,12 @@ fn set_apps_running(state: &Rc<ShellState>, running: bool) {
         state.launch_reservation.borrow_mut().take();
     }
     let was_running = state.apps_running.replace(running);
+    // The launch the banner was tracking has produced a window or ended
+    // with the app gone; nothing is "starting" any more. (A Steam launch
+    // still waiting for its game keeps it - see `steam_launch_pending()`.)
+    if state.pending_launch.borrow().is_some() && steam_launch_pending(state).is_none() {
+        clear_launch_banner(state);
+    }
     if !running {
         let gap_seen = state.steam_launch.borrow().as_ref().is_some_and(|(_, _, gap)| *gap);
         if gap_seen && was_running {
