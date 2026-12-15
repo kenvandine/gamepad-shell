@@ -1479,8 +1479,8 @@ fn prime_overlay_focus(state: &Rc<ShellState>) {
 }
 
 /// Subset of on_pad_button(): D-pad/A/B/L1/R1 navigate the Home grid and
-/// switcher, Guide tap-vs-hold toggles Home / summons the switcher, Start
-/// (with no overlay showing) summons the OSK, X closes the selection.
+/// switcher, Guide tap-vs-hold toggles Home / summons the switcher, X closes
+/// the selection.
 /// Y/Select (show-all, favorite-hold) and stick-driven pointer/keyboard
 /// passthrough are deferred to when those modules land (task 29+) - there
 /// is nothing for them to act on yet.
@@ -1703,23 +1703,6 @@ fn handle_gamepad_event(state: &Rc<ShellState>, event: GamepadEvent) {
 
     if button == PadButton::Guide {
         handle_guide_button(state, pressed);
-        return;
-    }
-
-    // Start summons the on-screen keyboard over whatever is running, the
-    // same way Guide summons the launcher - only while a game owns the
-    // screen; inside our own overlay there is nothing to type into.
-    // Suppressed on a known handheld's own built-in pad - see
-    // `Quirks::disable_button_overlay_shortcuts` - since Start (the
-    // "hamburger"/three-bars button) is one plenty of games bind for their
-    // own in-game menu, and the bottom-edge swipe already reaches the OSK
-    // on those devices.
-    if button == PadButton::Start
-        && pressed
-        && !state.overlay_visible.get()
-        && !state.gamepad.kind().quirks().disable_button_overlay_shortcuts
-    {
-        toggle_osk(state);
         return;
     }
 

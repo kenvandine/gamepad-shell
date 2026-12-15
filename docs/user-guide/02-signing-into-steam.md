@@ -28,9 +28,8 @@ device.
      keyboard for this.
    - If a text field doesn't bring up a keyboard on its own, summon the
      shell's on-screen keyboard instead: **swipe up from the bottom edge
-     of the screen**, or press **Start** if you're using a Bluetooth
-     controller. (On the MSI Claw and Legion Go S, the built-in **Start**
-     button is left for games' own menus, so use the swipe.) Then type
+     of the screen**. (The **Start** button is always left for games'
+     own menus.) Then type
      the same way you did for your Wi-Fi password: D-pad/left stick to
      move, **A** to press a key, **LT** for Shift, **X** for Backspace,
      **Y** for Space, **RT** for Enter, **B** to close it.

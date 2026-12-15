@@ -37,7 +37,7 @@ total in that top row:
 | **LB** | L1 | Step through rows or switcher entries |
 | **RB** | R1 | Step through rows or switcher entries |
 | **LT / RT** | L2 / R2 | Analog triggers — used in-game; Shift / Enter on the on-screen keyboard |
-| **≡ (bottom-right, "3 lines" icon)** | Start | Left to the game (usually its own pause menu). To open the on-screen keyboard, **swipe up from the bottom edge** of the screen instead |
+| **≡ (bottom-right, "3 lines" icon)** | Start | Left to the game (usually its own pause menu). To open the on-screen keyboard, **swipe up from the bottom edge** of the screen. |
 | **⧉ (bottom-left, overlapping-squares icon)** | Select | Step the switcher from the Home screen; switch pages on the on-screen keyboard |
 | **Legion-logo button (top-left)** | Guide | Opens the **Ubuntu Store** directly (tap) — see [Installing Games](07-installing-games.md). Home, the Task Switcher, and the Quick Access Menu are reached with touchscreen edge-swipes on this device instead — see [Touchscreen edge swipes](03-navigating-the-shell.md#touchscreen-edge-swipes) |
 | **Unlabeled button (top-right, above ≡)** | Share | Not currently used by the shell on this device — open the Quick Access Menu by **swiping in from the right edge** of the screen |

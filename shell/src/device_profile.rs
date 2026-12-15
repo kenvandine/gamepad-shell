@@ -51,8 +51,7 @@ pub struct Quirks {
     pub msi_drift_signal: bool,
     /// Suppresses every button shortcut that would otherwise summon a
     /// shell overlay on this device's own built-in pad: Guide's tap-to-
-    /// Home and hold-to-switcher, Guide+A/Share-opens-QAM, and Start-
-    /// opens-OSK (see `main.rs`'s `handle_guide_button()`/
+    /// Home and hold-to-switcher, and Guide+A/Share-opens-QAM (see `main.rs`'s `handle_guide_button()`/
     /// `handle_gamepad_event()`). Every one of those buttons is left
     /// alone for the game (or Steam's own guide-button menu) to see
     /// instead, with nothing here racing it. Set on every known handheld

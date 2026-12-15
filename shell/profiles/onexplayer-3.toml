@@ -12,7 +12,7 @@
 #   Orange OXP logo (bottom-left) KEY_D + KEY_LEFTMETA      -> Share
 #   "onex" Turbo (bottom-right)   KEY_LEFTCTRL+LEFTALT+META -> Share (via LEFTALT)
 #   Keyboard (bottom-right)       raw HID report only        -> unmapped (no
-#                                 pad-button equivalent; the OSK is on Start)
+#                                 pad-button equivalent; use the bottom-edge swipe)
 #   Rear paddles                  vendor frames on hidraw (see [aux_hid]) -> M1 / M2
 # Guide + Back (Select) opens Controller Test.
 # Dead/drifting sticks: run the controller's onboard calibration (hold Start +

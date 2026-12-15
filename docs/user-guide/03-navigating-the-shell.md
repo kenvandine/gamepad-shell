@@ -44,7 +44,7 @@ everywhere:
 | **Guide + X** | Open the **Ubuntu Store** — see below |
 
 > On the MSI Claw and Legion Go S, the Guide button's tap and hold
-> meanings above — and the **Guide + A** and **Start** shortcuts — are
+> meanings above — and and the **Guide + A** shortcut — are
 > handled by touchscreen edge-swipes instead (see
 > [Touchscreen edge swipes](#touchscreen-edge-swipes) below), which
 > leaves those buttons free for games. The Guide button itself does just

@@ -31,7 +31,7 @@ adding support for another controller.)*
 | **LB** | L1 | Step through rows or switcher entries |
 | **RB** | R1 | Step through rows or switcher entries |
 | **LT / RT** | L2 / R2 | Analog triggers — used in-game; Shift / Enter on the on-screen keyboard; see also the reset chord below |
-| **≡ (menu icon, right of right stick)** | Start | Left to the game (usually its own pause menu). To open the on-screen keyboard, **swipe up from the bottom edge** of the screen instead |
+| **≡ (menu icon, right of right stick)** | Start | Left to the game (usually its own pause menu). To open the on-screen keyboard, **swipe up from the bottom edge** of the screen. |
 | **⧉ (overlapping-squares icon, left of left stick)** | Select | Step the switcher from the Home screen; switch pages on the on-screen keyboard |
 | **Center branded button** | Guide | Opens the **Ubuntu Store** directly (tap) — see [Installing Games](07-installing-games.md). Home, the Task Switcher, and the Quick Access Menu are reached with touchscreen edge-swipes on this device instead — see [Touchscreen edge swipes](03-navigating-the-shell.md#touchscreen-edge-swipes) |
 
