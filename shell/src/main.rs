@@ -145,6 +145,9 @@ const LOCK_AFTER_WAKE: Duration = Duration::from_millis(1000);
 /// `open_desktop_entry()`'s fire-and-forget D-Bus launch, which has no
 /// pid to watch for an early crash.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(20);
+/// Steam game launches outlast `LAUNCH_TIMEOUT`: Steam shows its own
+/// launch window, closes it, and only then starts the game itself.
+const STEAM_LAUNCH_TIMEOUT: Duration = Duration::from_secs(90);
 /// How often the launch watchdog polls a tracked pid for an early exit -
 /// see `watch_pending_launch()`.
 const LAUNCH_WATCH_INTERVAL: Duration = Duration::from_millis(500);
@@ -189,6 +192,7 @@ struct PendingLaunch {
     /// `LAUNCH_TIMEOUT` alone.
     pid: Option<nix::unistd::Pid>,
     started: Instant,
+    timeout: Duration,
 }
 
 /// Everything the interactive callbacks (gamepad events, IPC commands,
@@ -301,6 +305,14 @@ struct ShellState {
     /// only drives the banner and clears on overlay-hide, this outlives a
     /// splash screen or a slow start - see `launch_reserved()`.
     launch_reservation: RefCell<Option<(String, Instant)>>,
+    /// A Steam game launch (name, start) that hasn't produced a non-Steam
+    /// window yet. Steam's own launch window opens and closes before the
+    /// game appears; this keeps the shell from showing a bare Home (and
+    /// accepting a second launch) in that gap - see
+    /// `steam_launch_pending()`. The bool is set once the windows have all
+    /// closed after the launch (Steam's launch window going away); the
+    /// next window, or the next time they all close, then ends the launch.
+    steam_launch: RefCell<Option<(String, Instant, bool)>>,
     ipc: IpcHandle,
     gamepad: GamepadHandle,
     selected: RefCell<Option<gtk::Widget>>,
@@ -799,6 +811,7 @@ fn activate_main_ui(app: &adw::Application) {
         replace_generation: Cell::new(0),
         replace_in_progress: Cell::new(false),
         launch_reservation: RefCell::new(None),
+        steam_launch: RefCell::new(None),
         ipc,
         gamepad,
         selected: RefCell::new(None),
@@ -1144,13 +1157,40 @@ fn sync_hud_visibility(state: &Rc<ShellState>) {
 /// shell itself had crashed).
 fn set_apps_running(state: &Rc<ShellState>, running: bool) {
     if running {
+        let mut pending = state.steam_launch.borrow_mut();
+        if pending.as_ref().is_some_and(|(_, _, gap_seen)| *gap_seen) {
+            *pending = None;
+        }
+        drop(pending);
         // The reserved launch produced a window; from here on it is a
         // running app (or, if it exits, nothing), not a pending one.
         state.launch_reservation.borrow_mut().take();
     }
     let was_running = state.apps_running.replace(running);
-    if was_running && !running && !state.overlay_visible.get() {
-        show_overlay(state, View::Home);
+    if !running {
+        let gap_seen = state.steam_launch.borrow().as_ref().is_some_and(|(_, _, gap)| *gap);
+        if gap_seen && was_running {
+            // The game itself ran and has now quit: nothing left to wait for.
+            state.steam_launch.borrow_mut().take();
+            clear_launch_banner(state);
+        }
+        if let Some(name) = steam_launch_pending(state) {
+            if let Some(pending) = state.steam_launch.borrow_mut().as_mut() {
+                pending.2 = true;
+            }
+            // Steam's launch window closed before the game's own window
+            // opened: keep showing "Starting <game>..." instead of a bare
+            // Home that looks like the launch failed.
+            if !state.overlay_visible.get() {
+                show_overlay(state, View::Home);
+            }
+            if !state.launch_banner.is_visible() {
+                show_launch_banner_with_timeout(state, &name, None, STEAM_LAUNCH_TIMEOUT);
+            }
+            reserve_single_app_launch(state, &name);
+        } else if was_running && !state.overlay_visible.get() {
+            show_overlay(state, View::Home);
+        }
     }
     // A game opening/closing is exactly when the auto-suspend gate itself
     // changes - see `reset_auto_suspend_timer()`'s own doc comment.
@@ -1295,6 +1335,7 @@ fn wire_channels(
             if count > state.toplevel_count.replace(count) {
                 refresh_joystick_snaps(&state);
             }
+            resolve_steam_launch(&state);
             let running = count > 0;
             set_apps_running(&state, running);
             prune_launch_pids(&state);
@@ -2917,12 +2958,22 @@ fn show_qam(state: &Rc<ShellState>) {
 /// floating over it, until the compositor reports a real window and
 /// `hide_overlay_unconditional()` takes over (see its own doc comment).
 fn show_launch_banner(state: &Rc<ShellState>, name: &str, pid: Option<nix::unistd::Pid>) {
+    show_launch_banner_with_timeout(state, name, pid, LAUNCH_TIMEOUT);
+}
+
+fn show_launch_banner_with_timeout(
+    state: &Rc<ShellState>,
+    name: &str,
+    pid: Option<nix::unistd::Pid>,
+    timeout: Duration,
+) {
     let generation = state.launch_generation.get() + 1;
     state.launch_generation.set(generation);
     *state.pending_launch.borrow_mut() = Some(PendingLaunch {
         generation,
         pid,
         started: Instant::now(),
+        timeout,
     });
 
     state
@@ -2960,7 +3011,7 @@ fn watch_pending_launch(state: &Rc<ShellState>, generation: u64) {
         };
 
         let crashed = pending.pid.is_some_and(|pid| !process_alive(pid));
-        let timed_out = pending.started.elapsed() >= LAUNCH_TIMEOUT;
+        let timed_out = pending.started.elapsed() >= pending.timeout;
 
         if crashed || timed_out {
             tracing::info!(
@@ -3718,6 +3769,14 @@ fn launch_app(state: &Rc<ShellState>, id: &str) {
     let Some(app) = app else { return };
     let name = app.name().to_string();
 
+    if let Some(starting) = steam_launch_pending(state) {
+        tracing::info!(id, "launch ignored: a Steam game is still starting");
+        if !state.launch_banner.is_visible() {
+            show_launch_banner_with_timeout(state, &starting, None, STEAM_LAUNCH_TIMEOUT);
+        }
+        return;
+    }
+
     // Computed up here (used further down too) so single-app mode can
     // tell "Steam is running and will handle this game itself" apart
     // from "a different app is running".
@@ -4100,8 +4159,35 @@ fn launch_steam_game_in_gamepadui(state: &Rc<ShellState>, id: &str, name: &str, 
     }
 
     state.catalog.borrow_mut().note_launch(id);
+    *state.steam_launch.borrow_mut() = Some((name.to_string(), Instant::now(), false));
     reserve_single_app_launch(state, name);
-    show_launch_banner(state, name, None);
+    show_launch_banner_with_timeout(state, name, None, STEAM_LAUNCH_TIMEOUT);
+}
+
+/// The name of the Steam game still starting, if any: `Some` from
+/// `launch_steam_game_in_gamepadui()` until a window that isn't Steam's own
+/// maps (`resolve_steam_launch()`) or `STEAM_LAUNCH_TIMEOUT` passes.
+fn steam_launch_pending(state: &Rc<ShellState>) -> Option<String> {
+    let mut pending = state.steam_launch.borrow_mut();
+    if pending.as_ref().is_some_and(|(_, started, _)| started.elapsed() >= STEAM_LAUNCH_TIMEOUT) {
+        *pending = None;
+    }
+    pending.as_ref().map(|(name, _, _)| name.clone())
+}
+
+/// Ends the pending Steam launch once any toplevel other than Steam's own
+/// window exists, i.e. the game itself has shown up.
+fn resolve_steam_launch(state: &Rc<ShellState>) {
+    if state.steam_launch.borrow().is_none() {
+        return;
+    }
+    let game_up = running_toplevels(state).iter().any(|toplevel| {
+        toplevels::resolve_app_info(toplevel.app_id.as_deref())
+            .is_none_or(|info| info.id().as_deref() != Some(STEAM_DESKTOP_ID))
+    });
+    if game_up {
+        state.steam_launch.borrow_mut().take();
+    }
 }
 
 /// Opens a URI through its registered scheme handler via snapd's userd,
