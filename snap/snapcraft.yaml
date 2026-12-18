@@ -896,6 +896,7 @@ parts:
       - git
       - libmiral-dev
       - libmirplatform-dev
+      - libmirserver-internal-dev
       - libglib2.0-dev
       - libglib2.0-bin
       - libglm-dev
